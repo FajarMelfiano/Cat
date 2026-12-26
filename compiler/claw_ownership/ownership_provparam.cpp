@@ -262,6 +262,25 @@ OwnershipChecker::closureLiteralCandidates(ClosureExpr* closure,
                 continue;
             }
             for (const BorrowToken& token : *set) {
+                if (token.rootBindingIdentity.rfind(
+                        "static:", 0) == 0) {
+                    // A static Pool claim the returned
+                    // value makes (`|| pool.take()`,
+                    // `|| claim()`) is not provenance the
+                    // closure value holds: nothing is
+                    // borrowed until the closure is
+                    // called, and the claim summary
+                    // stamps that root on the call result
+                    // then, so a second live claim still
+                    // conflicts. Guarding the closure (or
+                    // a container holding it) with the
+                    // claim root made the first extracted
+                    // call conflict with itself. An
+                    // already-live claimed handle the
+                    // closure captures is guarded by the
+                    // capture candidates above, not here.
+                    continue;
+                }
                 if (paramNames.contains(token.rootName) &&
                     !varStates.contains(token.rootName)) {
                     return std::nullopt;
