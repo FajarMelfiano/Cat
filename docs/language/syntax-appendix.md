@@ -1,6 +1,6 @@
 # Lampiran kanonik sintaks Cat (26 Des 2026)
 
-Basis: commit `0b72f7be` (batch integrasi 34; residual
+Basis: commit `d3030aff` (batch integrasi 34; residual
 batch integrasi 34 di atasnya memperluas entri carrier closure
 tanpa entri/status baru: provenance parameter `fn` polos —
 closure yang meminjam owner tidak boleh dipasangkan dengan
@@ -356,7 +356,7 @@ keputusan desain teratifikasi 23 Des 2026), bentuk di luar irisan ditolak bernam
 
 Basis hitungan: entri tabel lampiran ini sendiri (satu entri = satu
 batas bentuk yang sumbernya menyebut statusnya), dihitung mekanis
-dari kolom Status di atas pada basis `0b72f7be` 26 Des 2026 —
+dari kolom Status di atas pada basis `d3030aff` 26 Des 2026 —
 197 entri 126N/6C/63R/2?; batch integrasi 34 dan
 residualnya memperluas cakupan entri carrier closure
 yang sudah N (parameter `fn` polos, alias kontainer
@@ -377,7 +377,7 @@ di bagian Delta status. Ini bukan hitungan 110 baris FFI maupun
 112 bentuk SFI seed, dan bukan ledger G2 (509 ID:
 101 `[diterima compiler]` / 284 `[diputuskan]` /
 124 `[diusulkan]`, dihitung ulang mekanis dari kolom Label baris
-tabel ledger pada basis `0b72f7be` 26 Des 2026, sama dengan
+tabel ledger pada basis `d3030aff` 26 Des 2026, sama dengan
 ringkasan ledger dan tidak berubah sejak Set/Map/Queue) —
 granularitas entri di sini dipilih per batas status, jadi
 persennya tidak boleh dibaca sebagai persen kelengkapan bahasa.
