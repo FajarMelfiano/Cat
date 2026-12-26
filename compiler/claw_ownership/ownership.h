@@ -438,6 +438,9 @@ private:
     // parameter conflict at `check`).
     std::unordered_map<std::string, FnClaimSummary>
         fnClaimSummaries;
+    std::unordered_map<
+        std::string, std::map<size_t, FnClaimSummary>>
+        fnStoreClaimSummaries;
     std::unordered_map<std::string, FnDecl*>
         fnDeclsByIdentity;
     // Binding summaries by backend binding key (a place
@@ -450,6 +453,12 @@ private:
     std::unordered_set<std::string> claimSummaryUnknownKeys;
     std::unordered_map<std::string, FnClaimSummary>
         claimSummaryByName;
+    // Pre-store receiver summary of an `insert`/`replace`
+    // call in the borrow-check walk: the old value it
+    // hands back claims what the container held before
+    // the store, not the union with the new element.
+    std::unordered_map<const CallExpr*, FnClaimSummary>
+        claimOldValueSummary;
     std::unordered_map<std::string, FnClaimSummary>
         pendingParamClaimSeed;
     std::unordered_set<std::string> claimRecheckVisited;
@@ -529,6 +538,29 @@ private:
                        std::vector<FnClaimSummary>& returns,
                        size_t depth,
                        bool closureReturns = false) const;
+    // Record builtin container stores (`push`/`insert`/
+    // `alloc`/`replace` and their `try_` forms) anywhere
+    // inside an expression into the receiver place's env
+    // summary, under the element path: a maker that
+    // builds a Queue/Vec/Map/Pool by storing a claiming
+    // closure and returns the container exports the
+    // element claim, exactly as a literal does.
+    void claimEnvStoresIn(const Expr* expr, ClaimEnv& env,
+                          size_t depth) const;
+    // The same store recording for the borrow-check walk:
+    // union the stored summary into the receiver root
+    // binding's recorded summary at its place path, so a
+    // later extraction from that binding stamps the root.
+    void recordClaimContainerStore(const CallExpr* call);
+    // A helper storing a maker into a `ref mut` container
+    // input: union its proven store claim summary into
+    // the caller's container place, so extraction from
+    // that container stamps the root exactly as a direct
+    // push does.
+    void recordCallStoreClaimEffects(const CallExpr* call);
+    std::optional<std::map<size_t, FnClaimSummary>>
+    storeClaimSummariesForSignature(
+        const FunctionSignature* sig) const;
     // Summary of the claim obtaining `expr`'s value
     // makes, spelled at depth 1: the summary a closure
     // returning this value carries. Concrete roots, a
@@ -886,7 +918,9 @@ private:
         bool dropFlatWildcards = true,
         const BorrowToken* carrierBorrow = nullptr,
         const std::string& scrutineeCarrierKey = {},
-        bool borrowed = false);
+        bool borrowed = false,
+        const FnClaimSummary* scrutineeSummary = nullptr,
+        const std::string& summaryPath = {});
     // True when any branch pattern binds a payload that borrows
     // the scrutinee's storage (an owned-containing payload bound
     // under a borrowed scrutinee, or a borrow-carrying payload):

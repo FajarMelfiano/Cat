@@ -1585,6 +1585,13 @@ ADMITTED = {
     "static-vec-fn-ref-pool-native": (
         FIXTURES / "revise_static_vec_fn_ref_pool_native.cat",
         "41\n1\n42\n0\n0\n"),
+    # Container/payload extraction of a claiming closure
+    # (integration batch 34): span index, Queue pop,
+    # Maybe pick, Map get, Pool payload get, and scan
+    # each claim their own static Pool exactly once.
+    "static-claim-extract-native": (
+        FIXTURES / "revise_static_claim_extract_native.cat",
+        "41\n42\n0\n0\n0\n0\n"),
     # Formerly staged in the closure slice, native through
     # the parity admission/ABI (integration batch 29 union): a move
     # capture of a Span whose owner outlives the closure's
@@ -1734,6 +1741,16 @@ PANICS = {
         / "revise_static_claim_imported_maker_twice_panic"
         / "main.cat",
         True, "41\n1\n",
+        "panic: static value was already taken"),
+    # A second extracted claim after the first result's
+    # last use panics by the take-once contract.
+    "static-claim-extract-twice-panic": (
+        FIXTURES / "revise_static_claim_extract_twice_panic.cat",
+        False, "0\n",
+        "panic: static value was already taken"),
+    "static-claim-extract-twice-panic-release": (
+        FIXTURES / "revise_static_claim_extract_twice_panic.cat",
+        True, "0\n",
         "panic: static value was already taken"),
 }
 # Still rejected before any artifact: has_capacity is not part of

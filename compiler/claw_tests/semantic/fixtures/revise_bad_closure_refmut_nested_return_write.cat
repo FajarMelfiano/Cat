@@ -1,0 +1,19 @@
+// A nested closure returning a captured `ref mut` view
+// hands back the same alias: writing through it is
+// CAT0114 at check, not an unsupported native build.
+fn run(r: ref mut Int32) -> Int32 {
+    val f = move || -> {
+        val get = move || r
+        var s = get()
+        s = 42
+        return s
+    }
+    return f()
+}
+
+fn main() -> Int32 {
+    var x = 41
+    println(run(ref mut x))
+    println(x)
+    return 0
+}

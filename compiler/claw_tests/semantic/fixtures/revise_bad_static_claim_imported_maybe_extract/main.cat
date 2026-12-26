@@ -1,0 +1,17 @@
+// Imported container extraction of a claiming
+// closure: second live claim is CAT0202 at check.
+import src.lib.{ make_maybe }
+
+fn main() -> Int32 {
+    var slot = make_maybe()
+    pick slot {
+        Some(f) {
+            val a = f()
+            val b = f()
+            println(a.len())
+            println(b.len())
+        }
+        None { println(0) }
+    }
+    return 0
+}

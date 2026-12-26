@@ -4,6 +4,7 @@
 #include "claw_frontend/ast/ast.h"
 
 #include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace claw::frontend {
@@ -30,18 +31,41 @@ struct CaptureCollector {
     // like an assignment to it (the environment slot must be the
     // storage the method writes through, across calls).
     std::vector<std::pair<std::string, const Expr*>> methodCalls;
-    // Call arguments whose root is a capture candidate:
-    // passing the capture where a `ref mut` parameter is
-    // expected writes through it exactly like an
-    // assignment, but the parameter kind is only known
-    // once the callee signature resolves after the body
-    // is analyzed (integration batch 34).
-    struct CallArg {
+    // View-alias tracking: a local binding that may hold
+    // the same borrowed view as a capture (`var s = r`,
+    // an if/pick merge of `r`, a pick payload of
+    // `Some(r)`, a nested closure returning `r`, an
+    // extraction from a container holding it). Writing
+    // through the alias writes through the capture, but
+    // the assignment root is the bound local, so the
+    // plain mutation walk missed it: check passed, the
+    // write landed in the environment snapshot copy and
+    // never reached the owner (or native admission
+    // rejected it as unsupported). Alias mutations are
+    // recorded against the underlying free names and
+    // only applied when that capture is a borrowed view;
+    // an owned copy alias (`var s = x; s = 42`) stays a
+    // plain local write.
+    std::unordered_map<std::string,
+                       std::unordered_set<std::string>>
+        aliases;
+    std::unordered_map<std::string,
+                       std::unordered_set<std::string>>
+        closureReturnAliases;
+    std::unordered_set<std::string> aliasMutations;
+    // Call arguments that may be lent `ref mut` to a
+    // helper (`grow(text)` where grow takes
+    // `ref mut String`): resolved against the callee
+    // signature after the body is analyzed, exactly like
+    // mutating method calls. `viaAlias` arguments only
+    // mutate when the capture is a borrowed view.
+    struct RefMutArgCall {
         std::string root;
-        const Expr* callee;
-        size_t index;
+        const Expr* call;
+        size_t argIndex;
+        bool viaAlias;
     };
-    std::vector<CallArg> callArgs;
+    std::vector<RefMutArgCall> refMutArgCalls;
 
     // Root variable of a place chain (`p.field`, `a[i].field`).
     static std::string rootName(const Expr* node) {
@@ -73,6 +97,144 @@ struct CaptureCollector {
             std::find(mutations.begin(), mutations.end(), name) == mutations.end()) {
             mutations.push_back(name);
         }
+    }
+
+    void mutateAlias(const std::string& root) {
+        const auto found = aliases.find(root);
+        if (found == aliases.end()) {
+            return;
+        }
+        for (const std::string& underlying : found->second) {
+            aliasMutations.insert(underlying);
+        }
+    }
+
+    // Free names whose borrowed view `node` may alias.
+    std::unordered_set<std::string> aliasRoots(
+        const Expr* node,
+        const std::unordered_set<std::string>& bound) {
+        std::unordered_set<std::string> roots;
+        if (!node) {
+            return roots;
+        }
+        if (auto* ident = dynamic_cast<const IdentExpr*>(node)) {
+            const auto found = aliases.find(ident->name);
+            if (found != aliases.end()) {
+                return found->second;
+            }
+            if (!bound.contains(ident->name)) {
+                roots.insert(ident->name);
+            }
+            return roots;
+        }
+        if (auto* borrow = dynamic_cast<const BorrowExpr*>(node)) {
+            return aliasRoots(borrow->target.get(), bound);
+        }
+        if (auto* member = dynamic_cast<const MemberExpr*>(node)) {
+            return aliasRoots(member->object.get(), bound);
+        }
+        if (auto* index = dynamic_cast<const IndexExpr*>(node)) {
+            return aliasRoots(index->object.get(), bound);
+        }
+        if (auto* ifExpr = dynamic_cast<const IfExpr*>(node)) {
+            for (const BlockStmt* branch :
+                 {ifExpr->thenBlock.get(),
+                  ifExpr->elseBlock.get()}) {
+                if (branch && !branch->statements.empty()) {
+                    if (auto* tail = dynamic_cast<const ExprStmt*>(
+                            branch->statements.back().get())) {
+                        const auto part =
+                            aliasRoots(tail->expr.get(), bound);
+                        roots.insert(part.begin(), part.end());
+                    }
+                }
+            }
+            return roots;
+        }
+        if (auto* pick = dynamic_cast<const PickExpr*>(node)) {
+            const auto scrutinee =
+                aliasRoots(pick->value.get(), bound);
+            for (const auto& branch : pick->branches) {
+                const auto saved = aliases;
+                std::unordered_set<std::string> branchBound =
+                    bound;
+                patternNames(branch.pattern.get(), branchBound);
+                for (const std::string& name : branchBound) {
+                    if (!bound.contains(name)) {
+                        aliases[name] = scrutinee;
+                    }
+                }
+                if (branch.body &&
+                    !branch.body->statements.empty()) {
+                    if (auto* tail = dynamic_cast<const ExprStmt*>(
+                            branch.body->statements.back().get())) {
+                        const auto part =
+                            aliasRoots(tail->expr.get(),
+                                       branchBound);
+                        roots.insert(part.begin(), part.end());
+                    }
+                }
+                aliases = saved;
+            }
+            return roots;
+        }
+        if (auto* call = dynamic_cast<const CallExpr*>(node)) {
+            if (auto* ident =
+                    dynamic_cast<const IdentExpr*>(
+                        call->callee.get())) {
+                const auto found =
+                    closureReturnAliases.find(ident->name);
+                if (found != closureReturnAliases.end()) {
+                    return found->second;
+                }
+                // Choice/carrier constructor wrapping the
+                // view: the payload aliases the argument.
+                for (const auto& arg : call->args) {
+                    const auto part =
+                        aliasRoots(arg.get(), bound);
+                    roots.insert(part.begin(), part.end());
+                }
+                return roots;
+            }
+            if (auto* member = dynamic_cast<const MemberExpr*>(
+                    call->callee.get())) {
+                static const std::unordered_set<std::string>
+                    extractions = {"get", "get_mut", "try_get",
+                                   "try_get_mut", "pop", "span",
+                                   "try_span", "replace",
+                                   "remove", "insert"};
+                if (extractions.contains(member->member)) {
+                    return aliasRoots(member->object.get(),
+                                      bound);
+                }
+            }
+            return roots;
+        }
+        if (auto* tuple = dynamic_cast<const TupleExpr*>(node)) {
+            for (const auto& element : tuple->elements) {
+                const auto part =
+                    aliasRoots(element.get(), bound);
+                roots.insert(part.begin(), part.end());
+            }
+            return roots;
+        }
+        if (auto* array = dynamic_cast<const ArrayExpr*>(node)) {
+            for (const auto& element : array->elements) {
+                const auto part =
+                    aliasRoots(element.get(), bound);
+                roots.insert(part.begin(), part.end());
+            }
+            return roots;
+        }
+        if (auto* shape = dynamic_cast<const ShapeInitExpr*>(node)) {
+            for (const auto& field : shape->fields) {
+                const auto part =
+                    aliasRoots(field.value.get(), bound);
+                roots.insert(part.begin(), part.end());
+            }
+            return roots;
+        }
+        return roots;
     }
 
     void patternNames(const PickPattern* pattern, std::unordered_set<std::string>& bound) {
@@ -108,19 +270,34 @@ struct CaptureCollector {
                 if (!root.empty() && !bound.contains(root)) {
                     methodCalls.emplace_back(root, call->callee.get());
                 }
+                if (!root.empty()) {
+                    const auto found = aliases.find(root);
+                    if (found != aliases.end()) {
+                        for (const std::string& underlying :
+                             found->second) {
+                            methodCalls.emplace_back(
+                                underlying, call->callee.get());
+                        }
+                    }
+                }
             }
             expr(call->callee.get(), bound);
             for (size_t i = 0; i < call->args.size(); ++i) {
                 const Expr* arg = call->args[i].get();
-                const Expr* place = arg;
-                if (const auto* borrow =
-                        dynamic_cast<const BorrowExpr*>(arg)) {
-                    place = borrow->target.get();
-                }
-                const std::string root = rootName(place);
-                if (!root.empty() && !bound.contains(root)) {
-                    callArgs.push_back(
-                        {root, call->callee.get(), i});
+                if (!dynamic_cast<const BorrowExpr*>(arg)) {
+                    const std::string direct = rootName(arg);
+                    const auto roots = aliasRoots(arg, bound);
+                    if (!direct.empty() &&
+                        !bound.contains(direct) &&
+                        roots.contains(direct)) {
+                        refMutArgCalls.push_back(
+                            {direct, call, i, false});
+                    } else {
+                        for (const std::string& root : roots) {
+                            refMutArgCalls.push_back(
+                                {root, call, i, true});
+                        }
+                    }
                 }
                 expr(arg, bound);
             }
@@ -138,6 +315,7 @@ struct CaptureCollector {
                 const std::string root = rootName(borrow->target.get());
                 if (!root.empty()) {
                     mutate(root, bound);
+                    mutateAlias(root);
                 }
             }
         } else if (auto* tuple = dynamic_cast<const TupleExpr*>(node)) {
@@ -158,10 +336,18 @@ struct CaptureCollector {
             block(ifExpr->elseBlock.get(), bound);
         } else if (auto* pick = dynamic_cast<const PickExpr*>(node)) {
             expr(pick->value.get(), bound);
+            const auto roots = aliasRoots(pick->value.get(), bound);
             for (const auto& branch : pick->branches) {
                 std::unordered_set<std::string> branchBound = bound;
                 patternNames(branch.pattern.get(), branchBound);
+                const auto saved = aliases;
+                for (const std::string& name : branchBound) {
+                    if (!bound.contains(name) && !roots.empty()) {
+                        aliases[name] = roots;
+                    }
+                }
                 block(branch.body.get(), branchBound);
+                aliases = saved;
             }
         } else if (auto* closure = dynamic_cast<const ClosureExpr*>(node)) {
             for (const auto& param : closure->params) {
@@ -191,14 +377,58 @@ struct CaptureCollector {
         }
         if (auto* bind = dynamic_cast<const BindingStmt*>(node)) {
             expr(bind->value.get(), bound);
+            const auto roots = aliasRoots(bind->value.get(), bound);
             if (bind->tuplePattern) {
+                std::unordered_set<std::string> names;
+                patternNames(bind->tuplePattern.get(), names);
+                for (const std::string& name : names) {
+                    if (!roots.empty()) {
+                        aliases[name] = roots;
+                    }
+                }
                 patternNames(bind->tuplePattern.get(), bound);
             } else if (!bind->name.empty()) {
+                if (!roots.empty()) {
+                    aliases[bind->name] = roots;
+                }
+                if (auto* closure = dynamic_cast<const ClosureExpr*>(
+                        bind->value.get())) {
+                    std::unordered_set<std::string> innerBound =
+                        bound;
+                    for (const auto& param : closure->params) {
+                        innerBound.insert(param.name);
+                    }
+                    std::unordered_set<std::string> returned;
+                    if (closure->bodyExpr) {
+                        returned = aliasRoots(
+                            closure->bodyExpr.get(), innerBound);
+                    } else if (closure->bodyBlock &&
+                               !closure->bodyBlock->statements
+                                    .empty()) {
+                        if (auto* tail =
+                                dynamic_cast<const ExprStmt*>(
+                                    closure->bodyBlock->statements
+                                        .back()
+                                        .get())) {
+                            returned = aliasRoots(
+                                tail->expr.get(), innerBound);
+                        }
+                    }
+                    if (!returned.empty()) {
+                        closureReturnAliases[bind->name] =
+                            returned;
+                    }
+                }
                 bound.insert(bind->name);
             }
         } else if (auto* tryStmt = dynamic_cast<const TryStmt*>(node)) {
             expr(tryStmt->expr.get(), bound);
             if (!tryStmt->name.empty()) {
+                const auto roots =
+                    aliasRoots(tryStmt->expr.get(), bound);
+                if (!roots.empty()) {
+                    aliases[tryStmt->name] = roots;
+                }
                 bound.insert(tryStmt->name);
             }
             std::unordered_set<std::string> failBound = bound;
@@ -213,8 +443,17 @@ struct CaptureCollector {
             const std::string root = rootName(assign->target.get());
             if (!root.empty()) {
                 mutate(root, bound);
+                mutateAlias(root);
             }
             expr(assign->value.get(), bound);
+            if (auto* ident = dynamic_cast<const IdentExpr*>(
+                    assign->target.get())) {
+                const auto roots =
+                    aliasRoots(assign->value.get(), bound);
+                if (!roots.empty()) {
+                    aliases[ident->name] = roots;
+                }
+            }
         } else if (auto* exprStmt = dynamic_cast<const ExprStmt*>(node)) {
             expr(exprStmt->expr.get(), bound);
         } else if (auto* returnStmt = dynamic_cast<const ReturnStmt*>(node)) {
@@ -233,13 +472,28 @@ struct CaptureCollector {
             if (!scan->indexName.empty()) {
                 scanBound.insert(scan->indexName);
             }
+            const auto saved = aliases;
+            const auto roots =
+                aliasRoots(scan->iterable.get(), bound);
+            if (!roots.empty()) {
+                aliases[scan->itemName] = roots;
+            }
             block(scan->body.get(), scanBound);
+            aliases = saved;
         } else if (auto* pick = dynamic_cast<const PickStmt*>(node)) {
             expr(pick->value.get(), bound);
+            const auto roots = aliasRoots(pick->value.get(), bound);
             for (const auto& branch : pick->branches) {
                 std::unordered_set<std::string> branchBound = bound;
                 patternNames(branch.pattern.get(), branchBound);
+                const auto saved = aliases;
+                for (const std::string& name : branchBound) {
+                    if (!bound.contains(name) && !roots.empty()) {
+                        aliases[name] = roots;
+                    }
+                }
                 block(branch.body.get(), branchBound);
+                aliases = saved;
             }
         } else if (auto* nested = dynamic_cast<const BlockStmt*>(node)) {
             block(nested, bound);
@@ -548,6 +802,7 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
     collector.expr(closure->bodyExpr.get(), bound);
     collector.block(closure->bodyBlock.get(), bound);
     closure->captures.clear();
+    std::unordered_map<std::string, bool> captureIsView;
     for (const std::string& name : collector.uses) {
         const auto symbol = lookupSymbol(name);
         if (!symbol || symbol->kind != SymbolKind::Variable) {
@@ -577,9 +832,18 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
         capture.type = symbol->type.describeQualified();
         capture.bindingKey = symbol->backendBindingKey;
         capture.isMutable = symbol->isMutable;
-        capture.isMutated =
-            std::find(collector.mutations.begin(), collector.mutations.end(), name) !=
-            collector.mutations.end();
+        // Writing through a local alias of a borrowed-view
+        // capture is writing through the capture itself
+        // (see CaptureCollector alias tracking); an owned
+        // copy alias is a plain local write and stays out.
+        const bool mutated =
+            std::find(collector.mutations.begin(),
+                      collector.mutations.end(), name) !=
+                collector.mutations.end() ||
+            (symbol->type.isView() &&
+             collector.aliasMutations.contains(name));
+        capture.isMutated = mutated;
+        captureIsView[name] = symbol->type.isView();
         closure->captures.push_back(std::move(capture));
         // A `move` capture of a borrowed view (`Str`, `ref T`,
         // `Span`, a carrier wrapping one) copies the view bits
@@ -592,9 +856,7 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
         // returning or parameter-storing the closure is
         // CAT0202 at `check`, so the environment never
         // dangles.
-        if (!closure->isMove &&
-            std::find(collector.mutations.begin(), collector.mutations.end(), name) !=
-                collector.mutations.end()) {
+        if (!closure->isMove && mutated) {
             reportError(
                 closure,
                 "Closure captures '" + name +
@@ -602,13 +864,7 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
                     "`move |...| -> { ... }` to take ownership of '" + name +
                     "', or return the new value and assign it outside.", "CAT0114");
         }
-        // A `ref mut` parameter capture is not `val`:
-        // writing through it is the borrowed-view error
-        // below, not the immutable-binding error.
-        if (closure->isMove && !symbol->isMutable &&
-            !symbol->type.isView() &&
-            std::find(collector.mutations.begin(), collector.mutations.end(), name) !=
-                collector.mutations.end()) {
+        if (closure->isMove && !symbol->isMutable && mutated) {
             reportError(
                 closure,
                 "Closure assigns to captured '" + name +
@@ -627,8 +883,7 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
         // coded frontend error instead. Reading the carrier
         // inside the closure stays exact.
         if (closure->isMove && symbol->type.isView() &&
-            std::find(collector.mutations.begin(), collector.mutations.end(), name) !=
-                collector.mutations.end()) {
+            mutated) {
             reportError(
                 closure,
                 "Closure assigns through captured '" + name +
@@ -838,11 +1093,7 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
                         "`move |...| -> { ... }` to take ownership of '" +
                         root + "', or return the new value and assign it "
                         "outside.", "CAT0114");
-            } else if (!capture.isMutable &&
-                       capture.type.rfind("ref ", 0) != 0 &&
-                       capture.type.rfind("ref mut ", 0) != 0 &&
-                       capture.type.rfind("ref[", 0) != 0 &&
-                       capture.type.rfind("ref mut[", 0) != 0) {
+            } else if (!capture.isMutable) {
                 reportError(
                     closure,
                     "Closure mutates captured '" + root +
@@ -872,57 +1123,47 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
         }
     }
 
-    // Passing a capture where a `ref mut` parameter is
-    // expected (`grow(text)` for `text: ref mut String`)
-    // writes through the capture exactly like assigning
-    // to it: a borrow closure may not, a `val` capture
-    // may not, and a borrowed-view carrier capture
-    // cannot reach the owner through the environment
-    // snapshot, so it is the same coded CAT0114 as the
-    // assignment form instead of a native-admission
-    // failure after `check` passed.
-    for (const auto& callArg : collector.callArgs) {
+    // A helper call lending a capture `ref mut`
+    // (`grow(text)` inside the body) mutates the capture
+    // exactly like a mutating method call: a borrow
+    // closure may not do it, a `move` closure over a
+    // borrowed view cannot write through its snapshot,
+    // and an owned `var` capture lends its environment
+    // slot. This used to pass `check` and fail native
+    // admission as unsupported.
+    for (const auto& candidate : collector.refMutArgCalls) {
+        const auto* call =
+            dynamic_cast<const CallExpr*>(candidate.call);
+        if (!call) {
+            continue;
+        }
         std::optional<ResolvedType> paramType;
-        if (const auto* calleeIdent =
-                dynamic_cast<const IdentExpr*>(callArg.callee)) {
-            const auto calleeSymbol =
-                lookupSymbol(calleeIdent->name);
-            if (calleeSymbol &&
-                calleeSymbol->kind == SymbolKind::Variable &&
-                calleeSymbol->type.name == "Fn" &&
-                callArg.index + 1 <
-                    calleeSymbol->type.params.size()) {
+        if (const auto* ident = dynamic_cast<const IdentExpr*>(
+                call->callee.get())) {
+            if (const auto signature =
+                    lookupFunctionSignature(ident->name);
+                signature &&
+                candidate.argIndex <
+                    signature->paramTypes.size()) {
                 paramType =
-                    calleeSymbol->type.params[callArg.index];
-            } else if (const auto* signature =
-                           lookupFunctionSignature(
-                               calleeIdent->name)) {
-                if (callArg.index < signature->paramTypes.size()) {
-                    paramType =
-                        signature->paramTypes[callArg.index];
-                }
+                    signature->paramTypes[candidate.argIndex];
+            } else if (const auto symbol =
+                           lookupSymbol(ident->name);
+                       symbol && symbol->type.name == "Fn" &&
+                       candidate.argIndex + 1 <
+                           symbol->type.params.size()) {
+                paramType =
+                    symbol->type.params[candidate.argIndex];
             }
-        } else if (const auto* member =
-                       dynamic_cast<const MemberExpr*>(
-                           callArg.callee)) {
+        } else if (dynamic_cast<const MemberExpr*>(
+                       call->callee.get())) {
             if (const auto method =
-                    lookupMethodSignature(callArg.callee)) {
-                if (callArg.index < method->function.paramTypes.size()) {
-                    paramType = method->function.paramTypes[callArg.index];
-                }
-            } else if (const auto* objectIdent =
-                           dynamic_cast<const IdentExpr*>(
-                               member->object.get())) {
-                if (const auto* signature =
-                        lookupFunctionSignature(
-                            objectIdent->name + "." +
-                            member->member)) {
-                    if (callArg.index <
-                        signature->paramTypes.size()) {
-                        paramType =
-                            signature->paramTypes[callArg.index];
-                    }
-                }
+                    lookupMethodSignature(call->callee.get());
+                method &&
+                candidate.argIndex <
+                    method->function.paramTypes.size()) {
+                paramType = method->function
+                                .paramTypes[candidate.argIndex];
             }
         }
         if (!paramType.has_value() ||
@@ -930,63 +1171,54 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
             continue;
         }
         for (ClosureCapture& capture : closure->captures) {
-            if (capture.name != callArg.root ||
+            if (capture.name != candidate.root ||
                 capture.isMutated) {
+                continue;
+            }
+            const bool isView =
+                captureIsView.contains(candidate.root) &&
+                captureIsView[candidate.root];
+            if (candidate.viaAlias && !isView) {
                 continue;
             }
             capture.isMutated = true;
             if (!closure->isMove) {
                 reportError(
                     closure,
-                    "Closure captures '" + callArg.root +
-                        "' by borrow, so it cannot mutate it. "
-                        "Hint: write `move |...| -> { ... }` "
-                        "to take ownership of '" +
-                        callArg.root +
-                        "', or return the new value and "
-                        "assign it outside.",
-                    "CAT0114");
-            } else if (!capture.isMutable &&
-                       capture.type.rfind("ref ", 0) != 0 &&
-                       capture.type.rfind("ref mut ", 0) != 0 &&
-                       capture.type.rfind("ref[", 0) != 0 &&
-                       capture.type.rfind("ref mut[", 0) != 0 &&
-                       capture.type != "Str" &&
-                       capture.type.rfind("Span[", 0) != 0) {
-                reportError(
-                    closure,
-                    "Closure mutates captured '" +
-                        callArg.root + "', but '" +
-                        callArg.root +
-                        "' is declared with `val`. Hint: "
-                        "declare it with `var` before "
-                        "capturing it by `move`.",
-                    "CAT0112");
-            } else if (
-                capture.type.rfind("ref ", 0) == 0 ||
-                capture.type.rfind("ref mut ", 0) == 0 ||
-                capture.type.rfind("ref[", 0) == 0 ||
-                capture.type.rfind("ref mut[", 0) == 0 ||
-                capture.type == "Str" ||
-                capture.type.rfind("Span[", 0) == 0) {
-                reportError(
-                    closure,
-                    "Closure passes captured '" +
-                        callArg.root +
-                        "' where a `ref mut` parameter is "
-                        "expected, but '" + callArg.root +
-                        "' is a borrowed view (`" +
-                        capture.type +
-                        "`), so the closure environment "
-                        "holds a copy of the viewed bits and "
-                        "the write cannot reach the owner. "
-                        "Hint: write through '" +
-                        callArg.root +
-                        "' outside the closure, capture the "
-                        "owning value by `move`, or return "
-                        "the new value and assign it "
+                    "Closure captures '" + candidate.root +
+                        "' by borrow, so it cannot mutate it. Hint: write "
+                        "`move |...| -> { ... }` to take ownership of '" +
+                        candidate.root +
+                        "', or return the new value and assign it "
                         "outside.",
                     "CAT0114");
+            } else {
+                if (!capture.isMutable) {
+                    reportError(
+                        closure,
+                        "Closure mutates captured '" +
+                            candidate.root + "', but '" +
+                            candidate.root +
+                            "' is declared with `val`. Hint: declare it with "
+                            "`var` before capturing it by `move`.",
+                        "CAT0112");
+                }
+                if (isView) {
+                    reportError(
+                        closure,
+                        "Closure assigns through captured '" +
+                        candidate.root + "', but '" +
+                        candidate.root +
+                        "' is a borrowed view (`" + capture.type +
+                        "`), so the closure environment holds a copy of "
+                        "the viewed bits and the assignment cannot reach "
+                        "the owner. Hint: assign through '" +
+                        candidate.root +
+                        "' outside the closure, capture the owning value "
+                        "by `move`, or return the new value and assign it "
+                        "outside.",
+                        "CAT0114");
+                }
             }
         }
     }

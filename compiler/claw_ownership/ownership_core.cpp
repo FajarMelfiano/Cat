@@ -61,6 +61,7 @@ void OwnershipChecker::check(ModuleDecl* module, const SemanticAnalyzer& semanti
     claimSummaryByKey.clear();
     claimSummaryUnknownKeys.clear();
     claimSummaryByName.clear();
+    claimOldValueSummary.clear();
     pendingParamClaimSeed.clear();
     pendingTypeBindingSeed.clear();
     pendingLiveClaimRoots.clear();
@@ -151,6 +152,7 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
     // summary for the same binding.
     claimSummaryByKey.clear();
     claimSummaryUnknownKeys.clear();
+    claimOldValueSummary.clear();
     closureReturnClaimsByKey.clear();
     closureReturnClaimUnknownKeys.clear();
     closureEnvKnowledgeByKey.clear();
@@ -383,7 +385,8 @@ void OwnershipChecker::registerTuplePatternBindings(const PickPattern* pattern, 
 void OwnershipChecker::registerPickPatternBindings(
     const PickPattern* pattern, const ResolvedType& type, int depth, bool dropFlatWildcards,
     const BorrowToken* carrierBorrow, const std::string& scrutineeCarrierKey,
-    bool borrowed) {
+    bool borrowed, const FnClaimSummary* scrutineeSummary,
+    const std::string& summaryPath) {
     const bool columnBorrowed = borrowed || type.isView();
     if (!pattern) {
         return;
@@ -418,6 +421,17 @@ void OwnershipChecker::registerPickPatternBindings(
             state.lexicalBorrow = *carrierBorrow;
         }
         defineTrackedVar(pattern->name, state);
+        if (scrutineeSummary && typeContainsFnDeep(type)) {
+            // The payload binding's claim summary is the
+            // scrutinee summary at this pattern's place:
+            // calling an extracted maker twice while both
+            // claims live is CAT0202, exactly as calling a
+            // directly bound maker twice is.
+            recordClaimSummary(
+                pattern->backendBindingKey, pattern->name,
+                claimSummaryAtPath(*scrutineeSummary,
+                                   summaryPath));
+        }
         // A payload holding a borrow-capture closure adopts the
         // scrutinee carrier's capture tokens, so assigning the
         // payload to an outer binding or returning it is the
@@ -464,7 +478,7 @@ void OwnershipChecker::registerPickPatternBindings(
             return;
         }
         for (size_t i = 0; i < pattern->elements.size() && i < type.params.size(); ++i) {
-            registerPickPatternBindings(pattern->elements[i].get(), type.params[i], depth + 1, dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed);
+            registerPickPatternBindings(pattern->elements[i].get(), type.params[i], depth + 1, dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed, scrutineeSummary, summaryPath + "." + std::to_string(i));
         }
         return;
     }
@@ -481,7 +495,11 @@ void OwnershipChecker::registerPickPatternBindings(
     for (size_t i = 0; i < pattern->elements.size() && i < payloadTypes.size(); ++i) {
         registerPickPatternBindings(
             pattern->elements[i].get(), substituteType(payloadTypes[i], choiceBindings), depth + 1,
-            dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed);
+            dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed,
+            scrutineeSummary,
+            summaryPath + (payloadTypes.size() == 1
+                               ? std::string("[]")
+                               : "[]." + std::to_string(i)));
     }
 }
 

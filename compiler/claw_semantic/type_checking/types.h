@@ -455,6 +455,13 @@ FnClaimSummary prefixedClaimSummary(const FnClaimSummary& source,
                                     const std::string& prefix);
 FnClaimSummary claimSummaryAtPath(const FnClaimSummary& source,
                                   const std::string& path);
+// Element extraction: a known literal index reads that
+// literal element (`[]i`) plus whatever an unknown-index
+// store may have placed there (`[]`); any other index
+// may read every element.
+FnClaimSummary claimSummaryAtElement(
+    const FnClaimSummary& source,
+    const std::optional<size_t>& literalIndex);
 FnClaimSummary shiftedDownClaimSummary(const FnClaimSummary& source);
 FnClaimSummary shiftedUpClaimSummary(const FnClaimSummary& source);
 // Apply a callee summary to the actual input summaries:
@@ -638,6 +645,17 @@ struct FunctionSignature {
     // twice live, or once while the caller holds a
     // claim live, conflicts at the importer's `check`.
     std::optional<ClaimEffectSummary> claimEffects;
+    // Nested claim summary this call may store into each
+    // input place (key: input index, self is 0), derived
+    // from the defining body exactly like the return
+    // summary: a helper pushing a maker into a `ref mut`
+    // Vec stamps the element claim on the caller's
+    // container, so extracting and calling it twice live
+    // conflicts at `check`. Absent when unproven (a
+    // contract declaration, a foreign signature); the
+    // caller then keeps its conservative unknown store.
+    std::map<size_t, FnClaimSummary> storeClaimSummaries;
+    bool storeClaimSummariesProven = false;
     // Transient per-call copy only: bounds of the enclosing
     // definition where this call was recorded, for the same
     // nested-bound proof as GenericInstantiationInfo.

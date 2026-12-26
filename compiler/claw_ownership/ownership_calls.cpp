@@ -87,6 +87,13 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
         // argument is not a value expression to ownership-check.
         return;
     }
+    // A builtin container store stamps the stored
+    // closure's claim summary onto the receiver place, so
+    // extracting it later (`pop`, `get`, `span()[i]`)
+    // conflicts on a second live claim exactly as
+    // extracting from a literal does.
+    recordClaimContainerStore(call);
+    recordCallStoreClaimEffects(call);
     methodSignature = resolveMethodSignature(call->callee.get());
     // Plain-`fn` provenance aliases between the inputs,
     // recorded before the receiver/arguments evaluate

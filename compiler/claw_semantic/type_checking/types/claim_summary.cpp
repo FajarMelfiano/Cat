@@ -1,6 +1,7 @@
 #include "claw_semantic/type_checking/types.h"
 
 #include <algorithm>
+#include <iterator>
 
 // The claim-summary algebra shared by the ownership
 // fixpoint and the workspace export walk (see
@@ -84,10 +85,36 @@ bool pathHasPrefix(const std::string& path,
     if (prefix.empty()) {
         return true;
     }
-    return path.size() > prefix.size() &&
-        path.rfind(prefix, 0) == 0 &&
-        (path[prefix.size()] == '.' ||
-         path[prefix.size()] == '[');
+    if (path.size() <= prefix.size() ||
+        path.rfind(prefix, 0) != 0) {
+        return false;
+    }
+    const char next = path[prefix.size()];
+    // `[]0`/`[]12` name a known literal element under the
+    // element path `[]`: extracting any element may read
+    // it, extracting that literal index reads exactly it
+    // (plus the unknown-element path).
+    return next == '.' || next == '[' ||
+        (prefix.back() == ']' && next >= '0' && next <= '9');
+}
+
+// Path remainder after `prefix`, with a literal element
+// index under `[]` consumed: the subvalue at `[]0.f`
+// extracted at `[]` is the element's `.f`, not `0.f`.
+std::string suffixAfter(const std::string& path,
+                        const std::string& prefix) {
+    std::string rest = path.substr(prefix.size());
+    if (!prefix.empty() && prefix.back() == ']' &&
+        !rest.empty() && rest.front() >= '0' &&
+        rest.front() <= '9') {
+        size_t digits = 0;
+        while (digits < rest.size() && rest[digits] >= '0' &&
+               rest[digits] <= '9') {
+            ++digits;
+        }
+        rest = rest.substr(digits);
+    }
+    return rest;
 }
 
 void addDispatch(Summary& target, DispatchTerm term) {
@@ -196,15 +223,35 @@ Summary claimSummaryAtPath(const Summary& source,
         if (candidate == path) {
             result.claims[""] = byDepth;
         } else if (pathHasPrefix(candidate, path)) {
-            result.claims[candidate.substr(path.size())] = byDepth;
+            result.claims[suffixAfter(candidate, path)] = byDepth;
         }
     }
     for (const auto& [candidate, byDepth] : source.paramDeps) {
         if (candidate == path) {
             result.paramDeps[""] = byDepth;
         } else if (pathHasPrefix(candidate, path)) {
-            result.paramDeps[candidate.substr(path.size())] =
+            result.paramDeps[suffixAfter(candidate, path)] =
                 byDepth;
+        } else if (candidate.empty() ||
+                   pathHasPrefix(path, candidate)) {
+            // The dependency sits above the place: the whole
+            // input value (or the subvalue at `candidate`)
+            // flows into this value, so the extracted
+            // subvalue claims what the matching subvalue of
+            // the input claims. Without this, extracting an
+            // element/payload/field from a parameter
+            // container dropped the symbolic claim entirely
+            // and a second live claim through the extracted
+            // closure passed `check` to panic at runtime.
+            const std::string remainder =
+                path.substr(candidate.size());
+            for (const auto& [depth, deps] : byDepth) {
+                for (const auto& [inputPath, input, delta] :
+                     deps) {
+                    result.paramDeps[""][depth].insert(
+                        {inputPath + remainder, input, delta});
+                }
+            }
         }
     }
     for (DispatchTerm term : source.dispatches) {
@@ -212,7 +259,7 @@ Summary claimSummaryAtPath(const Summary& source,
             term.path.clear();
             addDispatch(result, std::move(term));
         } else if (pathHasPrefix(term.path, path)) {
-            term.path = term.path.substr(path.size());
+            term.path = suffixAfter(term.path, path);
             addDispatch(result, std::move(term));
         } else if (pathHasPrefix(path, term.path)) {
             // The dispatch result sits above the place:
@@ -222,6 +269,43 @@ Summary claimSummaryAtPath(const Summary& source,
             addDispatch(result, std::move(term));
         }
     }
+    return result;
+}
+
+Summary claimSummaryAtElement(
+    const Summary& source,
+    const std::optional<size_t>& literalIndex) {
+    if (!literalIndex.has_value()) {
+        return claimSummaryAtPath(source, "[]");
+    }
+    Summary unknownElement = source;
+    const auto isLiteralElementPath =
+        [](const std::string& path) {
+            return path.size() > 2 && path.rfind("[]", 0) == 0 &&
+                path[2] >= '0' && path[2] <= '9';
+        };
+    for (auto it = unknownElement.claims.begin();
+         it != unknownElement.claims.end();) {
+        it = isLiteralElementPath(it->first)
+            ? unknownElement.claims.erase(it)
+            : std::next(it);
+    }
+    for (auto it = unknownElement.paramDeps.begin();
+         it != unknownElement.paramDeps.end();) {
+        it = isLiteralElementPath(it->first)
+            ? unknownElement.paramDeps.erase(it)
+            : std::next(it);
+    }
+    std::erase_if(unknownElement.dispatches,
+                  [&](const DispatchTerm& term) {
+                      return isLiteralElementPath(term.path);
+                  });
+    Summary result = claimSummaryAtPath(
+        unknownElement, "[]");
+    unionClaimSummary(
+        result,
+        claimSummaryAtPath(
+            source, "[]" + std::to_string(*literalIndex)));
     return result;
 }
 
@@ -378,7 +462,7 @@ Summary applyClaimSummary(
                     } else if (pathHasPrefix(actualPath,
                                              inputPath)) {
                         suffix =
-                            actualPath.substr(inputPath.size());
+                            suffixAfter(actualPath, inputPath);
                     } else {
                         continue;
                     }
@@ -398,7 +482,7 @@ Summary applyClaimSummary(
                     } else if (pathHasPrefix(actualPath,
                                              inputPath)) {
                         suffix =
-                            actualPath.substr(inputPath.size());
+                            suffixAfter(actualPath, inputPath);
                     } else {
                         continue;
                     }
@@ -428,7 +512,7 @@ Summary applyClaimSummary(
                     } else if (pathHasPrefix(term.path,
                                              inputPath)) {
                         term.path =
-                            term.path.substr(inputPath.size());
+                            suffixAfter(term.path, inputPath);
                     } else if (pathHasPrefix(inputPath,
                                              term.path)) {
                         term.resultPath +=

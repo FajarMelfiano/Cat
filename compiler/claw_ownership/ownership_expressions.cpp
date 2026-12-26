@@ -415,11 +415,14 @@ void OwnershipChecker::checkPickExpr(
             // the inserted `val` in the body instead. Nested
             // patterns lower through the decision tree, which
             // drops discarded payload temporaries itself.
+            const FnClaimSummary scrutineeSummary =
+                claimSummaryOf(pickExpr->value.get());
             registerPickPatternBindings(
                 branch.pattern.get(), pickedType, 0,
                 !pickUsesDecisionTree,
                 carrierBorrow.has_value() ? &*carrierBorrow : nullptr,
-                scrutineeCarrierKey, pickedType.isView());
+                scrutineeCarrierKey, pickedType.isView(),
+                &scrutineeSummary);
         }
 
         if (branch.body) {

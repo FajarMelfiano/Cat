@@ -1,0 +1,20 @@
+// Writing through a borrowed-view capture by lending
+// it `ref mut` to a helper (integration batch 34):
+// the environment snapshot cannot reach the owner, so
+// check rejects CAT0114 with a tutor instead of
+// passing check and failing native admission as
+// unsupported.
+fn grow(text: ref mut String) -> USize {
+    text = "zz".to_string()
+    return text.len()
+}
+fn make_push(text: ref mut String) -> fn() -> USize {
+    return move || grow(text)
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val f = make_push(ref mut text)
+    println(text.len())
+    println(f())
+    return 0
+}

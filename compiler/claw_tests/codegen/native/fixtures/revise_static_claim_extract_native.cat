@@ -1,0 +1,71 @@
+// Container/payload extraction of a claiming closure,
+// exact debug+release (integration batch 34): each
+// extraction claims its own static Pool exactly once
+// through take(), and mutation through the returned
+// handle reaches the static storage. Span index, Queue
+// pop (push-built), Maybe pick, Map get, Pool payload
+// get, and scan over Vec[fn] all stay legal once.
+static span_pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static queue_pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static maybe_pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static map_pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static payload_pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static scan_pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+fn main() -> Int32 {
+    var fs: Vec[fn() -> ref mut Pool[Int32, 4]] =
+        vec[|| span_pool.take()]
+    val s = fs.span()
+    var claimed = s[0]()
+    val first = claimed.alloc(41)
+    println(claimed.get(first))
+
+    var q: Queue[fn() -> ref mut Pool[Int32, 4]] =
+        Queue[fn() -> ref mut Pool[Int32, 4]].default()
+    q.push(|| queue_pool.take())
+    val popped = q.pop()
+    pick popped {
+        Some(f) {
+            var taken = f()
+            val id = taken.alloc(42)
+            println(taken.get(id))
+        }
+        None { println(0) }
+    }
+
+    var slot: Maybe[fn() -> ref mut Pool[Int32, 4]] =
+        Some(|| maybe_pool.take())
+    pick slot {
+        Some(f) {
+            var taken = f()
+            println(taken.len())
+        }
+        None { println(9) }
+    }
+
+    var m: Map[Int32, fn() -> ref mut Pool[Int32, 4]] =
+        map{1: || map_pool.take()}
+    val k = 1
+    val got = m.get(ref k)
+    pick got {
+        Some(f) {
+            var taken = f()
+            println(taken.len())
+        }
+        None { println(9) }
+    }
+
+    var p: Pool[fn() -> ref mut Pool[Int32, 4], 2] =
+        Pool[fn() -> ref mut Pool[Int32, 4], 2].new()
+    val pid = p.alloc(|| payload_pool.take())
+    var taken = p.get(pid)()
+    println(taken.len())
+
+    var gs: Vec[fn() -> ref mut Pool[Int32, 4]] =
+        vec[|| scan_pool.take()]
+    scan f over gs {
+        var scanned = f()
+        println(scanned.len())
+    }
+    return 0
+}

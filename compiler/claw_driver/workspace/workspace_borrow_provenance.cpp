@@ -505,6 +505,8 @@ public:
         std::map<size_t, std::set<std::vector<std::string>>>
             fnMutatedPaths;
         bool fnConflictProven = false;
+        std::map<size_t, FnClaimSummary> storeClaimSummaries;
+        bool storeClaimSummariesProven = false;
     };
 
     // Deterministic least fixpoint of nested claim
@@ -1670,6 +1672,47 @@ private:
         std::vector<Provenance> returns;
         const auto tail =
             processBlock(fn.body.get(), env, returns, frame.selfType);
+        // What the body may have stored into each input
+        // place: the parameter's final env claim summary
+        // minus its own symbolic identity.
+        for (size_t i = 0; i < fn.params.size(); ++i) {
+            const auto found = env.find(fn.params[i].name);
+            if (found == env.end()) {
+                continue;
+            }
+            FnClaimSummary effect = found->second.prov.claim;
+            // Dependencies on the target input itself name
+            // what the caller's place already carries;
+            // keeping them made a recursive forwarder look
+            // like it stored into a parameter it only
+            // passed through, guarding that owner at the
+            // importer.
+            for (auto& [path, byDepth] : effect.paramDeps) {
+                (void)path;
+                for (auto& [depth, deps] : byDepth) {
+                    (void)depth;
+                    std::erase_if(deps, [&](const auto& dep) {
+                        return std::get<1>(dep) == i;
+                    });
+                }
+            }
+            std::erase_if(effect.paramDeps,
+                          [](const auto& entry) {
+                              return std::all_of(
+                                  entry.second.begin(),
+                                  entry.second.end(),
+                                  [](const auto& byDepth) {
+                                      return byDepth.second
+                                          .empty();
+                                  });
+                          });
+            if (effect.unknown || effect.hasClaims() ||
+                !effect.paramDeps.empty() ||
+                !effect.dispatches.empty()) {
+                result.storeClaimSummaries[i] = effect;
+            }
+        }
+        result.storeClaimSummariesProven = !currentStoreUnknown;
         Provenance joined;
         for (const auto& value : returns) {
             joined = joinProvenance(joined, value);
@@ -2845,12 +2888,17 @@ private:
         const std::vector<Provenance>& inputs,
         const std::vector<const Expr*>& places,
         const std::vector<std::optional<ResolvedType>>& patterns,
-        ProvenanceEnv& env) {
+        ProvenanceEnv& env,
+        const std::optional<std::map<size_t, FnClaimSummary>>&
+            storeClaims = std::nullopt) {
         if (!effects.has_value()) {
             recordUnknownCallStores(inputs, places, patterns, env);
-            return;
         }
-        for (const auto& [target, effect] : *effects) {
+        for (const auto& [target, effect] :
+             effects.has_value()
+                 ? *effects
+                 : std::map<size_t,
+                            FunctionSignature::StoreEffect>{}) {
             Provenance joined;
             joined.staticClaims = effect.staticClaims;
             joined.expr.staticClaims = effect.staticClaims;
@@ -2865,6 +2913,61 @@ private:
                 recordStorePlace(places[target], joined, env);
             } else {
                 currentStoreUnknown = true;
+            }
+        }
+        // The nested claim summary the callee may store
+        // into each input place, applied to this call's
+        // input summaries and recorded at the place path:
+        // a helper pushing a maker into a `ref mut` Vec
+        // stamps the element claim on the caller's
+        // container exactly as a direct push does.
+        if (storeClaims.has_value()) {
+            std::vector<FnClaimSummary> inputClaims;
+            for (const Provenance& input : inputs) {
+                inputClaims.push_back(input.claim);
+            }
+            for (const auto& [target, summary] : *storeClaims) {
+                if (target >= places.size() || !places[target]) {
+                    currentStoreUnknown = true;
+                    continue;
+                }
+                std::string path;
+                const Expr* place = places[target];
+                while (place) {
+                    if (const auto* member =
+                            dynamic_cast<const MemberExpr*>(
+                                place)) {
+                        path = "." + member->member + path;
+                        place = member->object.get();
+                    } else if (const auto* index =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       place)) {
+                        path = "[]" + path;
+                        place = index->object.get();
+                    } else if (const auto* borrow =
+                                   dynamic_cast<
+                                       const BorrowExpr*>(
+                                       place)) {
+                        place = borrow->target.get();
+                    } else {
+                        break;
+                    }
+                }
+                Provenance stored;
+                stored.claim = prefixedClaimSummary(
+                    applyClaimSummary(summary, inputClaims),
+                    path);
+                if (!stored.claim.unknown &&
+                    !stored.claim.hasClaims() &&
+                    stored.claim.paramDeps.empty() &&
+                    stored.claim.dispatches.empty()) {
+                    continue;
+                }
+                if (stored.claim.unknown) {
+                    stored.unknown = true;
+                }
+                recordStorePlace(places[target], stored, env);
             }
         }
     }
@@ -3358,8 +3461,21 @@ private:
             Provenance object =
                 classify(index->object.get(), env, returns, selfType);
             classify(index->index.get(), env, returns, selfType);
-            object.claim =
-                claimSummaryAtPath(object.claim, "[]");
+            std::optional<size_t> literalIndex;
+            if (const auto* literal =
+                    dynamic_cast<const IntExpr*>(
+                        index->index.get());
+                literal && !literal->value.empty() &&
+                std::all_of(literal->value.begin(),
+                            literal->value.end(),
+                            [](char c) {
+                                return c >= '0' && c <= '9';
+                            })) {
+                literalIndex = static_cast<size_t>(
+                    std::stoull(literal->value));
+            }
+            object.claim = claimSummaryAtElement(
+                object.claim, literalIndex);
             object.event = FnClaimSummary{};
             object.eventCounts.clear();
             object.eventKeys.clear();
@@ -3478,12 +3594,18 @@ private:
         if (const auto* array = dynamic_cast<const ArrayExpr*>(expr)) {
             Provenance joined;
             FnClaimSummary claim;
-            for (const auto& element : array->elements) {
+            for (size_t i = 0; i < array->elements.size();
+                 ++i) {
                 const Provenance value = classify(
-                    element.get(), env, returns, selfType);
+                    array->elements[i].get(), env, returns,
+                    selfType);
+                const std::string prefix =
+                    array->isSet || array->isMap
+                        ? "[]"
+                        : "[]" + std::to_string(i);
                 unionClaimSummary(
                     claim,
-                    prefixedClaimSummary(value.claim, "[]"));
+                    prefixedClaimSummary(value.claim, prefix));
                 joined = joinProvenance(joined, value, true);
             }
             joined.claim = claim;
@@ -3809,7 +3931,13 @@ private:
                                   FunctionSignature::StoreEffect>>(
                                   proven.storeEffects)
                             : std::nullopt,
-                        args, argPlaces, argPatterns, env);
+                        args, argPlaces, argPatterns, env,
+                        proven.storeClaimSummariesProven &&
+                                !visiting.contains(sibling.fn)
+                            ? std::optional<std::map<
+                                  size_t, FnClaimSummary>>(
+                                  proven.storeClaimSummaries)
+                            : std::nullopt);
                     if (proven.fnConflictProven &&
                         !visiting.contains(sibling.fn)) {
                         recordPairProvenCall(
@@ -3848,7 +3976,13 @@ private:
                               size_t, FunctionSignature::StoreEffect>>(
                               imported->second.storeEffects)
                         : std::nullopt,
-                    args, argPlaces, argPatterns, env);
+                    args, argPlaces, argPatterns, env,
+                    imported->second.storeClaimSummariesProven
+                        ? std::optional<std::map<
+                              size_t, FnClaimSummary>>(
+                              imported->second
+                                  .storeClaimSummaries)
+                        : std::nullopt);
                 if (imported->second.fnConflictProven) {
                     recordPairProvenCall(
                         imported->second.fnConflictPairs,
@@ -3927,7 +4061,13 @@ private:
                                       FunctionSignature::StoreEffect>>(
                                       fnIt->second.storeEffects)
                                 : std::nullopt,
-                            args, argPlaces, argPatterns, env);
+                            args, argPlaces, argPatterns, env,
+                            fnIt->second.storeClaimSummariesProven
+                                ? std::optional<std::map<
+                                      size_t, FnClaimSummary>>(
+                                      fnIt->second
+                                          .storeClaimSummaries)
+                                : std::nullopt);
                         if (fnIt->second.fnConflictProven) {
                             recordPairProvenCall(
                                 fnIt->second.fnConflictPairs,
@@ -4074,7 +4214,13 @@ private:
                                       proven.storeEffects)
                                 : std::nullopt,
                             methodInputs, methodPlaces, methodPatterns,
-                            env);
+                            env,
+                            proven.storeClaimSummariesProven &&
+                                    !visiting.contains(sibling.fn)
+                                ? std::optional<std::map<
+                                      size_t, FnClaimSummary>>(
+                                      proven.storeClaimSummaries)
+                                : std::nullopt);
                     } else {
                         recordProvenCallStores(
                             proven.storeEffectsProven &&
@@ -4084,7 +4230,13 @@ private:
                                       FunctionSignature::StoreEffect>>(
                                       proven.storeEffects)
                                 : std::nullopt,
-                            args, argPlaces, argPatterns, env);
+                            args, argPlaces, argPatterns, env,
+                            proven.storeClaimSummariesProven &&
+                                    !visiting.contains(sibling.fn)
+                                ? std::optional<std::map<
+                                      size_t, FnClaimSummary>>(
+                                      proven.storeClaimSummaries)
+                                : std::nullopt);
                     }
                     if (proven.fnConflictProven &&
                         !visiting.contains(sibling.fn)) {
@@ -4144,12 +4296,25 @@ private:
                                   imported->storeEffects)
                             : std::nullopt;
                     if (hasSelf) {
-                        recordProvenCallStores(effects, methodInputs,
-                                               methodPlaces,
-                                               methodPatterns, env);
+                        recordProvenCallStores(
+                            effects, methodInputs, methodPlaces,
+                            methodPatterns, env,
+                            imported->storeClaimSummariesProven
+                                ? std::optional<std::map<
+                                      size_t, FnClaimSummary>>(
+                                      imported
+                                          ->storeClaimSummaries)
+                                : std::nullopt);
                     } else {
-                        recordProvenCallStores(effects, args, argPlaces,
-                                               argPatterns, env);
+                        recordProvenCallStores(
+                            effects, args, argPlaces, argPatterns,
+                            env,
+                            imported->storeClaimSummariesProven
+                                ? std::optional<std::map<
+                                      size_t, FnClaimSummary>>(
+                                      imported
+                                          ->storeClaimSummaries)
+                                : std::nullopt);
                     }
                     if (imported->fnConflictProven) {
                         if (hasSelf) {
@@ -4178,94 +4343,253 @@ private:
                         &member->typeArgs);
                 }
             }
-            // Builtin view constructors borrow the receiver
-            // only, and only on the builtin receiver type; a
-            // user method spelled `span`/`get`/`as_str` on any
-            // other type may borrow an argument instead.
-            const bool builtinReceiver =
-                (member->member == "span" ||
-                 member->member == "try_span")
-                    ? (receiverType == "Vec" || receiverType == "Array" ||
-                       receiverType == "String" || receiverType == "Str")
-                : member->member == "as_str"
-                    ? (receiverType == "String" || receiverType == "Str")
-                : (member->member == "get" ||
-                   member->member == "get_mut" ||
-                   member->member == "try_get" ||
-                   member->member == "try_get_mut")
-                    ? (receiverType == "Arena" || receiverType == "Pool" ||
-                       receiverType == "Vec" || receiverType == "Array" ||
-                       receiverType == "Span" ||
-                       // Map.get/get_mut borrow the stored value
-                       // from the receiver only; the `ref K`
-                       // argument is read for the lookup and is
-                       // not a source of the returned borrow.
-                       receiverType == "Map")
-                    : false;
-            if (builtinReceiver && objectIsValue) {
+            // Builtin container extraction and stores: the
+            // element/payload claim summary rides the
+            // receiver summary at the element path, rebased
+            // to wherever the result spells it, and a store
+            // records the stored summary under the receiver
+            // place's element path. Without this the export
+            // summary of a maker returning a Queue/Vec/Map/
+            // Pool (or a span/pop/get extraction inside the
+            // defining body) lost the claim, and a second
+            // live claim at the importer passed `check` to
+            // panic `already taken` at runtime. Only the
+            // builtin receiver types take this path; a user
+            // method spelled `pop` on another type keeps
+            // its own summary above.
+            const bool containerReceiver =
+                receiverType == "Vec" || receiverType == "Array" ||
+                receiverType == "Span" || receiverType == "Queue" ||
+                receiverType == "Map" || receiverType == "Set" ||
+                receiverType == "Arena" || receiverType == "Pool" ||
+                receiverType == "Anchor";
+            if (!objectIsValue && containerReceiver &&
+                (member->member == "default" ||
+                 member->member == "new")) {
+                Provenance result;
+                result.exprKnown = false;
+                if (receiverType == "Anchor" && !args.empty()) {
+                    result = args.front();
+                    result.claim = prefixedClaimSummary(
+                        args.front().claim, "[]");
+                    result.event = FnClaimSummary{};
+                    result.eventCounts.clear();
+                    result.eventKeys.clear();
+                }
+                return result;
+            }
+            if (objectIsValue && containerReceiver) {
+                const std::string& method = member->member;
                 Provenance result = receiver;
-                const bool element = member->member == "get" ||
-                    member->member == "get_mut" ||
-                    member->member == "try_get" ||
-                    member->member == "try_get_mut";
-                result.claim = element
-                    ? claimSummaryAtPath(receiver.claim, "[]")
-                    : FnClaimSummary{};
                 result.event = FnClaimSummary{};
                 result.eventCounts.clear();
                 result.eventKeys.clear();
-                return result;
-            }
-            // Storing a maker into a container keeps its
-            // claim summary under the element path of the
-            // receiver binding, so a later element call
-            // still stamps the root.
-            const bool store = member->member == "push" ||
-                member->member == "try_push" ||
-                member->member == "alloc" ||
-                member->member == "try_alloc" ||
-                member->member == "insert";
-            if (store && objectIsValue && objectIdent &&
-                env.contains(objectIdent->name) && !args.empty()) {
-                const Provenance& stored =
-                    member->member == "insert" && args.size() > 1
-                        ? args[1]
-                        : args.front();
-                EnvValue& slot = env[objectIdent->name];
-                unionClaimSummary(
-                    slot.prov.claim,
-                    prefixedClaimSummary(stored.claim, "[]"));
-                for (const auto& [key, count] :
-                     stored.eventCounts) {
-                    size_t& held = slot.liveClaims[key];
-                    held = std::max(held, count);
-                    const auto keyFound =
-                        stored.eventKeys.find(key);
-                    if (keyFound != stored.eventKeys.end()) {
-                        slot.liveClaimKeys[key] = keyFound->second;
+                const bool storeMethod =
+                    method == "push" || method == "try_push" ||
+                    method == "alloc" || method == "try_alloc" ||
+                    method == "insert" || method == "replace";
+                if (storeMethod && !args.empty()) {
+                    const Provenance& stored =
+                        (method == "insert" ||
+                         method == "replace") &&
+                                args.size() > 1
+                            ? args[1]
+                            : args.front();
+                    // Receiver place path (`holder.fs`,
+                    // `rows[0]`): the stored claim sits at
+                    // its element path under the root.
+                    std::string path;
+                    const Expr* root = member->object.get();
+                    std::vector<std::string> parts;
+                    while (root) {
+                        if (const auto* inner =
+                                dynamic_cast<const MemberExpr*>(
+                                    root)) {
+                            parts.push_back("." + inner->member);
+                            root = inner->object.get();
+                        } else if (const auto* index =
+                                       dynamic_cast<
+                                           const IndexExpr*>(
+                                           root)) {
+                            parts.push_back("[]");
+                            root = index->object.get();
+                        } else if (const auto* borrow =
+                                       dynamic_cast<
+                                           const BorrowExpr*>(
+                                           root)) {
+                            root = borrow->target.get();
+                        } else {
+                            break;
+                        }
                     }
+                    for (auto it = parts.rbegin();
+                         it != parts.rend(); ++it) {
+                        path += *it;
+                    }
+                    const auto* rootIdent =
+                        dynamic_cast<const IdentExpr*>(root);
+                    Provenance storedAtPlace = stored;
+                    storedAtPlace.claim = prefixedClaimSummary(
+                        stored.claim, path + "[]");
+                    storedAtPlace.event = FnClaimSummary{};
+                    storedAtPlace.eventCounts.clear();
+                    storedAtPlace.eventKeys.clear();
+                    if (path.empty() && rootIdent &&
+                        env.contains(rootIdent->name)) {
+                        // Plain local/parameter container: the
+                        // claim joins the binding summary
+                        // directly, as before.
+                        unionClaimSummary(
+                            env[rootIdent->name].prov.claim,
+                            storedAtPlace.claim);
+                    }
+                    // The store effect also travels in the
+                    // export summary: a push through a
+                    // parameter container binds the stored
+                    // closure's sources to that container at
+                    // the importer (union of the provenance
+                    // and claim store walks).
+                    recordStorePlace(member->object.get(),
+                                     storedAtPlace, env);
+                    recordPairMutationPlace(member->object.get(),
+                                            env);
+                    if (rootIdent &&
+                        env.contains(rootIdent->name)) {
+                        EnvValue& slot = env[rootIdent->name];
+                        for (const auto& [key, count] :
+                             stored.eventCounts) {
+                            size_t& held = slot.liveClaims[key];
+                            held = std::max(held, count);
+                            const auto keyFound =
+                                stored.eventKeys.find(key);
+                            if (keyFound !=
+                                stored.eventKeys.end()) {
+                                slot.liveClaimKeys[key] =
+                                    keyFound->second;
+                            }
+                        }
+                        const Frame& frame = currentFrame();
+                        if (std::find(
+                                frame.paramNames.begin(),
+                                frame.paramNames.end(),
+                                rootIdent->name) !=
+                            frame.paramNames.end()) {
+                            noteEscapingClaim(stored);
+                        }
+                    }
+                    if (method == "insert" &&
+                        receiverType == "Map") {
+                        result.claim = receiver.claim;
+                    } else if (method == "replace") {
+                        std::optional<size_t> literalIndex;
+                        if (!call->args.empty()) {
+                            if (const auto* literal =
+                                    dynamic_cast<
+                                        const IntExpr*>(
+                                        call->args.front()
+                                            .get());
+                                literal &&
+                                !literal->value.empty() &&
+                                std::all_of(
+                                    literal->value.begin(),
+                                    literal->value.end(),
+                                    [](char c) {
+                                        return c >= '0' &&
+                                            c <= '9';
+                                    })) {
+                                literalIndex =
+                                    static_cast<size_t>(
+                                        std::stoull(
+                                            literal->value));
+                            }
+                        }
+                        result.claim = claimSummaryAtElement(
+                            receiver.claim, literalIndex);
+                    } else if (method == "try_push") {
+                        result.claim = prefixedClaimSummary(
+                            stored.claim, "[]");
+                        result.sources = stored.sources;
+                        result.staticClaims =
+                            stored.staticClaims;
+                        result.expr = stored.expr;
+                        result.exprKnown = stored.exprKnown;
+                        result.unknown = stored.unknown;
+                    } else {
+                        result.claim = FnClaimSummary{};
+                        result.sources.clear();
+                        result.staticClaims.clear();
+                        result.expr = ViewSourceExpr{};
+                        result.exprKnown = true;
+                        result.unknown = false;
+                    }
+                    return result;
                 }
-                const Frame& frame = currentFrame();
-                if (std::find(frame.paramNames.begin(),
-                              frame.paramNames.end(),
-                              objectIdent->name) !=
-                    frame.paramNames.end()) {
-                    noteEscapingClaim(stored);
+                if ((method == "get" || method == "get_mut") &&
+                    (receiverType == "Arena" ||
+                     receiverType == "Pool" ||
+                     receiverType == "Anchor")) {
+                    result.claim =
+                        claimSummaryAtPath(receiver.claim, "[]");
+                    return result;
                 }
-                // The store effect travels in the export
-                // summary: a `stash_len` push through a
-                // parameter container binds the stored
-                // closure's sources to that container at
-                // the importer, exactly as a field store
-                // does. Without this the summary proved
-                // no store and the importer mutated the
-                // source under the stored closure.
-                recordStorePlace(member->object.get(), stored,
-                                 env);
-                recordPairMutationPlace(member->object.get(), env);
-                Provenance result;
-                result.unknown = true;
-                result.exprKnown = false;
+                if (method == "span" &&
+                    (receiverType == "Vec" ||
+                     receiverType == "Array" ||
+                     receiverType == "Span")) {
+                    result.claim = receiver.claim;
+                    return result;
+                }
+                if (method == "try_span" &&
+                    (receiverType == "Vec" ||
+                     receiverType == "Array" ||
+                     receiverType == "Span")) {
+                    result.claim = prefixedClaimSummary(
+                        receiver.claim, "[]");
+                    return result;
+                }
+                if (method == "pop" &&
+                    (receiverType == "Vec" ||
+                     receiverType == "Queue")) {
+                    result.claim = receiver.claim;
+                    return result;
+                }
+                if ((method == "get" || method == "get_mut" ||
+                     method == "remove") &&
+                    receiverType == "Map") {
+                    result.claim = receiver.claim;
+                    return result;
+                }
+                if ((method == "try_get" ||
+                     method == "try_get_mut") &&
+                    (receiverType == "Arena" ||
+                     receiverType == "Pool")) {
+                    result.claim = receiver.claim;
+                    return result;
+                }
+                if (method == "clone") {
+                    result.claim = receiver.claim;
+                    return result;
+                }
+                if (method == "as_str" &&
+                    (receiverType == "String" ||
+                     receiverType == "Str")) {
+                    result.claim = FnClaimSummary{};
+                    return result;
+                }
+            }
+            // Builtin view constructors on text borrow the
+            // receiver only.
+            if (objectIsValue &&
+                ((member->member == "span" ||
+                  member->member == "try_span" ||
+                  member->member == "as_str") &&
+                 (receiverType == "String" ||
+                  receiverType == "Str"))) {
+                Provenance result = receiver;
+                result.claim = FnClaimSummary{};
+                result.event = FnClaimSummary{};
+                result.eventCounts.clear();
+                result.eventKeys.clear();
                 return result;
             }
             if (member->member == "clone" && objectIsValue) {
@@ -4763,6 +5087,13 @@ private:
                     itemValue.prov = item;
                     itemValue.prov.claim =
                         claimSummaryAtPath(item.claim, "[]");
+                    if (iterablePattern.has_value() &&
+                        iterablePattern->name == "Map") {
+                        // Entry tuple: value claim at `.1`.
+                        itemValue.prov.claim =
+                            prefixedClaimSummary(
+                                itemValue.prov.claim, ".1");
+                    }
                     itemValue.liveClaims = item.eventCounts;
                     itemValue.liveClaimKeys = item.eventKeys;
                     std::optional<ResolvedType> elem;
@@ -4970,6 +5301,11 @@ void deriveExportedViewReturnSource(
             }
         }
     }
+    if ((!returnCarries && !hasStoreTarget) ||
+        (signature.hasViewReturnSourceSummary() &&
+         !hasStoreTarget)) {
+        return;
+    }
     if (fn && fn->body) {
         // The walk always runs for a body: the plain-`fn`
         // conflict pairs and the store effects travel
@@ -4981,9 +5317,10 @@ void deriveExportedViewReturnSource(
             walk.proveExported(*fn, selfType, signature);
         signature.storeEffects = proven.storeEffects;
         signature.storeEffectsProven = proven.storeEffectsProven;
-        signature.fnConflictPairs = proven.fnConflictPairs;
-        signature.fnMutatedPaths = proven.fnMutatedPaths;
-        signature.fnConflictProven = proven.fnConflictProven;
+        signature.storeClaimSummaries =
+            proven.storeClaimSummaries;
+        signature.storeClaimSummariesProven =
+            proven.storeClaimSummariesProven;
         if (!returnCarries ||
             signature.hasViewReturnSourceSummary()) {
             return;

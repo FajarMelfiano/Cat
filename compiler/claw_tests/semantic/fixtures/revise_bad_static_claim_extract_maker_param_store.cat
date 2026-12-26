@@ -1,0 +1,26 @@
+// Container/payload extraction of a claiming closure
+// (integration batch 34): a maker parameter whose
+// result a helper stores into a `ref mut` Vec stamps
+// the element claim on the caller's container, so
+// extracting and calling it twice live rejects
+// CAT0202 at check.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+fn make_grabber() -> fn() -> ref Pool[Int32, 4] {
+    return || claim()
+}
+fn run(m: fn() -> fn() -> ref Pool[Int32, 4], box: ref mut Vec[fn() -> ref Pool[Int32, 4]]) {
+    box.push(m())
+}
+fn main() -> Int32 {
+    var box: Vec[fn() -> ref Pool[Int32, 4]] = vec[]
+    run(|| make_grabber(), ref mut box)
+    val a = box[0]()
+    val b = box[0]()
+    println(a.len())
+    println(b.len())
+    return 0
+}

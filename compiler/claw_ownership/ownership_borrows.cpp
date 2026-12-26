@@ -3316,6 +3316,25 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             candidate.accessPath == spanProofToken->accessPath) {
             candidate.viewKind = "ref mut";
         }
+        if (sourceBorrowId != 0 && sourceKind == "ref" &&
+            candidate.viewKind == "ref mut" &&
+            candidate.rootBindingIdentity.rfind("static:", 0) !=
+                0) {
+            // A candidate nested under a live shared carrier
+            // (the `Maybe[ref fn]` a Map `get` hands back,
+            // whose payload closure then claims a static)
+            // guards its owner shared: upgrading it to
+            // `ref mut` conflicted with the very carrier
+            // borrow it derives from, so one extracted
+            // claim through Map get/get_mut could never be
+            // legal. A `ref mut` result's exclusive source
+            // is already `ref mut` (or the static claim
+            // below); a shared source cannot be upgraded by
+            // a safe body, and the shared guard still blocks
+            // mutating/moving the owner while the result
+            // lives.
+            candidate.viewKind = "ref";
+        }
         if (candidate.rootBindingIdentity.rfind("static:", 0) ==
                 0 &&
             sourceKind == "ref mut") {

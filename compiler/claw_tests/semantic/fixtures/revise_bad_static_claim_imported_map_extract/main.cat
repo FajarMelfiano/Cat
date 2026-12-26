@@ -1,0 +1,19 @@
+// Imported container extraction of a claiming
+// closure: second live claim is CAT0202 at check.
+import src.lib.{ make_map }
+
+fn main() -> Int32 {
+    var m = make_map()
+    val k = 1
+    val got = m.get(ref k)
+    pick got {
+        Some(f) {
+            val a = f()
+            val b = f()
+            println(a.len())
+            println(b.len())
+        }
+        None { println(0) }
+    }
+    return 0
+}

@@ -820,6 +820,15 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                         rootIt->second.backendBindingKey + "|" +
                             placePath,
                         {}, claimSummaryOf(assign->value.get()));
+                    // The root binding's own summary carries
+                    // the place claim too, so copying the
+                    // holder onward keeps it.
+                    recordClaimSummary(
+                        rootIt->second.backendBindingKey,
+                        rootIdent->name,
+                        prefixedClaimSummary(
+                            claimSummaryOf(assign->value.get()),
+                            placePath));
                     duplicateClosureCaptureTokens(
                         assign->value.get(),
                         rootIt->second.backendBindingKey);
@@ -1246,6 +1255,20 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             itemState.backendBindingKey = scan->itemBindingKey;
             defineTrackedVar(scan->itemName, itemState);
             if (typeContainsFnDeep(itemType)) {
+                // The item's claim summary is the iterable's
+                // element summary (a Map entry's value sits
+                // at `.1`): calling the item twice while
+                // both claims live is CAT0202, as calling a
+                // directly bound maker twice is.
+                FnClaimSummary itemSummary = claimSummaryAtPath(
+                    claimSummaryOf(scan->iterable.get()), "[]");
+                if (iterableType.name == "Map") {
+                    itemSummary =
+                        prefixedClaimSummary(itemSummary, ".1");
+                }
+                recordClaimSummary(scan->itemBindingKey,
+                                   scan->itemName,
+                                   itemSummary);
                 // The item holds a closure (or a container of
                 // one) copied out of the iterable: clone the
                 // iterable carrier's capture guard onto the
@@ -1531,11 +1554,14 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 // the inserted `val` in the body instead. Nested
                 // patterns lower through the decision tree, which
                 // drops discarded payload temporaries itself.
+                const FnClaimSummary scrutineeSummary =
+                    claimSummaryOf(pick->value.get());
                 registerPickPatternBindings(
                     branch.pattern.get(), pickedType, 0,
                     !pickUsesDecisionTree,
                     carrierBorrow.has_value() ? &*carrierBorrow : nullptr,
-                    scrutineeCarrierKey, pickedType.isView());
+                    scrutineeCarrierKey, pickedType.isView(),
+                    &scrutineeSummary);
             }
 
             for (auto& stmtInBlock : branch.body->statements) {
@@ -1633,6 +1659,13 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             adoptClosureValue(tryStmt->expr.get(),
                               tryStmt->backendBindingKey,
                               tryClosureFrameDepth, tryStmt->name);
+            // The binding is the Ok payload: its summary
+            // is the Result summary at the payload path.
+            recordClaimSummary(
+                tryStmt->backendBindingKey, tryStmt->name,
+                claimSummaryAtPath(
+                    claimSummaryOf(tryStmt->expr.get()),
+                    "[]"));
         } else if (isBorrowCarrierType(okType)) {
             // Carrier payload of a closure literal call: its
             // capture clone guards the owner until this
