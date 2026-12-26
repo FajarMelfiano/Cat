@@ -1,0 +1,13 @@
+// Plain-`fn` parameter provenance: the callee may change
+// the closure source before calling or releasing it.
+fn make_span(s: Span[Int32]) -> fn() -> Int32 { return move || s[0] }
+fn make_len(text: ref String) -> fn() -> USize { return move || text.len() }
+
+fn evil(f: fn() -> Int32, v: Vec[Int32]) -> Int32 { var w=v
+ var i=0
+ loop i<1000 { w.push(i)
+ i=i+1 }
+ return f() }
+fn main() -> Int32 { var a=vec[41]
+ println(evil(make_span(a.span()), a))
+ return 0 }

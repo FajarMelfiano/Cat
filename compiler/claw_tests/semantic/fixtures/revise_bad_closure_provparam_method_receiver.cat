@@ -1,0 +1,12 @@
+// Plain-`fn` parameter provenance: the callee may change
+// the closure source before calling or releasing it.
+fn make_len(text: ref String) -> fn() -> USize { return move || text.len() }
+
+shape Holder { text: String }
+implements Holder {
+    fn evil(self: ref mut, f: fn() -> USize) -> USize { self.text="x".to_string()
+ return f() }
+}
+fn main() -> Int32 { var h=Holder { text: "abcd".to_string() }
+ println(h.evil(make_len(ref h.text)))
+ return 0 }

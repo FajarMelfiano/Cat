@@ -1,15 +1,22 @@
 # Lampiran kanonik sintaks Cat (26 Des 2026)
 
-Basis: commit `adc2d45` (batch integrasi 32 union; residual
-integration batch 33 di atasnya memperluas entri carrier closure
-tanpa entri/status baru: last-use kontainer closure
-tersimpan dan koreksi audit P3 `Vec[fn() -> ref Pool]`
-sah dengan downgrade return `fn` `ref mut` → `ref`;
-provenance `fn` implisit
-dari parameter sumber tanpa sintaks baru — closure `move`
-tangkapan carrier parameter sah return/store lintas frame,
-pemanggil tidak boleh mutasi/move/drop/reassign sumber
-selagi closure hidup, union may-set, provenance tersembunyi
+Basis: commit `fe7addac` (batch integrasi 33; batch
+integrasi 34 di atasnya memperluas entri carrier closure
+tanpa entri/status baru: provenance parameter `fn` polos —
+closure yang meminjam owner tidak boleh dipasangkan dengan
+input callee yang mungkin mengubah owner itu sebelum
+pemanggilan/escape, termasuk store/forward/generik/
+kontainer/method/maker parameter dan ringkasan pasangan
+serta efek store `share`; sumber berbeda, read-only,
+last-use, dan cabang/field disjoint tetap exact,
+konflik `CAT0202`; ekstraksi handle `fn` field/index
+adalah copy berguard, tulis lewat tangkapan carrier
+`ref mut` ke parameter `ref mut` `CAT0114`; provenance
+`fn` implisit dari parameter sumber tanpa sintaks baru —
+closure `move` tangkapan carrier parameter sah
+return/store lintas frame, pemanggil tidak boleh
+mutasi/move/drop/reassign sumber selagi closure hidup,
+union may-set, provenance tersembunyi
 kontainer/field/generik, store static/global ditolak,
 `share` lintas modul deterministik, rekursi/ambigu tak
 terbukti `CAT0202` bertutor owning capture; keputusan
@@ -293,7 +300,7 @@ milik; f-string interpolasi wajib `Show` tanpa mini-bahasa format.
 | `move \|x\| ...` tangkapan owned/agregat (String, shape owned, Array/Vec owned, Anchor/Arena/Pool, closure lain) | environment heap memiliki tangkapan, drop tepat sekali urutan terbalik | N | CL22 closure-owned-captures (`revise_closure_owned_native.cat` exact + sanitizer) |
 | mutasi tangkapan `move` (assign, field, `ref mut self` method, lend `ref mut`) | persisten lewat slot environment antar-call | N | CL22 closure-owned-captures |
 | mutasi tangkapan pinjam lewat field/method/lend | error frontend tutor (lubang ditutup slice ini) | R | CL22 closure-owned-captures |
-| tangkapan pinjam nilai owned/agregat yang tetap lokal (String, shape owned, Array/Vec owned, Anchor/Arena/Pool, closure bersarang) dan carrier borrowed-bits top-level (`Span` termasuk `Span[fn]`, `Str`, `ref T`, `ref mut T` baca-saja, `Maybe[Span[T]]`/`Maybe[Str]`/`Maybe[ref T]`, `Result[ref T, ArenaError]`) | environment stack melihat bit owner read-only, header drop null, owner tetap bisa dipakai dan drop sekali di akhir scope-nya; guard borrow frontend menahan mutasi owner selagi closure/kontainer/payload-nya hidup dan berakhir di call/last-use closure transient yang tidak escape (immediate/argumen/named/method, hasil carrier diikat), sehingga mutasi owner sesudahnya sah; simpan/return/escape/mutasi selagi hidup tetap `CAT0202`/`CAT0201`/`CAT0114`; ringkasan param-escape frontend membuktikan closure tidak lolos dari owner lewat parameter (admission backstop); tangkapan `move` carrier `Str`/`ref T` sejajar `Span`/`Maybe[Str]` native exact (if/pick merge, binding, argumen call-only, kontainer lokal, loop-store last-use `Str`/`Span[fn]`), sedangkan return/simpan lewat parameter/forward ke helper penyimpan sah exact bila provenance implisit sumber parameter terlacak (batch integrasi 32, keputusan desain teratifikasi 26 Des 2026: tanpa sintaks baru, compiler yang melacak; pemanggil tidak boleh mutasi/move/drop/reassign sumber selagi closure hidup, banyak sumber/cabang union may-set, kontainer/field/generik menyembunyikan provenance tanpa menghilangkannya, store static/global ditolak, `share` lintas modul deterministik dari parameter, sumber lokal/rekursi/ambigu tak terbukti `CAT0202` bertutor owning capture, nol alokasi/salinan diam-diam dan nol lifetime permukaan; `revise_closure_provenance_native.cat` + `revise_closure_provenance_workspace/` exact debug+release, negatif frontend `revise_bad_closure_provenance_*.cat`); tangkapan `move` carrier `ref T`/`ref mut T` berpointee owned (lokal, parameter, generik `ref T`, `Maybe[ref String]`, binding pola `Map.get`/`Pool.try_get`/`try_get_mut`, item scan) tidak pernah men-drop pointee — slot environment snapshot bit carrier, owner drop sekali — dan bentuk tersimpan `Vec[fn]`/`Maybe[fn]`/field/`Queue[fn]`/`Arena[fn]`/`Pool[fn]` menjaga owner selagi kontainer masih mungkin dipanggil dan guard berakhir di last-use kontainer (push/field/index/nested/helper store-effect/metode `self`/alloc, cabang dan loop), sehingga mutasi owner sesudah call terakhir sah tanpa drop kontainer; mutasi/insert/reset owner selagi masih mungkin dipanggil, termasuk lewat alias `ref mut Vec[fn]`/`Span[fn]` writable, `CAT0202`/`CAT0201`, assign/metode mutasi lewat tangkapan carrier `CAT0114` di check; tangkapan `move` view-shape mentransfer guard owner-nya (mutasi selagi hidup `CAT0201`, forward helper penyimpan mengikuti provenance implisit yang sama) (batch integrasi 31, `revise_closure_ref_owned_pointee_native.cat` exact debug+release) | N | CL23 closure-borrow-owned + CL24 closure-param-escape-summary (`revise_closure_borrow_owned_native.cat` exact + sanitizer) + CL25 span-fn-borrow-owner (`revise_span_fn_borrow.cat` exact) |
+| tangkapan pinjam nilai owned/agregat yang tetap lokal (String, shape owned, Array/Vec owned, Anchor/Arena/Pool, closure bersarang) dan carrier borrowed-bits top-level (`Span` termasuk `Span[fn]`, `Str`, `ref T`, `ref mut T` baca-saja, `Maybe[Span[T]]`/`Maybe[Str]`/`Maybe[ref T]`, `Result[ref T, ArenaError]`) | environment stack melihat bit owner read-only, header drop null, owner tetap bisa dipakai dan drop sekali di akhir scope-nya; guard borrow frontend menahan mutasi owner selagi closure/kontainer/payload-nya hidup dan berakhir di call/last-use closure transient yang tidak escape (immediate/argumen/named/method, hasil carrier diikat), sehingga mutasi owner sesudahnya sah; simpan/return/escape/mutasi selagi hidup tetap `CAT0202`/`CAT0201`/`CAT0114`; ringkasan param-escape frontend membuktikan closure tidak lolos dari owner lewat parameter (admission backstop); tangkapan `move` carrier `Str`/`ref T` sejajar `Span`/`Maybe[Str]` native exact (if/pick merge, binding, argumen call-only, kontainer lokal, loop-store last-use `Str`/`Span[fn]`), sedangkan return/simpan lewat parameter/forward ke helper penyimpan sah exact bila provenance implisit sumber parameter terlacak (batch integrasi 32, keputusan desain teratifikasi 26 Des 2026: tanpa sintaks baru, compiler yang melacak; pemanggil tidak boleh mutasi/move/drop/reassign sumber selagi closure hidup, banyak sumber/cabang union may-set, kontainer/field/generik menyembunyikan provenance tanpa menghilangkannya, store static/global ditolak, `share` lintas modul deterministik dari parameter, sumber lokal/rekursi/ambigu tak terbukti `CAT0202` bertutor owning capture, nol alokasi/salinan diam-diam dan nol lifetime permukaan; `revise_closure_provenance_native.cat` + `revise_closure_provenance_workspace/` exact debug+release, negatif frontend `revise_bad_closure_provenance_*.cat`); parameter `fn` polos yang dipasangkan dengan input pengubah owner yang sama dinilai exact dari badan callee lokal atau ringkasan pasangan/efek-store `share`, konservatif `CAT0202` untuk callee tak terbukti, dengan sumber berbeda/read-only/last-use/cabang-field disjoint exact (batch integrasi 34, `revise_closure_provparam_native.cat` + `revise_closure_provparam_workspace/` exact debug+release, negatif `revise_bad_closure_provparam_*.cat`); tangkapan `move` carrier `ref T`/`ref mut T` berpointee owned (lokal, parameter, generik `ref T`, `Maybe[ref String]`, binding pola `Map.get`/`Pool.try_get`/`try_get_mut`, item scan) tidak pernah men-drop pointee — slot environment snapshot bit carrier, owner drop sekali — dan bentuk tersimpan `Vec[fn]`/`Maybe[fn]`/field/`Queue[fn]`/`Arena[fn]`/`Pool[fn]` menjaga owner selagi kontainer masih mungkin dipanggil dan guard berakhir di last-use kontainer (push/field/index/nested/helper store-effect/metode `self`/alloc, cabang dan loop), sehingga mutasi owner sesudah call terakhir sah tanpa drop kontainer; mutasi/insert/reset owner selagi masih mungkin dipanggil, termasuk lewat alias `ref mut Vec[fn]`/`Span[fn]` writable, `CAT0202`/`CAT0201`, assign/metode mutasi lewat tangkapan carrier `CAT0114` di check; tangkapan `move` view-shape mentransfer guard owner-nya (mutasi selagi hidup `CAT0201`, forward helper penyimpan mengikuti provenance implisit yang sama) (batch integrasi 31, `revise_closure_ref_owned_pointee_native.cat` exact debug+release) | N | CL23 closure-borrow-owned + CL24 closure-param-escape-summary (`revise_closure_borrow_owned_native.cat` exact + sanitizer) + CL25 span-fn-borrow-owner (`revise_span_fn_borrow.cat` exact) |
 | closure tangkapan pinjam yang lolos dari owner (disimpan lewat parameter/method/generik/`share`, di-assign ke variabel di luar scope owner lalu dipanggil sesudah owner drop, return/simpan/capture) | ditolak `CAT0202` di `check` (ringkasan param-escape sensitif-instansiasi MIR, termasuk implementasi menyimpan yang hanya terjangkau dispatch bound-contract generik; instansiasi bound yang hanya memanggil tetap sah; simpan langsung `CAT0114`), hint `move` | R | CL24 closure-param-escape-summary + closure-bound-dispatch-escape (fixture param/method/generik/share/bound terpin) |
 | closure disimpan di field shape / return literal `move` / parameter `fn(A) -> R` / dibuat di loop / ganti di `var` | nilai closure kelas satu dalam batas itu | N | CL22 closure-owned-captures |
 | closure owned (non-capturing/`move`) disimpan di elemen `Vec`/`Array`, dibaca lewat `Span`, payload `Arena`/`Pool`/`Anchor`/`Maybe`/`Result`/choice, koleksi bersarang/generik | fat pointer adalah slot elemen/payload; drop glue koleksi men-drop environment tepat sekali, tangkapan mutasi persisten lewat elemen; closure pinjam yang disimpan tetap R (baris escape di atas) | N | CL23 closure-collection (`revise_closure_collection_native.cat` exact + sanitizer) |
@@ -349,8 +356,11 @@ keputusan desain teratifikasi 23 Des 2026), bentuk di luar irisan ditolak bernam
 
 Basis hitungan: entri tabel lampiran ini sendiri (satu entri = satu
 batas bentuk yang sumbernya menyebut statusnya), dihitung mekanis
-dari kolom Status di atas pada basis `adc2d45` 26 Des 2026 —
-197 entri 126N/6C/63R/2?; slice integration batch 32 foreign memecah
+dari kolom Status di atas pada basis `fe7addac` 26 Des 2026 —
+197 entri 126N/6C/63R/2?; batch integrasi 34 memperluas
+cakupan entri carrier closure yang sudah N (parameter
+`fn` polos) tanpa entri/status/ledger baru; slice
+integration batch 32 foreign memecah
 tiga entri R kelompok 9 lama menjadi dua entri N (`as_c_str`
 pinjaman + `[link] libraries`) dan tiga entri R (return/
 callback/variadic/ABI, anotasi/simpan payload + katalog raw,
@@ -366,7 +376,7 @@ di bagian Delta status. Ini bukan hitungan 110 baris FFI maupun
 112 bentuk SFI seed, dan bukan ledger G2 (509 ID:
 101 `[diterima compiler]` / 284 `[diputuskan]` /
 124 `[diusulkan]`, dihitung ulang mekanis dari kolom Label baris
-tabel ledger pada basis `adc2d45` 26 Des 2026, sama dengan
+tabel ledger pada basis `fe7addac` 26 Des 2026, sama dengan
 ringkasan ledger dan tidak berubah sejak Set/Map/Queue) —
 granularitas entri di sini dipilih per batas status, jadi
 persennya tidak boleh dibaca sebagai persen kelengkapan bahasa.

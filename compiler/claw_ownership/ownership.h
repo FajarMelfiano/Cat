@@ -470,6 +470,54 @@ private:
     std::unordered_map<std::string, ResolvedType>
         claimTypeBindings;
     std::set<std::string> pendingLiveClaimRoots;
+    // Implicit fn provenance through a plain `fn`
+    // parameter (integration batch 34): when one call
+    // input carries a closure borrowing an owner another
+    // input may change, the alias is recorded before the
+    // arguments evaluate. Borrow conflicts that only
+    // restate that alias (the `ref mut` place against the
+    // closure's guard token, the shared source place
+    // against the `ref mut` place) are deferred to the
+    // pair check after the call, which rechecks a local
+    // callee body with the alias seeded as a guard token
+    // (exact last-use/branch/field behavior), applies an
+    // imported callee's proven conflict pairs, and
+    // rejects conservatively when neither is available.
+    // A mutation during argument evaluation is never
+    // deferred: only the two borrow acquisitions above.
+    struct ProvParamAlias {
+        // Candidate owner token of the source input.
+        BorrowToken candidate;
+        // Place token of the changeable input.
+        BorrowToken mutatedPlace;
+        size_t sourceInput = 0;
+        size_t mutatedInput = 0;
+    };
+    std::vector<std::vector<ProvParamAlias>> provParamDeferStack;
+    // Seed a pair recheck hands the next checkFnDecl: the
+    // source parameter guards the mutated parameter's
+    // owner at the relative path, exactly as if the
+    // closure had captured that place in this frame.
+    struct ProvParamSeed {
+        std::string sourceParam;
+        std::string mutatedParam;
+        std::vector<std::string> relativePath;
+        ResolvedType sourceType;
+        ResolvedType mutatedType;
+        bool mutatedOwned = false;
+        // The caller uses the source value after the
+        // call: any change of the owner inside the body
+        // conflicts, even after the body's last use.
+        bool mutationAny = false;
+    };
+    std::optional<ProvParamSeed> pendingProvParamSeed;
+    // The seed active in the body being checked, for the
+    // owned-parameter drop-escape check at frame exit.
+    std::optional<ProvParamSeed> activeProvParamSeed;
+    std::string activeProvParamCarrierKey;
+    size_t activeProvParamSeedBorrowId = 0;
+    std::unordered_set<std::string> provParamRecheckVisited;
+    size_t provParamRecheckCount = 0;
     FnClaimSummary claimSummaryOf(const Expr* expr) const;
     FnClaimSummary claimSummaryIn(const Expr* expr,
                                   const ClaimEnv& env,
@@ -530,6 +578,66 @@ private:
     void checkClaimEffects(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);
+    // Plain-`fn` parameter provenance pairs
+    // (ownership_provparam.cpp): record the alias inputs
+    // of one call before its arguments evaluate (the
+    // returned frame is pushed for deferral and handed
+    // back to the pair check), decide every alias after
+    // the call, and answer whether one borrow conflict
+    // is exactly a deferred alias restated.
+    struct ProvParamCallFrame {
+        std::vector<ProvParamAlias> aliases;
+        std::vector<Expr*> inputs;
+        std::vector<ResolvedType> inputTypes;
+        std::vector<ResolvedType> paramTypes;
+        bool isMethod = false;
+    };
+    ProvParamCallFrame provParamScanCall(
+        CallExpr* call, const FunctionSignature* signature,
+        const std::optional<MethodSignature>& methodSignature);
+    ProvParamCallFrame provParamScanClosureCall(CallExpr* call);
+    ProvParamCallFrame provParamScanBinary(BinaryExpr* binary);
+    void provParamCheckCall(
+        CallExpr* call, const FunctionSignature* signature,
+        const std::optional<MethodSignature>& methodSignature,
+        const ProvParamCallFrame& frame);
+    void provParamCheckClosureCall(
+        CallExpr* call, const ProvParamCallFrame& frame);
+    void provParamCheckBinary(
+        BinaryExpr* binary, const ProvParamCallFrame& frame);
+    bool provParamDeferConflict(const BorrowToken& requested,
+                                const BorrowToken& active) const;
+    bool provParamDeferMove(
+        const std::string& rootName,
+        const std::string& rootIdentity,
+        const std::vector<BorrowToken>& activeBorrows) const;
+    // Candidate owners of a closure literal: its carrier
+    // captures plus the owners its returned value may
+    // borrow (a maker literal `move || make_len(ref
+    // text)` carries `text` provenance at depth two).
+    std::optional<std::vector<BorrowToken>>
+    closureLiteralCandidates(ClosureExpr* closure, int depth) const;
+    // Seed the active pair alias into the parameters of
+    // the body checkFnDecl just entered, and check the
+    // owned-parameter drop against an escaping source
+    // before the frame exits.
+    void provParamSeedParameters(FnDecl* fn);
+    void provParamCheckFrameExit(FnDecl* fn);
+    bool provParamRecheck(
+        FnDecl* callee, const FunctionSignature* sig,
+        const ProvParamAlias& alias,
+        const ProvParamCallFrame& frame,
+        const std::unordered_map<std::string, ResolvedType>&
+            bindings,
+        bool mutationAny = false);
+    bool provParamSummaryConflict(
+        const FunctionSignature* sig,
+        const ProvParamAlias& alias,
+        bool sourceUsedAfter = false) const;
+    bool provParamSourceUsedAfter(
+        const AstNode* call,
+        const ProvParamCallFrame& frame,
+        const ProvParamAlias& alias) const;
     // Capture tokens whose owner binding left its scope before
     // any carrier adopted the closure (a branch-local owner
     // whose container value flows out of an `if`/`pick`

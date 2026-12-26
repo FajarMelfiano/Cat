@@ -573,6 +573,53 @@ struct FunctionSignature {
     };
     std::map<size_t, StoreEffect> storeEffects;
     bool storeEffectsProven = false;
+    // Implicit fn provenance conflict pairs (integration
+    // batch 34): a plain `fn` parameter carries provenance
+    // from an unknown source owner. Each pair names a
+    // source input (self is 0) whose closure/carrier value
+    // may be called or may escape after this body changes
+    // the owner behind the mutated input, at the mutated
+    // field/index path (empty for the whole root). A caller
+    // whose source value borrows the same owner the
+    // mutated input changes then conflicts CAT0202, while
+    // a different owner, a disjoint field, a read-only
+    // body, and a change after the last use (no pair)
+    // stay legal. Derived by the workspace export walk
+    // for an exported declaration; a local callee is
+    // rechecked with the alias seeded instead, so no
+    // summary is needed in-module. `fnConflictProven`
+    // false means no proven summary travels (a contract
+    // method, a foreign signature, an unproven walk):
+    // the caller then treats every alias between a
+    // closure-carrying input and a changeable input as a
+    // conflict, never a guess that it is safe.
+    struct FnConflictPair {
+        size_t source = 0;
+        size_t mutated = 0;
+        std::vector<std::string> mutatedPath;
+        bool operator<(const FnConflictPair& other) const {
+            if (source != other.source) return source < other.source;
+            if (mutated != other.mutated) {
+                return mutated < other.mutated;
+            }
+            return mutatedPath < other.mutatedPath;
+        }
+        bool operator==(const FnConflictPair& other) const {
+            return source == other.source &&
+                mutated == other.mutated &&
+                mutatedPath == other.mutatedPath;
+        }
+    };
+    std::set<FnConflictPair> fnConflictPairs;
+    // Owner places this body may change, by input index
+    // and path inside that input, whether or not a pair
+    // above names them: a caller whose closure value is
+    // still used after the call conflicts with any such
+    // change, even one after the callee's own last use
+    // of the closure.
+    std::map<size_t, std::set<std::vector<std::string>>>
+        fnMutatedPaths;
+    bool fnConflictProven = false;
     // Nested static-claim summary of the returned value
     // (see FnClaimSummary), derived from the defining
     // body by the workspace export walk for an exported

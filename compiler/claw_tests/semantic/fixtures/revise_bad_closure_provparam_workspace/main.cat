@@ -1,0 +1,7 @@
+import src.lib.{ make_len, evil }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    println(evil(make_len(ref text), ref mut text))
+    println(text)
+    return 0
+}

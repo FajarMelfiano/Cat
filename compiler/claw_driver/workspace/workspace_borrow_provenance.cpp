@@ -453,6 +453,7 @@ bool patternMayHoldFnIn(const ResolvedType& pattern,
         "Int8", "Int16", "Int32", "Int64", "Int128",
         "UInt8", "UInt16", "UInt32", "UInt64", "UInt128",
         "Float16", "Float32", "Float64", "Float128",
+        "USize", "ISize",
         "Bool", "Char", "String", "Str", "Unit",
         "Pool", "Arena", "Id", "Span", "Vec", "Array",
         "Set", "Map", "Queue", "Maybe", "Result", "Tuple",
@@ -496,6 +497,14 @@ public:
         bool storeEffectsProven = false;
         FnClaimSummary claim;
         ClaimEffectSummary effects;
+        // Plain-`fn` provenance conflict pairs and changed
+        // owner places (integration batch 34), derived
+        // from the same body walk.
+        std::set<FunctionSignature::FnConflictPair>
+            fnConflictPairs;
+        std::map<size_t, std::set<std::vector<std::string>>>
+            fnMutatedPaths;
+        bool fnConflictProven = false;
     };
 
     // Deterministic least fixpoint of nested claim
@@ -660,6 +669,7 @@ private:
         std::vector<BoundInfo> bounds;
         std::string selfType;
         std::optional<ResolvedType> selfPattern;
+        std::optional<ResolvedType> returnPattern;
         std::vector<std::string> paramNames;
     };
 
@@ -696,6 +706,357 @@ private:
     };
     std::vector<EffectTracker> effectStack;
     int suppressEffects = 0;
+    // Plain-`fn` provenance pair events for the body
+    // being walked: a closure value may be called
+    // (use), may leave the frame (escape), or its owner
+    // place may change (mutation), each with the branch
+    // path and loop nesting it sits in. A mutation
+    // before a compatible use, in a shared loop, or
+    // anywhere compatible with an escape is a conflict
+    // pair of the exported signature.
+    struct PairEvent {
+        enum class Kind { Use, Escape, Mutation };
+        Kind kind = Kind::Use;
+        std::set<size_t> sources;
+        bool unknownSource = false;
+        size_t mutated = 0;
+        std::vector<std::string> path;
+        size_t sequence = 0;
+        std::vector<std::tuple<const void*, size_t,
+                               std::vector<const void*>>>
+            branches;
+        std::vector<const void*> loops;
+    };
+    struct PairTracker {
+        std::vector<PairEvent> events;
+        std::set<FunctionSignature::FnConflictPair> direct;
+        std::map<size_t, std::set<std::vector<std::string>>>
+            mutatedPaths;
+        bool unknown = false;
+        size_t sequence = 0;
+    };
+    std::vector<PairTracker> pairStack;
+    std::vector<std::tuple<const void*, size_t,
+                           std::vector<const void*>>>
+        pairBranches;
+    std::vector<const void*> pairLoops;
+
+    bool pairActive() const {
+        return !pairStack.empty() && suppressEffects == 0;
+    }
+    void recordPairEvent(PairEvent event) {
+        if (!pairActive()) {
+            return;
+        }
+        event.sequence = pairStack.back().sequence++;
+        event.branches = pairBranches;
+        event.loops = pairLoops;
+        pairStack.back().events.push_back(std::move(event));
+    }
+    bool pairValueMayHoldFn(
+        const Provenance& prov,
+        const std::optional<ResolvedType>& pattern) const {
+        // A scalar result of calling a closure carries
+        // the closure's sources in its provenance, but
+        // it is not a closure value: returning it does
+        // not escape the closure. The pattern decides
+        // when it is known.
+        if (pattern.has_value()) {
+            return patternMayHoldFn(*pattern);
+        }
+        return !prov.sources.empty() || prov.unknown;
+    }
+    void recordPairUse(
+        const Provenance& prov,
+        const std::optional<ResolvedType>& pattern) {
+        if (!pairActive() || !pairValueMayHoldFn(prov, pattern)) {
+            return;
+        }
+        PairEvent event;
+        event.kind = PairEvent::Kind::Use;
+        event.sources = prov.sources;
+        event.unknownSource = prov.unknown &&
+            prov.sources.empty() &&
+            (!pattern.has_value() || patternMayHoldFn(*pattern));
+        recordPairEvent(std::move(event));
+    }
+    void recordPairEscape(
+        const Provenance& prov,
+        const std::optional<ResolvedType>& pattern) {
+        if (!pairActive() || !pairValueMayHoldFn(prov, pattern)) {
+            return;
+        }
+        PairEvent event;
+        event.kind = PairEvent::Kind::Escape;
+        event.sources = prov.sources;
+        event.unknownSource = prov.unknown &&
+            prov.sources.empty() &&
+            (!pattern.has_value() || patternMayHoldFn(*pattern));
+        recordPairEvent(std::move(event));
+    }
+    static std::vector<std::string> placePathOf(
+        const Expr* expr) {
+        std::vector<std::string> reversed;
+        while (expr) {
+            if (const auto* member =
+                    dynamic_cast<const MemberExpr*>(expr)) {
+                reversed.push_back(member->member);
+                expr = member->object.get();
+            } else if (const auto* index =
+                           dynamic_cast<const IndexExpr*>(expr)) {
+                reversed.push_back("[]");
+                expr = index->object.get();
+            } else if (const auto* borrow =
+                           dynamic_cast<const BorrowExpr*>(expr)) {
+                expr = borrow->target.get();
+            } else {
+                break;
+            }
+        }
+        return {reversed.rbegin(), reversed.rend()};
+    }
+    void recordPairMutationPlace(
+        const Expr* place, ProvenanceEnv& env,
+        const std::vector<std::string>& extraPath = {}) {
+        if (!pairActive() || !place) {
+            return;
+        }
+        const std::string root = placeRootName(place);
+        const auto found = env.find(root);
+        if (root.empty() || found == env.end() ||
+            !found->second.paramIndex.has_value()) {
+            return;
+        }
+        PairEvent event;
+        event.kind = PairEvent::Kind::Mutation;
+        event.mutated = *found->second.paramIndex;
+        event.path = placePathOf(place);
+        event.path.insert(event.path.end(), extraPath.begin(),
+                          extraPath.end());
+        pairStack.back().mutatedPaths[event.mutated].insert(
+            event.path);
+        recordPairEvent(std::move(event));
+    }
+    void recordPairDirect(
+        const Provenance& sourceProv,
+        const std::optional<ResolvedType>& sourcePattern,
+        const Expr* mutatedPlace, ProvenanceEnv& env,
+        const std::vector<std::string>& extraPath = {}) {
+        if (!pairActive() || !mutatedPlace) {
+            return;
+        }
+        const std::string root = placeRootName(mutatedPlace);
+        const auto found = env.find(root);
+        if (root.empty() || found == env.end() ||
+            !found->second.paramIndex.has_value()) {
+            return;
+        }
+        if (sourceProv.unknown && sourceProv.sources.empty() &&
+            pairValueMayHoldFn(sourceProv, sourcePattern)) {
+            pairStack.back().unknown = true;
+        }
+        std::vector<std::string> path = placePathOf(mutatedPlace);
+        path.insert(path.end(), extraPath.begin(),
+                    extraPath.end());
+        for (const size_t source : sourceProv.sources) {
+            FunctionSignature::FnConflictPair pair;
+            pair.source = source;
+            pair.mutated = *found->second.paramIndex;
+            pair.mutatedPath = path;
+            pairStack.back().direct.insert(pair);
+        }
+    }
+    static bool pairPatternChangeable(
+        const std::optional<ResolvedType>& pattern) {
+        if (!pattern.has_value()) {
+            return true;
+        }
+        if (pattern->viewKind == "ref mut" ||
+            pattern->isGeneric) {
+            return true;
+        }
+        if (!pattern->viewKind.empty()) {
+            return false;
+        }
+        static const std::unordered_set<std::string> plain = {
+            "Int8", "Int16", "Int32", "Int64", "Int128",
+            "UInt8", "UInt16", "UInt32", "UInt64", "UInt128",
+            "Float16", "Float32", "Float64", "Float128",
+            "USize", "ISize", "Bool", "Char", "Unit"};
+        return !(plain.contains(pattern->name) &&
+                 pattern->params.empty());
+    }
+    // A callee with a proven pair summary: compose its
+    // pairs and changed places over this call's inputs.
+    void recordPairProvenCall(
+        const std::set<FunctionSignature::FnConflictPair>& pairs,
+        const std::map<size_t,
+                       std::set<std::vector<std::string>>>&
+            mutatedPaths,
+        const std::vector<Provenance>& inputs,
+        const std::vector<const Expr*>& places,
+        const std::vector<std::optional<ResolvedType>>& patterns,
+        ProvenanceEnv& env) {
+        if (!pairActive()) {
+            return;
+        }
+        for (const auto& pair : pairs) {
+            if (pair.source >= inputs.size() ||
+                pair.mutated >= places.size()) {
+                pairStack.back().unknown = true;
+                continue;
+            }
+            recordPairDirect(
+                inputs[pair.source],
+                pair.source < patterns.size()
+                    ? patterns[pair.source]
+                    : std::nullopt,
+                places[pair.mutated], env, pair.mutatedPath);
+        }
+        for (const auto& [input, paths] : mutatedPaths) {
+            if (input >= places.size()) {
+                pairStack.back().unknown = true;
+                continue;
+            }
+            for (const auto& path : paths) {
+                recordPairMutationPlace(places[input], env, path);
+            }
+        }
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            recordPairUse(inputs[i],
+                          i < patterns.size() ? patterns[i]
+                                              : std::nullopt);
+        }
+    }
+    // A callee with no proven summary (contract dispatch,
+    // closure value, foreign, unproven import): it may
+    // call or keep every closure input and change every
+    // changeable input.
+    void recordPairUnknownCall(
+        const std::vector<Provenance>& inputs,
+        const std::vector<const Expr*>& places,
+        const std::vector<std::optional<ResolvedType>>& patterns,
+        ProvenanceEnv& env, size_t escapeFrom = 0) {
+        if (!pairActive()) {
+            return;
+        }
+        for (size_t s = 0; s < inputs.size(); ++s) {
+            const auto pattern =
+                s < patterns.size() ? patterns[s] : std::nullopt;
+            if (!pairValueMayHoldFn(inputs[s], pattern)) {
+                continue;
+            }
+            recordPairUse(inputs[s], pattern);
+            // A closure callee (input 0 of a closure call)
+            // is called, not kept: only argument inputs
+            // may escape into an unknown callee.
+            if (s >= escapeFrom) {
+                recordPairEscape(inputs[s], pattern);
+            }
+            for (size_t m = 0; m < inputs.size(); ++m) {
+                const auto mutatedPattern =
+                    m < patterns.size() ? patterns[m]
+                                        : std::nullopt;
+                if (m < places.size() && places[m] &&
+                    pairPatternChangeable(mutatedPattern)) {
+                    recordPairDirect(inputs[s], pattern,
+                                     places[m], env);
+                }
+            }
+        }
+        for (size_t m = 0; m < inputs.size(); ++m) {
+            const auto pattern =
+                m < patterns.size() ? patterns[m] : std::nullopt;
+            if (m < places.size() && places[m] &&
+                pairPatternChangeable(pattern)) {
+                recordPairMutationPlace(places[m], env);
+            }
+        }
+    }
+    void finalizePairTracker(ProveResult& result) {
+        if (pairStack.empty()) {
+            return;
+        }
+        PairTracker tracker = std::move(pairStack.back());
+        pairStack.pop_back();
+        result.fnMutatedPaths = tracker.mutatedPaths;
+        result.fnConflictPairs = tracker.direct;
+        bool unknown = tracker.unknown;
+        const auto branchCompatible =
+            [](const PairEvent& left, const PairEvent& right) {
+                std::set<const void*> sharedLoops;
+                for (const void* loop : left.loops) {
+                    if (std::find(right.loops.begin(),
+                                  right.loops.end(),
+                                  loop) != right.loops.end()) {
+                        sharedLoops.insert(loop);
+                    }
+                }
+                for (const auto& [group, branch, loops] :
+                     left.branches) {
+                    for (const auto& [otherGroup, otherBranch,
+                                       otherLoops] :
+                         right.branches) {
+                        (void)otherLoops;
+                        if (group != otherGroup ||
+                            branch == otherBranch) {
+                            continue;
+                        }
+                        bool insideSharedLoop = false;
+                        for (const void* loop : loops) {
+                            insideSharedLoop =
+                                insideSharedLoop ||
+                                sharedLoops.contains(loop);
+                        }
+                        if (!insideSharedLoop) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            };
+        for (const PairEvent& mutation : tracker.events) {
+            if (mutation.kind != PairEvent::Kind::Mutation) {
+                continue;
+            }
+            for (const PairEvent& other : tracker.events) {
+                if (other.kind == PairEvent::Kind::Mutation) {
+                    continue;
+                }
+                if (!branchCompatible(mutation, other)) {
+                    continue;
+                }
+                bool sharedLoop = false;
+                for (const void* loop : mutation.loops) {
+                    sharedLoop = sharedLoop ||
+                        std::find(other.loops.begin(),
+                                  other.loops.end(), loop) !=
+                            other.loops.end();
+                }
+                const bool ordered =
+                    other.kind == PairEvent::Kind::Escape ||
+                    mutation.sequence < other.sequence ||
+                    sharedLoop;
+                if (!ordered) {
+                    continue;
+                }
+                if (other.unknownSource) {
+                    unknown = true;
+                    continue;
+                }
+                for (const size_t source : other.sources) {
+                    FunctionSignature::FnConflictPair pair;
+                    pair.source = source;
+                    pair.mutated = mutation.mutated;
+                    pair.mutatedPath = mutation.path;
+                    result.fnConflictPairs.insert(pair);
+                }
+            }
+        }
+        for (const PairEvent& e : tracker.events) {
+        }
+        result.fnConflictProven = !unknown;
+    }
     std::vector<int> suppressStack;
     int closureReturnDepth = 0;
     // Textual statement ordinals and last-use ordinal
@@ -1259,6 +1620,8 @@ private:
         }
         visiting.insert(&fn);
         frames.push_back(frame);
+        frames.back().returnPattern =
+            patternOf(fn.returnType.get());
         const auto savedStoreEffects = currentStoreEffects;
         const bool savedStoreUnknown = currentStoreUnknown;
         currentStoreEffects.clear();
@@ -1267,6 +1630,11 @@ private:
             frames.back().paramNames.push_back(param.name);
         }
         effectStack.emplace_back();
+        pairStack.emplace_back();
+        const auto savedPairBranches = pairBranches;
+        const auto savedPairLoops = pairLoops;
+        pairBranches.clear();
+        pairLoops.clear();
         suppressStack.push_back(suppressEffects);
         suppressEffects = 0;
         ordinalStack.push_back(currentOrdinal);
@@ -1308,13 +1676,49 @@ private:
         }
         if (tail.has_value()) {
             joined = joinProvenance(joined, *tail);
-        } else if (returns.empty()) {
+        }
+        {
+            // The returned value escapes the frame, and
+            // every owned parameter drops at exit: an
+            // escaping closure borrowing an owned
+            // parameter's owner conflicts with that drop.
+            const auto returnPattern =
+                patternOf(fn.returnType.get());
+            if (tail.has_value()) {
+                recordPairEscape(*tail, returnPattern);
+            }
+            for (size_t i = 0; i < fn.params.size(); ++i) {
+                const auto found = env.find(fn.params[i].name);
+                if (found == env.end() ||
+                    !found->second.typePattern.has_value()) {
+                    continue;
+                }
+                const ResolvedType& pattern =
+                    *found->second.typePattern;
+                if (pattern.viewKind.empty() &&
+                    pairPatternChangeable(pattern)) {
+                    PairEvent drop;
+                    drop.kind = PairEvent::Kind::Mutation;
+                    drop.mutated = i;
+                    if (pairActive()) {
+                        pairStack.back()
+                            .mutatedPaths[i]
+                            .insert({});
+                    }
+                    recordPairEvent(std::move(drop));
+                }
+            }
+        }
+        if (!tail.has_value() && returns.empty()) {
             result.storeEffects = currentStoreEffects;
             result.storeEffectsProven = !currentStoreUnknown;
             currentStoreEffects = savedStoreEffects;
             currentStoreUnknown = savedStoreUnknown;
             result.effects = effectStack.back().effects;
             effectStack.pop_back();
+            finalizePairTracker(result);
+            pairBranches = savedPairBranches;
+            pairLoops = savedPairLoops;
             suppressEffects = suppressStack.back();
             suppressStack.pop_back();
             currentOrdinal = ordinalStack.back();
@@ -1334,6 +1738,9 @@ private:
         result.claim = joined.claim;
         result.effects = effectStack.back().effects;
         effectStack.pop_back();
+        finalizePairTracker(result);
+        pairBranches = savedPairBranches;
+        pairLoops = savedPairLoops;
         suppressEffects = suppressStack.back();
         suppressStack.pop_back();
         currentOrdinal = ordinalStack.back();
@@ -2374,6 +2781,9 @@ private:
             currentStoreUnknown = true;
         }
         if (found->second.paramIndex.has_value()) {
+            // Storing through a parameter place escapes
+            // the frame.
+            recordPairEscape(value, found->second.typePattern);
             auto& effect =
                 currentStoreEffects[*found->second.paramIndex];
             effect.sources.insert(value.sources.begin(),
@@ -2964,14 +3374,19 @@ private:
             Provenance joined;
             bool any = false;
             bool tailMissing = false;
+            size_t branchIndex = 0;
             for (const BlockStmt* branch :
                  {ifExpr->thenBlock.get(), ifExpr->elseBlock.get()}) {
                 if (!branch) {
+                    ++branchIndex;
                     continue;
                 }
                 ProvenanceEnv branchEnv = base;
+                pairBranches.emplace_back(ifExpr, branchIndex++,
+                                          pairLoops);
                 const auto tail =
                     processBlock(branch, branchEnv, returns, selfType);
+                pairBranches.pop_back();
                 // Assignments to outer carriers inside the
                 // branch survive it on that path; every branch
                 // must be walked before the unknown verdict
@@ -2995,12 +3410,16 @@ private:
             const ProvenanceEnv base = env;
             Provenance joined;
             bool tailMissing = false;
+            size_t branchIndex = 0;
             for (const auto& branch : pick->branches) {
                 if (!branch.body) {
                     tailMissing = true;
+                    ++branchIndex;
                     continue;
                 }
                 ProvenanceEnv branchEnv = base;
+                pairBranches.emplace_back(pick, branchIndex++,
+                                          pairLoops);
                 for (const auto& binding : branch.bindings) {
                     EnvValue bound;
                     bound.prov = scrutinee;
@@ -3019,6 +3438,7 @@ private:
                 const auto tail =
                     processBlock(branch.body.get(), branchEnv, returns,
                                  selfType);
+                pairBranches.pop_back();
                 for (const auto& binding : branch.bindings) {
                     branchEnv.erase(binding);
                 }
@@ -3157,6 +3577,10 @@ private:
                 const BorrowContract* contract = nullptr;
                 if (const BoundInfo* bound = boundProviding(
                         leftPattern->name, methodName, contract)) {
+                    recordPairUnknownCall(
+                        {left, right},
+                        {binary->left.get(), binary->right.get()},
+                        {leftPattern, rightPattern}, env);
                     return dispatchTerm(*bound, *contract, methodName,
                                         *leftPattern, left, {right});
                 }
@@ -3165,12 +3589,44 @@ private:
                     methods.find(leftPattern->name + "." + methodName);
                 if (siblings != methods.end() &&
                     siblings->second.size() == 1) {
+                    const ProveResult proven =
+                        proveSibling(siblings->second.front());
+                    if (proven.fnConflictProven &&
+                        !visiting.contains(
+                            siblings->second.front().fn)) {
+                        recordPairProvenCall(
+                            proven.fnConflictPairs,
+                            proven.fnMutatedPaths, {left, right},
+                            {binary->left.get(),
+                             binary->right.get()},
+                            {leftPattern, rightPattern}, env);
+                    } else {
+                        recordPairUnknownCall(
+                            {left, right},
+                            {binary->left.get(),
+                             binary->right.get()},
+                            {leftPattern, rightPattern}, env);
+                    }
                     return siblingTerm(
                         siblings->second.front(), true, left, {right},
                         leftPattern, {rightPattern}, nullptr);
                 }
                 if (const auto* imported = importedMethod(
                         *leftPattern, methodName)) {
+                    if (imported->fnConflictProven) {
+                        recordPairProvenCall(
+                            imported->fnConflictPairs,
+                            imported->fnMutatedPaths, {left, right},
+                            {binary->left.get(),
+                             binary->right.get()},
+                            {leftPattern, rightPattern}, env);
+                    } else {
+                        recordPairUnknownCall(
+                            {left, right},
+                            {binary->left.get(),
+                             binary->right.get()},
+                            {leftPattern, rightPattern}, env);
+                    }
                     return importedTerm(*imported, true, left, {right},
                                         leftPattern, {rightPattern},
                                         nullptr);
@@ -3299,6 +3755,8 @@ private:
                         inferTypePattern(arg.get(), env, selfType));
                 }
                 recordUnknownCallStores(inputs, places, patterns, env);
+                recordPairUnknownCall(inputs, places, patterns, env,
+                                      1);
                 // Calling a closure value: its summary one
                 // depth down is the result, its depth-1
                 // claims are the claim event, and its
@@ -3352,12 +3810,24 @@ private:
                                   proven.storeEffects)
                             : std::nullopt,
                         args, argPlaces, argPatterns, env);
+                    if (proven.fnConflictProven &&
+                        !visiting.contains(sibling.fn)) {
+                        recordPairProvenCall(
+                            proven.fnConflictPairs,
+                            proven.fnMutatedPaths, args, argPlaces,
+                            argPatterns, env);
+                    } else {
+                        recordPairUnknownCall(args, argPlaces,
+                                              argPatterns, env);
+                    }
                     return siblingTerm(sibling, false, Provenance{},
                                        args, std::nullopt,
                                        argPatterns, &call->typeArgs);
                 }
                 recordUnknownCallStores(args, argPlaces, argPatterns,
                                         env);
+                recordPairUnknownCall(args, argPlaces, argPatterns,
+                                      env);
                 Provenance joined;
                 for (const BorrowSibling& sibling : siblings->second) {
                     joined = joinProvenance(
@@ -3379,6 +3849,15 @@ private:
                               imported->second.storeEffects)
                         : std::nullopt,
                     args, argPlaces, argPatterns, env);
+                if (imported->second.fnConflictProven) {
+                    recordPairProvenCall(
+                        imported->second.fnConflictPairs,
+                        imported->second.fnMutatedPaths, args,
+                        argPlaces, argPatterns, env);
+                } else {
+                    recordPairUnknownCall(args, argPlaces,
+                                          argPatterns, env);
+                }
                 return importedTerm(imported->second, false,
                                     Provenance{}, args, std::nullopt,
                                     argPatterns, &call->typeArgs);
@@ -3389,6 +3868,7 @@ private:
             // also store into a `ref mut` fn-container
             // argument, recorded conservatively.
             recordUnknownCallStores(args, argPlaces, argPatterns, env);
+            recordPairUnknownCall(args, argPlaces, argPatterns, env);
             Provenance joined;
             bool mayClaim = false;
             for (size_t i = 0; i < args.size(); ++i) {
@@ -3448,6 +3928,15 @@ private:
                                       fnIt->second.storeEffects)
                                 : std::nullopt,
                             args, argPlaces, argPatterns, env);
+                        if (fnIt->second.fnConflictProven) {
+                            recordPairProvenCall(
+                                fnIt->second.fnConflictPairs,
+                                fnIt->second.fnMutatedPaths, args,
+                                argPlaces, argPatterns, env);
+                        } else {
+                            recordPairUnknownCall(
+                                args, argPlaces, argPatterns, env);
+                        }
                         return importedTerm(
                             fnIt->second, false, Provenance{}, args,
                             std::nullopt, argPatterns, &call->typeArgs);
@@ -3541,6 +4030,8 @@ private:
                     recordUnknownCallStores(
                         methodInputs, methodPlaces,
                         methodPatterns, env);
+                    recordPairUnknownCall(methodInputs, methodPlaces,
+                                          methodPatterns, env);
                     return result;
                 }
             }
@@ -3556,6 +4047,8 @@ private:
                         contract)) {
                     recordUnknownCallStores(methodInputs, methodPlaces,
                                             methodPatterns, env);
+                    recordPairUnknownCall(methodInputs, methodPlaces,
+                                          methodPatterns, env);
                     return dispatchTerm(*bound, *contract,
                                         member->member,
                                         *receiverPattern, receiver,
@@ -3593,6 +4086,27 @@ private:
                                 : std::nullopt,
                             args, argPlaces, argPatterns, env);
                     }
+                    if (proven.fnConflictProven &&
+                        !visiting.contains(sibling.fn)) {
+                        if (hasSelf) {
+                            recordPairProvenCall(
+                                proven.fnConflictPairs,
+                                proven.fnMutatedPaths, methodInputs,
+                                methodPlaces, methodPatterns, env);
+                        } else {
+                            recordPairProvenCall(
+                                proven.fnConflictPairs,
+                                proven.fnMutatedPaths, args,
+                                argPlaces, argPatterns, env);
+                        }
+                    } else if (hasSelf) {
+                        recordPairUnknownCall(methodInputs,
+                                              methodPlaces,
+                                              methodPatterns, env);
+                    } else {
+                        recordPairUnknownCall(args, argPlaces,
+                                              argPatterns, env);
+                    }
                     return siblingTerm(
                         sibling, hasSelf,
                         receiver, args, receiverPattern, argPatterns,
@@ -3600,6 +4114,8 @@ private:
                 }
                 recordUnknownCallStores(methodInputs, methodPlaces,
                                         methodPatterns, env);
+                recordPairUnknownCall(methodInputs, methodPlaces,
+                                      methodPatterns, env);
                 Provenance joined;
                 for (const BorrowSibling& sibling : siblings->second) {
                     joined = joinProvenance(
@@ -3634,6 +4150,27 @@ private:
                     } else {
                         recordProvenCallStores(effects, args, argPlaces,
                                                argPatterns, env);
+                    }
+                    if (imported->fnConflictProven) {
+                        if (hasSelf) {
+                            recordPairProvenCall(
+                                imported->fnConflictPairs,
+                                imported->fnMutatedPaths,
+                                methodInputs, methodPlaces,
+                                methodPatterns, env);
+                        } else {
+                            recordPairProvenCall(
+                                imported->fnConflictPairs,
+                                imported->fnMutatedPaths, args,
+                                argPlaces, argPatterns, env);
+                        }
+                    } else if (hasSelf) {
+                        recordPairUnknownCall(methodInputs,
+                                              methodPlaces,
+                                              methodPatterns, env);
+                    } else {
+                        recordPairUnknownCall(args, argPlaces,
+                                              argPatterns, env);
                     }
                     return importedTerm(
                         *imported, hasSelf,
@@ -3715,6 +4252,17 @@ private:
                     frame.paramNames.end()) {
                     noteEscapingClaim(stored);
                 }
+                // The store effect travels in the export
+                // summary: a `stash_len` push through a
+                // parameter container binds the stored
+                // closure's sources to that container at
+                // the importer, exactly as a field store
+                // does. Without this the summary proved
+                // no store and the importer mutated the
+                // source under the stored closure.
+                recordStorePlace(member->object.get(), stored,
+                                 env);
+                recordPairMutationPlace(member->object.get(), env);
                 Provenance result;
                 result.unknown = true;
                 result.exprKnown = false;
@@ -3756,9 +4304,55 @@ private:
                     stored = args.front();
                 }
                 recordStorePlace(member->object.get(), stored, env);
+                recordPairMutationPlace(member->object.get(), env);
             } else {
                 recordUnknownCallStores(methodInputs, methodPlaces,
                                         methodPatterns, env);
+                // A mutating builtin receiver changes its
+                // owner place; a closure argument may be
+                // called by it. Other unknown methods may
+                // call/keep and change every input.
+                static const std::unordered_set<std::string>
+                    mutatingBuiltins = {
+                        "push", "try_push", "pop", "insert",
+                        "remove", "clear", "reset", "alloc",
+                        "try_alloc", "replace", "sort",
+                        "sort_by", "swap_remove", "truncate",
+                        "extend"};
+                const bool builtinReceiverType =
+                    receiverType == "Vec" ||
+                    receiverType == "Set" ||
+                    receiverType == "Map" ||
+                    receiverType == "Queue" ||
+                    receiverType == "Arena" ||
+                    receiverType == "Pool" ||
+                    receiverType == "String" ||
+                    receiverType == "Span" ||
+                    receiverType == "Array";
+                if (builtinReceiverType &&
+                    mutatingBuiltins.contains(member->member)) {
+                    recordPairMutationPlace(member->object.get(),
+                                            env);
+                    for (size_t i = 0; i < args.size(); ++i) {
+                        recordPairUse(
+                            args[i],
+                            i < argPatterns.size()
+                                ? argPatterns[i]
+                                : std::nullopt);
+                    }
+                } else if (builtinReceiverType) {
+                    for (size_t i = 0; i < args.size(); ++i) {
+                        recordPairUse(
+                            args[i],
+                            i < argPatterns.size()
+                                ? argPatterns[i]
+                                : std::nullopt);
+                    }
+                } else {
+                    recordPairUnknownCall(methodInputs,
+                                          methodPlaces,
+                                          methodPatterns, env);
+                }
             }
             Provenance joined = receiver;
             bool mayClaim =
@@ -3790,8 +4384,22 @@ private:
         // Calling any other closure-valued expression.
         Provenance callee =
             classify(call->callee.get(), env, returns, selfType);
-        for (const auto& arg : call->args) {
-            classify(arg.get(), env, returns, selfType);
+        {
+            std::vector<Provenance> inputs = {callee};
+            std::vector<const Expr*> places = {
+                call->callee.get()};
+            std::vector<std::optional<ResolvedType>> patterns = {
+                inferTypePattern(call->callee.get(), env,
+                                 selfType)};
+            for (const auto& arg : call->args) {
+                inputs.push_back(
+                    classify(arg.get(), env, returns, selfType));
+                places.push_back(arg.get());
+                patterns.push_back(
+                    inferTypePattern(arg.get(), env, selfType));
+            }
+            recordPairUnknownCall(inputs, places, patterns, env,
+                                  1);
         }
         Provenance result = unknownProvenance();
         result.claim = shiftedDownClaimSummary(callee.claim);
@@ -3918,6 +4526,7 @@ private:
                            dynamic_cast<const AssignStmt*>(stmt)) {
                 const Provenance value =
                     classify(assign->value.get(), env, returns, selfType);
+                recordPairMutationPlace(assign->target.get(), env);
                 if (const auto* target =
                         dynamic_cast<const IdentExpr*>(assign->target.get())) {
                     const bool writeThrough =
@@ -4054,6 +4663,15 @@ private:
                     ? classify(ret->value.get(), env, returns,
                                selfType)
                     : Provenance{};
+                if (ret->value && closureReturnDepth == 0) {
+                    auto pattern = inferTypePattern(
+                        ret->value.get(), env, selfType);
+                    if (!pattern.has_value() &&
+                        !frames.empty()) {
+                        pattern = frames.back().returnPattern;
+                    }
+                    recordPairEscape(value, pattern);
+                }
                 if (closureReturnDepth > 0) {
                     value = closureReturnValue(
                         value, ret->value.get(), env, selfType);
@@ -4064,13 +4682,19 @@ private:
                 classify(ifStmt->condition.get(), env, returns, selfType);
                 const ProvenanceEnv base = env;
                 ProvenanceEnv thenEnv = base;
+                pairBranches.emplace_back(stmt, size_t{0},
+                                          pairLoops);
                 processBlock(ifStmt->thenBlock.get(), thenEnv, returns,
                              selfType);
+                pairBranches.pop_back();
                 mergeEnv(env, thenEnv);
                 if (ifStmt->elseBlock) {
                     ProvenanceEnv elseEnv = base;
+                    pairBranches.emplace_back(stmt, size_t{1},
+                                              pairLoops);
                     processBlock(ifStmt->elseBlock.get(), elseEnv, returns,
                                  selfType);
+                    pairBranches.pop_back();
                     mergeEnv(env, elseEnv);
                 }
             } else if (const auto* loop =
@@ -4091,8 +4715,10 @@ private:
                     if (pass == 1) {
                         ++suppressEffects;
                     }
+                    pairLoops.push_back(stmt);
                     processBlock(loop->body.get(), bodyEnv, returns,
                                  selfType);
+                    pairLoops.pop_back();
                     if (pass == 1) {
                         --suppressEffects;
                     }
@@ -4152,8 +4778,10 @@ private:
                     if (pass == 1) {
                         ++suppressEffects;
                     }
+                    pairLoops.push_back(stmt);
                     processBlock(scan->body.get(), bodyEnv, returns,
                                  selfType);
+                    pairLoops.pop_back();
                     if (pass == 1) {
                         --suppressEffects;
                     }
@@ -4189,8 +4817,11 @@ private:
                 const auto scrutineePattern =
                     inferTypePattern(pick->value.get(), env, selfType);
                 const ProvenanceEnv base = env;
+                size_t branchIndex = 0;
                 for (const auto& branch : pick->branches) {
                     ProvenanceEnv branchEnv = base;
+                    pairBranches.emplace_back(stmt, branchIndex++,
+                                              pairLoops);
                     for (const auto& binding : branch.bindings) {
                         EnvValue bound;
                         bound.prov = scrutinee;
@@ -4209,6 +4840,7 @@ private:
                     }
                     processBlock(branch.body.get(), branchEnv, returns,
                                  selfType);
+                    pairBranches.pop_back();
                     for (const auto& binding : branch.bindings) {
                         branchEnv.erase(binding);
                     }
@@ -4225,6 +4857,9 @@ private:
                 }
                 if (!effectStack.empty() && suppressEffects == 0) {
                     effectStack.back().effects.unknown = true;
+                }
+                if (pairActive()) {
+                    pairStack.back().unknown = true;
                 }
                 returns.push_back(unknownProvenance());
             } else if (const auto* exprStmt =
@@ -4335,17 +4970,22 @@ void deriveExportedViewReturnSource(
             }
         }
     }
-    if ((!returnCarries && !hasStoreTarget) ||
-        signature.hasViewReturnSourceSummary()) {
-        return;
-    }
     if (fn && fn->body) {
+        // The walk always runs for a body: the plain-`fn`
+        // conflict pairs and the store effects travel
+        // even when the return carries nothing and a
+        // return summary already exists (a `stash_len`
+        // store effect was lost to that early return).
         BodyProvenance walk(context);
         const auto proven =
             walk.proveExported(*fn, selfType, signature);
         signature.storeEffects = proven.storeEffects;
         signature.storeEffectsProven = proven.storeEffectsProven;
-        if (!returnCarries) {
+        signature.fnConflictPairs = proven.fnConflictPairs;
+        signature.fnMutatedPaths = proven.fnMutatedPaths;
+        signature.fnConflictProven = proven.fnConflictProven;
+        if (!returnCarries ||
+            signature.hasViewReturnSourceSummary()) {
             return;
         }
         signature.viewReturnStaticClaims = proven.staticClaims;
@@ -4541,8 +5181,50 @@ void deriveExportedViewReturnSource(
             }
         }
         signature.storeEffectsProven = false;
+        // No body: every closure-carrying input may be
+        // called after every changeable input changes.
+        // Unproven, so call sites reject the alias
+        // conservatively; the pairs spell the same set.
+        for (size_t source = 0; source < inputs.size();
+             ++source) {
+            if (!inputs[source].has_value() ||
+                !patternMayHoldFn(*inputs[source], context)) {
+                continue;
+            }
+            for (size_t mutated = 0; mutated < inputs.size();
+                 ++mutated) {
+                if (!inputs[mutated].has_value()) {
+                    continue;
+                }
+                const ResolvedType& pattern = *inputs[mutated];
+                static const std::unordered_set<std::string>
+                    plain = {
+                        "Int8", "Int16", "Int32", "Int64",
+                        "Int128", "UInt8", "UInt16", "UInt32",
+                        "UInt64", "UInt128", "Float16",
+                        "Float32", "Float64", "Float128",
+                        "USize", "ISize", "Bool", "Char",
+                        "Unit"};
+                const bool changeable =
+                    pattern.viewKind == "ref mut" ||
+                    pattern.isGeneric ||
+                    (pattern.viewKind.empty() &&
+                     !(plain.contains(pattern.name) &&
+                       pattern.params.empty()));
+                if (!changeable) {
+                    continue;
+                }
+                FunctionSignature::FnConflictPair pair;
+                pair.source = source;
+                pair.mutated = mutated;
+                signature.fnConflictPairs.insert(pair);
+                signature.fnMutatedPaths[mutated].insert({});
+            }
+        }
+        signature.fnConflictProven = false;
     }
-    if (returnCarries) {
+    if (returnCarries &&
+        !signature.hasViewReturnSourceSummary()) {
         deriveConservativeViewReturnSource(signature);
     }
 }

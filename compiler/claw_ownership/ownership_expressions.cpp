@@ -1053,6 +1053,13 @@ void OwnershipChecker::checkBinaryExpr(
     }
 
     if (operatorSignature != nullptr) {
+        // Plain-`fn` provenance alias between the
+        // operands, recorded before either evaluates.
+        const ProvParamCallFrame provFrame =
+            provParamScanBinary(binary);
+        if (!provFrame.aliases.empty()) {
+            provParamDeferStack.push_back(provFrame.aliases);
+        }
         // Binary operator lowering is an implicit method call. Apply the
         // same receiver/argument ownership contract as checkCallExpr so
         // an owned shape field cannot bypass the projection guard, and a
@@ -1085,6 +1092,10 @@ void OwnershipChecker::checkBinaryExpr(
         // while the left operand's view is still required by the callee.
         if (isBorrowCarrierType(receiverType)) {
             releaseView(binary->left.get(), receiverType);
+        }
+        provParamCheckBinary(binary, provFrame);
+        if (!provFrame.aliases.empty()) {
+            provParamDeferStack.pop_back();
         }
         return;
     }
@@ -1158,7 +1169,10 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
         if (isConsume && isTrackedOwned(state.type)) {
             recordDropFlagClear(ident, ident->name, state);
             rejectCaptureMove(ident, ident->name, state);
-            if (hasActiveBorrow(state)) {
+            if (hasActiveBorrow(state) &&
+                !provParamDeferMove(ident->name,
+                                    state.bindingIdentity,
+                                    state.activeBorrows)) {
                 if (const auto* borrow = firstActiveBorrow(state)) {
                     const auto origin = borrowOrigin(*borrow);
                     if (origin.has_value()) {
@@ -1192,7 +1206,11 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
         // through an index would leave a dropped hole behind, so
         // it is rejected with the one way out: replace.
         const ResolvedType elementType = typeOfExpr(expr);
-        if (isConsume && elementType.isOwned()) {
+        // A closure element copies its handle out of the
+        // container; the container keeps its own handle and
+        // the provenance guard clones to the new binding.
+        if (isConsume && elementType.isOwned() &&
+            elementType.name != "Fn") {
             reportError(
                 index,
                 "Indexing borrows the element; it does not move it out. "
@@ -1225,7 +1243,8 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
     if (auto* member = dynamic_cast<MemberExpr*>(expr)) {
         const ResolvedType memberType = typeOfExpr(expr);
         const ResolvedType objectType = typeOfExpr(member->object.get());
-        if (isConsume && memberType.isOwned() && objectType.name == "Tuple") {
+        if (isConsume && memberType.isOwned() &&
+            memberType.name != "Fn" && objectType.name == "Tuple") {
             reportError(
                 member,
                 "Cannot move an owned tuple field through numeric projection; destructure the tuple instead.");
@@ -1235,7 +1254,12 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
         // Ownership and drop scheduling track whole bindings, not field paths.
         // Consuming the root here would suppress drops for its other fields;
         // projecting from a temporary can instead drop the extracted payload.
-        if (isConsume && memberType.isOwned()) {
+        // A closure field copies its handle out of the
+        // shape; the shape keeps its own handle and the
+        // provenance guard clones to the new binding
+        // (integration batch 34).
+        if (isConsume && memberType.isOwned() &&
+            memberType.name != "Fn") {
             reportError(
                 member,
                 "Cannot move an owned shape field through projection; partial moves are not supported. "
@@ -1243,7 +1267,9 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
             checkExpr(member->object.get(), false);
             return;
         }
-        checkExpr(member->object.get(), isConsume && memberType.isOwned());
+        checkExpr(member->object.get(),
+                  isConsume && memberType.isOwned() &&
+                      memberType.name != "Fn");
         return;
     }
 }

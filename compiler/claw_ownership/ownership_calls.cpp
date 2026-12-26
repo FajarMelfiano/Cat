@@ -88,6 +88,25 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
         return;
     }
     methodSignature = resolveMethodSignature(call->callee.get());
+    // Plain-`fn` provenance aliases between the inputs,
+    // recorded before the receiver/arguments evaluate
+    // and consume the bindings the candidate set reads.
+    const FunctionSignature* scanSignature =
+        resolveCallSignature(call->callee.get());
+    const ProvParamCallFrame provFrame =
+        scanSignature || methodSignature.has_value()
+            ? provParamScanCall(call, scanSignature,
+                                methodSignature)
+            : provParamScanClosureCall(call);
+    const bool provDeferred = !provFrame.aliases.empty();
+    if (provDeferred) {
+        provParamDeferStack.push_back(provFrame.aliases);
+    }
+    const auto finishProvParam = [&]() {
+        if (provDeferred) {
+            provParamDeferStack.pop_back();
+        }
+    };
     // An owned receiver is checked below in its consuming context. Traversing
     // the callee here as well would evaluate a temporary receiver's arguments
     // twice, spuriously consuming an owned argument for a second time.
@@ -105,6 +124,7 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 }
             }
             finishTransient();
+            finishProvParam();
             return;
         }
     }
@@ -114,6 +134,7 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             checkExpr(arg.get(), true);
         }
         finishTransient();
+        finishProvParam();
         return;
     }
 
@@ -158,7 +179,9 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
         for (auto it = heldArgs.rbegin(); it != heldArgs.rend(); ++it) {
             releaseView(it->expr, it->type);
         }
+        provParamCheckClosureCall(call, provFrame);
         finishTransient();
+        finishProvParam();
         return;
     }
 
@@ -581,7 +604,9 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
     // conflict here instead of panicking at runtime.
     maybeRecheckClaimInstantiation(call, signature, methodSignature);
     checkClaimEffects(call, signature, methodSignature);
+    provParamCheckCall(call, signature, methodSignature, provFrame);
     finishTransient();
+    finishProvParam();
 }
 
 } // namespace claw::frontend

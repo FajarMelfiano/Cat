@@ -596,13 +596,23 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
         // same way. The lexical token alone names only the
         // first candidate.
         std::vector<BorrowToken> candidates;
-        if (!ident->backendBindingKey.empty()) {
+        // The binding's own key names its guard tokens
+        // even when this use ident carries no key (a
+        // maker-call result, a container slot): without
+        // it the candidate set named only the slot and
+        // the captured owner went unguarded through a
+        // plain `fn` parameter (integration batch 34).
+        for (const std::string& key :
+             {ident->backendBindingKey,
+              it->second.backendBindingKey}) {
+            if (key.empty()) {
+                continue;
+            }
             for (const auto& [ownerName, ownerState] : varStates) {
                 (void)ownerName;
                 for (const BorrowToken& active :
                      ownerState.activeBorrows) {
-                    if (active.carrierBindingKey ==
-                        ident->backendBindingKey) {
+                    if (active.carrierBindingKey == key) {
                         addBorrowCandidate(candidates, active);
                     }
                 }
@@ -998,6 +1008,12 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
         }
         return candidates;
     }
+    if (auto* closure = dynamic_cast<ClosureExpr*>(expr)) {
+        // A closure literal carries its captures'
+        // provenance, and a maker literal also the
+        // provenance of the closure it returns.
+        return closureLiteralCandidates(closure, 0);
+    }
     if (auto* call = dynamic_cast<CallExpr*>(expr)) {
         if (!isBorrowCarrierType(typeOfExpr(call)) &&
             !typeContainsFnDeep(typeOfExpr(call))) {
@@ -1142,11 +1158,13 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
             // claim through the closure conflicts exactly
             // as a second direct `claim()` does; unknown
             // return provenance stamps nothing.
-            auto* calleeIdent =
-                dynamic_cast<IdentExpr*>(call->callee.get());
-            const auto calleeSet = calleeIdent
-                ? borrowCandidateSet(calleeIdent)
-                : std::nullopt;
+            // The callee may itself be a call result
+            // (`maker(ref text)()`), a field, or an
+            // element: its candidate set names the
+            // owners the returned closure may borrow
+            // exactly as a named closure binding's does.
+            const auto calleeSet =
+                borrowCandidateSet(call->callee.get());
             const auto claims =
                 closureReturnStaticClaims(call->callee.get());
             if (!calleeSet.has_value() && !claims.has_value()) {
@@ -1819,6 +1837,12 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
             continue;
         }
         if (borrowTokensConflict(active, token)) {
+            // A plain-`fn` provenance alias recorded for
+            // this call defers exactly this restated
+            // conflict to the pair check after the call.
+            if (provParamDeferConflict(token, active)) {
+                continue;
+            }
             reportError(node, borrowConflictMessage(token, active));
             return false;
         }

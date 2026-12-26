@@ -365,6 +365,27 @@ plus gerbang MIR (§3.4), bukan spesifikasi akhirnya.
   atas path yang sama ditolak CAT0202, termasuk aliasing argumen
   se-call dan field-vs-whole. Rebind carrier di semua jalur
   membunuh borrow lama; rebind di sebagian jalur tidak.
+- **O3a — Pasangan parameter `fn` polos.** Closure yang
+  provenance implisitnya meminjam owner tidak boleh masuk
+  call bersama input lain (termasuk receiver method,
+  owned owner, generik, kontainer/field yang mungkin
+  memegang closure, atau maker `fn() -> fn() -> T` yang
+  hasilnya meminjam environment maker) bila callee mungkin
+  mengubah, memindahkan, atau men-drop owner itu sebelum
+  pemanggilan terakhir/escape closure selesai; konfliknya
+  `CAT0202`. Badan callee lokal diperiksa ulang dengan
+  guard seed, `share`/impor membawa ringkasan pasangan
+  konflik, path yang diubah, dan efek store dari badan
+  ekspor, dan callee tanpa ringkasan terbukti konservatif.
+  Sumber berbeda, read-only, last-use terbukti, serta
+  cabang/field disjoint tetap exact; bila caller memakai
+  closure sesudah call, mutasi owner di callee konflik
+  walaupun sesudah last-use callee. Ekstraksi handle `fn`
+  menyalin guard, dan tulis lewat tangkapan carrier
+  `ref mut` ke parameter `ref mut` ditolak `CAT0114`
+  karena environment hanya memegang snapshot bit view.
+  Gerbangnya ownership AST; MIR/admission bukan backstop
+  khusus pasangan ini dan tidak diklaim menutupnya.
 - **O4 — Borrow tidak escape.** Borrow tidak boleh di-return
   melewati scope pemilik, disimpan ke variabel luar/field/koleksi/
   `Arena`/`Maybe`/`Array`/payload, atau ditangkap closure yang

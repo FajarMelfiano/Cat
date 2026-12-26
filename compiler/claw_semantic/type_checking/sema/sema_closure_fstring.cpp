@@ -30,6 +30,18 @@ struct CaptureCollector {
     // like an assignment to it (the environment slot must be the
     // storage the method writes through, across calls).
     std::vector<std::pair<std::string, const Expr*>> methodCalls;
+    // Call arguments whose root is a capture candidate:
+    // passing the capture where a `ref mut` parameter is
+    // expected writes through it exactly like an
+    // assignment, but the parameter kind is only known
+    // once the callee signature resolves after the body
+    // is analyzed (integration batch 34).
+    struct CallArg {
+        std::string root;
+        const Expr* callee;
+        size_t index;
+    };
+    std::vector<CallArg> callArgs;
 
     // Root variable of a place chain (`p.field`, `a[i].field`).
     static std::string rootName(const Expr* node) {
@@ -98,8 +110,19 @@ struct CaptureCollector {
                 }
             }
             expr(call->callee.get(), bound);
-            for (const auto& arg : call->args) {
-                expr(arg.get(), bound);
+            for (size_t i = 0; i < call->args.size(); ++i) {
+                const Expr* arg = call->args[i].get();
+                const Expr* place = arg;
+                if (const auto* borrow =
+                        dynamic_cast<const BorrowExpr*>(arg)) {
+                    place = borrow->target.get();
+                }
+                const std::string root = rootName(place);
+                if (!root.empty() && !bound.contains(root)) {
+                    callArgs.push_back(
+                        {root, call->callee.get(), i});
+                }
+                expr(arg, bound);
             }
         } else if (auto* member = dynamic_cast<const MemberExpr*>(node)) {
             expr(member->object.get(), bound);
@@ -579,7 +602,11 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
                     "`move |...| -> { ... }` to take ownership of '" + name +
                     "', or return the new value and assign it outside.", "CAT0114");
         }
+        // A `ref mut` parameter capture is not `val`:
+        // writing through it is the borrowed-view error
+        // below, not the immutable-binding error.
         if (closure->isMove && !symbol->isMutable &&
+            !symbol->type.isView() &&
             std::find(collector.mutations.begin(), collector.mutations.end(), name) !=
                 collector.mutations.end()) {
             reportError(
@@ -811,7 +838,11 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
                         "`move |...| -> { ... }` to take ownership of '" +
                         root + "', or return the new value and assign it "
                         "outside.", "CAT0114");
-            } else if (!capture.isMutable) {
+            } else if (!capture.isMutable &&
+                       capture.type.rfind("ref ", 0) != 0 &&
+                       capture.type.rfind("ref mut ", 0) != 0 &&
+                       capture.type.rfind("ref[", 0) != 0 &&
+                       capture.type.rfind("ref mut[", 0) != 0) {
                 reportError(
                     closure,
                     "Closure mutates captured '" + root +
@@ -837,6 +868,125 @@ ResolvedType SemanticAnalyzer::analyzeClosureExpr(
                         root +
                         "' outside the closure, or capture the owning "
                         "value by `move`.", "CAT0114");
+            }
+        }
+    }
+
+    // Passing a capture where a `ref mut` parameter is
+    // expected (`grow(text)` for `text: ref mut String`)
+    // writes through the capture exactly like assigning
+    // to it: a borrow closure may not, a `val` capture
+    // may not, and a borrowed-view carrier capture
+    // cannot reach the owner through the environment
+    // snapshot, so it is the same coded CAT0114 as the
+    // assignment form instead of a native-admission
+    // failure after `check` passed.
+    for (const auto& callArg : collector.callArgs) {
+        std::optional<ResolvedType> paramType;
+        if (const auto* calleeIdent =
+                dynamic_cast<const IdentExpr*>(callArg.callee)) {
+            const auto calleeSymbol =
+                lookupSymbol(calleeIdent->name);
+            if (calleeSymbol &&
+                calleeSymbol->kind == SymbolKind::Variable &&
+                calleeSymbol->type.name == "Fn" &&
+                callArg.index + 1 <
+                    calleeSymbol->type.params.size()) {
+                paramType =
+                    calleeSymbol->type.params[callArg.index];
+            } else if (const auto* signature =
+                           lookupFunctionSignature(
+                               calleeIdent->name)) {
+                if (callArg.index < signature->paramTypes.size()) {
+                    paramType =
+                        signature->paramTypes[callArg.index];
+                }
+            }
+        } else if (const auto* member =
+                       dynamic_cast<const MemberExpr*>(
+                           callArg.callee)) {
+            if (const auto method =
+                    lookupMethodSignature(callArg.callee)) {
+                if (callArg.index < method->function.paramTypes.size()) {
+                    paramType = method->function.paramTypes[callArg.index];
+                }
+            } else if (const auto* objectIdent =
+                           dynamic_cast<const IdentExpr*>(
+                               member->object.get())) {
+                if (const auto* signature =
+                        lookupFunctionSignature(
+                            objectIdent->name + "." +
+                            member->member)) {
+                    if (callArg.index <
+                        signature->paramTypes.size()) {
+                        paramType =
+                            signature->paramTypes[callArg.index];
+                    }
+                }
+            }
+        }
+        if (!paramType.has_value() ||
+            paramType->viewKind != "ref mut") {
+            continue;
+        }
+        for (ClosureCapture& capture : closure->captures) {
+            if (capture.name != callArg.root ||
+                capture.isMutated) {
+                continue;
+            }
+            capture.isMutated = true;
+            if (!closure->isMove) {
+                reportError(
+                    closure,
+                    "Closure captures '" + callArg.root +
+                        "' by borrow, so it cannot mutate it. "
+                        "Hint: write `move |...| -> { ... }` "
+                        "to take ownership of '" +
+                        callArg.root +
+                        "', or return the new value and "
+                        "assign it outside.",
+                    "CAT0114");
+            } else if (!capture.isMutable &&
+                       capture.type.rfind("ref ", 0) != 0 &&
+                       capture.type.rfind("ref mut ", 0) != 0 &&
+                       capture.type.rfind("ref[", 0) != 0 &&
+                       capture.type.rfind("ref mut[", 0) != 0 &&
+                       capture.type != "Str" &&
+                       capture.type.rfind("Span[", 0) != 0) {
+                reportError(
+                    closure,
+                    "Closure mutates captured '" +
+                        callArg.root + "', but '" +
+                        callArg.root +
+                        "' is declared with `val`. Hint: "
+                        "declare it with `var` before "
+                        "capturing it by `move`.",
+                    "CAT0112");
+            } else if (
+                capture.type.rfind("ref ", 0) == 0 ||
+                capture.type.rfind("ref mut ", 0) == 0 ||
+                capture.type.rfind("ref[", 0) == 0 ||
+                capture.type.rfind("ref mut[", 0) == 0 ||
+                capture.type == "Str" ||
+                capture.type.rfind("Span[", 0) == 0) {
+                reportError(
+                    closure,
+                    "Closure passes captured '" +
+                        callArg.root +
+                        "' where a `ref mut` parameter is "
+                        "expected, but '" + callArg.root +
+                        "' is a borrowed view (`" +
+                        capture.type +
+                        "`), so the closure environment "
+                        "holds a copy of the viewed bits and "
+                        "the write cannot reach the owner. "
+                        "Hint: write through '" +
+                        callArg.root +
+                        "' outside the closure, capture the "
+                        "owning value by `move`, or return "
+                        "the new value and assign it "
+                        "outside.",
+                    "CAT0114");
             }
         }
     }

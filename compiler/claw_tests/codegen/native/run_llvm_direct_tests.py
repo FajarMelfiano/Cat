@@ -1527,6 +1527,20 @@ ADMITTED = {
         FIXTURES / "revise_closure_provenance_workspace"
         / "main.cat",
         "4\n4\n2\n"),
+    # Plain-`fn` parameter provenance (integration batch 34):
+    # different source, last use, read-only, branch/field
+    # disjoint, contract/generic/container/store, field and
+    # method extraction, and owned-capture write-through are
+    # exact in both modes; the share workspace carries the
+    # same conflict-pair/store-effect summary across modules.
+    "closure-provparam-native": (
+        FIXTURES / "revise_closure_provparam_native.cat",
+        "4\nabcd\nx\n4\nx\n4\n4\n4\nabcd\n4\nx\n4\n4\n"
+        "4\n4\nx\n4\nx\n4\nx\n7\n7\n2\n"),
+    "closure-provparam-workspace-native": (
+        FIXTURES / "revise_closure_provparam_workspace"
+        / "main.cat",
+        "4\nabcd\nx\n4\nx\n4\nx\n"),
     # Integrasi33 residual: closures stored into an existing
     # container (push/field/index/nested/method-self/Arena/
     # helper store-effect, stash twice, extract, branch and

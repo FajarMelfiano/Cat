@@ -66,6 +66,11 @@ void OwnershipChecker::check(ModuleDecl* module, const SemanticAnalyzer& semanti
     pendingLiveClaimRoots.clear();
     claimTypeBindings.clear();
     claimRecheckVisited.clear();
+    provParamDeferStack.clear();
+    pendingProvParamSeed.reset();
+    activeProvParamSeed.reset();
+    provParamRecheckVisited.clear();
+    provParamRecheckCount = 0;
     closureReturnClaimsByKey.clear();
     closureReturnClaimUnknownKeys.clear();
     closureEnvKnowledgeByKey.clear();
@@ -208,6 +213,9 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
             defineTrackedVar(fn->params[i].name, paramState);
         }
     }
+    // A plain-`fn` provenance pair recheck seeds its
+    // alias guard on the parameters just defined.
+    provParamSeedParameters(fn);
 
     if (fn->body) {
         for (size_t i = 0; i < fn->body->statements.size(); ++i) {
@@ -234,6 +242,7 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
         }
     }
 
+    provParamCheckFrameExit(fn);
     exitScope();
 }
 
