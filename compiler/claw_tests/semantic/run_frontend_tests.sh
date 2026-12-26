@@ -4287,6 +4287,29 @@ run_check_fail "closure container alias span mutate" \
 run_check_fail "closure container alias ref mut mutate" \
   "$FIXTURE_DIR/revise_bad_closure_container_alias_refmut_mutate.cat" \
   "error[CAT0202]"
+# Integrasi34 residual: a ref/ref mut alias of a closure
+# container (field, alias of alias, rebind, branch, helper
+# ref argument, plain closure beside a ref mut argument)
+# releases the captured source at the alias's/call's last
+# use, exact native; mutate-then-call through the alias
+# and extraction/store successors stay CAT0202.
+run_check_pass "closure container alias last use" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_container_alias_native.cat"
+run_check_fail "closure container alias mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_container_alias_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure container ref arg store mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_container_ref_arg_store_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "closure apply store mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_apply_store_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "closure apply bag store mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_apply_bag_store_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "closure param store successor mutate" \
+  "$FIXTURE_DIR/revise_bad_closure_param_store_successor.cat" \
+  "error[CAT0202]"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \
   "error[CAT0114]"

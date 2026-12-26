@@ -2689,6 +2689,9 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedAltGroups = carrierAltGroups;
     const auto savedStmtSequence = stmtSequence;
     const auto savedStmtContext = stmtContext;
+    const auto savedFlowProofCache = flowProofCache;
+    const auto savedFlowSegmentCache = flowSegmentCache;
+    const auto savedReleasedGuards = releasedLexicalGuards;
     const auto savedPending = pendingClosureCaptureFrames;
     const auto savedEnded = endedCaptureSourceIds;
     const auto savedOrphaned = orphanedCaptureTokens;
@@ -2725,6 +2728,9 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     carrierAltGroups = savedAltGroups;
     stmtSequence = savedStmtSequence;
     stmtContext = savedStmtContext;
+    flowProofCache = savedFlowProofCache;
+    flowSegmentCache = savedFlowSegmentCache;
+    releasedLexicalGuards = savedReleasedGuards;
     pendingClosureCaptureFrames = savedPending;
     endedCaptureSourceIds = savedEnded;
     orphanedCaptureTokens = savedOrphaned;

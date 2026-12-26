@@ -1551,6 +1551,16 @@ ADMITTED = {
         FIXTURES / "revise_closure_container_last_use_native.cat",
         "1\n4\n2\n5\n3\n6\n4\n7\n5\n8\n6\n9\n8\n4\n1\n"
         "10\n3\n50\n50\n60\n"),
+    # Integrasi34 residual: ref/ref mut aliases of a
+    # closure container (field, alias of alias, rebind,
+    # branch, helper ref argument, plain closure beside a
+    # ref mut argument) release the captured source at the
+    # alias's/call's last use, exact in both modes;
+    # mutate-then-call stays CAT0202 in the frontend suite.
+    "closure-container-alias-native": (
+        FIXTURES / "revise_closure_container_alias_native.cat",
+        "1\n4\n2\n5\n3\n6\n4\n7\n5\n8\n6\n9\n7\n10\n8\n11\n"
+        "9\n12\n10\n13\n"),
     # Audit integrasi33 P3: Vec[fn() -> ref Pool] is a
     # legal declaration and a fn() -> ref mut Pool grabber
     # pushes/binds through the shared signature, exact in

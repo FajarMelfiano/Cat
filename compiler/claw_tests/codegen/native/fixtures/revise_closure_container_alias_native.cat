@@ -1,0 +1,137 @@
+// Integrasi34 residual: a ref/ref mut alias of a closure
+// container (field place, alias of alias, rebind, branch
+// alias, a helper's ref container argument, and a plain
+// closure handed beside a ref mut argument) guards the
+// captured source exactly until the alias's or call's last
+// use; mutating the source after that is legal without
+// dropping the container first. Mutate-then-call through
+// the alias stays CAT0202 (bad fixtures). Exact debug and
+// release.
+shape Bag {
+    fs: Vec[fn() -> Int32]
+}
+
+fn call_first(fs: ref Vec[fn() -> Int32]) -> Int32 {
+    return fs[0]()
+}
+
+fn apply(f: fn() -> Int32, out: ref mut Vec[Int32]) {
+    out.push(f())
+}
+
+shape CounterBag {
+    count: Int32
+    fs: Vec[fn() -> Int32]
+}
+
+fn apply_bag(f: fn() -> Int32, bag: ref mut CounterBag) {
+    bag.count = f()
+}
+
+fn wrap_bag(f: fn() -> Int32) -> CounterBag {
+    var bag = CounterBag { count: 0, fs: vec[] }
+    bag.fs.push(f)
+    return bag
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+
+    // ref alias.
+    val s = a.span()
+    var fs: Vec[fn() -> Int32] = vec[]
+    fs.push(move || s[0])
+    val r = ref fs
+    println(r[0]())
+    a.push(4)
+    println(a[3])
+
+    // ref mut alias.
+    val s2 = a.span()
+    var fs2: Vec[fn() -> Int32] = vec[]
+    fs2.push(move || s2[1])
+    val r2 = ref mut fs2
+    println(r2[0]())
+    a.push(5)
+    println(a[4])
+
+    // Field-place alias.
+    val s3 = a.span()
+    var bag = Bag { fs: vec[] }
+    bag.fs.push(move || s3[2])
+    val r3 = ref bag.fs
+    println(r3[0]())
+    a.push(6)
+    println(a[5])
+
+    // Alias of alias.
+    val s4 = a.span()
+    var fs4: Vec[fn() -> Int32] = vec[]
+    fs4.push(move || s4[3])
+    val r4 = ref fs4
+    val r5 = ref r4
+    println(r5[0]())
+    a.push(7)
+    println(a[6])
+
+    // Alias rebind.
+    val s5 = a.span()
+    var fs5: Vec[fn() -> Int32] = vec[]
+    fs5.push(move || s5[4])
+    var other: Vec[fn() -> Int32] = vec[|| 9]
+    var r6 = ref other
+    r6 = ref fs5
+    println(r6[0]())
+    a.push(8)
+    println(a[7])
+
+    // Branch alias.
+    val s6 = a.span()
+    var fs6: Vec[fn() -> Int32] = vec[]
+    fs6.push(move || s6[5])
+    val r7 = if a.len() > 1 { ref fs6 } else { ref fs6 }
+    println(r7[0]())
+    a.push(9)
+    println(a[8])
+
+    // Helper ref container argument: the container's last
+    // use is the call.
+    val s7 = a.span()
+    var fs7: Vec[fn() -> Int32] = vec[]
+    fs7.push(move || s7[6])
+    println(call_first(ref fs7))
+    a.push(10)
+    println(a[9])
+
+    // Plain closure beside a ref mut argument the callee
+    // only writes a scalar through.
+    val s8 = a.span()
+    val f = move || s8[7]
+    var out: Vec[Int32] = vec[]
+    apply(f, ref mut out)
+    println(out[0])
+    a.push(11)
+    println(a[10])
+
+    // A ref mut shape argument that can hold closures in
+    // another field, but whose callee only writes the scalar
+    // field: reading that scalar afterwards is not an escape
+    // of the closure, and the source releases at the call.
+    val s9 = a.span()
+    val f9 = move || s9[8]
+    var counter = CounterBag { count: 0, fs: vec[] }
+    apply_bag(f9, ref mut counter)
+    println(counter.count)
+    a.push(12)
+    println(a[11])
+
+    // A returned shape holding the closure guards the source
+    // until the shape's last use.
+    val s10 = a.span()
+    val f10 = move || s10[9]
+    val wrapped = wrap_bag(f10)
+    println(wrapped.fs[0]())
+    a.push(13)
+    println(a[12])
+    return 0
+}

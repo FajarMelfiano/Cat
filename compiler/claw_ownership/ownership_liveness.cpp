@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <limits>
 
 // Last-use borrow release: the borrow specification is dataflow
 // (PRD section 22 point 5, Span; the same rule for every borrow
@@ -536,7 +537,7 @@ struct LastUseWalker {
     // after the source changes -- so it stays an ordinary
     // escaping use, as does any place whose root type is
     // unknown.
-    void placeRootAllowed(const Expr* node) {
+    bool isOwnedPlace(const Expr* node) const {
         const IdentExpr* root = placeRootIdent(node);
         bool ownedPlace = root && !root->backendBindingKey.empty() &&
                           semantic != nullptr;
@@ -591,11 +592,30 @@ struct LastUseWalker {
                 }
             }
         }
-        if (ownedPlace) {
+        return ownedPlace;
+    }
+
+    void placeRootAllowed(const Expr* node) {
+        if (isOwnedPlace(node)) {
             exprRootAllowed(node);
         } else {
             expr(node);
         }
+    }
+
+    // A type that may hold a closure: fn-deep through
+    // shapes/choices, or a generic/unknown type that may
+    // instantiate as one.
+    bool mayContainFnDeep(const ResolvedType& type) const {
+        if (type.isGeneric || type.isUnknown()) {
+            return true;
+        }
+        for (const ResolvedType& param : type.params) {
+            if (mayContainFnDeep(param)) {
+                return true;
+            }
+        }
+        return containsFnDeep(type);
     }
 
     // Walk a pick/try scrutinee or scan iterable: the payload
@@ -638,6 +658,25 @@ struct LastUseWalker {
             // (duplicateClosureCaptureTokens clones them
             // onto it), so the container does not escape.
             exprRootAllowed(node);
+        } else if (dynamic_cast<const BorrowExpr*>(node)) {
+            // `val r = ref fs` / `r = ref mut bag.fs`: the
+            // alias binding adopts a clone of the
+            // container's capture guards
+            // (adoptClosureValue), so the container does
+            // not escape untracked and its guard ends at
+            // this last use while the clone guards the
+            // source until the alias's last use -- exactly
+            // like a Span alias. A parameter root has no
+            // local binding key and no guard this frame may
+            // release, so it stays an ordinary escaping
+            // use and the caller's container stays frozen
+            // for the whole call.
+            const IdentExpr* root = placeRootIdent(node);
+            if (root && !root->backendBindingKey.empty()) {
+                exprRootAllowed(node);
+            } else {
+                expr(node);
+            }
         } else if (dynamic_cast<const CallExpr*>(node)) {
             const bool saved = callArgUseAllowed;
             callArgUseAllowed = true;
@@ -716,16 +755,16 @@ struct LastUseWalker {
             expr(unary->operand.get());
         } else if (const auto* call = dynamic_cast<const CallExpr*>(node)) {
             // A direct call of the closure binding cannot keep
-            // it. A closure passed as an argument to a plain
-            // function whose result holds no closure and which
-            // receives no `ref mut` it could store it through
-            // (`apply(mul, 14)`) likewise ends with the call,
-            // the same trust a `ref` argument gets. A method
-            // argument may be stored by the receiver
-            // (`fs.push(mul)`, `arena.alloc(mul)`), and a result
-            // holding a closure may be the argument itself, so
-            // those escape unless a binding adopts the result
-            // (callArgUseAllowed, set by adoptedValue).
+            // it. A closure passed as an argument to a named
+            // function or method whose result holds no closure
+            // (`apply(mul, 14)`, `fs.push(mul)`,
+            // `arena.alloc(mul)`) likewise ends with the call:
+            // storing it clones its guard onto the receiver or
+            // `ref mut` target (see argCannotEscape below). A
+            // result holding a closure may be the argument
+            // itself, so those escape unless a binding adopts
+            // the result (callArgUseAllowed, set by
+            // adoptedValue).
             const std::optional<MethodSignature> methodSignature =
                 semantic ? semantic->lookupMethodSignature(
                                call->callee.get())
@@ -774,44 +813,6 @@ struct LastUseWalker {
             }
             const ResolvedType* resultType =
                 semantic ? semantic->lookupExprType(node) : nullptr;
-            bool hasRefMutArg = false;
-            for (const auto& arg : call->args) {
-                if (const auto* borrow =
-                        dynamic_cast<const BorrowExpr*>(arg.get())) {
-                    hasRefMutArg = hasRefMutArg || borrow->isMutable;
-                }
-                if (semantic) {
-                    if (const ResolvedType* argType =
-                            semantic->lookupExprType(arg.get());
-                        argType && argType->viewKind == "ref mut") {
-                        hasRefMutArg = true;
-                    }
-                }
-            }
-            const bool argCannotEscape =
-                callArgUseAllowed ||
-                (dynamic_cast<const IdentExpr*>(call->callee.get()) &&
-                 resultType &&
-                 !ownership_detail::typeContainsFn(*resultType) &&
-                 !hasRefMutArg);
-            // A `ref mut` fn-container place handed to a
-            // named function or method (`stash(ref text,
-            // ref mut box)`, `extract(ref mut box, ref mut
-            // out)`) does not let the container escape
-            // untracked: a proven store effect tags the
-            // stored closure's guard with the target root,
-            // an unproven summary adopts conservatively
-            // onto every such target, a closure extracted
-            // into another place clones its guard there,
-            // and a returned closure's provenance binds the
-            // receiving binding. The source therefore
-            // freezes exactly while the container (or a
-            // clone-guarded successor) may still be called,
-            // and releases at its last use. A closure callee
-            // has no such summary -- it could store the
-            // extracted closure into a captured container
-            // no clone names -- so its arguments stay
-            // escaping, as do foreign arguments.
             const FunctionSignature* callSignature =
                 methodSignature.has_value()
                     ? &methodSignature->function
@@ -821,12 +822,80 @@ struct LastUseWalker {
             const bool namedCallee =
                 callSignature != nullptr &&
                 !callSignature->externalInfo.has_value();
+            // A closure/container argument handed to a named
+            // function or method whose result holds no
+            // closure cannot escape untracked, even beside a
+            // `ref mut` argument it could be stored through
+            // (`apply(f, ref mut out)`, `stash(f, ref mut
+            // box)`), when every place it could be stored
+            // into is a tracked local owned place: a proven
+            // store effect tags the stored closure's guard
+            // with the target root, an unproven summary
+            // adopts conservatively onto every such target,
+            // and the provenance-parameter check owns any
+            // mutation of the captured owner inside the
+            // callee. The argument's own guard therefore
+            // ends at this last use while a clone guards
+            // any successor. A successor rooted at a
+            // parameter or through an alias
+            // (`box.push(f)` over a parameter `box`,
+            // `stash(f, box)` forwarding a parameter place)
+            // adopts no clone this frame can release, so
+            // the argument stays escaping and its guard
+            // freezes the source for the rest of the frame
+            // -- the caller may call the stored closure
+            // after this frame changes the owner. A closure
+            // or foreign callee has no summary either, so
+            // its arguments stay escaping.
+            bool successorsTracked = true;
+            if (methodSignature.has_value()) {
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(
+                            call->callee.get())) {
+                    const ResolvedType* receiverType =
+                        semantic ? semantic->lookupExprType(
+                                       member->object.get())
+                                 : nullptr;
+                    if (!receiverType ||
+                        (mayContainFnDeep(*receiverType) &&
+                         !isOwnedPlace(member->object.get()))) {
+                        successorsTracked = false;
+                    }
+                }
+            }
+            for (const auto& arg : call->args) {
+                const ResolvedType* argType =
+                    semantic ? semantic->lookupExprType(arg.get())
+                             : nullptr;
+                if (argType && argType->viewKind == "ref mut" &&
+                    mayContainFnDeep(*argType) &&
+                    !isOwnedPlace(arg.get())) {
+                    successorsTracked = false;
+                }
+            }
+            const bool argCannotEscape =
+                callArgUseAllowed ||
+                (namedCallee && successorsTracked && resultType &&
+                 !ownership_detail::typeContainsFn(*resultType));
+            // A `ref`/`ref mut` fn-container place handed to
+            // a named function or method (`call_first(ref
+            // fs)`, `stash(ref text, ref mut box)`,
+            // `extract(ref mut box, ref mut out)`) does not
+            // let the container escape untracked, by the
+            // same store-effect/adoption argument: a closure
+            // extracted into another place clones its guard
+            // there, and a returned closure's provenance
+            // binds the receiving binding. The source
+            // therefore freezes exactly while the container
+            // (or a clone-guarded successor) may still be
+            // called, and releases at its last use.
             for (const auto& arg : call->args) {
                 const ResolvedType* argType =
                     semantic ? semantic->lookupExprType(arg.get())
                              : nullptr;
                 if (namedCallee && argType &&
-                    argType->viewKind == "ref mut" &&
+                    (argType->viewKind == "ref" ||
+                     argType->viewKind == "ref mut") &&
                     containsFnDeep(*argType)) {
                     placeRootAllowed(arg.get());
                 } else if (argType && argType->isPlain() &&
@@ -1093,6 +1162,9 @@ void OwnershipChecker::collectLastUses(const BlockStmt* body) {
     carrierAltGroups.clear();
     stmtSequence.clear();
     stmtContext.clear();
+    flowProofCache.clear();
+    flowSegmentCache.clear();
+    releasedLexicalGuards.clear();
     LastUseWalker walker{lastUseByName, closureMentionedNames,
                          escapingUseNames, loopConditionUseNames,
                          carrierEventsByName, carrierExits, carrierContexts,
@@ -1118,6 +1190,31 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         }
     }
 
+    // Token indices built once per statement: looking each
+    // carrier's tokens up by scanning every binding's
+    // active list (and re-scanning for a descendant clone
+    // per token) made release cubic in the number of live
+    // carriers at every statement.
+    std::unordered_map<std::string, std::vector<size_t>>
+        idsByCarrierKey;
+    std::unordered_set<size_t> descendantAncestorIds;
+    for (const auto& [ownerName, ownerState] : varStates) {
+        (void)ownerName;
+        for (const BorrowToken& active : ownerState.activeBorrows) {
+            if (!active.carrierBindingKey.empty() &&
+                active.borrowId != 0) {
+                idsByCarrierKey[active.carrierBindingKey].push_back(
+                    active.borrowId);
+            }
+            for (const size_t ancestor :
+                 active.reborrowAncestorIds) {
+                if (ancestor != active.borrowId) {
+                    descendantAncestorIds.insert(ancestor);
+                }
+            }
+        }
+    }
+
     const auto stmtSeq = stmtSequence.find(stmt);
     const auto stmtCtx = stmtContext.find(stmt);
 
@@ -1132,10 +1229,22 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         // holding a closure (`Holder`, `Vec[fn]`, `Maybe[fn]`)
         // is a carrier: its tagged capture tokens end at its
         // last use exactly like a `ref` carrier's token.
-        const bool fnDeep = typeContainsFnDeep(state.type);
+        const bool carrierType =
+            ownership_detail::isBorrowCarrierType(state.type);
+        // fn-deep is only consulted for non-carrier
+        // containers and the escaping guard below; asking
+        // it for every carrier at every statement made
+        // release quadratic in live carriers before any
+        // proof ran.
+        std::optional<bool> fnDeepCache;
+        const auto fnDeep = [&]() {
+            if (!fnDeepCache.has_value()) {
+                fnDeepCache = typeContainsFnDeep(state.type);
+            }
+            return *fnDeepCache;
+        };
         if (state.isClosureCapture || state.backendBindingKey.empty() ||
-            (!ownership_detail::isBorrowCarrierType(state.type) &&
-             !fnDeep)) {
+            (!carrierType && !fnDeep())) {
             continue;
         }
         // A carrier defined outside this repeating body: the
@@ -1165,12 +1274,11 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         if (state.lexicalBorrow.has_value()) {
             addBorrowId(state.lexicalBorrow->borrowId);
         }
-        for (const auto& [ownerName, ownerState] : varStates) {
-            (void)ownerName;
-            for (const BorrowToken& active : ownerState.activeBorrows) {
-                if (active.carrierBindingKey == state.backendBindingKey) {
-                    addBorrowId(active.borrowId);
-                }
+        if (const auto ids =
+                idsByCarrierKey.find(state.backendBindingKey);
+            ids != idsByCarrierKey.end()) {
+            for (const size_t borrowId : ids->second) {
+                addBorrowId(borrowId);
             }
         }
         if (borrowIds.empty() && !state.lexicalBorrow.has_value()) {
@@ -1186,28 +1294,13 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         // owner a stored/returned/captured closure may read
         // after any later statement, so it stays lexical.
         if (closureMentionedNames.count(name) ||
-            (fnDeep && escapingUseNames.count(name))) {
+            (escapingUseNames.count(name) && fnDeep())) {
             bool guarded = !borrowIds.empty();
             for (const size_t borrowId : borrowIds) {
                 if (endedCaptureSourceIds.count(borrowId)) {
                     continue;
                 }
-                bool descendantActive = false;
-                for (const auto& [ownerName, ownerState] : varStates) {
-                    (void)ownerName;
-                    for (const BorrowToken& active :
-                         ownerState.activeBorrows) {
-                        if (active.borrowId != borrowId &&
-                            std::find(
-                                active.reborrowAncestorIds.begin(),
-                                active.reborrowAncestorIds.end(),
-                                borrowId) !=
-                                active.reborrowAncestorIds.end()) {
-                            descendantActive = true;
-                        }
-                    }
-                }
-                if (!descendantActive) {
+                if (!descendantAncestorIds.count(borrowId)) {
                     guarded = false;
                     break;
                 }
@@ -1271,10 +1364,51 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         if (events == carrierEventsByName.end()) {
             continue;
         }
-        if (ownership_detail::carrierNoUseBeforeKill(
-                events->second, carrierExits, carrierContexts,
-                carrierAltGroups, state.backendBindingKey, stmtSeq->second,
-                stmtCtx->second)) {
+        bool noUseBeforeKill = false;
+        const auto cached =
+            flowProofCache.find(state.backendBindingKey);
+        if (cached != flowProofCache.end() &&
+            cached->second.context == stmtCtx->second &&
+            stmtSeq->second < cached->second.validUntil) {
+            noUseBeforeKill = cached->second.noUseBeforeKill;
+        } else {
+            noUseBeforeKill =
+                ownership_detail::carrierNoUseBeforeKill(
+                    events->second, carrierExits, carrierContexts,
+                    carrierAltGroups, state.backendBindingKey,
+                    stmtSeq->second, stmtCtx->second,
+                    flowSegmentCache);
+            // Valid until the next event that can change
+            // the answer: any event after a false result,
+            // the next kill of this binding after a true
+            // one (see flowProofCache in ownership.h).
+            size_t validUntil =
+                std::numeric_limits<size_t>::max();
+            for (const CarrierLivenessEvent& event :
+                 events->second) {
+                if (event.sequence <= stmtSeq->second) {
+                    continue;
+                }
+                if (!noUseBeforeKill ||
+                    (event.kind == CarrierEventKind::Kill &&
+                     event.bindingKey ==
+                         state.backendBindingKey)) {
+                    validUntil = event.sequence;
+                    break;
+                }
+            }
+            for (const CarrierExitEvent& exit : carrierExits) {
+                if (exit.sequence > stmtSeq->second) {
+                    validUntil =
+                        std::min(validUntil, exit.sequence);
+                    break;
+                }
+            }
+            flowProofCache[state.backendBindingKey] =
+                FlowProofCacheEntry{noUseBeforeKill, validUntil,
+                                    stmtCtx->second};
+        }
+        if (noUseBeforeKill) {
             dead.push_back(DeadCarrier{name, borrowIds, state.lexicalBorrow});
         }
     }
@@ -1309,6 +1443,15 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             carrier.lexicalToken.has_value() &&
             it->second.lexicalBorrow->borrowId ==
                 carrier.lexicalToken->borrowId) {
+            BorrowToken released = *carrier.lexicalToken;
+            if (released.carrierBindingKey.empty()) {
+                released.carrierBindingKey =
+                    it->second.backendBindingKey;
+            }
+            if (!released.carrierBindingKey.empty()) {
+                releasedLexicalGuards[released.carrierBindingKey] =
+                    released;
+            }
             it->second.lexicalBorrow.reset();
         }
         // Release by exact borrow id: two shared borrows of one

@@ -2202,19 +2202,20 @@ void OwnershipChecker::adoptClosureValue(
     recordClaimSummary(carrierKey, carrierName,
                        claimSummaryOf(source));
     // A view carrier source (`r.span()` over a `Vec[fn]`, a
-    // `ref Vec[fn]`) is guarded by its own borrow token,
-    // acquired by the carrier binding path; cloning the
-    // receiver's tokens onto it as closure captures would
-    // make the span conflict with the very borrow it
-    // reborrows.
-    if (source) {
-        const ResolvedType sourceType = typeOfExpr(source);
-        if (sourceType.name == "Span" ||
-            sourceType.name == "Str" ||
-            !sourceType.viewKind.empty()) {
-            return;
-        }
-    }
+    // `ref Vec[fn]` alias) still adopts a clone of the
+    // container's capture guards below: its own borrow
+    // token guards the container place, not the ultimate
+    // owners the stored closures capture, so without the
+    // clone the container's guard could only stay lexical
+    // (mutating the source after the alias's last call was
+    // a false reject, while a Span alias released through
+    // its candidate tokens). duplicateClosureCaptureTokens
+    // excludes the source carrier's lexical token and any
+    // view-authorizing token at the same place, so the
+    // clone never duplicates the borrow the alias
+    // reborrows; only capture guards on ultimate owners
+    // travel, tagged with this binding so they end at its
+    // last use.
     if (!carrierKey.empty()) {
         // Record the static Pool claims this binding's call
         // results are proven to carry, or poison the key
@@ -2358,6 +2359,18 @@ void OwnershipChecker::adoptClosureValue(
                 }),
             orphanedCaptureTokens.end());
     }
+    // Tag the pending capture clones before acquiring
+    // candidate provenance below: a move capture of a
+    // `ref mut` carrier (`cell` from `pool.try_get_mut`)
+    // already guards the ultimate owner exclusively under
+    // this carrier, and the candidate set names that same
+    // owner shared through the capture's lexical token.
+    // Acquiring the shared candidate as a sibling of the
+    // exclusive clone conflicted with the very guard the
+    // closure holds; tagged first, the candidate dedup in
+    // acquireCarrierCandidateTokens sees the stronger
+    // guard already in place and skips the duplicate.
+    tagPendingClosureCaptures(carrierKey, frameDepth);
     if (source && !carrierKey.empty() &&
         !dynamic_cast<const IdentExpr*>(source) &&
         typeContainsFnDeep(typeOfExpr(source))) {
@@ -2371,7 +2384,6 @@ void OwnershipChecker::adoptClosureValue(
             const_cast<Expr*>(source), typeOfExpr(source),
             carrierKey, source, 0, false);
     }
-    tagPendingClosureCaptures(carrierKey, frameDepth);
 }
 
 void OwnershipChecker::noteCaptureTokensEnded(
@@ -3428,7 +3440,7 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             }
         }
         candidate.carrierBindingKey = carrierKey;
-        bool alreadyTagged = false;
+        std::optional<BorrowToken> alreadyTagged;
         if (!carrierKey.empty()) {
             for (const auto& [ownerName, ownerState] : varStates) {
                 (void)ownerName;
@@ -3438,13 +3450,34 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                         active.rootBindingIdentity ==
                             candidate.rootBindingIdentity &&
                         active.accessPath == candidate.accessPath &&
-                        active.viewKind == candidate.viewKind) {
-                        alreadyTagged = true;
+                        (active.viewKind == candidate.viewKind ||
+                         (active.viewKind == "ref mut" &&
+                          candidate.viewKind == "ref"))) {
+                        // An exclusive guard already tagged
+                        // with this carrier covers a shared
+                        // candidate for the same place: the
+                        // move-capture clone of a `ref mut`
+                        // carrier guards its owner `ref mut`,
+                        // while candidate provenance names
+                        // the same owner `ref` through the
+                        // capture's lexical token.
+                        alreadyTagged = active;
                     }
                 }
             }
         }
-        if (alreadyTagged) {
+        if (alreadyTagged.has_value()) {
+            // Report the guard already in place: the
+            // receiving carrier's lexical token names it
+            // (a writable `Span[fn]` binding whose
+            // candidate tokens adoptClosureValue acquired
+            // first keeps its proven-mutable lexical
+            // token, instead of an empty acquired set
+            // leaving the binding proof-less). Transient
+            // acquisitions pass an empty carrier key and
+            // never take this path, so no caller releases
+            // a guard it did not acquire here.
+            acquired.push_back(*alreadyTagged);
             continue;
         }
         if (!candidate.originSpan.isValid()) {

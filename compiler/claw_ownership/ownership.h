@@ -309,6 +309,35 @@ struct CarrierAltGroup {
 // in an exported signature across the module boundary.
 struct ClaimEnv;
 
+// One structured-segment transform of the last-use flow
+// proof (ownership_borrow_flow.cpp).
+struct FlowSegmentCacheEntry {
+    bool mayUse = false;
+    bool outgoingLive = false;
+    bool stopLive = false;
+    bool skipLive = false;
+};
+
+// Key of one segment transform within a carrier's cache:
+// sequence range, prefix length, and innermost context.
+struct FlowSegmentKey {
+    size_t lo = 0;
+    size_t hi = 0;
+    size_t prefixLen = 0;
+    const void* innermost = nullptr;
+    bool operator==(const FlowSegmentKey&) const = default;
+};
+
+struct FlowSegmentKeyHash {
+    size_t operator()(const FlowSegmentKey& key) const {
+        size_t hash = key.lo * 1000003u ^ key.hi;
+        hash = hash * 1000003u ^ key.prefixLen;
+        hash = hash * 1000003u ^
+            std::hash<const void*>{}(key.innermost);
+        return hash;
+    }
+};
+
 class OwnershipChecker {
 public:
     void check(ModuleDecl* module, const SemanticAnalyzer& semantic);
@@ -369,6 +398,60 @@ private:
     std::unordered_map<const void*, CarrierAltGroup> carrierAltGroups;
     std::unordered_map<const Stmt*, size_t> stmtSequence;
     std::unordered_map<const Stmt*, std::vector<const void*>> stmtContext;
+    // Memoized flow-proof results by carrier binding key.
+    // The proof is re-asked at every statement for every
+    // live carrier, and each evaluation walks the
+    // structured contexts, so nested scans/loops with a
+    // carrier per level were quartic in depth. An entry is
+    // only reused at the exact structured context it was
+    // proved in: entering a branch changes the answer
+    // with no carrier event in between (`if flag { mutate }
+    // else { f() }` releases in the branch that never
+    // calls, while the proof before the `if` is false).
+    // Within that context a true result stays true until
+    // the carrier's next kill event (the rebind that
+    // creates the next borrow, whose later uses the proof
+    // must judge afresh) and a false result stays false
+    // until the carrier's next event of any kind; either
+    // way reuse stops at the next exit. Cleared with the
+    // walker data in collectLastUses, and saved/restored
+    // around callee-body rechecks like the walker data.
+    struct FlowProofCacheEntry {
+        bool noUseBeforeKill = false;
+        size_t validUntil = 0;
+        std::vector<const void*> context;
+    };
+    std::unordered_map<std::string, FlowProofCacheEntry>
+        flowProofCache;
+    // Memoized structured-segment transforms of the flow
+    // proof, keyed by carrier binding key, sequence range,
+    // and innermost context. A segment transform depends
+    // only on those, so the body segment of each nesting
+    // level is evaluated once per carrier however many
+    // statements ask the proof from inside it; without
+    // this, crossing every repeat level re-evaluated its
+    // body segment per statement per carrier (quartic in
+    // nesting depth). Same clearing/save-restore as
+    // flowProofCache.
+    std::unordered_map<
+        std::string,
+        std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
+                           FlowSegmentKeyHash>>
+        flowSegmentCache;
+    // Lexical guards last-use release has already ended,
+    // by carrier binding key. Release resets the carrier's
+    // lexical borrow, so without this record a loop/scan
+    // body that rebinds the carrier to the same guard
+    // looks like it creates a brand-new guard on every
+    // pass and the second-pass check re-runs nested bodies
+    // exponentially. The record only ever names a guard
+    // the release proof proved dead on every path from
+    // the release point (no read before a kill), so an
+    // entry guard matching it is the same profile the
+    // carrier held before release. Cleared per function
+    // in collectLastUses.
+    std::unordered_map<std::string, BorrowToken>
+        releasedLexicalGuards;
     // Names with a use that may let the value escape the
     // binding's own last use (stored, returned, captured, or
     // handed to a call that may keep it). Only consulted for

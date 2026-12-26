@@ -42,7 +42,11 @@ bool carrierNoUseBeforeKill(
     const std::unordered_map<const void*, CarrierContextInfo>& contexts,
     const std::unordered_map<const void*, CarrierAltGroup>& altGroups,
     const std::string& bindingKey, size_t stmtSequence,
-    const std::vector<const void*>& stmtContext);
+    const std::vector<const void*>& stmtContext,
+    std::unordered_map<
+        std::string,
+        std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
+                           FlowSegmentKeyHash>>& segmentCache);
 
 bool isBorrowRootType(const ResolvedType& type);
 

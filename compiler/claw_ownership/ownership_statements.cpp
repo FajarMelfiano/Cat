@@ -41,6 +41,11 @@ bool fnCategoryTreeDiffers(const ResolvedType& left,
 void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIteration,
                                          LoopEntry entry) {
     const auto baseline = varStates;
+    // Released-guard record as of entry: a guard released
+    // inside the body must not cover an entry guard, only
+    // one release had already proved dead before the loop
+    // (the must-enter scan entry release).
+    const auto baselineReleasedGuards = releasedLexicalGuards;
     const bool baselineReachable = pathReachable;
     const size_t diagnosticsBefore = diagnostics.size();
 
@@ -111,11 +116,88 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
         }
     }
 
+    // Active borrows compare as guard identities, not as
+    // a token list: rebinding a carrier in the body
+    // (`s = a.span()`) mints a fresh token id for the same
+    // guard (same root, path, kind, carrier, and capture
+    // source), and the back-edge merge keeps both the old
+    // and the new token, so the list grows on every pass
+    // even though a later iteration reads exactly the
+    // borrow profile the first one did. The baseline list
+    // can also be shorter than the entry list for the
+    // same guard: last-use release at a must-enter scan
+    // entry already proved the carrier's old borrow dead
+    // (the body rebinds it before any exit read), so its
+    // token is gone from the owner's active list and the
+    // carrier's lexical borrow was reset; the released
+    // guard record (releasedLexicalGuards) still names
+    // the guard the rebind recreates. Comparing lists therefore
+    // re-ran every nested scan/loop body that rebinds a
+    // carrier -- exponential in nesting depth (depth 12
+    // took seconds, depth 16 hung `claw check`).
+    //
+    // The second pass only has work when a later iteration
+    // may hold a guard the first did not: an entry guard
+    // already named by a baseline active token or by a
+    // baseline carrier's lexical borrow is the same guard
+    // profile, and a guard the body kills only makes the
+    // next iteration freer than the first (the lexical
+    // comparison below still catches a carrier rebound to
+    // a different or payload-less value). A genuinely new
+    // guard (a different root, path, kind, carrier, or
+    // capture source reaching the next iteration, such as
+    // a closure first stored into a container in the body)
+    // still differs and re-validates.
+    const auto sameGuard = [](const BorrowToken& a,
+                              const BorrowToken& b) {
+        return a == b &&
+            a.carrierBindingKey == b.carrierBindingKey &&
+            a.captureSourceName == b.captureSourceName &&
+            a.captureSourceBindingIdentity ==
+                b.captureSourceBindingIdentity &&
+            a.moveCarrierCapture == b.moveCarrierCapture &&
+            a.reservedPlace == b.reservedPlace;
+    };
+    std::vector<BorrowToken> baselineLexicalGuards;
+    for (const auto& [key, guard] : baselineReleasedGuards) {
+        (void)key;
+        baselineLexicalGuards.push_back(guard);
+    }
+    for (const auto& [name, state] : baseline) {
+        (void)name;
+        if (state.lexicalBorrow.has_value()) {
+            BorrowToken guard = *state.lexicalBorrow;
+            if (guard.carrierBindingKey.empty()) {
+                guard.carrierBindingKey = state.backendBindingKey;
+            }
+            baselineLexicalGuards.push_back(std::move(guard));
+        }
+    }
+    const auto guardsCovered =
+        [&](const std::vector<BorrowToken>& entryGuards,
+            const std::vector<BorrowToken>& baselineGuards) {
+            for (const BorrowToken& token : entryGuards) {
+                const auto coveredBy =
+                    [&](const std::vector<BorrowToken>& by) {
+                        return std::any_of(
+                            by.begin(), by.end(),
+                            [&](const BorrowToken& other) {
+                                return sameGuard(token, other);
+                            });
+                    };
+                if (!coveredBy(baselineGuards) &&
+                    !coveredBy(baselineLexicalGuards)) {
+                    return false;
+                }
+            }
+            return true;
+        };
     bool entryDiffers = false;
     for (const auto& [name, state] : entryState) {
         const auto& before = baseline.at(name);
         if (state.storageState != before.storageState ||
-            state.activeBorrows != before.activeBorrows ||
+            !guardsCovered(state.activeBorrows,
+                           before.activeBorrows) ||
             state.lexicalBorrow != before.lexicalBorrow ||
             state.isStaticBorrow != before.isStaticBorrow ||
             fnCategoryTreeDiffers(state.type, before.type)) {

@@ -1,7 +1,7 @@
 # Lampiran kanonik sintaks Cat (26 Des 2026)
 
-Basis: commit `fe7addac` (batch integrasi 33; batch
-integrasi 34 di atasnya memperluas entri carrier closure
+Basis: commit `0b72f7be` (batch integrasi 34; residual
+batch integrasi 34 di atasnya memperluas entri carrier closure
 tanpa entri/status baru: provenance parameter `fn` polos —
 closure yang meminjam owner tidak boleh dipasangkan dengan
 input callee yang mungkin mengubah owner itu sebelum
@@ -356,10 +356,11 @@ keputusan desain teratifikasi 23 Des 2026), bentuk di luar irisan ditolak bernam
 
 Basis hitungan: entri tabel lampiran ini sendiri (satu entri = satu
 batas bentuk yang sumbernya menyebut statusnya), dihitung mekanis
-dari kolom Status di atas pada basis `fe7addac` 26 Des 2026 —
-197 entri 126N/6C/63R/2?; batch integrasi 34 memperluas
-cakupan entri carrier closure yang sudah N (parameter
-`fn` polos) tanpa entri/status/ledger baru; slice
+dari kolom Status di atas pada basis `0b72f7be` 26 Des 2026 —
+197 entri 126N/6C/63R/2?; batch integrasi 34 dan
+residualnya memperluas cakupan entri carrier closure
+yang sudah N (parameter `fn` polos, alias kontainer
+closure) tanpa entri/status/ledger baru; slice
 integration batch 32 foreign memecah
 tiga entri R kelompok 9 lama menjadi dua entri N (`as_c_str`
 pinjaman + `[link] libraries`) dan tiga entri R (return/
@@ -376,7 +377,7 @@ di bagian Delta status. Ini bukan hitungan 110 baris FFI maupun
 112 bentuk SFI seed, dan bukan ledger G2 (509 ID:
 101 `[diterima compiler]` / 284 `[diputuskan]` /
 124 `[diusulkan]`, dihitung ulang mekanis dari kolom Label baris
-tabel ledger pada basis `fe7addac` 26 Des 2026, sama dengan
+tabel ledger pada basis `0b72f7be` 26 Des 2026, sama dengan
 ringkasan ledger dan tidak berubah sejak Set/Map/Queue) —
 granularitas entri di sini dipilih per batas status, jadi
 persennya tidak boleh dibaca sebagai persen kelengkapan bahasa.
@@ -1416,3 +1417,39 @@ compiler tidak dijalankan lokal (bukti CI).
   `ref mut` tetap `CAT0101`. Klaim claim sequential
   panic tidak berubah. Basis header dinaikkan
   `c32a3010` → `7c05a054` sesuai disiplin basis checker.
+
+### Residual batch integrasi 34 (26 Des 2026)
+
+- **Delta entri**: tidak ada entri/status baru; total tetap
+  197 entri 126N/6C/63R/2?, ledger G2 tetap 101/509.
+  Entri carrier closure kelompok 8 diperluas: alias
+  kontainer closure `ref`/`ref mut`/field/cabang/rebind
+  dan helper `call_first(ref fs)` menjaga owner tepat
+  selagi alias masih mungkin dipanggil, mutasi sumber
+  sesudah call terakhir sah exact debug+release
+  (`revise_closure_container_alias_native.cat`); mutasi
+  lalu call lagi lewat alias, store closure polos ke
+  successor kontainer/Bag lewat helper, dan forwarding
+  ke successor parameter tetap `CAT0202`
+  (`revise_bad_closure_container_alias_*`,
+  `revise_bad_closure_apply_*`,
+  `revise_bad_closure_param_store_successor`). Store sah
+  lewat successor alias (`stash(f, r)` dengan
+  `r: ref mut Vec[fn]`, lalu call, lalu mutasi) masih
+  false-reject `CAT0202` — sound, belum exact, dicatat
+  apa adanya. Escape closure MIR type-aware: successor
+  scalar (`Vec[Int32]`, field scalar Bag) tidak lagi
+  mewarisi identitas closure, result/ekstraksi
+  may-contain-fn (termasuk shape berisi `Vec[fn]`) tetap
+  terjaga. Tangkapan `move` carrier `ref mut` Pool dan
+  ringkasan pasangan konflik `share` last-use exact
+  (`ok_last(f, ref mut text)`) kembali lolos — keduanya
+  regresi basis batch integrasi 34 yang ditutup audit
+  residual ini. Perf: scan/loop bersarang pengubah
+  binding tidak lagi eksponensial dan gerbang borrow MIR
+  scan must-enter tidak lagi superlinear kuartik, tetapi
+  carrier-per-level depth 200 masih superlinear
+  polinomial (±1,3 dtk Release) — tidak diklaim linear.
+  Basis header dinaikkan `fe7addac` → `0b72f7be` sesuai
+  disiplin basis checker. Bukti changelog
+  `2026-12-26-integrasi34-residual`.
