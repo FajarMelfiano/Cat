@@ -102,6 +102,25 @@ struct BorrowToken {
     }
 };
 
+// The varStates entry a token's active borrows live on.
+// A static Pool root is seeded under both its local name
+// (`pool`, how a direct `pool.take()` spells it) and its
+// module identity (`src.lib::pool`, how a claim summary
+// spells it); keying the entry by the identity for every
+// static token puts a direct take handle and a claim
+// through a closure/maker/import on one active-borrow
+// list, so the two spellings of one root conflict
+// exactly as two of either spelling do. The token's
+// rootName keeps the spelling its diagnostic uses.
+inline std::string borrowTokenRootEntryKey(
+    const BorrowToken& token) {
+    const std::string prefix = "static:";
+    if (token.rootBindingIdentity.rfind(prefix, 0) == 0) {
+        return token.rootBindingIdentity.substr(prefix.size());
+    }
+    return token.rootName;
+}
+
 // Definite-assignment lattice (ratified design decision, 2026-12-22): an uninitialized
 // `var` may be declared, but every read needs the value assigned on
 // every path reaching it. Branch/loop joins keep *why* a value may
@@ -461,6 +480,17 @@ private:
         claimOldValueSummary;
     std::unordered_map<std::string, FnClaimSummary>
         pendingParamClaimSeed;
+    // Static roots each parameter's actual argument
+    // already holds claimed (a `pool.take()` handle, a
+    // `claim()` result, a carrier of one), seeded by a
+    // recheck as a guard token on that parameter: a
+    // claim through another parameter (or a direct
+    // take) while the handle parameter is still live
+    // then conflicts at `check`, and a claim after the
+    // handle's last use releases exactly as a local
+    // handle's does.
+    std::unordered_map<std::string, std::set<std::string>>
+        pendingParamHeldClaimSeed;
     std::unordered_set<std::string> claimRecheckVisited;
     // Declarations whose body may claim a static root
     // (directly, through a parameter closure, or through
@@ -570,6 +600,15 @@ private:
     FnClaimSummary claimEventSummaryIn(
         const Expr* expr, const ClaimEnv& env,
         size_t depth) const;
+    // Exclusive root tokens for the claim obtaining
+    // `expr`'s value makes, resolved at this
+    // instantiation: a bound dispatch whose admitted
+    // implementation claims a static Pool stamps that
+    // root on the result exactly as a direct claim
+    // does, instead of proving no owner from the
+    // contract signature alone.
+    std::vector<BorrowToken> claimEventStaticTokens(
+        const Expr* expr) const;
     // The summary a call to this signature returns:
     // the local fixpoint's, or the nested summary an
     // imported signature carries from its export walk.
@@ -599,6 +638,24 @@ private:
                             const std::string& name,
                             const FnClaimSummary& summary);
     void computeFnClaimSummaries(ModuleDecl* module);
+    // Static roots the value of `expr` already holds
+    // claimed when it is handed over: a take handle, a
+    // claim-function result, a carrier/container of
+    // one, a binding guarding one. A claiming closure
+    // value holds nothing yet (its claim happens when
+    // called), so it contributes no root here.
+    std::set<std::string> heldClaimRootsOf(
+        const Expr* expr) const;
+    // Static roots the caller holds live across this
+    // call, excluding a root whose only live token is
+    // the carrier of an argument binding at its last
+    // use in this call: that claim moves into the
+    // callee as the parameter's held claim, whose
+    // liveness inside the body decides, instead of
+    // staying live for the whole call by fiat.
+    std::set<std::string> liveClaimRootsForCall(
+        const CallExpr* call,
+        const std::vector<const Expr*>& inputs) const;
     void maybeRecheckClaimInstantiation(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);

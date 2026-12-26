@@ -3842,6 +3842,46 @@ run_check_fail "second live claim through imported holder Vec span rejected at c
   "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
 run_check_pass "one extracted claim per container stays accepted" \
   "$FIXTURE_DIR/revise_static_claim_extract_legal.cat"
+run_check_fail "claim through plain fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_direct.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_direct::pool\` while \`revise_bad_static_claim_param_direct::pool\` is still borrowed."
+run_check_fail "claim through maker fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_maker_handle.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_maker_handle::pool\` while \`revise_bad_static_claim_param_maker_handle::pool\` is still borrowed."
+run_check_fail "claim through generic fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_generic.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_generic::pool\` while \`revise_bad_static_claim_param_generic::pool\` is still borrowed."
+run_check_fail "claim through holder field beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_field.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_field::pool\` while \`revise_bad_static_claim_param_field::pool\` is still borrowed."
+run_check_fail "claim through Vec parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_container.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_container::pool\` while \`revise_bad_static_claim_param_container::pool\` is still borrowed."
+run_check_fail "claim through stored fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_store.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_store::pool\` while \`revise_bad_static_claim_param_store::pool\` is still borrowed."
+run_check_fail "claim forwarded through fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_forward.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_forward::pool\` while \`revise_bad_static_claim_param_forward::pool\` is still borrowed."
+run_check_fail "direct take beside handle parameter rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_direct_take.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_direct_take::pool\` while \`revise_bad_static_claim_param_direct_take::pool\` is still borrowed."
+run_check_fail "bound dispatch claim beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_bound_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_bound_dispatch::pool\` while \`revise_bad_static_claim_param_bound_dispatch::pool\` is still borrowed."
+run_check_fail "returned fn parameter claim beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_return.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_return::pool\` while \`pool\` is still borrowed."
+run_check_fail "closure claim beside held handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_held_closure_call.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_held_closure_call::pool\` while \`pool\` is still borrowed."
+run_check_fail "imported fn parameter claim beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_share/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_pass "one claim through plain fn parameter beside different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_param_legal.cat"
+run_check_pass "imported fn parameter claim beside different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_param_share_legal/main.cat"
 run_check_fail "write through ref mut capture alias rejected at check" \
   "$FIXTURE_DIR/revise_bad_closure_refmut_alias_write.cat" \
   "error[CAT0114]: Closure assigns through captured 'r'"

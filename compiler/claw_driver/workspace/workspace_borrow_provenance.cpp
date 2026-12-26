@@ -116,7 +116,66 @@ struct Provenance {
     FnClaimSummary event;
     std::map<std::string, size_t> eventCounts;
     std::map<std::string, EffectKey> eventKeys;
+    // Simultaneity pairs a call obtaining this value
+    // already proved inside the callee (its exported
+    // livePairs, resolved against these inputs): the
+    // claim event recording this value adds them to
+    // the enclosing body's effect summary unchanged.
+    std::set<std::pair<EffectKey, EffectKey>> eventPairs;
 };
+
+bool operator<(const EffectKey& left, const EffectKey& right) {
+    return left.encode() < right.encode();
+}
+
+ClaimEffectSummary::Key effectKeyToSummaryKey(
+    const EffectKey& key) {
+    ClaimEffectSummary::Key result;
+    result.kind =
+        key.kind == EffectKey::Kind::Root
+            ? ClaimEffectSummary::Key::Kind::Root
+            : key.kind == EffectKey::Kind::Param
+                  ? ClaimEffectSummary::Key::Kind::Param
+                  : ClaimEffectSummary::Key::Kind::Dispatch;
+    result.root = key.root;
+    result.dep = key.dep;
+    result.dispatch = key.dispatch;
+    result.dispatch.liveMax = 1;
+    return result;
+}
+
+EffectKey summaryKeyToEffectKey(
+    const ClaimEffectSummary::Key& key) {
+    EffectKey result;
+    result.kind =
+        key.kind == ClaimEffectSummary::Key::Kind::Root
+            ? EffectKey::Kind::Root
+            : key.kind == ClaimEffectSummary::Key::Kind::Param
+                  ? EffectKey::Kind::Param
+                  : EffectKey::Kind::Dispatch;
+    result.root = key.root;
+    result.dep = key.dep;
+    result.dispatch = key.dispatch;
+    return result;
+}
+
+// Record one normalized simultaneity pair of distinct
+// keys; the same key twice is the per-key maximum's
+// business, not a pair.
+void addLivePair(
+    std::set<std::pair<ClaimEffectSummary::Key,
+                       ClaimEffectSummary::Key>>& pairs,
+    const EffectKey& left, const EffectKey& right) {
+    if (left.encode() == right.encode()) {
+        return;
+    }
+    ClaimEffectSummary::Key a = effectKeyToSummaryKey(left);
+    ClaimEffectSummary::Key b = effectKeyToSummaryKey(right);
+    if (b < a) {
+        std::swap(a, b);
+    }
+    pairs.insert({a, b});
+}
 
 void addEventCount(Provenance& prov, const EffectKey& key,
                    size_t count) {
@@ -140,6 +199,8 @@ Provenance joinProvenance(Provenance left, const Provenance& right,
     }
     unionClaimSummary(left.claim, right.claim);
     unionClaimSummary(left.event, right.event);
+    left.eventPairs.insert(right.eventPairs.begin(),
+                           right.eventPairs.end());
     for (const auto& [key, count] : right.eventCounts) {
         const auto found = right.eventKeys.find(key);
         if (found != right.eventKeys.end()) {
@@ -275,7 +336,14 @@ bool provenanceEqual(const Provenance& left,
             return false;
         }
     }
-    return true;
+    const auto pairKeys = [](const Provenance& prov) {
+        std::set<std::pair<std::string, std::string>> keys;
+        for (const auto& [a, b] : prov.eventPairs) {
+            keys.insert({a.encode(), b.encode()});
+        }
+        return keys;
+    };
+    return pairKeys(left) == pairKeys(right);
 }
 
 bool envValueEqual(const EnvValue& left, const EnvValue& right) {
@@ -605,6 +673,8 @@ public:
             size_t& stored = into.paramLiveMax[dep];
             stored = std::max(stored, liveMax);
         }
+        into.livePairs.insert(from.livePairs.begin(),
+                              from.livePairs.end());
         for (const auto& effect : from.dispatches) {
             EffectKey key;
             key.kind = EffectKey::Kind::Dispatch;
@@ -1295,6 +1365,135 @@ private:
                 prov.event.dispatches.push_back(std::move(term));
             }
         }
+        // Simultaneity pairs resolve against the actual
+        // inputs exactly as the maxima above do: a held
+        // input key (depth delta 0) names the claim
+        // obtaining that argument value, an input claim
+        // names its roots/dependencies/dispatches, and
+        // two distinct callee keys resolving to one key
+        // here are two simultaneous claims of it.
+        const auto resolveKey =
+            [&](const ClaimEffectSummary::Key& summaryKey) {
+                std::vector<EffectKey> resolved;
+                if (summaryKey.kind ==
+                    ClaimEffectSummary::Key::Kind::Root) {
+                    EffectKey key;
+                    key.kind = EffectKey::Kind::Root;
+                    key.root = summaryKey.root;
+                    resolved.push_back(key);
+                    return resolved;
+                }
+                if (summaryKey.kind ==
+                    ClaimEffectSummary::Key::Kind::Dispatch) {
+                    auto term = summaryKey.dispatch.term;
+                    for (FnClaimSummary& input : term.inputs) {
+                        input = applyClaimSummary(
+                            input, inputSummaries, &bindings);
+                    }
+                    term.receiverType = substituteType(
+                        term.receiverType, bindings);
+                    for (ResolvedType& arg :
+                         term.contractArgs) {
+                        arg = substituteType(arg, bindings);
+                    }
+                    EffectKey key;
+                    key.kind = EffectKey::Kind::Dispatch;
+                    key.dispatch.term = term;
+                    key.dispatch.depth =
+                        summaryKey.dispatch.depth;
+                    key.dispatch.liveMax = 1;
+                    resolved.push_back(key);
+                    return resolved;
+                }
+                const auto& [path, input, delta] =
+                    summaryKey.dep;
+                if (input >= inputs.size() || delta < 0) {
+                    return resolved;
+                }
+                if (delta == 0) {
+                    for (const auto& [encoded, key] :
+                         inputs[input].eventKeys) {
+                        (void)encoded;
+                        resolved.push_back(key);
+                    }
+                    return resolved;
+                }
+                const FnClaimSummary place =
+                    claimSummaryAtPath(inputs[input].claim,
+                                       path);
+                if (place.unknown) {
+                    return resolved;
+                }
+                if (const auto pathIt = place.claims.find("");
+                    pathIt != place.claims.end()) {
+                    if (const auto depthIt =
+                            pathIt->second.find(
+                                static_cast<size_t>(delta));
+                        depthIt != pathIt->second.end()) {
+                        for (const std::string& root :
+                             depthIt->second) {
+                            EffectKey key;
+                            key.kind = EffectKey::Kind::Root;
+                            key.root = root;
+                            resolved.push_back(key);
+                        }
+                    }
+                }
+                if (const auto pathIt =
+                        place.paramDeps.find("");
+                    pathIt != place.paramDeps.end()) {
+                    for (const size_t depDepth :
+                         {size_t{0},
+                          static_cast<size_t>(delta)}) {
+                        const auto found =
+                            pathIt->second.find(depDepth);
+                        if (found == pathIt->second.end()) {
+                            continue;
+                        }
+                        for (const auto& [innerPath, inner,
+                                          innerDelta] :
+                             found->second) {
+                            EffectKey key;
+                            key.kind = EffectKey::Kind::Param;
+                            key.dep = {innerPath, inner,
+                                       delta + innerDelta};
+                            resolved.push_back(key);
+                        }
+                    }
+                }
+                for (auto term : place.dispatches) {
+                    if (!term.path.empty() ||
+                        !term.resultPath.empty()) {
+                        continue;
+                    }
+                    if (term.onlyDepth == 0 ||
+                        term.onlyDepth ==
+                            static_cast<size_t>(delta)) {
+                        term.onlyDepth = 1;
+                        term.depthDelta += 1 - delta;
+                        EffectKey key;
+                        key.kind = EffectKey::Kind::Dispatch;
+                        key.dispatch.term = term;
+                        key.dispatch.depth = 1;
+                        key.dispatch.liveMax = 1;
+                        resolved.push_back(key);
+                    }
+                }
+                return resolved;
+            };
+        for (const auto& [left, right] : effects.livePairs) {
+            for (const EffectKey& a : resolveKey(left)) {
+                for (const EffectKey& b : resolveKey(right)) {
+                    if (a.encode() == b.encode()) {
+                        addEventCount(prov, a, 2);
+                    } else if (b.encode() < a.encode()) {
+                        prov.eventPairs.insert({b, a});
+                    } else {
+                        prov.eventPairs.insert({a, b});
+                    }
+                }
+            }
+        }
     }
 
     // Record one claim event in the current body: the
@@ -1310,6 +1509,12 @@ private:
             tracker.effects.unknown = true;
             return;
         }
+        // Pairs a callee already proved ride along even
+        // when this call itself claims nothing (two
+        // held handles used together inside it).
+        for (const auto& [left, right] : prov.eventPairs) {
+            addLivePair(tracker.effects.livePairs, left, right);
+        }
         if (prov.eventCounts.empty()) {
             return;
         }
@@ -1318,8 +1523,13 @@ private:
         std::map<std::string, EffectKey> liveKeys =
             tracker.escapingKeys;
         for (const auto& [name, value] : env) {
+            // A binding never read, or read for the last
+            // time before this statement, holds nothing
+            // live here: a sequential claim after its
+            // last use compiles and panics by the
+            // take-once contract, exactly as in one body.
             const auto lastUse = lastUseOrdinals.find(name);
-            if (lastUse != lastUseOrdinals.end() &&
+            if (lastUse == lastUseOrdinals.end() ||
                 lastUse->second < currentOrdinal) {
                 continue;
             }
@@ -1338,7 +1548,19 @@ private:
             }
             const EffectKey& key = keyIt->second;
             const size_t candidate = live[encoded] + count;
-            if (key.kind == EffectKey::Kind::Root) {
+            // A held input claim (depth delta 0) is not
+            // a claim event: carrying the handle into a
+            // tuple/shape claims nothing new, and
+            // counting it beside the parameter's own
+            // live entry would name one handle twice.
+            // Its simultaneity with a real claim is the
+            // pair below.
+            const bool heldKey =
+                key.kind == EffectKey::Kind::Param &&
+                std::get<2>(key.dep) == 0;
+            if (heldKey) {
+                // pairs only, recorded below
+            } else if (key.kind == EffectKey::Kind::Root) {
                 size_t& stored =
                     tracker.effects.rootLiveMax[key.root];
                 stored = std::max(stored, candidate);
@@ -1363,6 +1585,28 @@ private:
                     effect.liveMax = candidate;
                     tracker.effects.dispatches.push_back(
                         std::move(effect));
+                }
+            }
+            // Simultaneity the per-key maximum cannot
+            // name: this claim beside every other claim
+            // already live (a held handle parameter, an
+            // earlier claim result, an escaped store)
+            // and beside the other claims this same
+            // value makes. The importer resolves both
+            // keys and rejects only when they name one
+            // root, so a different pool stays legal.
+            for (const auto& [liveEncoded, liveKey] : liveKeys) {
+                if (liveEncoded != encoded &&
+                    live[liveEncoded] >= 1) {
+                    addLivePair(tracker.effects.livePairs, key,
+                                liveKey);
+                }
+            }
+            for (const auto& [otherEncoded, otherKey] :
+                 prov.eventKeys) {
+                if (otherEncoded != encoded) {
+                    addLivePair(tracker.effects.livePairs, key,
+                                otherKey);
                 }
             }
         }
@@ -1667,6 +1911,27 @@ private:
             param.paramIndex = i;
             param.prov.claim.paramDeps[""][0].insert(
                 {"", i, 0});
+            // The input value may already hold a static
+            // claim (a take handle handed over, a carrier
+            // of one): seed it live under the held key
+            // (depth delta 0), so a claim event beside
+            // this parameter while it is still live
+            // records a simultaneity pair. A plain value
+            // resolves the held key to no root at the
+            // importer, and a handle whose last use
+            // precedes the claim is excluded by the
+            // tracker's liveness, so sequential bodies
+            // record no pair.
+            if (!pattern.has_value() ||
+                patternCarriesBorrow(*pattern) ||
+                patternMayHoldFn(*pattern)) {
+                EffectKey held;
+                held.kind = EffectKey::Kind::Param;
+                held.dep = {"", i, 0};
+                addEventCount(param.prov, held, 1);
+                param.liveClaims[held.encode()] = 1;
+                param.liveClaimKeys[held.encode()] = held;
+            }
             env[fn.params[i].name] = param;
         }
         std::vector<Provenance> returns;
@@ -1822,8 +2087,15 @@ private:
             return pattern;
         }
         ResolvedType pattern;
-        pattern.name = node->isTuple ? "Tuple"
-                                     : canonicalHead(node->name);
+        // A plain `fn` type node carries no name: spell
+        // the pattern `Fn` so a call through a `fn`
+        // parameter infers its return pattern (the last
+        // param) and a claimed handle binding keeps its
+        // container type for builtin extraction.
+        pattern.name = node->isFnType
+            ? "Fn"
+            : node->isTuple ? "Tuple"
+                            : canonicalHead(node->name);
         pattern.isGeneric =
             std::find(frame.typeParams.begin(),
                       frame.typeParams.end(),
@@ -2506,6 +2778,18 @@ private:
                 if (callee->name == "Ok" || callee->name == "Fail") {
                     return plain("Result");
                 }
+                // A plain `fn` parameter/binding call
+                // returns the pattern's last param: without
+                // it a claimed handle binding lost its
+                // container type and builtin extraction
+                // through it poisoned the exported effects.
+                if (const auto found = env.find(callee->name);
+                    found != env.end() &&
+                    found->second.typePattern.has_value() &&
+                    found->second.typePattern->name == "Fn" &&
+                    !found->second.typePattern->params.empty()) {
+                    return found->second.typePattern->params.back();
+                }
                 const auto siblings = functions.find(callee->name);
                 if (siblings != functions.end() &&
                     siblings->second.size() == 1) {
@@ -2568,7 +2852,18 @@ private:
                 }
                 if (member->member == "take" &&
                     receiver.has_value()) {
-                    return stripPatternView(*receiver);
+                    // The exclusive handle is a `ref mut`
+                    // view of the Pool, not an owned Pool:
+                    // stripping the view made a closure
+                    // returning `pool.take()` directly
+                    // prove no claim at all in its exported
+                    // nested summary, unlike one returning
+                    // a `claim()` handle.
+                    ResolvedType pattern =
+                        stripPatternView(*receiver);
+                    pattern.viewKind = "ref mut";
+                    pattern.category = TypeCategory::View;
+                    return pattern;
                 }
                 if (member->member == "len" ||
                     member->member == "capacity") {
@@ -3420,6 +3715,7 @@ private:
             captured.event = FnClaimSummary{};
             captured.eventCounts.clear();
             captured.eventKeys.clear();
+            captured.eventPairs.clear();
             return captured;
         }
         if (const auto* ident = dynamic_cast<const IdentExpr*>(expr)) {
@@ -4195,6 +4491,66 @@ private:
                                         args);
                 }
             }
+            // Builtin container extraction claims nothing
+            // itself: the element claim rides the receiver
+            // summary. This must precede the sibling lookup,
+            // whose proven effects for `Pool.get` and kin
+            // are unknown (raw element access) and would
+            // poison the whole exported effect summary of a
+            // body that merely reads through a claimed
+            // handle, letting two live claims at the
+            // importer pass `check`.
+            if (objectIsValue &&
+                (receiverType == "Vec" ||
+                 receiverType == "Array" ||
+                 receiverType == "Span" ||
+                 receiverType == "Queue" ||
+                 receiverType == "Map" ||
+                 receiverType == "Set" ||
+                 receiverType == "Arena" ||
+                 receiverType == "Pool" ||
+                 receiverType == "Anchor")) {
+                const std::string& method = member->member;
+                const bool arenaLike =
+                    receiverType == "Arena" ||
+                    receiverType == "Pool" ||
+                    receiverType == "Anchor";
+                std::optional<FnClaimSummary> extracted;
+                if ((method == "get" || method == "get_mut") &&
+                    arenaLike) {
+                    extracted = claimSummaryAtPath(
+                        receiver.claim, "[]");
+                } else if (((method == "get" ||
+                             method == "get_mut" ||
+                             method == "remove") &&
+                            receiverType == "Map") ||
+                           ((method == "try_get" ||
+                             method == "try_get_mut") &&
+                            arenaLike) ||
+                           (method == "pop" &&
+                            (receiverType == "Vec" ||
+                             receiverType == "Queue")) ||
+                           (method == "span" &&
+                            (receiverType == "Vec" ||
+                             receiverType == "Array" ||
+                             receiverType == "Span"))) {
+                    extracted = receiver.claim;
+                } else if (method == "try_span" &&
+                           (receiverType == "Vec" ||
+                            receiverType == "Array" ||
+                            receiverType == "Span")) {
+                    extracted = prefixedClaimSummary(
+                        receiver.claim, "[]");
+                }
+                if (extracted.has_value()) {
+                    Provenance result = receiver;
+                    result.claim = *extracted;
+                    result.event = FnClaimSummary{};
+                    result.eventCounts.clear();
+                    result.eventKeys.clear();
+                    return result;
+                }
+            }
             const auto siblings =
                 methods.find(receiverType + "." + member->member);
             if (!receiverType.empty() && siblings != methods.end()) {
@@ -4756,6 +5112,7 @@ private:
         value.event = FnClaimSummary{};
         value.eventCounts.clear();
         value.eventKeys.clear();
+        value.eventPairs.clear();
         return value;
     }
 
@@ -5321,6 +5678,14 @@ void deriveExportedViewReturnSource(
             proven.storeClaimSummaries;
         signature.storeClaimSummariesProven =
             proven.storeClaimSummariesProven;
+        // The conflict pairs travel with the store
+        // effects: without them an imported `ok_last`
+        // (call the closure, then change the owner)
+        // decided conservatively at the importer and
+        // rejected the exact last-use alias.
+        signature.fnConflictPairs = proven.fnConflictPairs;
+        signature.fnMutatedPaths = proven.fnMutatedPaths;
+        signature.fnConflictProven = proven.fnConflictProven;
         if (!returnCarries ||
             signature.hasViewReturnSourceSummary()) {
             return;

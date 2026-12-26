@@ -1592,6 +1592,18 @@ ADMITTED = {
     "static-claim-extract-native": (
         FIXTURES / "revise_static_claim_extract_native.cat",
         "41\n42\n0\n0\n0\n0\n"),
+    # One claim through a plain `fn` parameter beside a
+    # different Pool's handle (maker and direct closure)
+    # runs exact in both modes.
+    "static-claim-param-native": (
+        FIXTURES / "revise_static_claim_param_native.cat",
+        "41\n0\n0\n41\n0\n0\n"),
+    # The imported share form of the same legal call.
+    "static-claim-param-share-legal-native": (
+        FRONTEND
+        / "revise_static_claim_param_share_legal"
+        / "main.cat",
+        "41\n0\n"),
     # Formerly staged in the closure slice, native through
     # the parity admission/ABI (integration batch 29 union): a move
     # capture of a Span whose owner outlives the closure's
@@ -1750,6 +1762,19 @@ PANICS = {
         "panic: static value was already taken"),
     "static-claim-extract-twice-panic-release": (
         FIXTURES / "revise_static_claim_extract_twice_panic.cat",
+        True, "0\n",
+        "panic: static value was already taken"),
+    # Sequential claim through a plain `fn` parameter
+    # after the handle's last use compiles, then panics
+    # by the take-once contract in both modes.
+    "static-claim-param-sequential-panic": (
+        FIXTURES
+        / "revise_static_claim_param_sequential_panic.cat",
+        False, "0\n",
+        "panic: static value was already taken"),
+    "static-claim-param-sequential-panic-release": (
+        FIXTURES
+        / "revise_static_claim_param_sequential_panic.cat",
         True, "0\n",
         "panic: static value was already taken"),
 }

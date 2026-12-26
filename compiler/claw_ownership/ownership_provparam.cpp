@@ -1541,6 +1541,7 @@ bool OwnershipChecker::provParamRecheck(
 
     const auto runBody = [&](bool seeded) {
         pendingParamClaimSeed.clear();
+        pendingParamHeldClaimSeed.clear();
         pendingTypeBindingSeed = bindings;
         pendingLiveClaimRoots.clear();
         pendingProvParamSeed =

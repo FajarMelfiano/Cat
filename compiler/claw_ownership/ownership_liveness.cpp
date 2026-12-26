@@ -1332,7 +1332,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         if (carrier.lexicalToken.has_value() &&
             carrier.lexicalToken->borrowId == 0) {
             const BorrowToken& token = *carrier.lexicalToken;
-            const auto rootIt = varStates.find(token.rootName);
+            const auto rootIt = varStates.find(borrowTokenRootEntryKey(token));
             if (rootIt != varStates.end() &&
                 rootIt->second.bindingIdentity == token.rootBindingIdentity) {
                 auto& borrows = rootIt->second.activeBorrows;

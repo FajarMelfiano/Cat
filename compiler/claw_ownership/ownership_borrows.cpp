@@ -151,7 +151,7 @@ void OwnershipChecker::releaseBorrowTokenById(
         token.rootBindingIdentity.empty()) {
         return;
     }
-    const auto it = varStates.find(token.rootName);
+    const auto it = varStates.find(borrowTokenRootEntryKey(token));
     if (it == varStates.end() ||
         it->second.bindingIdentity !=
             token.rootBindingIdentity) {
@@ -596,6 +596,18 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
         // same way. The lexical token alone names only the
         // first candidate.
         std::vector<BorrowToken> candidates;
+        // The binding's lexical token leads: it is the
+        // authorizing borrow a derived guard nests under.
+        // A tagged guard at the same place (the pick
+        // scrutinee token a payload binding adopted)
+        // winning the dedup instead made a closure
+        // capturing the payload conflict with the
+        // payload's own lexical borrow, which no
+        // ancestor exemption named.
+        if (it->second.lexicalBorrow.has_value()) {
+            addBorrowCandidate(
+                candidates, *it->second.lexicalBorrow);
+        }
         // The binding's own key names its guard tokens
         // even when this use ident carries no key (a
         // maker-call result, a container slot): without
@@ -1093,6 +1105,10 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
                 methodSignature.has_value()
                     ? &methodSignature->function
                     : signature);
+            for (const BorrowToken& token :
+                 claimEventStaticTokens(call)) {
+                addBorrowCandidate(candidates, token);
+            }
             if (known && borrowCandidatesUsable(candidates)) {
                 return candidates;
             }
@@ -1208,6 +1224,10 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
             methodSignature.has_value()
                 ? &methodSignature->function
                 : signature);
+        for (const BorrowToken& token :
+             claimEventStaticTokens(call)) {
+            addBorrowCandidate(candidates, token);
+        }
         if (!known || candidates.empty() ||
             !borrowCandidatesUsable(candidates)) {
             // No borrow-typed input at all also stays
@@ -1806,7 +1826,7 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
             "Cannot safely track the owner of this borrowed view. Hint: bind the owner to a local variable before creating the view.");
         return false;
     }
-    const auto it = varStates.find(token.rootName);
+    const auto it = varStates.find(borrowTokenRootEntryKey(token));
     if (it == varStates.end() || !isBorrowRootType(it->second.type) ||
         it->second.bindingIdentity != token.rootBindingIdentity) {
         return false;
@@ -1857,7 +1877,7 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
 }
 
 void OwnershipChecker::releaseBorrowToken(const BorrowToken& token) {
-    const auto it = varStates.find(token.rootName);
+    const auto it = varStates.find(borrowTokenRootEntryKey(token));
     if (token.rootBindingIdentity.empty() || it == varStates.end() || !isBorrowRootType(it->second.type) ||
         it->second.bindingIdentity != token.rootBindingIdentity) {
         return;
@@ -1901,7 +1921,7 @@ void OwnershipChecker::checkWriteThroughCarrier(const AstNode* node, const Track
         return;
     }
     const BorrowToken& own = *state.lexicalBorrow;
-    const auto rootIt = varStates.find(own.rootName);
+    const auto rootIt = varStates.find(borrowTokenRootEntryKey(own));
     if (rootIt == varStates.end() ||
         rootIt->second.bindingIdentity != own.rootBindingIdentity) {
         return;
@@ -3370,6 +3390,42 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                 candidate.reborrowAncestorIds.end()) {
             candidate.reborrowAncestorIds.push_back(
                 sourceBorrowId);
+        }
+        // A live token nested under the candidate's
+        // source token is the very borrow this guard
+        // derives from (a pick payload's lexical token
+        // under its scrutinee guard, captured by a
+        // closure): the shared guard clone coexists with
+        // it, exactly as it coexists with the source.
+        // Without this the closure capturing the payload
+        // conflicted with the payload's own borrow.
+        if (sourceBorrowId != 0 &&
+            candidate.viewKind != "ref mut") {
+            for (const auto& [ownerName, ownerState] :
+                 varStates) {
+                (void)ownerName;
+                for (const BorrowToken& active :
+                     ownerState.activeBorrows) {
+                    if (active.rootBindingIdentity ==
+                            candidate.rootBindingIdentity &&
+                        std::find(
+                            active.reborrowAncestorIds.begin(),
+                            active.reborrowAncestorIds.end(),
+                            sourceBorrowId) !=
+                            active.reborrowAncestorIds.end() &&
+                        std::find(
+                            candidate.reborrowAncestorIds
+                                .begin(),
+                            candidate.reborrowAncestorIds
+                                .end(),
+                            active.borrowId) ==
+                            candidate.reborrowAncestorIds
+                                .end()) {
+                        candidate.reborrowAncestorIds.push_back(
+                            active.borrowId);
+                    }
+                }
+            }
         }
         candidate.carrierBindingKey = carrierKey;
         bool alreadyTagged = false;

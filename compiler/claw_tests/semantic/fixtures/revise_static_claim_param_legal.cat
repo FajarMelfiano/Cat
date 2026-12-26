@@ -1,0 +1,26 @@
+// One claim through a plain `fn` parameter beside a
+// handle of a different Pool stays legal, a sequential
+// claim after the handle's last use compiles (it
+// panics by the take-once contract when run, pinned
+// by the native panic fixture).
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static other: Pool[Int32, 4] = Pool[Int32, 4].new()
+static third: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn make() -> fn() -> ref mut Pool[Int32, 4] { return || pool.take() }
+fn evil(f: fn() -> ref mut Pool[Int32, 4], p: ref mut Pool[Int32, 4]) -> Int32 {
+    var a = f()
+    println(a.len())
+    println(p.len())
+    return 0
+}
+fn seq(f: fn() -> ref mut Pool[Int32, 4], p: ref mut Pool[Int32, 4]) -> Int32 {
+    println(p.len())
+    var a = f()
+    println(a.len())
+    return 0
+}
+fn main() -> Int32 {
+    println(evil(make(), other.take()))
+    println(seq(|| third.take(), third.take()))
+    return 0
+}

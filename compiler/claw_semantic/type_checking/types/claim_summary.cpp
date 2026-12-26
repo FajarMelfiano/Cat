@@ -147,11 +147,37 @@ bool FnClaimSummary::operator==(const FnClaimSummary& other) const {
     return summaryKey(*this, 0) == summaryKey(other, 0);
 }
 
+namespace {
+
+std::string effectKeyString(const ClaimEffectSummary::Key& key) {
+    if (key.kind == ClaimEffectSummary::Key::Kind::Root) {
+        return "R\x1f" + key.root;
+    }
+    if (key.kind == ClaimEffectSummary::Key::Kind::Param) {
+        const auto& [path, input, delta] = key.dep;
+        return "P\x1f" + path + "\x1f" + std::to_string(input) +
+            "\x1f" + std::to_string(delta);
+    }
+    return "D\x1f" + dispatchKey(key.dispatch.term, 0) + "\x1f" +
+        std::to_string(key.dispatch.depth);
+}
+
+} // namespace
+
+bool ClaimEffectSummary::Key::operator==(const Key& other) const {
+    return effectKeyString(*this) == effectKeyString(other);
+}
+
+bool ClaimEffectSummary::Key::operator<(const Key& other) const {
+    return effectKeyString(*this) < effectKeyString(other);
+}
+
 bool ClaimEffectSummary::operator==(
     const ClaimEffectSummary& other) const {
     if (unknown != other.unknown ||
         rootLiveMax != other.rootLiveMax ||
         paramLiveMax != other.paramLiveMax ||
+        livePairs != other.livePairs ||
         dispatches.size() != other.dispatches.size()) {
         return false;
     }

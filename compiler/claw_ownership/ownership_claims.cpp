@@ -690,6 +690,29 @@ Summary OwnershipChecker::claimEventSummaryIn(
             if (proven) {
                 return event;
             }
+            // A bound dispatch claims what the admitted
+            // implementation claims: record the effect
+            // term the instantiation resolves, instead
+            // of proving no claim from the contract
+            // signature's empty static-claim set.
+            if (const auto* member =
+                    dynamic_cast<const MemberExpr*>(
+                        call->callee.get())) {
+                const std::vector<Summary> inputs =
+                    claimCallInputs(call, methodSignature, env,
+                                    depth + 1);
+                if (const auto dispatch = dispatchSummaryForCall(
+                        call, sig, methodSignature, inputs,
+                        typeOfExpr(member->object.get()))) {
+                    Summary event = substituteClaimSummaryTypes(
+                        *dispatch, claimTypeBindings);
+                    for (auto& term : event.dispatches) {
+                        term.effect = true;
+                        term.onlyDepth = 1;
+                    }
+                    return event;
+                }
+            }
             if (sig->viewReturnSourceProven &&
                 sig->hasViewReturnSourceSummary()) {
                 return Summary{};
@@ -786,6 +809,43 @@ OwnershipChecker::viewClaimsIn(const Expr* expr,
         }
     }
     return rootsAtClaimDepth(resolved, 1);
+}
+
+std::vector<BorrowToken>
+OwnershipChecker::claimEventStaticTokens(
+    const Expr* expr) const {
+    std::vector<BorrowToken> tokens;
+    if (!expr) {
+        return tokens;
+    }
+    ClaimEnv env;
+    const Summary event = claimEventSummaryIn(expr, env, 0);
+    if (event.unknown) {
+        return tokens;
+    }
+    const Summary resolved = resolveClaimDispatches(event);
+    if (resolved.unknown) {
+        return tokens;
+    }
+    for (const std::string& root :
+         rootsAtClaimDepth(resolved, 1)) {
+        // Only a qualified static root stamps a claim
+        // token: an unqualified root here names a local
+        // owner place (a `try_get_mut` cell of a local
+        // Pool), whose borrow token the candidate set
+        // already carries; stamping it again as a
+        // static claim made the closure capturing the
+        // cell conflict with itself.
+        if (root.find("::") == std::string::npos) {
+            continue;
+        }
+        BorrowToken token;
+        token.rootName = root;
+        token.viewKind = "ref mut";
+        token.rootBindingIdentity = "static:" + root;
+        tokens.push_back(std::move(token));
+    }
+    return tokens;
 }
 
 // Summary of a value that may hold a closure (directly,
@@ -2041,189 +2101,200 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
     // Which bodies may claim at all: a call whose
     // summary/effects name a claim, a dispatch, a
     // closure call of unknown or claiming provenance,
-    // or a direct take. A generic instantiation or a
-    // call under a live caller claim rechecks exactly
-    // these bodies.
-    for (FnDecl* fn : decls) {
-        const FunctionSignature* signature =
-            semantic->lookupFunctionSignature(fn);
-        if (!signature || signature->identity.empty() ||
-            !fn->body) {
-            continue;
-        }
-        bool mayClaim = false;
-        std::function<void(const BlockStmt*)> scanBlock;
-        const std::function<void(const Expr*)> scanExpr =
-            [&](const Expr* expr) {
-            if (!expr || mayClaim) {
-                return;
+    // a direct take, or a call to a local body that
+    // may claim (a forwarder handing its handle
+    // parameter to a claiming callee claims through
+    // it, so the set is a fixpoint over the module).
+    // A generic instantiation, a call under a live
+    // caller claim, or a call handing over a held
+    // claim rechecks exactly these bodies.
+    for (int pass = 0; pass < 32; ++pass) {
+        const size_t beforePass = fnMayClaim.size();
+        for (FnDecl* fn : decls) {
+            const FunctionSignature* signature =
+                semantic->lookupFunctionSignature(fn);
+            if (!signature || signature->identity.empty() ||
+                !fn->body) {
+                continue;
             }
-            if (const auto* call =
-                    dynamic_cast<const CallExpr*>(expr)) {
-                if (const auto* member =
-                        dynamic_cast<const MemberExpr*>(
-                            call->callee.get());
-                    member && member->member == "take") {
-                    if (const auto* ident =
-                            dynamic_cast<const IdentExpr*>(
-                                member->object.get());
-                        ident &&
-                        staticPoolTypes.contains(ident->name)) {
-                        mayClaim = true;
-                        return;
+            bool mayClaim = false;
+            std::function<void(const BlockStmt*)> scanBlock;
+            const std::function<void(const Expr*)> scanExpr =
+                [&](const Expr* expr) {
+                if (!expr || mayClaim) {
+                    return;
+                }
+                if (const auto* call =
+                        dynamic_cast<const CallExpr*>(expr)) {
+                    if (const auto* member =
+                            dynamic_cast<const MemberExpr*>(
+                                call->callee.get());
+                        member && member->member == "take") {
+                        if (const auto* ident =
+                                dynamic_cast<const IdentExpr*>(
+                                    member->object.get());
+                            ident &&
+                            staticPoolTypes.contains(ident->name)) {
+                            mayClaim = true;
+                            return;
+                        }
                     }
-                }
-                const FunctionSignature* callSig =
-                    resolveCallSignature(call->callee.get());
-                const auto methodSig =
-                    resolveMethodSignature(call->callee.get());
-                const FunctionSignature* sig =
-                    methodSig.has_value() ? &methodSig->function
-                                          : callSig;
-                if (sig) {
-                    if (!sig->viewReturnStaticClaims.empty() ||
-                        (sig->claimEffects.has_value() &&
-                         sig->claimEffects->hasEffects())) {
-                        mayClaim = true;
-                        return;
+                    const FunctionSignature* callSig =
+                        resolveCallSignature(call->callee.get());
+                    const auto methodSig =
+                        resolveMethodSignature(call->callee.get());
+                    const FunctionSignature* sig =
+                        methodSig.has_value() ? &methodSig->function
+                                              : callSig;
+                    if (sig) {
+                        if (!sig->viewReturnStaticClaims.empty() ||
+                            fnMayClaim.contains(sig->identity) ||
+                            (sig->claimEffects.has_value() &&
+                             sig->claimEffects->hasEffects())) {
+                            mayClaim = true;
+                            return;
+                        }
+                        if (const auto summary =
+                                claimSummaryForSignature(sig);
+                            summary.has_value() &&
+                            summary->hasClaims()) {
+                            mayClaim = true;
+                            return;
+                        }
+                        if (!sig->contractIdentity.empty() ||
+                            !sig->contractName.empty()) {
+                            mayClaim = true;
+                            return;
+                        }
+                    } else {
+                        const Summary callee =
+                            claimSummaryOf(call->callee.get());
+                        if (callee.unknown || callee.hasClaims() ||
+                            !callee.paramDeps.empty()) {
+                            mayClaim = true;
+                            return;
+                        }
                     }
-                    if (const auto summary =
-                            claimSummaryForSignature(sig);
-                        summary.has_value() &&
-                        summary->hasClaims()) {
-                        mayClaim = true;
-                        return;
+                    scanExpr(call->callee.get());
+                    for (const auto& arg : call->args) {
+                        scanExpr(arg.get());
                     }
-                    if (!sig->contractIdentity.empty() ||
-                        !sig->contractName.empty()) {
-                        mayClaim = true;
-                        return;
+                    return;
+                }
+                if (dynamic_cast<const ClosureExpr*>(expr)) {
+                    return; // claims when called, via its summary
+                }
+                if (const auto* binary =
+                        dynamic_cast<const BinaryExpr*>(expr)) {
+                    scanExpr(binary->left.get());
+                    scanExpr(binary->right.get());
+                } else if (const auto* unary =
+                               dynamic_cast<const UnaryExpr*>(expr)) {
+                    scanExpr(unary->operand.get());
+                } else if (const auto* member =
+                               dynamic_cast<const MemberExpr*>(expr)) {
+                    scanExpr(member->object.get());
+                } else if (const auto* index =
+                               dynamic_cast<const IndexExpr*>(expr)) {
+                    scanExpr(index->object.get());
+                    scanExpr(index->index.get());
+                } else if (const auto* borrow =
+                               dynamic_cast<const BorrowExpr*>(expr)) {
+                    scanExpr(borrow->target.get());
+                } else if (const auto* tuple =
+                               dynamic_cast<const TupleExpr*>(expr)) {
+                    for (const auto& element : tuple->elements) {
+                        scanExpr(element.get());
                     }
-                } else {
-                    const Summary callee =
-                        claimSummaryOf(call->callee.get());
-                    if (callee.unknown || callee.hasClaims() ||
-                        !callee.paramDeps.empty()) {
-                        mayClaim = true;
-                        return;
+                } else if (const auto* array =
+                               dynamic_cast<const ArrayExpr*>(expr)) {
+                    for (const auto& element : array->elements) {
+                        scanExpr(element.get());
                     }
-                }
-                scanExpr(call->callee.get());
-                for (const auto& arg : call->args) {
-                    scanExpr(arg.get());
-                }
-                return;
-            }
-            if (dynamic_cast<const ClosureExpr*>(expr)) {
-                return; // claims when called, via its summary
-            }
-            if (const auto* binary =
-                    dynamic_cast<const BinaryExpr*>(expr)) {
-                scanExpr(binary->left.get());
-                scanExpr(binary->right.get());
-            } else if (const auto* unary =
-                           dynamic_cast<const UnaryExpr*>(expr)) {
-                scanExpr(unary->operand.get());
-            } else if (const auto* member =
-                           dynamic_cast<const MemberExpr*>(expr)) {
-                scanExpr(member->object.get());
-            } else if (const auto* index =
-                           dynamic_cast<const IndexExpr*>(expr)) {
-                scanExpr(index->object.get());
-                scanExpr(index->index.get());
-            } else if (const auto* borrow =
-                           dynamic_cast<const BorrowExpr*>(expr)) {
-                scanExpr(borrow->target.get());
-            } else if (const auto* tuple =
-                           dynamic_cast<const TupleExpr*>(expr)) {
-                for (const auto& element : tuple->elements) {
-                    scanExpr(element.get());
-                }
-            } else if (const auto* array =
-                           dynamic_cast<const ArrayExpr*>(expr)) {
-                for (const auto& element : array->elements) {
-                    scanExpr(element.get());
-                }
-            } else if (const auto* shape =
-                           dynamic_cast<const ShapeInitExpr*>(expr)) {
-                for (const auto& field : shape->fields) {
-                    scanExpr(field.value.get());
-                }
-            } else if (const auto* fstring =
-                           dynamic_cast<const FStringExpr*>(expr)) {
-                for (const auto& part : fstring->parts) {
-                    scanExpr(part.expr.get());
-                }
-            } else if (const auto* ifExpr =
-                           dynamic_cast<const IfExpr*>(expr)) {
-                scanExpr(ifExpr->condition.get());
-                scanBlock(ifExpr->thenBlock.get());
-                scanBlock(ifExpr->elseBlock.get());
-            } else if (const auto* pick =
-                           dynamic_cast<const PickExpr*>(expr)) {
-                scanExpr(pick->value.get());
-                for (const PickBranch& branch : pick->branches) {
-                    scanBlock(branch.body.get());
-                }
-            }
-        };
-        scanBlock = [&](const BlockStmt* block) {
-            if (!block || mayClaim) {
-                return;
-            }
-            for (const auto& stmtPtr : block->statements) {
-                const Stmt* stmt = stmtPtr.get();
-                if (const auto* binding =
-                        dynamic_cast<const BindingStmt*>(stmt)) {
-                    scanExpr(binding->value.get());
-                } else if (const auto* assign =
-                               dynamic_cast<const AssignStmt*>(stmt)) {
-                    scanExpr(assign->target.get());
-                    scanExpr(assign->value.get());
-                } else if (const auto* ret =
-                               dynamic_cast<const ReturnStmt*>(stmt)) {
-                    scanExpr(ret->value.get());
-                } else if (const auto* exprStmt =
-                               dynamic_cast<const ExprStmt*>(stmt)) {
-                    scanExpr(exprStmt->expr.get());
-                } else if (const auto* nested =
-                               dynamic_cast<const BlockStmt*>(stmt)) {
-                    scanBlock(nested);
-                } else if (const auto* scope =
-                               dynamic_cast<const ScopeStmt*>(stmt)) {
-                    scanBlock(scope->body.get());
-                } else if (const auto* ifStmt =
-                               dynamic_cast<const IfStmt*>(stmt)) {
-                    scanExpr(ifStmt->condition.get());
-                    scanBlock(ifStmt->thenBlock.get());
-                    scanBlock(ifStmt->elseBlock.get());
-                } else if (const auto* loop =
-                               dynamic_cast<const LoopStmt*>(stmt)) {
-                    scanExpr(loop->condition.get());
-                    scanBlock(loop->body.get());
-                } else if (const auto* scan =
-                               dynamic_cast<const ScanStmt*>(stmt)) {
-                    scanExpr(scan->iterable.get());
-                    scanBlock(scan->body.get());
-                } else if (const auto* tryStmt =
-                               dynamic_cast<const TryStmt*>(stmt)) {
-                    scanExpr(tryStmt->expr.get());
-                    scanBlock(tryStmt->failBlock.get());
+                } else if (const auto* shape =
+                               dynamic_cast<const ShapeInitExpr*>(expr)) {
+                    for (const auto& field : shape->fields) {
+                        scanExpr(field.value.get());
+                    }
+                } else if (const auto* fstring =
+                               dynamic_cast<const FStringExpr*>(expr)) {
+                    for (const auto& part : fstring->parts) {
+                        scanExpr(part.expr.get());
+                    }
+                } else if (const auto* ifExpr =
+                               dynamic_cast<const IfExpr*>(expr)) {
+                    scanExpr(ifExpr->condition.get());
+                    scanBlock(ifExpr->thenBlock.get());
+                    scanBlock(ifExpr->elseBlock.get());
                 } else if (const auto* pick =
-                               dynamic_cast<const PickStmt*>(stmt)) {
+                               dynamic_cast<const PickExpr*>(expr)) {
                     scanExpr(pick->value.get());
                     for (const PickBranch& branch : pick->branches) {
                         scanBlock(branch.body.get());
                     }
                 }
-                if (mayClaim) {
+            };
+            scanBlock = [&](const BlockStmt* block) {
+                if (!block || mayClaim) {
                     return;
                 }
+                for (const auto& stmtPtr : block->statements) {
+                    const Stmt* stmt = stmtPtr.get();
+                    if (const auto* binding =
+                            dynamic_cast<const BindingStmt*>(stmt)) {
+                        scanExpr(binding->value.get());
+                    } else if (const auto* assign =
+                                   dynamic_cast<const AssignStmt*>(stmt)) {
+                        scanExpr(assign->target.get());
+                        scanExpr(assign->value.get());
+                    } else if (const auto* ret =
+                                   dynamic_cast<const ReturnStmt*>(stmt)) {
+                        scanExpr(ret->value.get());
+                    } else if (const auto* exprStmt =
+                                   dynamic_cast<const ExprStmt*>(stmt)) {
+                        scanExpr(exprStmt->expr.get());
+                    } else if (const auto* nested =
+                                   dynamic_cast<const BlockStmt*>(stmt)) {
+                        scanBlock(nested);
+                    } else if (const auto* scope =
+                                   dynamic_cast<const ScopeStmt*>(stmt)) {
+                        scanBlock(scope->body.get());
+                    } else if (const auto* ifStmt =
+                                   dynamic_cast<const IfStmt*>(stmt)) {
+                        scanExpr(ifStmt->condition.get());
+                        scanBlock(ifStmt->thenBlock.get());
+                        scanBlock(ifStmt->elseBlock.get());
+                    } else if (const auto* loop =
+                                   dynamic_cast<const LoopStmt*>(stmt)) {
+                        scanExpr(loop->condition.get());
+                        scanBlock(loop->body.get());
+                    } else if (const auto* scan =
+                                   dynamic_cast<const ScanStmt*>(stmt)) {
+                        scanExpr(scan->iterable.get());
+                        scanBlock(scan->body.get());
+                    } else if (const auto* tryStmt =
+                                   dynamic_cast<const TryStmt*>(stmt)) {
+                        scanExpr(tryStmt->expr.get());
+                        scanBlock(tryStmt->failBlock.get());
+                    } else if (const auto* pick =
+                                   dynamic_cast<const PickStmt*>(stmt)) {
+                        scanExpr(pick->value.get());
+                        for (const PickBranch& branch : pick->branches) {
+                            scanBlock(branch.body.get());
+                        }
+                    }
+                    if (mayClaim) {
+                        return;
+                    }
+                }
+            };
+            scanBlock(fn->body.get());
+            if (mayClaim) {
+                fnMayClaim.insert(signature->identity);
             }
-        };
-        scanBlock(fn->body.get());
-        if (mayClaim) {
-            fnMayClaim.insert(signature->identity);
+        }
+        if (fnMayClaim.size() == beforePass) {
+            break;
         }
     }
 }
@@ -2278,6 +2349,197 @@ void OwnershipChecker::recordClaimSummary(
     }
 }
 
+// Static roots the value of `expr` already holds
+// claimed when handed over. Three proven spellings of
+// the same fact are unioned: the candidate may-set's
+// static tokens (a take handle, a forwarding call
+// whose source is one, a carrier of one), the claim
+// event obtaining the value (a `claim()` result, a
+// closure call returning the handle, a branch merge),
+// and the guard tokens a binding carries (a local
+// handle, a container a helper stored one into, a
+// parameter this recheck seeded). A claiming closure
+// value itself holds nothing yet: its candidate set
+// names no static root and its claim event is the
+// call, not the value, so it contributes nothing --
+// seeding it as held would reject the one legal
+// claim through it. Unknown provenance contributes
+// nothing either; it is never guessed.
+std::set<std::string> OwnershipChecker::heldClaimRootsOf(
+    const Expr* expr) const {
+    std::set<std::string> roots;
+    if (!expr) {
+        return roots;
+    }
+    const std::string prefix = "static:";
+    const auto addToken = [&](const BorrowToken& token) {
+        if (token.rootBindingIdentity.rfind(prefix, 0) == 0) {
+            roots.insert(
+                token.rootBindingIdentity.substr(prefix.size()));
+        }
+    };
+    // Only a value that can carry a handle holds a
+    // claim: a scalar read off a handle (`claim().len()`)
+    // is dead before the callee runs, however the
+    // candidate set spells its provenance.
+    const ResolvedType type = typeOfExpr(expr);
+    // A callable value (a closure, a maker result, a
+    // container/field of closures) claims when called,
+    // not by being handed over: its static candidate
+    // token guards the root for the call result, and
+    // counting it as held would reject the one legal
+    // claim through it beside a different handle. Its
+    // handle-carrying parts still count through the
+    // literal recursion below.
+    const bool callableOnly = typeContainsFnDeep(type);
+    const bool mayHold = !callableOnly &&
+        (type.isView() || type.isGeneric ||
+         type.isUnknown() || isBorrowCarrierType(type) ||
+         dynamic_cast<const ShapeInitExpr*>(expr) ||
+         dynamic_cast<const TupleExpr*>(expr) ||
+         dynamic_cast<const ArrayExpr*>(expr) ||
+         (semantic && semantic->lookupShapeForType(type)));
+    if (mayHold) {
+        if (const auto candidates = borrowCandidateSet(
+                const_cast<Expr*>(expr))) {
+            for (const BorrowToken& token : *candidates) {
+                addToken(token);
+            }
+        }
+        ClaimEnv env;
+        const Summary event = claimEventSummaryIn(expr, env, 0);
+        if (!event.unknown) {
+            const Summary resolved =
+                resolveClaimDispatches(event);
+            if (!resolved.unknown) {
+                for (const std::string& root :
+                     rootsAtClaimDepth(resolved, 1)) {
+                    roots.insert(root);
+                }
+            }
+        }
+    }
+    if (const auto* ident =
+            dynamic_cast<const IdentExpr*>(expr)) {
+        const auto found = varStates.find(ident->name);
+        if (mayHold && found != varStates.end()) {
+            if (found->second.lexicalBorrow.has_value()) {
+                addToken(*found->second.lexicalBorrow);
+            }
+            for (const std::string& key :
+                 {ident->backendBindingKey,
+                  found->second.backendBindingKey}) {
+                if (key.empty()) {
+                    continue;
+                }
+                for (const auto& [ownerName, ownerState] :
+                     varStates) {
+                    (void)ownerName;
+                    for (const BorrowToken& active :
+                         ownerState.activeBorrows) {
+                        if (active.carrierBindingKey == key) {
+                            addToken(active);
+                        }
+                    }
+                }
+            }
+        }
+        return roots;
+    }
+    // A value built from parts holds what its parts
+    // hold: a shape/tuple/array literal carrying a
+    // handle in a field/element. A closure literal is
+    // not recursed into -- its body's claim is the
+    // call's, and its captures are the candidate
+    // tokens above.
+    if (const auto* shape =
+            dynamic_cast<const ShapeInitExpr*>(expr)) {
+        for (const ShapeInitField& field : shape->fields) {
+            for (const std::string& root :
+                 heldClaimRootsOf(field.value.get())) {
+                roots.insert(root);
+            }
+        }
+    } else if (const auto* tuple =
+                   dynamic_cast<const TupleExpr*>(expr)) {
+        for (const auto& element : tuple->elements) {
+            for (const std::string& root :
+                 heldClaimRootsOf(element.get())) {
+                roots.insert(root);
+            }
+        }
+    } else if (const auto* array =
+                   dynamic_cast<const ArrayExpr*>(expr)) {
+        for (const auto& element : array->elements) {
+            for (const std::string& root :
+                 heldClaimRootsOf(element.get())) {
+                roots.insert(root);
+            }
+        }
+    } else if (const auto* borrow =
+                   dynamic_cast<const BorrowExpr*>(expr)) {
+        for (const std::string& root :
+             heldClaimRootsOf(borrow->target.get())) {
+            roots.insert(root);
+        }
+    }
+    return roots;
+}
+
+// Static roots the caller holds live across this call.
+// A root whose only live token guards an argument
+// binding at its last use in this very call is not
+// held across it: the claim moves into the callee as
+// that parameter's held claim, and its liveness
+// inside the body (live beside the claim, or dead
+// before it) decides -- seeding it live for the whole
+// call would reject a sequential body whose handle
+// dies before the claim, which compiles and panics
+// by the take-once contract in one body.
+std::set<std::string> OwnershipChecker::liveClaimRootsForCall(
+    const CallExpr* call,
+    const std::vector<const Expr*>& inputs) const {
+    std::set<std::string> transferredKeys;
+    for (const Expr* input : inputs) {
+        const auto* ident =
+            dynamic_cast<const IdentExpr*>(input);
+        if (!ident || escapingUseNames.contains(ident->name)) {
+            continue;
+        }
+        const auto lastUse = lastUseByName.find(ident->name);
+        if (lastUse == lastUseByName.end() ||
+            lastUse->second.line != ident->span.line ||
+            lastUse->second.column != ident->span.column) {
+            continue;
+        }
+        const auto found = varStates.find(ident->name);
+        if (found != varStates.end() &&
+            !found->second.backendBindingKey.empty()) {
+            transferredKeys.insert(
+                found->second.backendBindingKey);
+        }
+        if (!ident->backendBindingKey.empty()) {
+            transferredKeys.insert(ident->backendBindingKey);
+        }
+    }
+    (void)call;
+    std::set<std::string> liveRoots;
+    const std::string prefix = "static:";
+    for (const auto& [name, state] : varStates) {
+        (void)name;
+        for (const BorrowToken& token : state.activeBorrows) {
+            if (token.rootBindingIdentity.rfind(prefix, 0) != 0 ||
+                transferredKeys.contains(
+                    token.carrierBindingKey)) {
+                continue;
+            }
+            liveRoots.insert(
+                token.rootBindingIdentity.substr(prefix.size()));
+        }
+    }
+    return liveRoots;
+}
+
 // A callee handed a proven claiming closure through a
 // `fn` parameter (or a receiver field) is rechecked with
 // that summary seeded on the parameter: two live claims
@@ -2315,10 +2577,31 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
         inputs.push_back(arg.get());
     }
     std::unordered_map<std::string, Summary> seed;
+    std::unordered_map<std::string, std::set<std::string>>
+        heldSeed;
     std::string key = sig->identity;
     bool anyClaims = false;
+    bool anyHeld = false;
     for (size_t i = 0; i < inputs.size() && i < callee->params.size();
          ++i) {
+        // A handle argument (`pool.take()`, `claim()`)
+        // holds its root claimed for as long as the
+        // parameter lives in the body: seed it as the
+        // parameter's guard, so claiming through
+        // another parameter beside it conflicts. The
+        // transient argument borrow itself is already
+        // released by the time this runs, which is why
+        // the caller-held live roots below never saw it.
+        const std::set<std::string> held =
+            heldClaimRootsOf(inputs[i]);
+        if (!held.empty()) {
+            anyHeld = true;
+            heldSeed[callee->params[i].name] = held;
+            key += "|held:" + callee->params[i].name;
+            for (const std::string& root : held) {
+                key += ":" + root;
+            }
+        }
         if (!typeContainsFnDeep(typeOfExpr(inputs[i]))) {
             continue;
         }
@@ -2357,15 +2640,23 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
                 found->second.describeQualified();
         }
     }
-    std::set<std::string> liveRoots;
-    for (const auto& [name, state] : varStates) {
+    std::set<std::string> liveRoots =
+        liveClaimRootsForCall(call, inputs);
+    // A root an argument already holds claimed is
+    // guarded by that parameter's seed token, whose
+    // liveness inside the body decides: seeding it
+    // live for the whole call as well would conflict
+    // with the body's own uses of the handle, and
+    // would reject a sequential claim after the
+    // handle's last use even though the claim result
+    // dies before the caller reads its handle again.
+    // A claim result escaping to the caller still
+    // conflicts with the caller's handle at the
+    // binding that receives it.
+    for (const auto& [name, held] : heldSeed) {
         (void)name;
-        for (const BorrowToken& token : state.activeBorrows) {
-            const std::string prefix = "static:";
-            if (token.rootBindingIdentity.rfind(prefix, 0) == 0) {
-                liveRoots.insert(
-                    token.rootBindingIdentity.substr(prefix.size()));
-            }
+        for (const std::string& root : held) {
+            liveRoots.erase(root);
         }
     }
     for (const std::string& root : liveRoots) {
@@ -2374,7 +2665,8 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const bool mayClaim = fnMayClaim.contains(sig->identity);
     const bool worthRecheck = anyClaims ||
         (mayClaim && concreteBindings) ||
-        (mayClaim && !liveRoots.empty());
+        (mayClaim && !liveRoots.empty()) ||
+        (mayClaim && anyHeld);
     if (!worthRecheck || claimRecheckVisited.contains(key) ||
         claimRecheckVisited.size() >= 256) {
         return;
@@ -2412,6 +2704,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedTypeBindings = claimTypeBindings;
 
     pendingParamClaimSeed = seed;
+    pendingParamHeldClaimSeed = heldSeed;
     pendingTypeBindingSeed = bindings;
     pendingLiveClaimRoots = liveRoots;
     checkFnDecl(callee);
@@ -2449,10 +2742,14 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
 
 // An imported callee's claim effects: its body cannot
 // be rechecked here, so the export summary's maximum
-// simultaneously live claims decide. Two live claims of
-// one root inside the callee, or one claim while the
-// caller holds that root live, is the same CAT0202 a
-// second live claim in this module reports.
+// simultaneously live claims and simultaneity pairs
+// decide. Two live claims of one root inside the
+// callee, one claim while the caller holds that root
+// live, or a claim through a plain `fn` parameter
+// beside a handle argument claiming the same root is
+// the same CAT0202 a second live claim in this module
+// reports. A sequential body records no pair, so the
+// same arguments stay legal to compile there.
 void OwnershipChecker::checkClaimEffects(
     CallExpr* call, const FunctionSignature* signature,
     const std::optional<MethodSignature>& methodSignature) {
@@ -2471,8 +2768,78 @@ void OwnershipChecker::checkClaimEffects(
     ClaimEnv env;
     const std::vector<Summary> inputs =
         claimCallInputs(call, methodSignature, env, 0);
+    std::vector<const Expr*> inputExprs;
+    if (methodSignature.has_value()) {
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(call->callee.get())) {
+            inputExprs.push_back(member->object.get());
+        }
+    }
+    for (const auto& arg : call->args) {
+        inputExprs.push_back(arg.get());
+    }
     const auto bindings =
         claimCallTypeBindings(call, sig, methodSignature);
+    // The concrete roots one effect key names at this
+    // call: a root key itself, an input claim at its
+    // depth (depth 0 is the claim the argument value
+    // already holds), or a resolved bound dispatch.
+    const auto rootsOfKey =
+        [&](const ClaimEffectSummary::Key& key) {
+            std::set<std::string> roots;
+            if (key.kind ==
+                ClaimEffectSummary::Key::Kind::Root) {
+                roots.insert(key.root);
+                return roots;
+            }
+            if (key.kind ==
+                ClaimEffectSummary::Key::Kind::Param) {
+                const auto& [path, input, delta] = key.dep;
+                if (input >= inputs.size()) {
+                    return roots;
+                }
+                if (delta == 0) {
+                    if (input < inputExprs.size()) {
+                        roots = heldClaimRootsOf(
+                            inputExprs[input]);
+                    }
+                    return roots;
+                }
+                if (delta < 0) {
+                    return roots;
+                }
+                const Summary actual =
+                    resolveClaimDispatches(inputs[input]);
+                if (actual.unknown) {
+                    return roots;
+                }
+                const Summary place =
+                    claimSummaryAtPath(actual, path);
+                return rootsAtClaimDepth(
+                    place, static_cast<size_t>(delta));
+            }
+            const auto& effect = key.dispatch;
+            Summary summary;
+            auto term = effect.term;
+            for (Summary& input : term.inputs) {
+                input =
+                    applyClaimSummary(input, inputs, &bindings);
+            }
+            term.receiverType =
+                substituteType(term.receiverType, bindings);
+            for (ResolvedType& arg : term.contractArgs) {
+                arg = substituteType(arg, bindings);
+            }
+            summary.dispatches.push_back(std::move(term));
+            const Summary resolved =
+                resolveClaimDispatches(summary);
+            if (resolved.unknown) {
+                return roots;
+            }
+            const Summary place = claimSummaryAtPath(
+                resolved, effect.term.path);
+            return rootsAtClaimDepth(place, effect.depth);
+        };
     std::map<std::string, size_t> liveMax = effects.rootLiveMax;
     const auto addRoot = [&](const std::string& root,
                              size_t count) {
@@ -2480,63 +2847,61 @@ void OwnershipChecker::checkClaimEffects(
         stored = std::max(stored, count);
     };
     for (const auto& [dep, count] : effects.paramLiveMax) {
-        const auto& [path, input, delta] = dep;
-        if (input >= inputs.size() || delta < 1) {
-            continue;
-        }
-        const Summary actual =
-            resolveClaimDispatches(inputs[input]);
-        if (actual.unknown) {
-            continue;
-        }
-        const Summary place = claimSummaryAtPath(actual, path);
-        for (const std::string& root : rootsAtClaimDepth(
-                 place, static_cast<size_t>(delta))) {
+        ClaimEffectSummary::Key key;
+        key.kind = ClaimEffectSummary::Key::Kind::Param;
+        key.dep = dep;
+        for (const std::string& root : rootsOfKey(key)) {
             addRoot(root, count);
         }
     }
     for (const auto& effect : effects.dispatches) {
-        Summary summary;
-        auto term = effect.term;
-        for (Summary& input : term.inputs) {
-            input = applyClaimSummary(input, inputs, &bindings);
-        }
-        term.receiverType =
-            substituteType(term.receiverType, bindings);
-        for (ResolvedType& arg : term.contractArgs) {
-            arg = substituteType(arg, bindings);
-        }
-        summary.dispatches.push_back(std::move(term));
-        const Summary resolved = resolveClaimDispatches(summary);
-        if (resolved.unknown) {
-            continue;
-        }
-        const Summary place = claimSummaryAtPath(
-            resolved, effect.term.path);
-        for (const std::string& root :
-             rootsAtClaimDepth(place, effect.depth)) {
+        ClaimEffectSummary::Key key;
+        key.kind = ClaimEffectSummary::Key::Kind::Dispatch;
+        key.dispatch = effect;
+        for (const std::string& root : rootsOfKey(key)) {
             addRoot(root, effect.liveMax);
         }
     }
-    std::set<std::string> liveRoots;
-    for (const auto& [name, state] : varStates) {
-        (void)name;
-        for (const BorrowToken& token : state.activeBorrows) {
-            const std::string prefix = "static:";
-            if (token.rootBindingIdentity.rfind(prefix, 0) == 0) {
-                liveRoots.insert(
-                    token.rootBindingIdentity.substr(prefix.size()));
-            }
+    std::set<std::string> liveRoots =
+        liveClaimRootsForCall(call, inputExprs);
+    // As in the local recheck, a root an argument
+    // already holds claimed is decided by the body's
+    // simultaneity pair, not by seeding it live for
+    // the whole call: a sequential body records no
+    // pair and compiles, an escaping claim result
+    // still conflicts at its receiving binding.
+    for (const Expr* input : inputExprs) {
+        for (const std::string& root :
+             heldClaimRootsOf(input)) {
+            liveRoots.erase(root);
         }
     }
+    std::set<std::string> reported;
+    const auto reportRoot = [&](const std::string& root) {
+        if (!reported.insert(root).second) {
+            return;
+        }
+        BorrowToken token;
+        token.rootName = root;
+        token.viewKind = "ref mut";
+        token.rootBindingIdentity = "static:" + root;
+        reportError(call, borrowConflictMessage(token, token));
+    };
     for (const auto& [root, count] : liveMax) {
         if (count >= 2 ||
             (count >= 1 && liveRoots.contains(root))) {
-            BorrowToken token;
-            token.rootName = root;
-            token.viewKind = "ref mut";
-            token.rootBindingIdentity = "static:" + root;
-            reportError(call, borrowConflictMessage(token, token));
+            reportRoot(root);
+        }
+    }
+    for (const auto& [left, right] : effects.livePairs) {
+        const std::set<std::string> leftRoots = rootsOfKey(left);
+        if (leftRoots.empty()) {
+            continue;
+        }
+        for (const std::string& root : rootsOfKey(right)) {
+            if (leftRoots.contains(root)) {
+                reportRoot(root);
+            }
         }
     }
 }

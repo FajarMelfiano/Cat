@@ -1,0 +1,8 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn evilc(fs: Vec[fn() -> ref mut Pool[Int32, 4]], p: ref mut Pool[Int32, 4]) -> Int32 {
+    var a = fs[0]()
+    println(a.len())
+    println(p.len())
+    return 0
+}
+fn main() -> Int32 { return evilc(vec[|| pool.take()], pool.take()) }

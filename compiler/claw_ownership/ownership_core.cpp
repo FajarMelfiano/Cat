@@ -63,6 +63,7 @@ void OwnershipChecker::check(ModuleDecl* module, const SemanticAnalyzer& semanti
     claimSummaryByName.clear();
     claimOldValueSummary.clear();
     pendingParamClaimSeed.clear();
+    pendingParamHeldClaimSeed.clear();
     pendingTypeBindingSeed.clear();
     pendingLiveClaimRoots.clear();
     claimTypeBindings.clear();
@@ -140,6 +141,8 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
     // handed a proven claiming closure through.
     claimSummaryByName = pendingParamClaimSeed;
     pendingParamClaimSeed.clear();
+    const auto heldClaimSeed = pendingParamHeldClaimSeed;
+    pendingParamHeldClaimSeed.clear();
     claimTypeBindings = pendingTypeBindingSeed;
     pendingTypeBindingSeed.clear();
     const std::set<std::string> liveClaimRoots =
@@ -213,6 +216,50 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
             paramState.storageState = StorageState::Initialized;
             paramState.isParameter = true;
             defineTrackedVar(fn->params[i].name, paramState);
+        }
+    }
+    // An instantiation recheck seeds the roots each
+    // argument already holds claimed as a guard token
+    // on that parameter, exactly as a local handle
+    // binding guards its root: a claim through another
+    // parameter (or a direct take) while the handle is
+    // still live conflicts, and the guard releases at
+    // the parameter's last use, so a sequential claim
+    // after it stays legal to compile. The tokens are
+    // pushed without an acquire conflict check -- two
+    // arguments aliasing one handle already conflict
+    // at the caller's transient borrows, and the
+    // recheck must not restate that as a second error.
+    for (const auto& [name, roots] : heldClaimSeed) {
+        const auto paramIt = varStates.find(name);
+        if (paramIt == varStates.end() || roots.empty()) {
+            continue;
+        }
+        TrackedVar& param = paramIt->second;
+        if (param.backendBindingKey.empty()) {
+            param.backendBindingKey =
+                "$claim-held-param-" + name;
+        }
+        for (const std::string& root : roots) {
+            BorrowToken token;
+            token.rootName = root;
+            token.viewKind = "ref mut";
+            token.rootBindingIdentity = "static:" + root;
+            token.borrowId = nextBorrowId++;
+            token.carrierBindingKey = param.backendBindingKey;
+            if (!param.lexicalBorrow.has_value()) {
+                param.lexicalBorrow = token;
+            }
+            TrackedVar& rootState = varStates[root];
+            if (rootState.bindingIdentity.empty()) {
+                rootState.type.name = "Pool";
+                rootState.type.category = TypeCategory::Owned;
+                rootState.storageState =
+                    StorageState::Initialized;
+                rootState.bindingIdentity =
+                    token.rootBindingIdentity;
+            }
+            rootState.activeBorrows.push_back(std::move(token));
         }
     }
     // A plain-`fn` provenance pair recheck seeds its

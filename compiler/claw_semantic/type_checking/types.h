@@ -414,12 +414,32 @@ struct FnClaimSummary {
 // live. Sequential claims after the first result's
 // last use keep the maximum at 1: they stay legal to
 // compile and panic by the take-once contract.
+//
+// A per-key maximum cannot name two different keys
+// live at once: `evil(f, p)` claiming once through
+// the plain `fn` parameter `f` while the handle
+// parameter `p` is still live has (f, 1) -> 1 and no
+// root at all, yet handing it a closure claiming
+// `pool` beside a `pool.take()` handle is two live
+// claims of one root. `livePairs` therefore records
+// every pair of distinct claim keys the body may
+// hold simultaneously -- a claim event beside a held
+// input claim (depth delta 0: the input value itself
+// is the handle, or carries it), a claim event beside
+// another live claim, two claim events in one value.
+// The importer resolves both keys against the actual
+// arguments and rejects when they name one root; a
+// sequential body (the handle's last use before the
+// claim) records no pair and stays legal to compile,
+// panicking by the take-once contract exactly as a
+// sequential second claim in one body does.
 struct ClaimEffectSummary {
     bool unknown = false;
     std::map<std::string, size_t> rootLiveMax;
     // Keyed by (place path in the input, input index,
     // depth delta): a claim through `holder.f()` where
-    // `holder` is input 0 is (".f", 0, 1).
+    // `holder` is input 0 is (".f", 0, 1). Depth delta
+    // 0 is the held claim of the input value itself.
     std::map<std::tuple<std::string, size_t, int>, size_t>
         paramLiveMax;
     // A bound dispatch whose result is claimed through
@@ -431,9 +451,23 @@ struct ClaimEffectSummary {
         size_t liveMax = 1;
     };
     std::vector<DispatchEffect> dispatches;
+    // One claim key, in the same three spellings the
+    // maxima above use, for the simultaneity pairs.
+    struct Key {
+        enum class Kind { Root, Param, Dispatch };
+        Kind kind = Kind::Root;
+        std::string root;
+        std::tuple<std::string, size_t, int> dep{"", 0, 0};
+        DispatchEffect dispatch;
+        bool operator==(const Key& other) const;
+        bool operator<(const Key& other) const;
+    };
+    // Normalized (first < second) pairs of distinct
+    // keys simultaneously live in the body.
+    std::set<std::pair<Key, Key>> livePairs;
     bool hasEffects() const {
         return !rootLiveMax.empty() || !paramLiveMax.empty() ||
-            !dispatches.empty();
+            !dispatches.empty() || !livePairs.empty();
     }
     bool operator==(const ClaimEffectSummary& other) const;
     bool operator!=(const ClaimEffectSummary& other) const {

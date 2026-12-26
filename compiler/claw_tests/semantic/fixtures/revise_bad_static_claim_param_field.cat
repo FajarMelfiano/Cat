@@ -1,0 +1,9 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+shape Holder { f: fn() -> ref mut Pool[Int32, 4] }
+fn evilh(h: Holder, p: ref mut Pool[Int32, 4]) -> Int32 {
+    var a = h.f()
+    println(a.len())
+    println(p.len())
+    return 0
+}
+fn main() -> Int32 { return evilh(Holder { f: || pool.take() }, pool.take()) }
