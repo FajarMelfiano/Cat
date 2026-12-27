@@ -1,0 +1,14 @@
+// Integrasi40: spelling `ref mut Span[T]` in an
+// implementation whose contract does not spell it is
+// rejected with a tutor to add the spelling to the
+// contract or return the plain Span.
+contract Viewer {
+    fn view(self: ref mut) -> Span[Int32]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        return self.xs.span()
+    }
+}
+fn main() -> Int32 { return 0 }

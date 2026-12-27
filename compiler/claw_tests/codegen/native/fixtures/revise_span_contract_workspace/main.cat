@@ -1,0 +1,44 @@
+import src.lib.{ Viewer, Holder, make_holder, forward_view }
+
+// A local implementation of the imported contract:
+// the spelling obligation travels with the contract.
+shape Local {
+    xs: Vec[Int32]
+}
+
+implements Local with Viewer[Int32] {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        return self.xs.span()
+    }
+}
+
+fn poke[H](h: ref mut H, value: Int32) with H: Viewer[Int32] {
+    var view = h.view()
+    view[0] = value
+    println(view[0])
+}
+
+fn main() -> Int32 {
+    // Generic-bound dispatch to the imported
+    // implementation.
+    var holder = make_holder()
+    poke(ref mut holder, 5)
+    println(holder.xs[0])
+
+    // Concrete dispatch on the imported shape.
+    var view = holder.view()
+    view[1] = 6
+    println(holder.xs[1])
+
+    // The exported forwarder's plain Span is writable.
+    var forwarded = forward_view(ref mut holder)
+    forwarded[0] = 7
+    println(holder.xs[0])
+
+    // Generic-bound dispatch to the local
+    // implementation of the imported contract.
+    var local = Local { xs: vec[3, 4] }
+    poke(ref mut local, 8)
+    println(local.xs[0])
+    return 0
+}

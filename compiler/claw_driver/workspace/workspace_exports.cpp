@@ -288,6 +288,11 @@ ProjectLoader::ExportSummary ProjectLoader::buildExportSummary(const LoadedUnit&
                 methodInfo.returnPattern = patternOf(
                     method->returnType.get(), methodParams,
                     selfPattern);
+                if (isRefMutSpanType(methodInfo.returnPattern)) {
+                    methodInfo.returnPattern =
+                        plainSpanType(methodInfo.returnPattern);
+                    methodInfo.contractRefMutSpanReturn = true;
+                }
                 info.methods[method->name] = std::move(methodInfo);
             }
             walkContext.contracts[contract->name] = std::move(info);
@@ -338,6 +343,8 @@ ProjectLoader::ExportSummary ProjectLoader::buildExportSummary(const LoadedUnit&
                     signature.receiverType.has_value();
                 methodInfo.paramPatterns = signature.paramTypes;
                 methodInfo.returnPattern = signature.returnType;
+                methodInfo.contractRefMutSpanReturn =
+                    signature.contractRefMutSpanReturn;
                 info.methods[methodName] = std::move(methodInfo);
             }
             walkContext.contracts[binding.name] = std::move(info);
@@ -437,6 +444,29 @@ ProjectLoader::ExportSummary ProjectLoader::buildExportSummary(const LoadedUnit&
                 }
                 sibling.returnPattern = patternOf(
                     method->returnType.get(), params, receiverPattern);
+                if (isRefMutSpanType(sibling.returnPattern) &&
+                    impl->contractName.has_value()) {
+                    // Normalize only the contract-spelled
+                    // form (2026-12-27, option A); an
+                    // implementation spelling it without
+                    // the contract keeps the view pattern
+                    // and proves nothing here.
+                    const auto contractIt =
+                        walkContext.contracts.find(
+                            *impl->contractName);
+                    if (contractIt != walkContext.contracts.end()) {
+                        const auto methodIt =
+                            contractIt->second.methods.find(
+                                method->name);
+                        if (methodIt !=
+                                contractIt->second.methods.end() &&
+                            methodIt->second
+                                .contractRefMutSpanReturn) {
+                            sibling.returnPattern = plainSpanType(
+                                sibling.returnPattern);
+                        }
+                    }
+                }
                 walkContext.methods[impl->typeName + "." +
                                     method->name]
                     .push_back(std::move(sibling));
@@ -587,6 +617,17 @@ ProjectLoader::ExportSummary ProjectLoader::buildExportSummary(const LoadedUnit&
                     ? catalog.resolveType(method->returnType.get(),
                                           methodTypeParams, &diagnostics)
                     : makePlainResolvedType("Unit");
+                if (isRefMutSpanType(signature.returnType)) {
+                    // The exported contract signature
+                    // carries the writable proof exactly
+                    // as the local one does (2026-12-27,
+                    // option A), so an importer's generic
+                    // dispatch stores through the Span.
+                    signature.returnType =
+                        plainSpanType(signature.returnType);
+                    signature.contractRefMutSpanReturn = true;
+                    signature.viewReturnProvenWritableSpan = true;
+                }
                 populateFunctionScopeMetadata(signature);
                 deriveExportedViewReturnSource(signature, nullptr, "", walkContext);
                 signature.isDeprecated = method->hasAnnotation("deprecated");
@@ -748,6 +789,28 @@ ProjectLoader::ExportSummary ProjectLoader::buildExportSummary(const LoadedUnit&
                 if (!vk.empty()) {
                     signature.returnType.viewKind = vk;
                     signature.returnType.category = TypeCategory::View;
+                }
+            }
+            if (isRefMutSpanType(signature.returnType) &&
+                isContractImpl) {
+                // Same gate as local registration: the
+                // exported implementation signature
+                // normalizes only when its contract
+                // (local or imported) spells the form.
+                const auto contractIt =
+                    walkContext.contracts.find(*impl->contractName);
+                if (contractIt != walkContext.contracts.end()) {
+                    const auto methodIt =
+                        contractIt->second.methods.find(method->name);
+                    if (methodIt !=
+                            contractIt->second.methods.end() &&
+                        methodIt->second.contractRefMutSpanReturn) {
+                        signature.returnType =
+                            plainSpanType(signature.returnType);
+                        signature.contractRefMutSpanReturn = true;
+                        signature.viewReturnProvenWritableSpan =
+                            true;
+                    }
                 }
             }
             populateFunctionScopeMetadata(signature);

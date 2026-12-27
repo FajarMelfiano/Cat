@@ -1,0 +1,22 @@
+// Storing the sibling closure out of the scope
+// whose inner container adopted its element, then
+// calling it after that container drops: CAT0202.
+fn use_pair(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var results: Vec[fn() -> Bool] = vec[]
+    if true {
+        var makers: Vec[fn() -> fn() -> Bool] = vec[]
+        makers.push(m)
+        results.push(f)
+    }
+    println(results[0]())
+    return 0
+}
+fn make_show(text: ref String) -> fn() -> Bool { return move || text.as_str() == "abcd" }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(use_pair((m, f)))
+    return 0
+}

@@ -1,0 +1,11 @@
+// Mutating the captured owner before the tuple
+// carrier's last projection call stales the view
+// the tuple closure captures: CAT0202.
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val p = (move || s[0], 1)
+    a.push(4)
+    println(p.0())
+    return 0
+}

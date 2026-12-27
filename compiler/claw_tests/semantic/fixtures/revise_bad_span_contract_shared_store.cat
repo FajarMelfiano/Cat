@@ -1,0 +1,19 @@
+// Integrasi40 dangerous pair: a shared Span read
+// after a writable dispatch store stays CAT0202.
+contract Viewer[T] {
+    fn view(self: ref mut) -> ref mut Span[T]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer[Int32] {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        return self.xs.span()
+    }
+}
+fn main() -> Int32 {
+    var holder = Holder { xs: vec[1, 2] }
+    val shared = holder.xs.span()
+    var view = holder.view()
+    view[0] = 5
+    println(shared[0])
+    return 0
+}

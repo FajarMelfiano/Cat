@@ -1,0 +1,145 @@
+// Integrasi40 Span contract (ratified 2026-12-27,
+// option A): a contract method spelled
+// `-> ref mut Span[T]` promises a writable Span, and
+// every implementation spells the same form and
+// proves every return path derives it from a unique
+// `ref mut` source. Dispatch through a generic bound,
+// a local concrete receiver, a generic implementation,
+// a branch over two `ref mut` sources, and a
+// forwarding implementation all store through the
+// returned plain Span; storing a closure through a
+// dispatch `Span[fn]` guards the captured source
+// until the ultimate container's last call. Exact
+// debug and release.
+contract Viewer[T] {
+    fn view(self: ref mut) -> ref mut Span[T]
+}
+
+shape Holder {
+    xs: Vec[Int32]
+}
+
+implements Holder with Viewer[Int32] {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        return self.xs.span()
+    }
+}
+
+shape Box[T] {
+    xs: Vec[T]
+}
+
+implements Box[T] with Viewer[T] {
+    fn view(self: ref mut) -> ref mut Span[T] {
+        return self.xs.span()
+    }
+}
+
+shape Pair {
+    a: Vec[Int32]
+    b: Vec[Int32]
+    first: Bool
+}
+
+implements Pair with Viewer[Int32] {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        if self.first {
+            return self.a.span()
+        } else {
+            return self.b.span()
+        }
+    }
+}
+
+shape Wrap {
+    inner: Holder
+}
+
+implements Wrap with Viewer[Int32] {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        return self.inner.view()
+    }
+}
+
+// A method returning a Span[fn] of its own field is
+// still rejected by the closure-provenance walk
+// (pre-existing, also for a plain Span return), so
+// the closure-store proof derives from a `ref mut`
+// parameter instead.
+contract FnViewer {
+    fn view(self: ref mut, fs: ref mut Vec[fn() -> Int32])
+        -> ref mut Span[fn() -> Int32]
+}
+
+shape FnHolder {
+    n: Int32
+}
+
+implements FnHolder with FnViewer {
+    fn view(self: ref mut, fs: ref mut Vec[fn() -> Int32])
+        -> ref mut Span[fn() -> Int32] {
+        return fs.span()
+    }
+}
+
+fn poke[H](h: ref mut H, value: Int32) with H: Viewer[Int32] {
+    var view = h.view()
+    view[0] = value
+    view[1] += 10
+    println(view[0])
+    println(view[1])
+}
+
+fn forward[H](h: ref mut H) -> Span[Int32] with H: Viewer[Int32] {
+    return h.view()
+}
+
+fn main() -> Int32 {
+    // Generic-bound dispatch.
+    var holder = Holder { xs: vec[1, 2] }
+    poke(ref mut holder, 5)
+    println(holder.xs[0])
+    println(holder.xs[1])
+
+    // Local concrete dispatch, copied binding.
+    var view = holder.view()
+    var copy = view
+    copy[0] = 6
+    println(holder.xs[0])
+
+    // Generic implementation through the bound.
+    var box: Box[Int32] = Box { xs: vec[3, 4] }
+    poke(ref mut box, 7)
+    println(box.xs[0])
+    println(box.xs[1])
+
+    // Branch implementation over two unique sources.
+    var pair = Pair { a: vec[1, 1], b: vec[2, 2], first: false }
+    poke(ref mut pair, 8)
+    println(pair.a[0])
+    println(pair.b[0])
+    println(pair.b[1])
+
+    // Forwarding implementation and a plain-Span
+    // forwarder of the dispatch itself.
+    var wrap = Wrap { inner: Holder { xs: vec[9, 9] } }
+    var forwarded = forward(ref mut wrap)
+    forwarded[0] = 10
+    println(wrap.inner.xs[0])
+
+    // Storing a closure through a dispatch Span[fn]
+    // guards the captured source until the container's
+    // last call, then releases it.
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[|| 9]
+    var fn_holder = FnHolder { n: 0 }
+    println(fn_holder.n)
+    var fn_view = fn_holder.view(ref mut fs)
+    fn_view[0] = f
+    println(fs[0]())
+    a.push(4)
+    println(a[3])
+    return 0
+}

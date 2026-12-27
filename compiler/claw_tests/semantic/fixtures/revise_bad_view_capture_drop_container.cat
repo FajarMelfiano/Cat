@@ -1,0 +1,18 @@
+// Dropping the container that adopted a
+// view-capture owner before the capturing closure's
+// last call frees the viewed buffer under it:
+// CAT0202.
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val s = text.as_str()
+    val f = move || s == "abcd"
+    var texts: Vec[String] = vec[]
+    texts.push(text)
+    val dropped = texts.pop()
+    pick dropped {
+        Some(t) { println(t.as_str()) }
+        None { println("none") }
+    }
+    println(f())
+    return 0
+}

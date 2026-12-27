@@ -43,6 +43,12 @@ public:
 
     void setContext(std::string context) { context_ = std::move(context); }
     void setPackage(std::string name, std::string version) { package_ = std::move(name); version_ = std::move(version); }
+    // The counted steps are real work, each counted only after
+    // it returns: resolving (1), checking and checking ownership
+    // per unit (2 per unit), then lowering, generating code, and
+    // linking (3). The driver sets the total to 2 * units + 4
+    // once the project is loaded; the last of those steps is
+    // counted by completeFinalStep() below.
     void setTotal(size_t total) { total_ = total; }
 
     void begin() {
@@ -74,11 +80,36 @@ public:
         render();
     }
 
-    void succeed() {
-        if (!enabled_ || finished_) return;
+    // Count and show the final step, closing the progress line
+    // at the full counter. The caller calls this only after the
+    // last counted work (linking and the auxiliary publish after
+    // it) has returned successfully, never on a failure path:
+    // the full counter is earned by that work finishing, not
+    // painted over an unfinished step. The rendered full line
+    // stays on screen, so every continuation line (warnings,
+    // Completed, Output/Running) lands below a completed
+    // progress bar instead of below one stopped short of full.
+    void completeFinalStep() {
+        if (!enabled_ || finished_ || finalStepCounted_) return;
+        finalStepCounted_ = true;
         advance();
         if (terminal_) {
-            std::cerr << "\r\033[K" << styled("Completed", "32") << " " << styled(package_, "1")
+            render();
+            std::cerr << '\n';
+            lineOpen_ = false;
+            lastWidth_ = 0;
+            std::cerr.flush();
+        }
+    }
+
+    void succeed() {
+        if (!enabled_ || finished_) return;
+        // Completed never precedes the full progress line, even
+        // if a caller reaches succeed() without closing the
+        // progress first.
+        completeFinalStep();
+        if (terminal_) {
+            std::cerr << styled("Completed", "32") << " " << styled(package_, "1")
                       << " " << styled("v" + version_, "2") << "\n";
             lineOpen_ = false;
         }
@@ -120,6 +151,7 @@ private:
     bool color_ = false;
     bool started_ = false;
     bool finished_ = false;
+    bool finalStepCounted_ = false;
     bool lineOpen_ = false;
     size_t completed_ = 0;
     size_t total_ = 6; // The module count is known after resolution.

@@ -83,6 +83,11 @@ struct BorrowContractMethod {
     bool hasSelf = false;
     std::vector<ResolvedType> paramPatterns;
     ResolvedType returnPattern;
+    // Contract-only `-> ref mut Span[T]` spelling
+    // (2026-12-27, option A): returnPattern is the
+    // plain Span the caller receives, and this flag
+    // is the writable proof dispatch carries.
+    bool contractRefMutSpanReturn = false;
 };
 struct BorrowContract {
     std::string name;

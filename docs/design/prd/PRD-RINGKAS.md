@@ -130,3 +130,7 @@ Keputusan desain menetapkan 25 Des 2026 — "Tetap dummy dulu, buktikan semantik
 ## Keputusan `Map.get_mut` 26 Des 2026: cermin `get`, `Set` tetap tanpa
 
 Disetujui dalam keputusan desain 26 Des 2026 `Map.get_mut(ref K) -> Maybe[ref mut V]` pada receiver `ref mut` sebagai cermin `get`, kunci read-only, borrow value eksklusif terikat owner, absent `None` must-use; `Set` tetap tanpa `get_mut` karena elemennya adalah kunci, dan assignment langsung `get_mut(...) = value` tetap keputusan tertunda terpisah.
+
+## Keputusan Span contract 27 Des 2026: `ref mut Span[T]` khusus contract
+
+opsi A persis — "Span contract generik pakai ejaan

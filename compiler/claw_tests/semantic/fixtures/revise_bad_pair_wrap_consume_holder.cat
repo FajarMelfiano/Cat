@@ -1,0 +1,19 @@
+// Consuming the aggregate that adopted a guarded
+// sibling before the sibling closure's last call
+// drops the element under it: CAT0202.
+fn sink[T](_: T) -> Int32 { return 0 }
+fn use_pair(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    val holder: Maybe[fn() -> fn() -> Bool] = Some(m)
+    println(sink(holder))
+    println(f())
+    return 0
+}
+fn make_show(text: ref String) -> fn() -> Bool { return move || text.as_str() == "abcd" }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(use_pair((m, f)))
+    return 0
+}

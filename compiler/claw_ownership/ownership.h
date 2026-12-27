@@ -128,6 +128,151 @@ struct BorrowToken {
     }
 };
 
+
+// Shared immutable box with a plain (non-atomic)
+// intrusive refcount. Snapshot copies of every binding
+// per nesting level bumped five shared_ptr atomic
+// counters per TrackedVar copy (type, token list root,
+// lexical token, two binding strings), plus the treap
+// node/token pointers on every path copy; at
+// carrier-per-level nesting that atomic traffic is a
+// measurable slice of check. The compiler checks run
+// on one worker thread (the same assumption the claim
+// environment's persistent map already makes), so a
+// plain counter is exact here. One allocation holds
+// the counter and the value, like make_shared did.
+template <typename T>
+class SharedBox {
+    struct Box {
+        mutable uint32_t refs = 1;
+        T value;
+        explicit Box(T initial) : value(std::move(initial)) {}
+    };
+    Box* box_ = nullptr;
+    struct Adopt {};
+    SharedBox(Box* box, Adopt) : box_(box) {}
+    void release() {
+        if (box_ && --box_->refs == 0) {
+            delete box_;
+        }
+        box_ = nullptr;
+    }
+
+public:
+    SharedBox() = default;
+    SharedBox(std::nullptr_t) {}
+    static SharedBox make(T value) {
+        return SharedBox(new Box(std::move(value)), Adopt{});
+    }
+    SharedBox(const SharedBox& other) : box_(other.box_) {
+        if (box_) {
+            ++box_->refs;
+        }
+    }
+    SharedBox(SharedBox&& other) noexcept : box_(other.box_) {
+        other.box_ = nullptr;
+    }
+    SharedBox& operator=(const SharedBox& other) {
+        if (box_ != other.box_) {
+            if (other.box_) {
+                ++other.box_->refs;
+            }
+            release();
+            box_ = other.box_;
+        }
+        return *this;
+    }
+    SharedBox& operator=(SharedBox&& other) noexcept {
+        if (this != &other) {
+            release();
+            box_ = other.box_;
+            other.box_ = nullptr;
+        }
+        return *this;
+    }
+    ~SharedBox() { release(); }
+
+    void reset() { release(); }
+    T* get() const { return box_ ? &box_->value : nullptr; }
+    T& operator*() const { return box_->value; }
+    T* operator->() const { return &box_->value; }
+    explicit operator bool() const { return box_ != nullptr; }
+    bool operator==(const SharedBox& other) const {
+        return box_ == other.box_;
+    }
+    bool operator!=(const SharedBox& other) const {
+        return box_ != other.box_;
+    }
+    uint32_t useCount() const { return box_ ? box_->refs : 0; }
+    const void* identity() const { return box_; }
+};
+
+using SharedBorrowToken = SharedBox<BorrowToken>;
+
+
+// Owning handle to a node carrying its own plain
+// refcount (mutable uint32_t refs): copying retains,
+// moving steals, the last release deletes. Nodes are
+// immutable once published, so the handle only ever
+// exposes them as const. Same single-thread assumption
+// as SharedBox.
+template <typename T>
+class IntrusivePtr {
+    const T* node_ = nullptr;
+    void release() {
+        if (node_ && --node_->refs == 0) {
+            delete node_;
+        }
+        node_ = nullptr;
+    }
+
+public:
+    IntrusivePtr() = default;
+    IntrusivePtr(std::nullptr_t) {}
+    // Adopts a fresh node's initial reference.
+    explicit IntrusivePtr(const T* node) : node_(node) {}
+    IntrusivePtr(const IntrusivePtr& other)
+        : node_(other.node_) {
+        if (node_) {
+            ++node_->refs;
+        }
+    }
+    IntrusivePtr(IntrusivePtr&& other) noexcept
+        : node_(other.node_) {
+        other.node_ = nullptr;
+    }
+    IntrusivePtr& operator=(const IntrusivePtr& other) {
+        if (node_ != other.node_) {
+            if (other.node_) {
+                ++other.node_->refs;
+            }
+            release();
+            node_ = other.node_;
+        }
+        return *this;
+    }
+    IntrusivePtr& operator=(IntrusivePtr&& other) noexcept {
+        if (this != &other) {
+            release();
+            node_ = other.node_;
+            other.node_ = nullptr;
+        }
+        return *this;
+    }
+    ~IntrusivePtr() { release(); }
+
+    void reset() { release(); }
+    const T* get() const { return node_; }
+    const T* operator->() const { return node_; }
+    explicit operator bool() const { return node_; }
+    bool operator==(const IntrusivePtr& other) const {
+        return node_ == other.node_;
+    }
+    bool operator!=(const IntrusivePtr& other) const {
+        return node_ != other.node_;
+    }
+};
+
 // Persistent list of an owner's active borrow tokens, in
 // acquisition order. Branch/loop joins snapshot the
 // whole varStates map per nesting level, and an owner
@@ -146,19 +291,22 @@ struct BorrowToken {
 // so the shape is a function of the key set alone.
 class BorrowTokenList {
     struct Node {
+        mutable uint32_t refs = 1;
         size_t key = 0;
         // Shared so path-copying a node (insert/erase/
         // rotate) copies one pointer instead of the
         // token's strings: an owner borrowed by one
         // carrier per nesting level pushes/erases through
         // O(log depth) copied nodes per level.
-        std::shared_ptr<const BorrowToken> token;
+        SharedBorrowToken token;
         uint64_t priority = 0;
-        std::shared_ptr<const Node> left;
-        std::shared_ptr<const Node> right;
+        // Intrusive non-atomic refcount (see SharedBox):
+        // path copies bump these per copied node.
+        IntrusivePtr<Node> left;
+        IntrusivePtr<Node> right;
         size_t size = 1;
     };
-    using NodePtr = std::shared_ptr<const Node>;
+    using NodePtr = IntrusivePtr<Node>;
 
     NodePtr root_;
     size_t nextKey_ = 0;
@@ -173,17 +321,16 @@ class BorrowTokenList {
         return node ? node->size : 0;
     }
     static NodePtr makeNode(
-        size_t key,
-        std::shared_ptr<const BorrowToken> token,
-        NodePtr left, NodePtr right) {
-        auto node = std::make_shared<Node>();
+        size_t key, SharedBorrowToken token, NodePtr left,
+        NodePtr right) {
+        Node* node = new Node();
         node->key = key;
         node->token = std::move(token);
         node->priority = priorityOf(key);
         node->size = 1 + sizeOf(left) + sizeOf(right);
         node->left = std::move(left);
         node->right = std::move(right);
-        return node;
+        return NodePtr(node);
     }
     static NodePtr rotateRight(const NodePtr& node) {
         const NodePtr& left = node->left;
@@ -202,7 +349,7 @@ class BorrowTokenList {
     }
     static NodePtr insertRec(
         const NodePtr& node, size_t key,
-        const std::shared_ptr<const BorrowToken>& token) {
+        const SharedBorrowToken& token) {
         if (!node) {
             return makeNode(key, token, nullptr, nullptr);
         }
@@ -278,8 +425,7 @@ class BorrowTokenList {
         update(token);
         return makeNode(
             node->key,
-            std::make_shared<const BorrowToken>(
-                std::move(token)),
+            SharedBorrowToken::make(std::move(token)),
             left, right);
     }
     template <typename Fn>
@@ -373,13 +519,12 @@ public:
     void push_back(const BorrowToken& token) {
         root_ = insertRec(
             root_, nextKey_++,
-            std::make_shared<const BorrowToken>(token));
+            SharedBorrowToken::make(token));
     }
     void push_back(BorrowToken&& token) {
         root_ = insertRec(
             root_, nextKey_++,
-            std::make_shared<const BorrowToken>(
-                std::move(token)));
+            SharedBorrowToken::make(std::move(token)));
     }
     void clear() {
         root_.reset();
@@ -532,21 +677,20 @@ public:
 // replace or reset it), so sharing is exact; equality
 // is by token value, identity by sharesWith.
 class SharedLexicalBorrow {
-    std::shared_ptr<const BorrowToken> token_;
+    SharedBorrowToken token_;
 
 public:
     SharedLexicalBorrow() = default;
     SharedLexicalBorrow(std::nullopt_t) {}
     SharedLexicalBorrow(const BorrowToken& token)
-        : token_(std::make_shared<const BorrowToken>(token)) {}
+        : token_(SharedBorrowToken::make(token)) {}
     SharedLexicalBorrow(BorrowToken&& token)
-        : token_(std::make_shared<const BorrowToken>(
+        : token_(SharedBorrowToken::make(
               std::move(token))) {}
     SharedLexicalBorrow(
         const std::optional<BorrowToken>& token)
         : token_(token.has_value()
-                     ? std::make_shared<const BorrowToken>(
-                           *token)
+                     ? SharedBorrowToken::make(*token)
                      : nullptr) {}
 
     bool has_value() const { return token_ != nullptr; }
@@ -557,7 +701,7 @@ public:
     void reset() { token_.reset(); }
     // Owning handle for guard lists that must outlive
     // the binding entry the token was read from.
-    std::shared_ptr<const BorrowToken> shared() const {
+    SharedBorrowToken shared() const {
         return token_;
     }
 
@@ -650,7 +794,7 @@ struct OwnershipResult {
 // mut() detaches only when a caller actually rewrites
 // it (the Fn-category join, a static root seed).
 class SharedResolvedType {
-    std::shared_ptr<ResolvedType> type_;
+    SharedBox<ResolvedType> type_;
     // Memoized nominal Fn-deep walk (typeContainsFnDeep
     // expands user shapes through a hash map per call,
     // and release asks it per non-carrier binding per
@@ -663,18 +807,18 @@ class SharedResolvedType {
     mutable std::optional<bool> containsFnCache_;
     mutable std::optional<bool> carrierCache_;
 
-    static std::shared_ptr<ResolvedType> defaultType() {
+    static SharedBox<ResolvedType> defaultType() {
         static const auto shared =
-            std::make_shared<ResolvedType>();
+            SharedBox<ResolvedType>::make(ResolvedType());
         return shared;
     }
 
 public:
     SharedResolvedType() : type_(defaultType()) {}
     SharedResolvedType(const ResolvedType& type)
-        : type_(std::make_shared<ResolvedType>(type)) {}
+        : type_(SharedBox<ResolvedType>::make(type)) {}
     SharedResolvedType(ResolvedType&& type)
-        : type_(std::make_shared<ResolvedType>(
+        : type_(SharedBox<ResolvedType>::make(
               std::move(type))) {}
 
     operator const ResolvedType&() const { return *type_; }
@@ -682,8 +826,8 @@ public:
         return type_.get();
     }
     ResolvedType& mut() {
-        if (type_.use_count() > 1) {
-            type_ = std::make_shared<ResolvedType>(*type_);
+        if (type_.useCount() > 1) {
+            type_ = SharedBox<ResolvedType>::make(*type_);
         }
         fnDeepCache_.reset();
         containsFnCache_.reset();
@@ -743,11 +887,11 @@ struct CarrierNameInfo {
 // every TrackedVar copy. The strings are never mutated
 // in place, only replaced, so sharing is exact.
 class SharedBindingString {
-    std::shared_ptr<const std::string> value_;
+    SharedBox<std::string> value_;
 
-    static std::shared_ptr<const std::string> emptyValue() {
+    static SharedBox<std::string> emptyValue() {
         static const auto shared =
-            std::make_shared<const std::string>();
+            SharedBox<std::string>::make(std::string());
         return shared;
     }
 
@@ -756,12 +900,11 @@ public:
     SharedBindingString(const std::string& value)
         : value_(value.empty()
                      ? emptyValue()
-                     : std::make_shared<const std::string>(
-                           value)) {}
+                     : SharedBox<std::string>::make(value)) {}
     SharedBindingString(std::string&& value)
         : value_(value.empty()
                      ? emptyValue()
-                     : std::make_shared<const std::string>(
+                     : SharedBox<std::string>::make(
                            std::move(value))) {}
     SharedBindingString& operator=(
         const std::string& value) {
@@ -773,6 +916,7 @@ public:
         return *this;
     }
 
+    const void* identity() const { return value_.identity(); }
     operator const std::string&() const { return *value_; }
     operator std::string_view() const { return *value_; }
     const std::string& str() const { return *value_; }
@@ -1085,6 +1229,21 @@ struct FlowCrossingKeyHash {
     }
 };
 
+// One carrier's flow-proof memo tables: segment
+// transforms and crossing states, both keyed as above.
+// One map entry per carrier binding key, so a proof
+// query hashes the (long) binding key once, not once
+// per table.
+struct FlowCarrierCache {
+    std::unordered_map<FlowSegmentKey,
+                       FlowSegmentCacheEntry,
+                       FlowSegmentKeyHash>
+        segments;
+    std::unordered_map<FlowCrossingKey, bool,
+                       FlowCrossingKeyHash>
+        crossings;
+};
+
 class OwnershipChecker {
 public:
     void check(ModuleDecl* module, const SemanticAnalyzer& semantic);
@@ -1161,10 +1320,7 @@ private:
     // body segment per statement per carrier (quartic in
     // nesting depth). Same clearing/save-restore as
     // the walker data.
-    std::unordered_map<
-        std::string,
-        std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
-                           FlowSegmentKeyHash>>
+    std::unordered_map<std::string, FlowCarrierCache>
         flowSegmentCache;
     // Segment transforms for ranges holding none of the
     // queried carrier's events: those depend only on the
@@ -1178,14 +1334,20 @@ private:
     std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                        FlowSegmentKeyHash>
         flowSharedSegmentCache;
-    // Memoized crossing states of the flow proof, keyed
-    // by carrier binding key and FlowCrossingKey. Same
-    // clearing/save-restore with the walker data.
-    std::unordered_map<
-        std::string,
-        std::unordered_map<FlowCrossingKey, bool,
-                           FlowCrossingKeyHash>>
-        flowCrossingCache;
+    // Scratch context-prefix stack reused by every flow
+    // proof query (the proof never re-enters release, so
+    // one buffer serves all queries) and the memoized
+    // chain-fails-closed answer per innermost context:
+    // copying the O(depth) context chain into a fresh
+    // vector and re-hashing every context on it per
+    // proof query was a quadratic term of its own at
+    // carrier-per-level nesting. The memo is cleared
+    // with the walker data in collectLastUses; a chain
+    // is the unique structured path to its innermost
+    // context, so that id keys the whole chain.
+    std::vector<const void*> flowPrefixScratch;
+    std::unordered_map<const void*, bool>
+        flowChainFailsClosed;
     // Lexical guards last-use release has already ended,
     // by carrier binding key. Release resets the carrier's
     // lexical borrow, so without this record a loop/scan
@@ -1207,7 +1369,7 @@ private:
     // exact where a pointer into the map would not.
     std::unordered_map<
         std::string,
-        std::shared_ptr<const BorrowToken>>
+        SharedBorrowToken>
         releasedLexicalGuards;
     // Names with a use that may let the value escape the
     // binding's own last use (stored, returned, captured, or
@@ -1260,17 +1422,24 @@ private:
     std::vector<BorrowToken> pendingAggregateTransferTokens;
     void markAggregateTransfers(
         const std::vector<Expr*>& elements);
-    // Plain maker move (`val m2 = m` / `m2 = m`) while a
-    // derived result closure still borrows the maker
-    // environment: the move transfers the environment to
-    // the new binding exactly as the aggregate transfer
-    // does, and the derived guard retargets to that
-    // binding, so consuming/assigning/returning it while
-    // the result lives still conflicts and the source
-    // releases at the result's last use. Marked before
-    // the value is checked (the consume conflict is
-    // exempted through aggregateTransferIdents), applied
-    // once the target binding state exists.
+    // Plain maker move (`val m2 = m` / `m2 = m`) or wrap
+    // of a guarded heap-stable element into an aggregate
+    // literal binding (`val holder = Some(m)`,
+    // `Holder { m: m }`, `Anchor.new(m)`, `(m, 1)`,
+    // `[m]`) while a derived result closure still
+    // borrows the element: the move transfers the
+    // element to the new binding exactly as the
+    // aggregate transfer does, and the derived guard
+    // retargets to that binding, so
+    // consuming/assigning/returning it while the result
+    // lives still conflicts and the source releases at
+    // the result's last use. A target in a narrower
+    // scope than the carrier qualifies only outside a
+    // loop, with exitScope rejecting a carrier used
+    // after the target drops. Marked before the value
+    // is checked (the consume conflict is exempted
+    // through aggregateTransferIdents), applied once
+    // the target binding state exists.
     struct PlainMakerTransfer {
         BorrowToken token;
         std::string targetName;
@@ -1286,21 +1455,44 @@ private:
     // Sequential container store of a guarded element
     // (`makers.push(m)` before `f`'s last call, then
     // `results.push(f)`): the element is not dropped or
-    // changed, it moves into a local container that
-    // outlives the carrier, so each shared guard token
-    // on the element retargets its root to the container
-    // binding (see BorrowToken::storedElementGuard) and
-    // the move itself is exempted through
+    // changed, it moves into a container, so each shared
+    // guard token on the element retargets its root to
+    // the container binding (see
+    // BorrowToken::storedElementGuard) and the move
+    // itself is exempted through
     // aggregateTransferIdents. Only a heap-stable element
     // type (Fn/Anchor/String/Vec/Queue/Map/Set/Arena)
-    // whose move cannot stale a captured view, a growth
-    // store (`push`/`alloc`, never `try_push`/`insert`/
-    // `replace`, which can hand the element back or drop
-    // an old one), and a container proven local at or
-    // outside the carrier's scope qualify; anything else
-    // keeps the ordinary move conflict.
+    // whose move cannot stale a captured view and a
+    // growth store qualify: `push`/`alloc` keep the
+    // element in the container, and `try_push` keeps it
+    // in the container or hands it back in the bound
+    // result binding, so the guard retargets to both
+    // (pendingTryPushTransfers, applied when the result
+    // binding is defined). `insert`/`replace` can drop
+    // or hand out an old element and keep the ordinary
+    // move conflict. The container is a proven local
+    // place (an inner-scope container only outside a
+    // loop, with exitScope rejecting a carrier used
+    // after the container drops) or a direct parameter
+    // container whose carrier provably does not escape
+    // this frame; anything else keeps the conflict.
     void markStoredSiblingTransfer(CallExpr* call,
                                    Expr* arg);
+    struct TryPushTransfer {
+        const Expr* call = nullptr;
+        std::vector<BorrowToken> guards;
+    };
+    std::vector<TryPushTransfer> pendingTryPushTransfers;
+    void applyTryPushTransfers(const Expr* value,
+                               const std::string& targetName);
+    // The `try_push` call whose result the enclosing
+    // bind/assign directly binds, set only while that
+    // value is checked: a sibling `try_push` qualifies
+    // only there, where the handed-back element lands
+    // in a named binding the guard can retarget to. A
+    // pick scrutinee, return, or nested temporary keeps
+    // the ordinary move conflict.
+    const Expr* expectedTryPushCall = nullptr;
     // >0 while acquiring the deferred receiver borrow of
     // a growth store (`push`/`alloc`): that borrow is
     // exempt from stored-element guards on the receiver
@@ -1349,9 +1541,12 @@ private:
     // path derives the Span from a unique mutable
     // source, an imported declaration whose exported
     // signature carries the proof, or a recorded closure
-    // literal with the same body proof. A shared-source
-    // Span, a contract dispatch, and a foreign call stay
-    // unproven and read-only.
+    // literal with the same body proof, or a contract
+    // dispatch spelled `-> ref mut Span[T]`
+    // (2026-12-27, option A), whose implementations
+    // owe exactly that body proof. A shared-source
+    // Span, a plain contract dispatch, and a foreign
+    // call stay unproven and read-only.
     bool callReturnsProvenWritableSpan(
         const CallExpr* call) const;
     bool spanReturnBodyProvenWritable(
@@ -1786,6 +1981,12 @@ private:
 
     void reportError(const std::string& msg);
     void reportError(const SourceSpan& span, const std::string& msg);
+    // Explicit-code form for the contract obligations
+    // ownership proves (the `ref mut Span[T]` contract
+    // derivation is a contract mismatch, CAT0109, not a
+    // borrow conflict guessed from the message text).
+    void reportError(const SourceSpan& span, const std::string& msg,
+                     const std::string& code);
     void reportError(const AstNode* node, const std::string& msg);
     void reportError(const SourceSpan& span, const std::string& msg, const std::string& primaryLabel, const std::vector<DiagnosticLabel>& secondaryLabels);
     std::optional<SourceSpan> borrowOrigin(const BorrowToken& token) const;
@@ -1974,6 +2175,20 @@ private:
                          bool isConsume);
     void checkCallExpr(CallExpr* call);
     void consumePatternSource(const Expr* expr);
+    // Stored-element guards rooted at a pick/destructure
+    // scrutinee (`pick holder { Some(m2) ... }` where
+    // `holder` adopted a guarded sibling): consuming
+    // the scrutinee transfers the element to the
+    // payload binding, so the guard is saved here at
+    // the consume and adopted (root retargeted) by
+    // every payload binding the pattern registers;
+    // consuming a payload before the carrier's last
+    // use then conflicts exactly as consuming the
+    // scrutinee would. Cleared when the pick/bind
+    // statement finishes registering its branches.
+    std::vector<BorrowToken> pendingPickStoredGuards;
+    void adoptPendingPickStoredGuards(
+        const std::string& targetName);
     // True when this pick branch actually moves/drops an
     // owned payload out of the scrutinee: a variant whose
     // payload contains owned storage, or a catch-all

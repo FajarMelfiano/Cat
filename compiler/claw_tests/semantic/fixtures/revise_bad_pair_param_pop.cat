@@ -1,0 +1,23 @@
+// Popping a parameter container that adopted a
+// guarded sibling before the sibling closure's last
+// call drops the element under it: CAT0202.
+fn use_pair(p: (fn() -> fn() -> Bool, fn() -> Bool), makers: ref mut Vec[fn() -> fn() -> Bool]) -> Int32 {
+    val (m, f) = p
+    makers.push(m)
+    val dropped = makers.pop()
+    pick dropped {
+        Some(g) { println(g()()) }
+        None { println(false) }
+    }
+    println(f())
+    return 0
+}
+fn make_show(text: ref String) -> fn() -> Bool { return move || text.as_str() == "abcd" }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    println(use_pair((m, f), ref mut makers))
+    return 0
+}

@@ -1,0 +1,29 @@
+// Integrasi40 Span contract across modules: the
+// shared contract spells `-> ref mut Span[T]`, the
+// shared implementation proves the derivation, and
+// the exported generic forwarder carries the
+// dispatch proof in its summary, so the importer
+// stores through generic dispatch, concrete
+// dispatch, and the forwarder exactly as locally.
+share contract Viewer[T] {
+    fn view(self: ref mut) -> ref mut Span[T]
+}
+
+share shape Holder {
+    share xs: Vec[Int32]
+}
+
+implements Holder with Viewer[Int32] {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        return self.xs.span()
+    }
+}
+
+share fn make_holder() -> Holder {
+    return Holder { xs: vec[1, 2] }
+}
+
+share fn forward_view[H](h: ref mut H) -> Span[Int32]
+    with H: Viewer[Int32] {
+    return h.view()
+}

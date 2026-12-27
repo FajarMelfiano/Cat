@@ -515,6 +515,16 @@ struct LastUseWalker {
             ResolvedType base = *objectType;
             base.viewKind.clear();
             base.viewScope.clear();
+            // A tuple projection (`pair.0`, `arr[0].0`,
+            // `pair.inner.0`) holds the closure exactly as
+            // a shape field does: calling it or copying it
+            // into an adopting binding cannot keep the
+            // tuple, so the tuple carrier's capture guard
+            // ends at its last such use instead of staying
+            // lexical (integrasi40 false-reject).
+            if (base.name == "Tuple") {
+                return true;
+            }
             const ShapeInfo* shape =
                 semantic->lookupShapeForType(base);
             return shape != nullptr &&
@@ -1711,7 +1721,24 @@ struct LastUseWalker {
                 }
             }
         } else if (const auto* member = dynamic_cast<const MemberExpr*>(node)) {
-            expr(member->object.get());
+            // Reading a plain field (`tuple.1`, a scalar
+            // shape field) copies plain data out: it
+            // cannot keep the carrier aggregate or any
+            // closure inside it, so the root use does
+            // not escape and the carrier guard ends at
+            // this last use. A view/carrier/Fn-deep
+            // field read stays ordinary.
+            const ResolvedType* fieldType =
+                semantic ? semantic->lookupExprType(node)
+                         : nullptr;
+            if (fieldType && !fieldType->isView() &&
+                !ownership_detail::isBorrowCarrierType(
+                    *fieldType) &&
+                !containsFnDeep(*fieldType)) {
+                exprRootAllowed(member);
+            } else {
+                expr(member->object.get());
+            }
         } else if (const auto* index = dynamic_cast<const IndexExpr*>(node)) {
             expr(index->object.get());
             expr(index->index.get());
@@ -2010,7 +2037,7 @@ void OwnershipChecker::collectLastUses(const BlockStmt* body) {
     ++walkerGeneration;
     flowSegmentCache.clear();
     flowSharedSegmentCache.clear();
-    flowCrossingCache.clear();
+    flowChainFailsClosed.clear();
     releasedLexicalGuards.clear();
     LastUseWalker walker{lastUseByName, closureMentionedNames,
                          escapingUseNames, loopConditionUseNames,
@@ -2216,11 +2243,13 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                     ownership_detail::carrierNoUseBeforeKill(
                         events->second, carrierExits,
                         carrierContexts, carrierAltGroups,
-                        state.backendBindingKey,
+                        state.backendBindingKey.str(),
                         stmtSeq->second, *stmtCtx->second,
-                        flowSegmentCache,
+                        flowSegmentCache
+                            [state.backendBindingKey.str()],
                         flowSharedSegmentCache,
-                        flowCrossingCache);
+                        flowPrefixScratch,
+                        flowChainFailsClosed);
                 // Valid until the next event that can change
                 // the answer: any event after a false result,
                 // the next kill of this binding after a true
@@ -2576,7 +2605,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             if (!released.carrierBindingKey.empty()) {
                 releasedLexicalGuards
                     [released.carrierBindingKey] =
-                    std::make_shared<const BorrowToken>(
+                    SharedBorrowToken::make(
                         released);
             }
             it->second.lexicalBorrow.reset();

@@ -166,6 +166,18 @@ dan
 - Cek batas aktif di semua mode dan dibuang hanya bila terbukti aman.
   Sub-span dari span (`Span.span`) ditolak bernama; buat span baru dari
   pemiliknya.
+- Metode contract boleh mengeja return `-> ref mut Span[T]`
+  (keputusan desain teratifikasi 27 Des 2026, opsi A), dan hanya di
+  sana: implementasi wajib mengeja bentuk yang sama persis dan
+  membuktikan semua jalur return menurunkan Span dari sumber
+  `ref mut` unik (sumber bersama, parameter `Span[T]` polos, owner
+  lokal, atau satu cabang campuran ditolak `CAT0109` bertutor di
+  implementasi). Dispatch generik lewat bound, lokal konkret, dan
+  impor/`share` menghasilkan `Span[T]` polos yang boleh ditulis;
+  dispatch contract tanpa ejaan tetap hanya-baca, dan ejaan yang
+  sama di fn biasa/metode inherent tetap ditolak aturan lama
+  `CAT0114`. Nilai yang menyeberang tetap Span polos
+  (alamat + panjang), bukan pinjaman atas slot Span.
 
 Status: `G2-PRD-22-SPAN` **[diterima compiler]**: pelacakan frontend
 (sema/HIR/MIR/LIR) plus lowering native backend default untuk elemen yang
@@ -179,7 +191,10 @@ diratifikasi terpisah. Bukti: fixture
 native
 [`revise_span_range.cat`](../../compiler/claw_tests/codegen/native/fixtures/revise_span_range.cat)
 dan
-[`revise_span_owned_elements.cat`](../../compiler/claw_tests/codegen/native/fixtures/revise_span_owned_elements.cat).
+[`revise_span_owned_elements.cat`](../../compiler/claw_tests/codegen/native/fixtures/revise_span_owned_elements.cat);
+ejaan contract `ref mut Span[T]` dibuktikan
+[`revise_span_contract_writable_native.cat`](../../compiler/claw_tests/codegen/native/fixtures/revise_span_contract_writable_native.cat)
+dan `revise_span_contract_workspace/` exact debug+release.
 
 ## 5. `Array[T, N]`, elemen koleksi, dan borrow dataflow
 
