@@ -1,0 +1,14 @@
+// Integrasi40: the contract spelling obliges the
+// implementation to derive from a unique `ref mut`
+// source on every path; a shared source is rejected
+// at the implementation, not silently downgraded.
+contract Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32]) -> ref mut Span[Int32]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32]) -> ref mut Span[Int32] {
+        return other.span()
+    }
+}
+fn main() -> Int32 { return 0 }

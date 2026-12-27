@@ -1,0 +1,26 @@
+// Integrasi40 dangerous pair: storing a closure
+// through a dispatch Span[fn], mutating its captured
+// source, then calling it through the container
+// stays CAT0202.
+contract FnViewer {
+    fn view(self: ref mut, fs: ref mut Vec[fn() -> Int32]) -> ref mut Span[fn() -> Int32]
+}
+shape FnHolder { n: Int32 }
+implements FnHolder with FnViewer {
+    fn view(self: ref mut, fs: ref mut Vec[fn() -> Int32]) -> ref mut Span[fn() -> Int32] {
+        return fs.span()
+    }
+}
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[|| 9]
+    var holder = FnHolder { n: 0 }
+    println(holder.n)
+    var view = holder.view(ref mut fs)
+    view[0] = f
+    a.push(4)
+    println(fs[0]())
+    return 0
+}

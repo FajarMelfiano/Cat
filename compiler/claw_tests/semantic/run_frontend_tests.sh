@@ -4651,4 +4651,59 @@ run_check_fail "index field assignment read-only span" \
   "$FIXTURE_DIR/revise_bad_index_field_assignment_readonly_span.cat" \
   "error[CAT0202]"
 
+# Integrasi40 Span contract (ratified 2026-12-27,
+# option A): `-> ref mut Span[T]` is spelled only on
+# a contract method and spelled back in every
+# implementation, which must prove every return path
+# derives from a unique `ref mut` source (native +
+# workspace fixtures above the line); a shared,
+# mixed, or plain-parameter derivation, a missing
+# spelling on either side, and the spelling on a
+# free function or inherent method are rejected
+# tutored, and owner mutation, two live views, a
+# shared read after a dispatch store, and
+# mutate-then-call through the container stay
+# CAT0202. The plain contract dispatch above
+# ("span contract replace") stays CAT0202.
+run_check_pass "span contract writable" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_span_contract_writable_native.cat"
+run_check_pass "span contract workspace" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_span_contract_workspace/main.cat"
+run_check_fail "span contract shared impl" \
+  "$FIXTURE_DIR/revise_bad_span_contract_shared_impl.cat" \
+  "error[CAT0109]: Implementation of contract 'Viewer' method 'view' does not prove"
+run_check_fail "span contract mixed impl" \
+  "$FIXTURE_DIR/revise_bad_span_contract_mixed_impl.cat" \
+  "error[CAT0109]: Implementation of contract 'Viewer' method 'view' does not prove"
+run_check_fail "span contract plain param impl" \
+  "$FIXTURE_DIR/revise_bad_span_contract_plain_param_impl.cat" \
+  "error[CAT0109]: Implementation of contract 'Viewer' method 'view' does not prove"
+run_check_fail "span contract impl plain" \
+  "$FIXTURE_DIR/revise_bad_span_contract_impl_plain.cat" \
+  "error[CAT0109]: Method 'view' return type does not match contract 'Viewer': expected ref mut Span[Int32], got Span[Int32]."
+run_check_fail "span contract impl spelling" \
+  "$FIXTURE_DIR/revise_bad_span_contract_impl_spelling.cat" \
+  "contract-only spelling: add it to the method in contract 'Viewer'"
+run_check_fail "span contract fn spelling" \
+  "$FIXTURE_DIR/revise_bad_span_contract_fn_spelling.cat" \
+  "error[CAT0114]: Safe functions cannot return ref mut views."
+run_check_fail "span contract inherent spelling" \
+  "$FIXTURE_DIR/revise_bad_span_contract_inherent_spelling.cat" \
+  "error[CAT0114]: Safe functions cannot return ref mut views."
+run_check_fail "span contract owner mutate" \
+  "$FIXTURE_DIR/revise_bad_span_contract_owner_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "span contract two views" \
+  "$FIXTURE_DIR/revise_bad_span_contract_two_views.cat" \
+  "error[CAT0202]"
+run_check_fail "span contract generic two views" \
+  "$FIXTURE_DIR/revise_bad_span_contract_generic_two_views.cat" \
+  "error[CAT0202]"
+run_check_fail "span contract shared store" \
+  "$FIXTURE_DIR/revise_bad_span_contract_shared_store.cat" \
+  "error[CAT0202]"
+run_check_fail "span contract mutate then call" \
+  "$FIXTURE_DIR/revise_bad_span_contract_mutate_call.cat" \
+  "error[CAT0202]"
+
 echo "[frontend/pass] $FRONTEND_CASES counted cases"

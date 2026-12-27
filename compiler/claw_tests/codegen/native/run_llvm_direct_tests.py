@@ -1640,6 +1640,27 @@ ADMITTED = {
         FIXTURES / "revise_imported_pair_span_workspace"
         / "main.cat",
         "1\n2\n4\n1\n5\n2\n1\n6\n"),
+    # Integrasi40 Span contract (ratified 2026-12-27,
+    # option A): `-> ref mut Span[T]` spelled only on
+    # a contract method, spelled back and proven in
+    # every implementation; generic-bound, concrete,
+    # generic-implementation, branch, and forwarding
+    # dispatch store exact, a closure stored through
+    # a dispatch Span[fn] releases its source at the
+    # container's last call, both modes.
+    "span-contract-writable-native": (
+        FIXTURES / "revise_span_contract_writable_native.cat",
+        "5\n12\n5\n12\n6\n7\n14\n7\n14\n8\n12\n1\n"
+        "8\n12\n10\n0\n1\n4\n"),
+    # Integrasi40 Span contract across modules: a
+    # share contract + implementation, an exported
+    # generic forwarder carrying the dispatch proof,
+    # and a local implementation of the imported
+    # contract all store exact in both modes.
+    "span-contract-workspace": (
+        FIXTURES / "revise_span_contract_workspace"
+        / "main.cat",
+        "5\n5\n6\n7\n8\n8\n"),
     # Integrasi38 false-reject: a destructured unproven
     # pair stores its elements into local containers
     # sequentially (two Vecs, one shared Vec with

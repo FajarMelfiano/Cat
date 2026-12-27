@@ -4300,12 +4300,23 @@ bool OwnershipChecker::callReturnsProvenWritableSpan(
             signature = &methodSignature->function;
         }
     }
-    if (!signature || signature->identity.empty() ||
+    if (!signature ||
         !isPlainSpanLikeType(signature->returnType)) {
         return false;
     }
     if (signature->viewReturnProvenWritableSpan) {
+        // An imported declaration's exported body proof,
+        // or a contract dispatch spelled
+        // `-> ref mut Span[T]` (2026-12-27, option A):
+        // the generic-bound signature has no defining
+        // identity or body here, and the spelling is
+        // exactly the proof every implementation is
+        // checked against. A plain contract dispatch
+        // keeps the flag false and stays read-only.
         return true;
+    }
+    if (signature->identity.empty()) {
+        return false;
     }
     if (signature->externalInfo.has_value()) {
         return false;
@@ -4397,6 +4408,48 @@ void OwnershipChecker::computeWritableSpanIdentities() {
                 changed = true;
             }
         }
+    }
+    // Contract obligation (2026-12-27, option A): an
+    // implementation of a method spelled
+    // `-> ref mut Span[T]` must prove the derivation
+    // on every return path -- a shared source, a plain
+    // Span parameter, a local owner, or one mixed
+    // branch is not the unique `ref mut` derivation
+    // the contract promises its callers, so the
+    // implementation is rejected here instead of
+    // silently downgrading dispatch to read-only.
+    for (const std::string& identity : candidates) {
+        if (writableSpanIdentities.count(identity)) {
+            continue;
+        }
+        const FnDecl* decl = fnDeclsByIdentity.at(identity);
+        const FunctionSignature* signature =
+            semantic ? semantic->lookupFunctionSignature(decl)
+                     : nullptr;
+        if (!signature || !signature->contractRefMutSpanReturn) {
+            continue;
+        }
+        reportError(
+            spanOr(decl->nameSpan, decl->span),
+            "Implementation of contract '" +
+                signature->contractName + "' method '" +
+                decl->name +
+                "' does not prove the `ref mut Span` "
+                "derivation the contract promises: every "
+                "return path must derive the Span from a "
+                "unique `ref mut` source, and a shared "
+                "source, a plain `Span` parameter, a "
+                "local owner, or one mixed branch does "
+                "not. Hint: take the receiver (or the "
+                "source parameter) as `ref mut` and "
+                "return its `span()` / `span(a, b)` "
+                "derivation (or the `Some` of "
+                "`try_span(a, b)`) on every "
+                "path -- forwarding a proven writable "
+                "Span is fine -- or change the contract "
+                "method to return the plain `Span[T]`, "
+                "which callers may only read.",
+            "CAT0109");
     }
 }
 

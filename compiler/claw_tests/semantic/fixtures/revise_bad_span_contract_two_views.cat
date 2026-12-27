@@ -1,0 +1,20 @@
+// Integrasi40 dangerous pair: two live writable
+// dispatch Spans over one owner stay CAT0202.
+contract Viewer[T] {
+    fn view(self: ref mut) -> ref mut Span[T]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer[Int32] {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        return self.xs.span()
+    }
+}
+fn main() -> Int32 {
+    var holder = Holder { xs: vec[1, 2] }
+    var first = holder.view()
+    var second = holder.view()
+    first[0] = 5
+    second[0] = 6
+    println(first[0])
+    return 0
+}

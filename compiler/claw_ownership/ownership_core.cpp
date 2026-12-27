@@ -31,6 +31,22 @@ void OwnershipChecker::reportError(const SourceSpan& span, const std::string& ms
     diagnostics.push_back(Diagnostic{"ownership", msg, span});
 }
 
+void OwnershipChecker::reportError(const SourceSpan& span, const std::string& msg,
+                                   const std::string& code) {
+    for (const Diagnostic& existing : diagnostics) {
+        if (existing.message == msg && existing.code == code &&
+            existing.span.line == span.line &&
+            existing.span.column == span.column &&
+            existing.span.length == span.length) {
+            return;
+        }
+    }
+    diagnostics.push_back(Diagnostic{
+        "ownership", msg, span, std::string{},
+        DiagnosticSeverity::Error, std::string{},
+        std::vector<DiagnosticLabel>{}, code});
+}
+
 void OwnershipChecker::reportError(const AstNode* node, const std::string& msg) {
     reportError(node ? node->span : SourceSpan{}, msg);
 }

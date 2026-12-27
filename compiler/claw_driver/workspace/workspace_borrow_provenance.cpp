@@ -5995,8 +5995,10 @@ private:
 // elements are proven independent, and a plain-Span
 // return proven writable (every return path derives it
 // from a unique mutable source). Anything the walk
-// cannot classify stays unproven; a contract dispatch
-// and a foreign call never prove either summary.
+// cannot classify stays unproven; a plain contract
+// dispatch and a foreign call never prove either
+// summary (a dispatch spelled `-> ref mut Span[T]`
+// proves the writable summary by its spelling).
 struct ExportedSummaryWalk {
     const BorrowWalkContext& context;
     // Input patterns by parameter name (self first in
@@ -6004,6 +6006,11 @@ struct ExportedSummaryWalk {
     std::unordered_map<std::string, ResolvedType> inputs;
     ResolvedType returnPattern;
     std::set<std::string> visited;
+    // Bounds of the body being walked, so a forwarding
+    // generic dispatch resolves to the contract that
+    // provided the method (the `ref mut Span[T]`
+    // spelling proof below).
+    std::vector<BoundInfo> bounds;
 
     static bool plainSpanLike(const ResolvedType& type) {
         if (type.name == "Span" && !type.isView()) {
@@ -6069,13 +6076,15 @@ struct ExportedSummaryWalk {
     // or an imported signature; a method call resolves
     // only when the receiver root's pattern names a
     // concrete nominal type (a generic receiver is a
-    // contract dispatch, which proves nothing).
+    // contract dispatch, handled by the spelling
+    // proof in the writable classify, not here).
     struct Candidate {
         const FnDecl* fn = nullptr;
         std::optional<ResolvedType> receiverPattern;
         std::vector<ResolvedType> paramPatterns;
         ResolvedType returnPattern;
         std::string identity;
+        std::vector<BoundInfo> bounds;
         bool importedWritable = false;
         bool importedIndependent = false;
         bool isImported = false;
@@ -6100,6 +6109,7 @@ struct ExportedSummaryWalk {
                     candidate.returnPattern =
                         sibling.returnPattern;
                     candidate.identity = sibling.identity;
+                    candidate.bounds = sibling.bounds;
                     out.push_back(std::move(candidate));
                 }
                 return out;
@@ -6153,6 +6163,7 @@ struct ExportedSummaryWalk {
                     candidate.returnPattern =
                         sibling.returnPattern;
                     candidate.identity = sibling.identity;
+                    candidate.bounds = sibling.bounds;
                     out.push_back(std::move(candidate));
                 }
                 return out;
@@ -6377,6 +6388,7 @@ struct ExportedSummaryWalk {
         ExportedSummaryWalk next{context};
         next.returnPattern = candidate.returnPattern;
         next.visited = visited;
+        next.bounds = candidate.bounds;
         if (candidate.fn) {
             size_t paramIndex = 0;
             for (const FnParam& param :
@@ -6463,6 +6475,48 @@ struct ExportedSummaryWalk {
                             env.find(root->name);
                         return found != env.end() &&
                             found->second;
+                    }
+                }
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(
+                            call->callee.get())) {
+                    // Generic dispatch to a contract
+                    // method spelled `-> ref mut Span[T]`
+                    // (2026-12-27, option A) is proven
+                    // writable by the spelling; a plain
+                    // contract dispatch proves nothing
+                    // and falls through to the candidate
+                    // walk, which finds no body.
+                    const IdentExpr* root =
+                        rootIdent(member->object.get());
+                    const auto input = root
+                        ? inputs.find(root->name)
+                        : inputs.end();
+                    if (input != inputs.end() &&
+                        input->second.isGeneric) {
+                        for (const BoundInfo& bound : bounds) {
+                            if (bound.param !=
+                                input->second.name) {
+                                continue;
+                            }
+                            const auto contractIt =
+                                context.contracts.find(
+                                    bound.contract);
+                            if (contractIt ==
+                                context.contracts.end()) {
+                                continue;
+                            }
+                            const auto methodIt =
+                                contractIt->second.methods.find(
+                                    member->member);
+                            if (methodIt !=
+                                    contractIt->second.methods
+                                        .end() &&
+                                methodIt->second
+                                    .contractRefMutSpanReturn) {
+                                return true;
+                            }
+                        }
                     }
                 }
                 const std::vector<Candidate> candidates =
@@ -7067,6 +7121,7 @@ void deriveExportedViewReturnSource(
     if (fn && fn->body) {
         ExportedSummaryWalk summaryWalk{context};
         summaryWalk.returnPattern = signature.returnType;
+        summaryWalk.bounds = signature.bounds;
         size_t paramIndex = 0;
         for (const FnParam& param : fn->params) {
             if (param.isSelf) {
@@ -7080,7 +7135,15 @@ void deriveExportedViewReturnSource(
                     signature.paramTypes[paramIndex++];
             }
         }
+        // A contract implementation spelled
+        // `-> ref mut Span[T]` keeps the proof its
+        // spelling carries (2026-12-27, option A): the
+        // defining module's ownership check rejects an
+        // unproven body, so the walk classifying a
+        // forwarding form it cannot see must not
+        // downgrade the exported signature.
         signature.viewReturnProvenWritableSpan =
+            signature.contractRefMutSpanReturn ||
             summaryWalk.provenWritableSpan(fn);
         signature.tupleReturnProvenIndependent =
             summaryWalk.provenIndependentTuple(fn);

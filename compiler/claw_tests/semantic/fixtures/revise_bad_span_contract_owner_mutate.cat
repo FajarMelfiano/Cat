@@ -1,0 +1,20 @@
+// Integrasi40 dangerous pair: mutating the owner
+// while a writable dispatch Span is live stays
+// CAT0202, exactly as for a locally derived Span.
+contract Viewer[T] {
+    fn view(self: ref mut) -> ref mut Span[T]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer[Int32] {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        return self.xs.span()
+    }
+}
+fn main() -> Int32 {
+    var holder = Holder { xs: vec[1, 2] }
+    var view = holder.view()
+    holder.xs.push(3)
+    view[0] = 5
+    println(view[0])
+    return 0
+}

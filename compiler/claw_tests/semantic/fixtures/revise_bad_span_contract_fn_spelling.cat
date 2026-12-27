@@ -1,0 +1,6 @@
+// Integrasi40: the spelling is contract-only; a free
+// function keeps the old rejection.
+fn view_of(xs: ref mut Vec[Int32]) -> ref mut Span[Int32] {
+    return xs.span()
+}
+fn main() -> Int32 { return 0 }

@@ -1,0 +1,9 @@
+// Integrasi40: an inherent method is not a contract
+// method; the spelling stays rejected there.
+shape Holder { xs: Vec[Int32] }
+implements Holder {
+    fn view(self: ref mut) -> ref mut Span[Int32] {
+        return self.xs.span()
+    }
+}
+fn main() -> Int32 { return 0 }

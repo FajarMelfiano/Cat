@@ -1541,9 +1541,12 @@ private:
     // path derives the Span from a unique mutable
     // source, an imported declaration whose exported
     // signature carries the proof, or a recorded closure
-    // literal with the same body proof. A shared-source
-    // Span, a contract dispatch, and a foreign call stay
-    // unproven and read-only.
+    // literal with the same body proof, or a contract
+    // dispatch spelled `-> ref mut Span[T]`
+    // (2026-12-27, option A), whose implementations
+    // owe exactly that body proof. A shared-source
+    // Span, a plain contract dispatch, and a foreign
+    // call stay unproven and read-only.
     bool callReturnsProvenWritableSpan(
         const CallExpr* call) const;
     bool spanReturnBodyProvenWritable(
@@ -1978,6 +1981,12 @@ private:
 
     void reportError(const std::string& msg);
     void reportError(const SourceSpan& span, const std::string& msg);
+    // Explicit-code form for the contract obligations
+    // ownership proves (the `ref mut Span[T]` contract
+    // derivation is a contract mismatch, CAT0109, not a
+    // borrow conflict guessed from the message text).
+    void reportError(const SourceSpan& span, const std::string& msg,
+                     const std::string& code);
     void reportError(const AstNode* node, const std::string& msg);
     void reportError(const SourceSpan& span, const std::string& msg, const std::string& primaryLabel, const std::vector<DiagnosticLabel>& secondaryLabels);
     std::optional<SourceSpan> borrowOrigin(const BorrowToken& token) const;

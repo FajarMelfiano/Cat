@@ -2,8 +2,9 @@
 
 Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. Changelog mendokumentasikan implementasi dan validasi yang terjadi; dokumen desain kanonis tetap berada di [`docs/design/`](../design/).
 
-Indeks ini digenerate dari nama berkas (398 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
+Indeks ini digenerate dari nama berkas (402 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
+- [`2026-12-27-integrasi40-span-contract.md`](./2026-12-27-integrasi40-span-contract.md) — Integrasi40 lane Span contract — 27 Des 2026
 - [`2026-12-27-integrasi40-cli-progress.md`](./2026-12-27-integrasi40-cli-progress.md) — Integrasi40 CLI progress: counter penuh sebelum Completed — 27 Des 2026
 - [`2026-12-27-integrasi40-false-reject.md`](./2026-12-27-integrasi40-false-reject.md) — Integrasi40 lane false-reject — 27 Des 2026
 - [`2026-12-27-integrasi40-audit-maker-method-dispatch.md`](./2026-12-27-integrasi40-audit-maker-method-dispatch.md) — Integrasi40 audit: maker closure dispatch, method helper-of-helper — 27 Des 2026

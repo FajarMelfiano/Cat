@@ -1,0 +1,12 @@
+// Integrasi40: returning a plain Span parameter does
+// not prove the contract's writable promise.
+contract Viewer {
+    fn view(self: ref mut, xs: Span[Int32]) -> ref mut Span[Int32]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer {
+    fn view(self: ref mut, xs: Span[Int32]) -> ref mut Span[Int32] {
+        return xs
+    }
+}
+fn main() -> Int32 { return 0 }

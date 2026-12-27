@@ -1,0 +1,13 @@
+// Integrasi40: the implementation must spell the
+// contract form back exactly; a plain Span return
+// does not match a `ref mut Span[T]` contract.
+contract Viewer[T] {
+    fn view(self: ref mut) -> ref mut Span[T]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer[Int32] {
+    fn view(self: ref mut) -> Span[Int32] {
+        return self.xs.span()
+    }
+}
+fn main() -> Int32 { return 0 }
