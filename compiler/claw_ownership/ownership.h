@@ -1420,6 +1420,14 @@ private:
     // until the aggregate's last use.
     std::unordered_set<const Expr*> aggregateTransferIdents;
     std::vector<BorrowToken> pendingAggregateTransferTokens;
+    // Self-referential guard paths adopted for a binding
+    // whose tracked state does not exist yet (a maker
+    // result binding): carrier key -> paths inside the
+    // binding its stored closure may borrow. Applied by
+    // defineTrackedVar once the binding identity exists.
+    std::unordered_map<std::string,
+                       std::set<std::vector<std::string>>>
+        pendingSelfGuardPaths;
     void markAggregateTransfers(
         const std::vector<Expr*>& elements);
     // Plain maker move (`val m2 = m` / `m2 = m`) or wrap
@@ -1463,14 +1471,15 @@ private:
     // aggregateTransferIdents. Only a heap-stable element
     // type (Fn/Anchor/String/Vec/Queue/Map/Set/Arena)
     // whose move cannot stale a captured view and a
-    // growth store qualify: `push`/`alloc` keep the
-    // element in the container, and `try_push` keeps it
-    // in the container or hands it back in the bound
-    // result binding, so the guard retargets to both
-    // (pendingTryPushTransfers, applied when the result
-    // binding is defined). `insert`/`replace` can drop
-    // or hand out an old element and keep the ordinary
-    // move conflict. The container is a proven local
+    // keeping store qualify: growth `push`/`alloc` keep
+    // the element in the container outright, `try_push`
+    // keeps it there or hands it back in the bound
+    // result binding, and `Map.insert`/`replace` keep
+    // it there and hand the replaced old element out
+    // in the bound result, so the guard retargets to
+    // both places (pendingBoundStoreTransfers, applied
+    // when the result binding is defined). The
+    // container is a proven local
     // place (an inner-scope container only outside a
     // loop, with exitScope rejecting a carrier used
     // after the container drops) or a direct parameter
@@ -1478,28 +1487,41 @@ private:
     // this frame; anything else keeps the conflict.
     void markStoredSiblingTransfer(CallExpr* call,
                                    Expr* arg);
-    struct TryPushTransfer {
+    struct BoundStoreTransfer {
         const Expr* call = nullptr;
         std::vector<BorrowToken> guards;
     };
-    std::vector<TryPushTransfer> pendingTryPushTransfers;
-    void applyTryPushTransfers(const Expr* value,
+    std::vector<BoundStoreTransfer> pendingBoundStoreTransfers;
+    void applyBoundStoreTransfers(const Expr* value,
                                const std::string& targetName);
-    // The `try_push` call whose result the enclosing
-    // bind/assign directly binds, set only while that
-    // value is checked: a sibling `try_push` qualifies
-    // only there, where the handed-back element lands
-    // in a named binding the guard can retarget to. A
-    // pick scrutinee, return, or nested temporary keeps
-    // the ordinary move conflict.
-    const Expr* expectedTryPushCall = nullptr;
+    // The bound-result store call (`try_push`,
+    // `Map.insert`, `replace`) whose result the
+    // enclosing bind/assign directly binds, set only
+    // while that value is checked: a sibling store of
+    // that family qualifies only there, where the
+    // handed-back element lands in a named binding the
+    // guard can retarget to. A pick scrutinee, return,
+    // or nested temporary keeps the ordinary move
+    // conflict.
+    const Expr* expectedBoundStoreCall = nullptr;
     // >0 while acquiring the deferred receiver borrow of
     // a growth store (`push`/`alloc`): that borrow is
     // exempt from stored-element guards on the receiver
     // (growth copies element headers, drops nothing),
     // never from a real view/Span borrow.
     int growthStoreDepth = 0;
-    // Growth stores whose element guard retargeted to
+    // Borrow ids of stored-element guards retargeted
+    // to a container by a bound-result store
+    // (`Map.insert`/`replace`) whose deferred receiver
+    // borrow has not been acquired yet: that receiver
+    // borrow is exempt from exactly those guards (the
+    // store keeps the element and hands the old one
+    // to the bound result the guard also retargets
+    // to), never from a guard an earlier store left
+    // on the container. Cleared when the enclosing
+    // call finishes acquiring its receiver.
+    std::unordered_set<size_t> boundStoreGuardExemptIds;
+    // Keeping stores whose element guard retargeted to
     // the container, keyed by (call, element identity):
     // the plain-`fn` provenance pair check for that
     // call must not re-report the alias the retarget
@@ -2074,6 +2096,11 @@ private:
     // well as type parameters (`Holder`, `Maybe[fn(..)]`,
     // `Array[fn(..), 1]`, a user choice with an `fn` payload).
     bool typeContainsFnDeep(const ResolvedType& type) const;
+    // Fn-deep, or a generic parameter anywhere in the
+    // type arguments: `Bag[T]`/`Vec[T]`/`Maybe[T]` may
+    // hold a claimer at instantiation even though no
+    // concrete `fn` is spelled (integrasi42 audit).
+    bool typeMayCarryClaim(const ResolvedType& type) const;
     bool typeContainsFnDeep(
         const SharedResolvedType& type) const;
     // Check/build parity for closure escape (audit 2026-12-23):

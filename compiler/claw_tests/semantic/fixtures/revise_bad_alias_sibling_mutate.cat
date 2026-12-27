@@ -1,0 +1,22 @@
+// Integrasi42: mutating a sibling field while a
+// `ref mut` alias to the fn-carrying field is still
+// live (the stored closure may borrow that field)
+// stays CAT0202.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+implements Holder {
+    fn go(self: ref mut) -> Int32 {
+        val fs = ref mut self.fs
+        self.xs.push(8)
+        return fs[0]()
+    }
+}
+
+fn main() -> Int32 {
+    var h = Holder { fs: vec[|| 1], xs: vec[7] }
+    println(h.go())
+    return 0
+}

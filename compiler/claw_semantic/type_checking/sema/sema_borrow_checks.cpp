@@ -287,6 +287,8 @@ SemanticAnalyzer::evaluateViewSourceEquation(
         ViewSourceEvaluation evaluation;
         evaluation.sources = current.params;
         evaluation.paramPaths = current.paramPaths;
+        evaluation.selfPaths = current.selfPaths;
+        evaluation.localPaths = current.localPaths;
         evaluation.staticClaims = current.staticClaims;
         for (const auto& term : current.calls) {
             // Selected callee parameter indices, resolved
@@ -303,6 +305,10 @@ SemanticAnalyzer::evaluateViewSourceEquation(
             // return carries: they travel with the result
             // whether or not any parameter is selected.
             std::set<std::string> termClaims;
+            // Self-referential paths of the callee's own
+            // return value: they are paths inside this
+            // call's result, whatever inputs are selected.
+            std::set<std::vector<std::string>> termSelfPaths;
             bool poison = false;
             const auto fallback = [&]() {
                 if (term.hasFixedSources) {
@@ -331,6 +337,8 @@ SemanticAnalyzer::evaluateViewSourceEquation(
                         if (signature) {
                             termClaims =
                                 signature->viewReturnStaticClaims;
+                            termSelfPaths =
+                                signature->viewReturnSelfPaths;
                         }
                         if (signature &&
                             (signature->viewReturnSourceProven ||
@@ -429,6 +437,7 @@ SemanticAnalyzer::evaluateViewSourceEquation(
                         if (stateValue.has_value()) {
                             termClaims = stateValue->staticClaims;
                             selectedPaths = stateValue->paramPaths;
+                            termSelfPaths = stateValue->selfPaths;
                         }
                         poison = !selected.has_value();
                         return;
@@ -452,6 +461,7 @@ SemanticAnalyzer::evaluateViewSourceEquation(
                     if (value.has_value()) {
                         termClaims = value->staticClaims;
                         selectedPaths = value->paramPaths;
+                        termSelfPaths = value->selfPaths;
                     }
                     poison = !selected.has_value();
                 };
@@ -715,10 +725,36 @@ SemanticAnalyzer::evaluateViewSourceEquation(
                                                 composed->end());
                     }
                 }
+                // Local-owner paths compose exactly like
+                // parameter paths: the input borrows path
+                // `q` of a local, the callee borrows path
+                // `p` inside its input, so the result
+                // borrows `q + p` of that local.
+                for (const auto& [key, prefixes] :
+                     input->localPaths) {
+                    for (const auto& prefix : prefixes) {
+                        for (const auto& suffix : suffixes) {
+                            std::vector<std::string> path =
+                                prefix;
+                            path.insert(path.end(),
+                                        suffix.begin(),
+                                        suffix.end());
+                            evaluation.localPaths[key].insert(
+                                std::move(path));
+                        }
+                    }
+                }
+                if (calleePaths == selectedPaths.end()) {
+                    evaluation.selfPaths.insert(
+                        input->selfPaths.begin(),
+                        input->selfPaths.end());
+                }
                 evaluation.staticClaims.insert(
                     input->staticClaims.begin(),
                     input->staticClaims.end());
             }
+            evaluation.selfPaths.insert(termSelfPaths.begin(),
+                                        termSelfPaths.end());
         }
         return evaluation;
     };
@@ -743,6 +779,64 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
     if (!expr) {
         return std::nullopt;
     }
+    // The local place an expression borrows when it is
+    // used as a view source (`ref h.xs`, `h.xs.span()`):
+    // the local owner's binding key and the place path
+    // inside it. Empty for a parameter/static/non-place.
+    const auto localPlacePaths =
+        [this](const Expr* place) {
+            std::map<std::string,
+                     std::set<std::vector<std::string>>>
+                result;
+            const Expr* root = place;
+            std::vector<std::string> placePath;
+            while (root) {
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(root)) {
+                    placePath.insert(placePath.begin(),
+                                     member->member);
+                    root = member->object.get();
+                } else if (const auto* index =
+                               dynamic_cast<const IndexExpr*>(
+                                   root)) {
+                    placePath.insert(placePath.begin(), "[]");
+                    root = index->object.get();
+                } else if (const auto* borrow =
+                               dynamic_cast<const BorrowExpr*>(
+                                   root)) {
+                    root = borrow->target.get();
+                } else {
+                    break;
+                }
+            }
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(root)) {
+                if (const auto symbol =
+                        lookupSymbol(ident->name);
+                    symbol &&
+                    symbol->kind == SymbolKind::Variable &&
+                    symbol->origin !=
+                        BindingOrigin::Parameter &&
+                    !symbol->isStatic &&
+                    !symbol->backendBindingKey.empty() &&
+                    // A static-claim handle's owner is the
+                    // static root, guarded by the claim
+                    // summary that already travels with the
+                    // value: naming the local handle would
+                    // report a proven claim return as a
+                    // local escape.
+                    !(symbol->viewSources.has_value() &&
+                      (!symbol->viewSources->params.empty() ||
+                       !symbol->viewSources->staticClaims
+                            .empty()) &&
+                      symbol->viewSources->localPaths
+                          .empty())) {
+                    result[symbol->backendBindingKey].insert(
+                        placePath);
+                }
+            }
+            return result;
+        };
 
     if (dynamic_cast<const StringExpr*>(expr)) {
         return ViewSourceExpr{}; // static text borrows no owner
@@ -833,8 +927,7 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
         [&](const Expr* object,
             const std::string& step) -> std::optional<ViewSourceExpr> {
         auto sources = resolveViewSources(object);
-        if (!sources.has_value() || sources->unknown ||
-            sources->params.empty()) {
+        if (!sources.has_value() || sources->unknown) {
             return sources;
         }
         const Expr* root = object;
@@ -865,7 +958,39 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
             symbol->type.name == "Fn") {
             return sources;
         }
+        // Projecting a field/element of a value that may
+        // borrow inside itself (`h.fs` where `h`'s stored
+        // closure captured `h.xs`): the projected carrier
+        // borrows those paths of the root place, named as
+        // local/parameter paths of the root, not as paths
+        // inside the projected value.
+        std::optional<size_t> convertedPlace;
+        if (!sources->selfPaths.empty()) {
+            if (symbol->origin == BindingOrigin::Parameter &&
+                symbol->viewSources.has_value() &&
+                symbol->viewSources->params.size() == 1) {
+                const size_t place =
+                    *symbol->viewSources->params.begin();
+                sources->params.insert(place);
+                convertedPlace = place;
+                sources->paramPaths[place].insert(
+                    sources->selfPaths.begin(),
+                    sources->selfPaths.end());
+            } else if (symbol->origin !=
+                           BindingOrigin::Parameter &&
+                       !symbol->isStatic &&
+                       !symbol->backendBindingKey.empty()) {
+                sources->localPaths[symbol->backendBindingKey]
+                    .insert(sources->selfPaths.begin(),
+                            sources->selfPaths.end());
+            }
+            sources->selfPaths.clear();
+        }
         for (const size_t param : sources->params) {
+            if (convertedPlace.has_value() &&
+                param == *convertedPlace) {
+                continue;
+            }
             const auto existing = sources->paramPaths.find(param);
             std::set<std::vector<std::string>> projected;
             if (existing == sources->paramPaths.end()) {
@@ -891,7 +1016,25 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
     }
 
     if (auto* borrow = dynamic_cast<const BorrowExpr*>(expr)) {
-        return resolveViewSources(borrow->target.get());
+        auto sources = resolveViewSources(borrow->target.get());
+        // `ref h.xs` borrows the local place itself: name
+        // the local owner and path, which no parameter
+        // index can. Without this a maker forwarding the
+        // borrow into a stored closure looked proven-empty
+        // and the guard vanished at the frame boundary.
+        const auto placePaths = localPlacePaths(borrow->target.get());
+        if (!placePaths.empty()) {
+            if (!sources.has_value()) {
+                sources = ViewSourceExpr{};
+            }
+            if (!sources->unknown) {
+                for (const auto& [key, paths] : placePaths) {
+                    sources->localPaths[key].insert(
+                        paths.begin(), paths.end());
+                }
+            }
+        }
+        return sources;
     }
 
     // A view-shape literal carries the union of its fields'
@@ -907,23 +1050,40 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
                 !typeMayCarryFnProvenance(*fieldType)) {
                 continue; // owned/plain field borrows no owner
             }
-            const auto source = resolveViewSources(field.value.get());
+            auto source = resolveViewSources(field.value.get());
             if (!source.has_value()) return std::nullopt;
+            // A field value borrowing inside itself borrows
+            // that path under the field of this aggregate.
+            std::set<std::vector<std::string>> prefixed;
+            for (std::vector<std::string> path :
+                 source->selfPaths) {
+                path.insert(path.begin(), field.name);
+                prefixed.insert(std::move(path));
+            }
+            source->selfPaths = std::move(prefixed);
             joined = unionViewSources(std::move(joined), *source);
         }
         return joined;
     }
     if (auto* tuple = dynamic_cast<const TupleExpr*>(expr)) {
         ViewSourceExpr joined;
-        for (const auto& element : tuple->elements) {
+        for (size_t i = 0; i < tuple->elements.size(); ++i) {
+            const auto& element = tuple->elements[i];
             const ResolvedType* elementType =
                 lookupExprType(element.get());
             if (elementType &&
                 !typeMayCarryFnProvenance(*elementType)) {
                 continue;
             }
-            const auto source = resolveViewSources(element.get());
+            auto source = resolveViewSources(element.get());
             if (!source.has_value()) return std::nullopt;
+            std::set<std::vector<std::string>> prefixed;
+            for (std::vector<std::string> path :
+                 source->selfPaths) {
+                path.insert(path.begin(), std::to_string(i));
+                prefixed.insert(std::move(path));
+            }
+            source->selfPaths = std::move(prefixed);
             joined = unionViewSources(std::move(joined), *source);
         }
         return joined;
@@ -940,8 +1100,15 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
                 !typeMayCarryFnProvenance(*elementType)) {
                 continue;
             }
-            const auto source = resolveViewSources(element.get());
+            auto source = resolveViewSources(element.get());
             if (!source.has_value()) return std::nullopt;
+            std::set<std::vector<std::string>> prefixed;
+            for (std::vector<std::string> path :
+                 source->selfPaths) {
+                path.insert(path.begin(), "[]");
+                prefixed.insert(std::move(path));
+            }
+            source->selfPaths = std::move(prefixed);
             joined = unionViewSources(std::move(joined), *source);
         }
         return joined;
@@ -968,6 +1135,8 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
                 (symbol->viewSources.has_value() &&
                  (!symbol->viewSources->staticClaims.empty() ||
                   !symbol->viewSources->params.empty() ||
+                  !symbol->viewSources->selfPaths.empty() ||
+                  !symbol->viewSources->localPaths.empty() ||
                   !symbol->viewSources->calls.empty()));
             if (!carrierCapture) {
                 if (!closure->isMove) {
@@ -1221,7 +1390,24 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
 
         if (methodSignature.has_value()) {
             if (methodSignature->viewReturnFromReceiver) {
-                return resolveViewSources(receiverExpr);
+                auto sources = resolveViewSources(receiverExpr);
+                // `h.xs.span()` borrows the local place
+                // itself, exactly as `ref h.xs` does.
+                const auto placePaths =
+                    localPlacePaths(receiverExpr);
+                if (!placePaths.empty()) {
+                    if (!sources.has_value()) {
+                        sources = ViewSourceExpr{};
+                    }
+                    if (!sources->unknown) {
+                        for (const auto& [key, paths] :
+                             placePaths) {
+                            sources->localPaths[key].insert(
+                                paths.begin(), paths.end());
+                        }
+                    }
+                }
+                return sources;
             }
             // Builtin element move-out: `pop`/`remove`/
             // `replace` hand back an element the receiver
@@ -1329,17 +1515,43 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
         // when `inner` never returns its second input.
         ViewSourceExpr::CallTerm term;
         const bool isMethod = methodSignature.has_value();
+        const auto termInput =
+            [&](const Expr* inputExpr, bool borrowedPlace) {
+                auto input = resolveViewSources(inputExpr);
+                if (borrowedPlace) {
+                    const auto placePaths =
+                        localPlacePaths(inputExpr);
+                    if (!placePaths.empty()) {
+                        if (!input.has_value()) {
+                            input = ViewSourceExpr{};
+                        }
+                        if (!input->unknown) {
+                            for (const auto& [key, paths] :
+                                 placePaths) {
+                                input->localPaths[key].insert(
+                                    paths.begin(),
+                                    paths.end());
+                            }
+                        }
+                    }
+                }
+                ViewSourceExpr unknown;
+                unknown.unknown = true;
+                return input.value_or(unknown);
+            };
         if (isMethod) {
-            const auto receiver = resolveViewSources(receiverExpr);
-            ViewSourceExpr unknown;
-            unknown.unknown = true;
-            term.inputs.push_back(receiver.value_or(unknown));
+            const bool borrowedReceiver =
+                signature && signature->receiverType.has_value() &&
+                signature->receiverType->isView();
+            term.inputs.push_back(
+                termInput(receiverExpr, borrowedReceiver));
         }
         for (const auto& arg : call->args) {
-            const auto input = resolveViewSources(arg.get());
-            ViewSourceExpr unknown;
-            unknown.unknown = true;
-            term.inputs.push_back(input.value_or(unknown));
+            const ResolvedType* argType =
+                lookupExprType(arg.get());
+            term.inputs.push_back(termInput(
+                arg.get(),
+                argType && argType->isView()));
         }
 
         // The term names the callee so evaluation can use
@@ -1570,7 +1782,8 @@ const IdentExpr* storeTargetRoot(const Expr* target) {
 
 void SemanticAnalyzer::recordProvenanceStore(
     const Expr* target, const Expr* value,
-    const AstNode* node) {
+    const AstNode* node,
+    const std::vector<std::string>& slotSuffix) {
     if (!target || !value || !currentFunction) {
         return;
     }
@@ -1613,7 +1826,62 @@ void SemanticAnalyzer::recordProvenanceStore(
     if (!symbol || symbol->kind != SymbolKind::Variable) {
         return;
     }
-    const auto sources = resolveViewSources(value);
+    auto sources = resolveViewSources(value);
+    if (sources.has_value() && !sources->unknown) {
+        // Self/local provenance of the stored value,
+        // spelled relative to the target root: a closure
+        // borrowing a place of the target local itself
+        // (`h.fs.push(make(ref h.xs))`) becomes a
+        // self-path of the target, and a value borrowing
+        // inside itself (`g.fs.push(make_holder())`)
+        // borrows that path under the store slot. A
+        // borrow of any other local stays named as a
+        // local path, so a later frame boundary (return,
+        // parameter store) reports the escape instead of
+        // treating it as proven-empty.
+        std::vector<std::string> targetPath;
+        const Expr* place = target;
+        while (place) {
+            if (const auto* member =
+                    dynamic_cast<const MemberExpr*>(place)) {
+                targetPath.insert(targetPath.begin(),
+                                  member->member);
+                place = member->object.get();
+            } else if (const auto* index =
+                           dynamic_cast<const IndexExpr*>(
+                               place)) {
+                targetPath.insert(targetPath.begin(), "[]");
+                place = index->object.get();
+            } else if (const auto* borrow =
+                           dynamic_cast<const BorrowExpr*>(
+                               place)) {
+                place = borrow->target.get();
+            } else {
+                break;
+            }
+        }
+        std::set<std::vector<std::string>> selfPaths;
+        for (const std::vector<std::string>& path :
+             sources->selfPaths) {
+            std::vector<std::string> prefixed = targetPath;
+            prefixed.insert(prefixed.end(),
+                            slotSuffix.begin(),
+                            slotSuffix.end());
+            prefixed.insert(prefixed.end(), path.begin(),
+                            path.end());
+            selfPaths.insert(std::move(prefixed));
+        }
+        if (!symbol->backendBindingKey.empty()) {
+            const auto own = sources->localPaths.find(
+                symbol->backendBindingKey);
+            if (own != sources->localPaths.end()) {
+                selfPaths.insert(own->second.begin(),
+                                 own->second.end());
+                sources->localPaths.erase(own);
+            }
+        }
+        sources->selfPaths = std::move(selfPaths);
+    }
     const bool unknown =
         !sources.has_value() || sources->unknown;
     if (symbol->isStatic) {
@@ -1902,7 +2170,8 @@ void SemanticAnalyzer::recordCallStoreEffects(
         const auto storeArg = [&](size_t index) {
             if (receiverExpr && index < call->args.size()) {
                 recordProvenanceStore(
-                    receiverExpr, call->args[index].get(), call);
+                    receiverExpr, call->args[index].get(), call,
+                    {"[]"});
             }
         };
         if (name == "push" || name == "try_push" ||
@@ -1927,8 +2196,11 @@ void SemanticAnalyzer::recordCallStoreEffects(
             ? call->args[argIndex].get()
             : nullptr;
     };
+    const bool isBoundDispatch =
+        methodSignature.has_value() &&
+        !methodSignature->contractName.empty();
     if (signature && !signature->externalInfo.has_value() &&
-        signature->storeEffectsProven) {
+        signature->storeEffectsProven && !isBoundDispatch) {
         // Compose the callee's proven store effects onto
         // the argument places: the stored value's sources
         // are this body's provenance of the callee's source
@@ -1943,15 +2215,122 @@ void SemanticAnalyzer::recordCallStoreEffects(
             ViewSourceExpr joined;
             joined.staticClaims = effect.staticClaims;
             bool unknown = false;
+            // Paths inside the target place, for spelling
+            // self-referential effects relative to the
+            // target root (`h.inner.arm()` borrows
+            // `inner.xs` of `h`).
+            std::vector<std::string> targetPath;
+            for (const Expr* place = target; place;) {
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(place)) {
+                    targetPath.insert(targetPath.begin(),
+                                      member->member);
+                    place = member->object.get();
+                } else if (const auto* index =
+                               dynamic_cast<const IndexExpr*>(
+                                   place)) {
+                    targetPath.insert(targetPath.begin(),
+                                      "[]");
+                    place = index->object.get();
+                } else if (const auto* borrow =
+                               dynamic_cast<const BorrowExpr*>(
+                                   place)) {
+                    place = borrow->target.get();
+                } else {
+                    break;
+                }
+            }
+            const auto prefixTarget =
+                [&](const std::set<std::vector<std::string>>&
+                        paths) {
+                    for (const auto& path : paths) {
+                        std::vector<std::string> prefixed =
+                            targetPath;
+                        prefixed.insert(prefixed.end(),
+                                        path.begin(),
+                                        path.end());
+                        joined.selfPaths.insert(
+                            std::move(prefixed));
+                    }
+                };
+            prefixTarget(effect.selfPaths);
             for (const size_t sourceParam : effect.sources) {
+                const auto effectPaths =
+                    effect.sourcePaths.find(sourceParam);
+                const std::set<std::vector<std::string>>
+                    suffixes =
+                        effectPaths == effect.sourcePaths.end()
+                            ? std::set<std::vector<std::string>>{
+                                  {}}
+                            : effectPaths->second;
+                if (sourceParam == targetParam) {
+                    prefixTarget(suffixes);
+                    continue;
+                }
                 const Expr* input = inputExpr(sourceParam);
-                const auto inputSources =
+                auto inputSources =
                     input ? resolveViewSources(input)
                           : std::nullopt;
                 if (!inputSources.has_value() ||
                     inputSources->unknown) {
                     unknown = true;
                     continue;
+                }
+                // Compose the callee's path inside this
+                // input over the input's own provenance.
+                for (auto& [param, paths] :
+                     inputSources->paramPaths) {
+                    std::set<std::vector<std::string>>
+                        composed;
+                    for (const auto& prefix : paths) {
+                        for (const auto& suffix : suffixes) {
+                            std::vector<std::string> path =
+                                prefix;
+                            path.insert(path.end(),
+                                        suffix.begin(),
+                                        suffix.end());
+                            composed.insert(std::move(path));
+                        }
+                    }
+                    paths = std::move(composed);
+                }
+                for (auto& [key, paths] :
+                     inputSources->localPaths) {
+                    std::set<std::vector<std::string>>
+                        composed;
+                    for (const auto& prefix : paths) {
+                        for (const auto& suffix : suffixes) {
+                            std::vector<std::string> path =
+                                prefix;
+                            path.insert(path.end(),
+                                        suffix.begin(),
+                                        suffix.end());
+                            composed.insert(std::move(path));
+                        }
+                    }
+                    paths = std::move(composed);
+                }
+                if (!inputSources->selfPaths.empty()) {
+                    const IdentExpr* inputRoot =
+                        input ? storeTargetRoot(input)
+                              : nullptr;
+                    const auto inputSymbol =
+                        inputRoot
+                            ? lookupSymbol(inputRoot->name)
+                            : nullptr;
+                    if (inputSymbol &&
+                        inputSymbol->origin !=
+                            BindingOrigin::Parameter &&
+                        !inputSymbol->backendBindingKey
+                             .empty()) {
+                        inputSources->localPaths
+                            [inputSymbol->backendBindingKey]
+                            .insert(
+                                inputSources->selfPaths
+                                    .begin(),
+                                inputSources->selfPaths.end());
+                    }
+                    inputSources->selfPaths.clear();
                 }
                 joined = unionViewSources(
                     std::move(joined), *inputSources);
@@ -2033,7 +2412,7 @@ void SemanticAnalyzer::recordCallStoreEffects(
         return;
     }
     if (signature && !signature->externalInfo.has_value() &&
-        !signature->identity.empty()) {
+        (!signature->identity.empty() || isBoundDispatch)) {
         // A named callee whose body summary is not proven
         // yet (declared later, recursive, or an import the
         // export walk has not summarized): record the
@@ -2070,11 +2449,29 @@ void SemanticAnalyzer::recordCallStoreEffects(
                 target ? lookupExprType(target) : nullptr;
             if (!targetType ||
                 targetType->viewKind != "ref mut" ||
-                !typeContainsFnNominal(*targetType)) {
+                (!typeContainsFnNominal(*targetType) &&
+                 !targetType->isGeneric)) {
+                // A generic `ref mut T` receiver may be a
+                // shape holding closures at instantiation:
+                // bound dispatch `t.put(f)` stores into
+                // it for the admitted implementation, so
+                // the forwarding must be recorded or the
+                // stored closure's provenance guard is
+                // lost (integrasi42 audit).
                 continue;
             }
             StoreForward forward;
             forward.calleeIdentity = signature->identity;
+            if (isBoundDispatch) {
+                forward.contractName =
+                    methodSignature->contractName;
+                forward.contractIdentity =
+                    methodSignature->contractIdentity;
+                forward.methodName =
+                    methodSignature->name;
+                forward.receiverType =
+                    methodSignature->receiverType;
+            }
             forward.targetParam = i;
             forward.inputs = inputs;
             forward.inputLocalKeys = inputLocalKeys;
@@ -2132,7 +2529,8 @@ void SemanticAnalyzer::recordCallStoreEffects(
             return;
         }
         if (type->viewKind == "ref mut" &&
-            typeContainsFnNominal(*type)) {
+            (typeContainsFnNominal(*type) ||
+             type->isGeneric)) {
             targets.push_back(expr);
         }
         if (typeMayCarryFnProvenance(*type)) {
@@ -2280,10 +2678,16 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
     // only grow, so iteration terminates.
     struct EvaluatedStore {
         std::set<size_t> sources;
+        ViewSourcePaths sourcePaths;
+        std::set<std::vector<std::string>> selfPaths;
+        std::map<std::string,
+                 std::set<std::vector<std::string>>>
+            localPaths;
         std::set<std::string> staticClaims;
         bool unknown = false;
         bool proven = true;
     };
+    std::set<const Expr*> specializedStoreCallees;
     std::map<std::string, std::map<size_t, EvaluatedStore>>
         evaluatedEffects;
     std::map<std::string,
@@ -2311,18 +2715,81 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
     const auto evaluateInput =
         [&](const std::string& identity,
             const ViewSourceExpr& expr,
-            const std::string& localKey,
-            EvaluatedStore& out) {
+            const std::string& localKey, EvaluatedStore& out,
+            const std::set<std::vector<std::string>>& suffixes =
+                {{}}) {
             const auto [bindings, bounds] =
                 declarationBindings(identity);
             bool stable = true;
             const auto evaluated = evaluateViewSourceEquation(
                 expr, bindings, bounds, {}, &stable);
+            const auto composePaths =
+                [&](const std::set<std::vector<std::string>>&
+                        prefixes) {
+                    std::set<std::vector<std::string>> composed;
+                    for (const auto& prefix : prefixes) {
+                        for (const auto& suffix : suffixes) {
+                            std::vector<std::string> path =
+                                prefix;
+                            path.insert(path.end(),
+                                        suffix.begin(),
+                                        suffix.end());
+                            composed.insert(std::move(path));
+                        }
+                    }
+                    return composed;
+                };
+            const auto mergeSource =
+                [&](size_t source,
+                    const std::optional<
+                        std::set<std::vector<std::string>>>&
+                        paths) {
+                    if (!out.sources.contains(source)) {
+                        out.sources.insert(source);
+                        if (paths.has_value()) {
+                            out.sourcePaths[source] = *paths;
+                        }
+                    } else if (!paths.has_value()) {
+                        out.sourcePaths.erase(source);
+                    } else if (const auto existing =
+                                   out.sourcePaths.find(source);
+                               existing !=
+                               out.sourcePaths.end()) {
+                        existing->second.insert(
+                            paths->begin(), paths->end());
+                    }
+                };
             if (!stable || !evaluated.has_value()) {
                 out.unknown = true;
             } else {
-                out.sources.insert(evaluated->sources.begin(),
-                                   evaluated->sources.end());
+                for (const size_t source : evaluated->sources) {
+                    const auto paths =
+                        evaluated->paramPaths.find(source);
+                    if (paths == evaluated->paramPaths.end()) {
+                        mergeSource(source, std::nullopt);
+                    } else {
+                        mergeSource(
+                            source,
+                            composePaths(paths->second));
+                    }
+                }
+                for (const auto& [key, prefixes] :
+                     evaluated->localPaths) {
+                    const auto composed =
+                        composePaths(prefixes);
+                    out.localPaths[key].insert(
+                        composed.begin(), composed.end());
+                }
+                if (suffixes ==
+                    std::set<std::vector<std::string>>{{}}) {
+                    out.selfPaths.insert(
+                        evaluated->selfPaths.begin(),
+                        evaluated->selfPaths.end());
+                } else if (!localKey.empty()) {
+                    out.localPaths[localKey].insert(
+                        evaluated->selfPaths.begin(),
+                        evaluated->selfPaths.end());
+                }
                 out.staticClaims.insert(
                     evaluated->staticClaims.begin(),
                     evaluated->staticClaims.end());
@@ -2330,8 +2797,33 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
             if (!localKey.empty()) {
                 const auto& local =
                     evaluatedLocals[identity][localKey];
-                out.sources.insert(local.sources.begin(),
-                                   local.sources.end());
+                for (const size_t source : local.sources) {
+                    const auto paths =
+                        local.sourcePaths.find(source);
+                    if (paths == local.sourcePaths.end()) {
+                        mergeSource(source, std::nullopt);
+                    } else {
+                        mergeSource(
+                            source,
+                            composePaths(paths->second));
+                    }
+                }
+                for (const auto& [key, prefixes] :
+                     local.localPaths) {
+                    const auto composed =
+                        composePaths(prefixes);
+                    out.localPaths[key].insert(
+                        composed.begin(), composed.end());
+                }
+                if (suffixes ==
+                    std::set<std::vector<std::string>>{{}}) {
+                    out.selfPaths.insert(local.selfPaths.begin(),
+                                         local.selfPaths.end());
+                } else {
+                    out.localPaths[localKey].insert(
+                        local.selfPaths.begin(),
+                        local.selfPaths.end());
+                }
                 out.staticClaims.insert(
                     local.staticClaims.begin(),
                     local.staticClaims.end());
@@ -2343,113 +2835,248 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
         const auto mergeInto =
             [&](EvaluatedStore& target,
                 const EvaluatedStore& add) {
-                const size_t beforeSources =
-                    target.sources.size();
-                const size_t beforeClaims =
-                    target.staticClaims.size();
-                const bool beforeUnknown = target.unknown;
-                const bool beforeProven = target.proven;
-                target.sources.insert(add.sources.begin(),
-                                      add.sources.end());
+                const EvaluatedStore before = target;
+                for (const size_t source : add.sources) {
+                    const auto paths =
+                        add.sourcePaths.find(source);
+                    if (!target.sources.contains(source)) {
+                        target.sources.insert(source);
+                        if (paths != add.sourcePaths.end()) {
+                            target.sourcePaths[source] =
+                                paths->second;
+                        }
+                    } else if (paths ==
+                               add.sourcePaths.end()) {
+                        target.sourcePaths.erase(source);
+                    } else if (const auto existing =
+                                   target.sourcePaths.find(
+                                       source);
+                               existing !=
+                               target.sourcePaths.end()) {
+                        existing->second.insert(
+                            paths->second.begin(),
+                            paths->second.end());
+                    }
+                }
+                target.selfPaths.insert(add.selfPaths.begin(),
+                                        add.selfPaths.end());
+                for (const auto& [key, paths] :
+                     add.localPaths) {
+                    target.localPaths[key].insert(
+                        paths.begin(), paths.end());
+                }
                 target.staticClaims.insert(
                     add.staticClaims.begin(),
                     add.staticClaims.end());
                 target.unknown = target.unknown || add.unknown;
                 target.proven = target.proven && add.proven;
                 changed = changed ||
-                    target.sources.size() != beforeSources ||
-                    target.staticClaims.size() != beforeClaims ||
-                    target.unknown != beforeUnknown ||
-                    target.proven != beforeProven;
+                    target.sources != before.sources ||
+                    target.sourcePaths != before.sourcePaths ||
+                    target.selfPaths != before.selfPaths ||
+                    target.localPaths != before.localPaths ||
+                    target.staticClaims !=
+                        before.staticClaims ||
+                    target.unknown != before.unknown ||
+                    target.proven != before.proven;
             };
-        for (const auto& [identity, record] :
-             storeEffectEquations) {
-            const auto evalForward =
-                [&](const StoreForward& forward,
-                    EvaluatedStore& out) {
-                    const auto calleeRecord =
-                        storeEffectEquations.find(
-                            forward.calleeIdentity);
-                    if (calleeRecord ==
-                        storeEffectEquations.end()) {
-                        const FunctionSignature* callee =
-                            findSignatureByIdentity(
-                                forward.calleeIdentity);
-                        if (callee &&
-                            callee->storeEffectsProven) {
-                            const auto effect =
-                                callee->storeEffects.find(
-                                    forward.targetParam);
-                            if (effect !=
-                                callee->storeEffects.end()) {
-                                for (const size_t source :
-                                     effect->second.sources) {
-                                    if (source <
-                                        forward.inputs.size()) {
-                                        evaluateInput(
-                                            identity,
-                                            forward.inputs[source],
-                                            source <
-                                                    forward
-                                                        .inputLocalKeys
-                                                        .size()
-                                                ? forward
-                                                      .inputLocalKeys
-                                                          [source]
-                                                : std::string{},
-                                            out);
-                                    }
-                                }
-                                out.staticClaims.insert(
-                                    effect->second.staticClaims
-                                        .begin(),
-                                    effect->second.staticClaims
-                                        .end());
+        const auto evalForward =
+            [&](const StoreForward& forward,
+                EvaluatedStore& out,
+                const std::unordered_map<
+                    std::string, ResolvedType>& bindings,
+                const std::string& ownerIdentity) {
+                // Bound dispatch resolves to the
+                // admitted implementation once the
+                // receiver pattern is concrete (per-call
+                // specialization); in the generic body
+                // it stays unproven over every input,
+                // self included.
+                std::string effectiveIdentity =
+                    forward.calleeIdentity;
+                if (!forward.contractName.empty() &&
+                    forward.receiverType.has_value()) {
+                    ResolvedType receiver =
+                        substituteType(
+                            *forward.receiverType,
+                            bindings);
+                    receiver.viewKind.clear();
+                    if (!receiver.isGeneric &&
+                        !receiver.name.empty()) {
+                        for (const auto& impl :
+                             analysisResult.contractImpls) {
+                            const bool contractMatches =
+                                impl.contractName ==
+                                    forward.contractName ||
+                                (!forward.contractIdentity
+                                      .empty() &&
+                                 impl.contractIdentity ==
+                                     forward
+                                         .contractIdentity);
+                            if (!contractMatches) {
+                                continue;
                             }
-                            return;
+                            const bool targetMatches =
+                                impl.targetName ==
+                                    receiver.name ||
+                                (!receiver.nominalIdentity.empty() &&
+                                 impl.targetIdentity ==
+                                     receiver.nominalIdentity);
+                            if (!targetMatches) {
+                                continue;
+                            }
+                            const std::string key =
+                                receiver.name + "." +
+                                forward.methodName;
+                            const auto fnIt =
+                                analysisResult.functionsByName.find(key);
+                            if (fnIt ==
+                                analysisResult.functionsByName.end()) {
+                                continue;
+                            }
+                            effectiveIdentity =
+                                fnIt->second.identity;
+                            break;
                         }
-                        // Unproven callee: it may store any
-                        // may-carry input into the target.
-                        out.proven = false;
-                        for (size_t i = 0;
-                             i < forward.inputs.size(); ++i) {
-                            if (!forward.inputs[i].unknown ||
-                                !forward.inputLocalKeys[i]
-                                     .empty()) {
-                                evaluateInput(
-                                    identity, forward.inputs[i],
-                                    forward.inputLocalKeys[i],
-                                    out);
+                    }
+                }
+                const auto calleeRecord =
+                    storeEffectEquations.find(
+                        effectiveIdentity);
+                if (calleeRecord ==
+                    storeEffectEquations.end()) {
+                    const FunctionSignature* callee =
+                        findSignatureByIdentity(
+                            effectiveIdentity);
+                    if (callee &&
+                        callee->storeEffectsProven) {
+                        const auto effect =
+                            callee->storeEffects.find(
+                                forward.targetParam);
+                        if (effect !=
+                            callee->storeEffects.end()) {
+                            out.selfPaths.insert(
+                                effect->second.selfPaths
+                                    .begin(),
+                                effect->second.selfPaths
+                                    .end());
+                            for (const size_t source :
+                                 effect->second.sources) {
+                                const auto paths =
+                                    effect->second
+                                        .sourcePaths.find(
+                                            source);
+                                const std::set<
+                                    std::vector<std::string>>
+                                    suffixes =
+                                        paths ==
+                                                effect->second
+                                                    .sourcePaths
+                                                    .end()
+                                            ? std::set<std::vector<
+                                                  std::string>>{
+                                                  {}}
+                                            : paths->second;
+                                if (source ==
+                                    forward.targetParam) {
+                                    // Self-store: the
+                                    // stored value borrows
+                                    // the target place
+                                    // itself at these
+                                    // paths.
+                                    out.selfPaths.insert(
+                                        suffixes.begin(),
+                                        suffixes.end());
+                                    continue;
+                                }
+                                if (source <
+                                    forward.inputs.size()) {
+                                    evaluateInput(
+                                        ownerIdentity,
+                                        forward.inputs[source],
+                                        source <
+                                                forward
+                                                    .inputLocalKeys
+                                                    .size()
+                                            ? forward
+                                                  .inputLocalKeys
+                                                      [source]
+                                            : std::string{},
+                                        out, suffixes);
+                                }
                             }
+                            out.staticClaims.insert(
+                                effect->second.staticClaims
+                                    .begin(),
+                                effect->second.staticClaims
+                                    .end());
                         }
                         return;
                     }
-                    const EvaluatedStore& calleeEffect =
-                        evaluatedEffects[forward.calleeIdentity]
-                                        [forward.targetParam];
-                    if (calleeEffect.unknown) {
-                        out.unknown = true;
-                    }
-                    out.proven =
-                        out.proven && calleeEffect.proven;
-                    for (const size_t source :
-                         calleeEffect.sources) {
-                        if (source < forward.inputs.size()) {
+                    // Unproven callee: it may store any
+                    // may-carry input into the target.
+                    out.proven = false;
+                    for (size_t i = 0;
+                         i < forward.inputs.size(); ++i) {
+                        if (!forward.inputs[i].unknown ||
+                            !forward.inputLocalKeys[i]
+                                 .empty()) {
                             evaluateInput(
-                                identity,
-                                forward.inputs[source],
-                                source <
-                                        forward.inputLocalKeys
-                                            .size()
-                                    ? forward.inputLocalKeys[source]
-                                    : std::string{},
+                                ownerIdentity, forward.inputs[i],
+                                forward.inputLocalKeys[i],
                                 out);
                         }
                     }
-                    out.staticClaims.insert(
-                        calleeEffect.staticClaims.begin(),
-                        calleeEffect.staticClaims.end());
-                };
+                    return;
+                }
+                const EvaluatedStore& calleeEffect =
+                    evaluatedEffects[effectiveIdentity]
+                                    [forward.targetParam];
+                if (calleeEffect.unknown) {
+                    out.unknown = true;
+                }
+                out.proven =
+                    out.proven && calleeEffect.proven;
+                out.selfPaths.insert(
+                    calleeEffect.selfPaths.begin(),
+                    calleeEffect.selfPaths.end());
+                for (const size_t source :
+                     calleeEffect.sources) {
+                    const auto paths =
+                        calleeEffect.sourcePaths.find(
+                            source);
+                    const std::set<std::vector<std::string>>
+                        suffixes =
+                            paths ==
+                                    calleeEffect.sourcePaths
+                                        .end()
+                                ? std::set<std::vector<
+                                      std::string>>{{}}
+                                : paths->second;
+                    if (source == forward.targetParam) {
+                        out.selfPaths.insert(
+                            suffixes.begin(),
+                            suffixes.end());
+                        continue;
+                    }
+                    if (source < forward.inputs.size()) {
+                        evaluateInput(
+                            ownerIdentity,
+                            forward.inputs[source],
+                            source <
+                                    forward.inputLocalKeys
+                                        .size()
+                                ? forward.inputLocalKeys[source]
+                                : std::string{},
+                            out, suffixes);
+                    }
+                }
+                out.staticClaims.insert(
+                    calleeEffect.staticClaims.begin(),
+                    calleeEffect.staticClaims.end());
+            };
+        for (const auto& [identity, record] :
+             storeEffectEquations) {
             for (const auto& [key, sources] :
                  record.localSources) {
                 EvaluatedStore add;
@@ -2468,7 +3095,9 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                  record.localForwards) {
                 for (const StoreForward& forward : forwards) {
                     EvaluatedStore add;
-                    evalForward(forward, add);
+                    evalForward(forward, add,
+                                declarationBindings(identity).first,
+                                identity);
                     mergeInto(evaluatedLocals[identity][key],
                               add);
                 }
@@ -2485,14 +3114,127 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                 }
                 for (const StoreForward& forward :
                      equation.forwards) {
-                    evalForward(forward, add);
+                    evalForward(forward, add,
+                                declarationBindings(identity).first,
+                                identity);
                 }
                 mergeInto(evaluatedEffects[identity][place],
                           add);
             }
         }
         if (!changed) {
+            // Per-call store-effect specialization: a generic
+            // body forwarding to bound dispatch (`t.arm()`,
+            // `t.put(f)`) carries the conservative generic
+            // effect above; at a concrete instantiation the
+            // admitted implementation is known, so re-evaluate
+            // the callee's store equations with the call's type
+            // bindings and write the exact effect onto the
+            // per-call signature ownership adoption reads. An
+            // owned implementation then guards nothing, a
+            // self-storing one guards its sibling path exactly
+            // (integrasi42 audit2).
+            for (const auto& [call, instantiation] :
+                 analysisResult.callInstantiations) {
+                const Expr* callee = call->callee.get();
+                const FunctionSignature* base =
+                    lookupCallableSignature(callee);
+                if (!base || base->typeParams.empty()) {
+                    continue;
+                }
+                const auto record =
+                    storeEffectEquations.find(base->identity);
+                if (record == storeEffectEquations.end()) {
+                    continue;
+                }
+                const auto bindings = buildTypeBindings(
+                    base->typeParams, instantiation.typeArgs);
+                if (bindings.size() != base->typeParams.size()) {
+                    continue;
+                }
+                std::map<size_t, FunctionSignature::StoreEffect>
+                    specialized;
+                bool proven = true;
+                for (const auto& [place, equation] :
+                     record->second.effects) {
+                    EvaluatedStore out;
+                    evaluateInput(base->identity, equation.sources,
+                                  std::string{}, out);
+                    for (const auto& key :
+                         equation.sourceLocalKeys) {
+                        const auto local =
+                            evaluatedLocals[base->identity].find(key);
+                        if (local !=
+                            evaluatedLocals[base->identity].end()) {
+                            mergeInto(out, local->second);
+                        }
+                    }
+                    for (const auto& forward : equation.forwards) {
+                        EvaluatedStore add;
+                        evalForward(forward, add, bindings,
+                                    base->identity);
+                        mergeInto(out, add);
+                    }
+                    if (!out.localPaths.empty()) {
+                        proven = false;
+                    }
+                    FunctionSignature::StoreEffect effect;
+                    effect.sources = out.sources;
+                    effect.sourcePaths = out.sourcePaths;
+                    effect.selfPaths = out.selfPaths;
+                    effect.staticClaims = out.staticClaims;
+                    specialized[place] = std::move(effect);
+                    proven = proven && out.proven && !out.unknown;
+                }
+                auto& slot =
+                    analysisResult.callFunctionSignatures[callee];
+                if (slot.identity.empty()) {
+                    slot = *base;
+                }
+                slot.storeEffects = std::move(specialized);
+                slot.storeEffectsProven = proven;
+            specializedStoreCallees.insert(callee);
+            }
             break;
+        }
+    }
+    // A local container whose stored closure borrows a
+    // place of that same local is self-referential: spell
+    // it as self-paths of the local, so returning it (or
+    // storing it onward) guards those paths of the
+    // receiving place. A borrow of any other local stays
+    // named and escapes at the frame boundary below.
+    for (auto& [identity, locals] : evaluatedLocals) {
+        (void)identity;
+        for (auto& [key, local] : locals) {
+            const auto own = local.localPaths.find(key);
+            if (own != local.localPaths.end()) {
+                local.selfPaths.insert(own->second.begin(),
+                                       own->second.end());
+                local.localPaths.erase(own);
+            }
+        }
+    }
+    // A stored closure borrowing a local owner through a
+    // parameter place escapes its owner: the caller could
+    // call it after that local is gone.
+    for (const auto& [identity, record] :
+         storeEffectEquations) {
+        for (const auto& [place, equation] : record.effects) {
+            const auto& evaluated =
+                evaluatedEffects[identity][place];
+            if (!evaluated.localPaths.empty()) {
+                reportError(
+                    equation.node,
+                    "This closure cannot be stored through a "
+                    "parameter: it captures a borrowed value "
+                    "whose owner is a local that will be gone "
+                    "when it is called. Hint: capture the "
+                    "owning value with `move` instead of a "
+                    "view of it, or derive the closure from "
+                    "one of this function's parameters.",
+                    "CAT0202");
+            }
         }
     }
     // A returned local container carries whatever was
@@ -2511,6 +3253,9 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                 evaluatedLocals[identity][key];
             ViewSourceExpr stored;
             stored.params = local.sources;
+            stored.paramPaths = local.sourcePaths;
+            stored.selfPaths = local.selfPaths;
+            stored.localPaths = local.localPaths;
             stored.staticClaims = local.staticClaims;
             stored.unknown = local.unknown;
             equation.sources = unionViewSources(
@@ -2546,13 +3291,17 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                      evaluatedEffects[signature.identity]) {
                     FunctionSignature::StoreEffect effect;
                     effect.sources = evaluated.sources;
+                    effect.sourcePaths =
+                        evaluated.sourcePaths;
+                    effect.selfPaths = evaluated.selfPaths;
                     effect.staticClaims =
                         evaluated.staticClaims;
                     signature.storeEffects[place] =
                         std::move(effect);
                     signature.storeEffectsProven =
                         signature.storeEffectsProven &&
-                        evaluated.proven && !evaluated.unknown;
+                        evaluated.proven && !evaluated.unknown &&
+                        evaluated.localPaths.empty();
                 }
             };
         for (auto& [fn, signature] :
@@ -2577,7 +3326,9 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
         }
         for (auto& [callee, signature] :
              analysisResult.callFunctionSignatures) {
-            (void)callee;
+            if (specializedStoreCallees.contains(callee)) {
+                continue;
+            }
             attachEffects(signature);
         }
     }
@@ -2665,6 +3416,7 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                         signature.viewReturnSourceExpr.reset();
                         signature.viewReturnStaticClaims.clear();
                         signature.viewReturnSourcePaths.clear();
+                        signature.viewReturnSelfPaths.clear();
                     }
                 };
                 for (auto& [fn, signature] :
@@ -2695,6 +3447,49 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
             }
             continue;
         }
+        // Self-referential return paths, plus local-owner
+        // paths naming the returned local itself. A borrow
+        // of any other local escapes its owner at return.
+        std::set<std::vector<std::string>> returnSelfPaths =
+            evaluated->selfPaths;
+        bool localEscape = false;
+        for (const auto& [key, paths] :
+             evaluated->localPaths) {
+            const auto record =
+                storeEffectEquations.find(identity);
+            const bool returnedLocal =
+                record != storeEffectEquations.end() &&
+                std::find(record->second.returnedLocalKeys
+                              .begin(),
+                          record->second.returnedLocalKeys
+                              .end(),
+                          key) !=
+                    record->second.returnedLocalKeys.end();
+            if (returnedLocal) {
+                returnSelfPaths.insert(paths.begin(),
+                                       paths.end());
+            } else {
+                localEscape = true;
+            }
+        }
+        if (localEscape) {
+            if (declaration &&
+                typeContainsFnNominal(
+                    declaration->returnType)) {
+                reportError(
+                    equation.node,
+                    "This closure escapes its owner: it holds a view of a local value that will be gone when it is called. Hint: capture the owning value itself with `move`, or derive the closure from one of this function's parameters.",
+                    "CAT0202");
+            } else if (declaration &&
+                       typeCarriesBorrow(
+                           declaration->returnType)) {
+                reportError(
+                    equation.node,
+                    "Returned ref value must come from one of the function's ref parameters. Hint: return a view derived from a ref parameter, or return an owned `String` copy (`view.to_string()`) instead.",
+                    "CAT0114");
+            }
+            continue;
+        }
         const auto refineCopy = [&](FunctionSignature& signature) {
             if (signature.identity == identity) {
                 signature.setViewReturnSources(
@@ -2703,6 +3498,8 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                     evaluated->staticClaims;
                 signature.viewReturnSourcePaths =
                     evaluated->paramPaths;
+                signature.viewReturnSelfPaths =
+                    returnSelfPaths;
             }
         };
         for (auto& [fn, signature] :
@@ -2872,6 +3669,20 @@ void SemanticAnalyzer::specializeCallReturnSources() {
                 evaluated->staticClaims;
             specialized.viewReturnSourcePaths =
                 evaluated->paramPaths;
+            specialized.viewReturnSelfPaths =
+                evaluated->selfPaths;
+            // Keep the per-call store-effect
+            // specialization refine already wrote.
+            const auto existing =
+                analysisResult.callFunctionSignatures.find(
+                    callee);
+            if (existing !=
+                analysisResult.callFunctionSignatures.end()) {
+                specialized.storeEffects =
+                    existing->second.storeEffects;
+                specialized.storeEffectsProven =
+                    existing->second.storeEffectsProven;
+            }
             analysisResult.callFunctionSignatures[callee] =
                 std::move(specialized);
         }
@@ -2892,6 +3703,8 @@ void SemanticAnalyzer::specializeCallReturnSources() {
                 evaluated->staticClaims;
             signature.viewReturnSourcePaths =
                 evaluated->paramPaths;
+            signature.viewReturnSelfPaths =
+                evaluated->selfPaths;
         }
     }
     // Implementation methods (`Box[Holder].view`, and a
@@ -2920,6 +3733,8 @@ void SemanticAnalyzer::specializeCallReturnSources() {
                 evaluated->staticClaims;
             method.function.viewReturnSourcePaths =
                 evaluated->paramPaths;
+            method.function.viewReturnSelfPaths =
+                evaluated->selfPaths;
         }
     }
     // Implementation operators (`box + other`).
@@ -2952,6 +3767,8 @@ void SemanticAnalyzer::specializeCallReturnSources() {
                 evaluated->staticClaims;
             signature.viewReturnSourcePaths =
                 evaluated->paramPaths;
+            signature.viewReturnSelfPaths =
+                evaluated->selfPaths;
         }
     }
 }

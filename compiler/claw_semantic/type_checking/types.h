@@ -259,6 +259,27 @@ struct ViewSourceExpr {
     bool unknown = false;
     std::set<size_t> params;
     ViewSourcePaths paramPaths;
+    // Self-referential provenance (integrasi42 audit2): a
+    // value whose stored closure/carrier may borrow a
+    // place inside the value itself (`Holder` whose `fs`
+    // closure captured a Span of its own `xs`). Paths are
+    // inside this value; the receiving binding/place
+    // guards exactly those paths while it lives, so a
+    // sibling mutation before the stored closure's last
+    // call conflicts exactly as a direct install does.
+    std::set<std::vector<std::string>> selfPaths;
+    // Provenance from a local owner of the defining body,
+    // keyed by that binding's identity key (backend
+    // binding key in sema, env name in the export walk):
+    // a closure capturing a Span of a local `h.xs` borrows
+    // `h` at path `xs`, which no parameter index names.
+    // Storing/returning such a value is exact only into
+    // that same local (where it becomes `selfPaths`) or
+    // while that local outlives the carrier; crossing a
+    // frame boundary any other way is an escape, never a
+    // proven empty may-set.
+    std::map<std::string, std::set<std::vector<std::string>>>
+        localPaths;
     // Static Pool roots (`module::name`) this value may
     // exclusively claim through `take()`, directly or
     // through a forwarding call whose equation carries the
@@ -331,6 +352,9 @@ struct ViewReturnEquationInfo {
 struct ViewSourceEvaluation {
     std::set<size_t> sources;
     ViewSourcePaths paramPaths;
+    std::set<std::vector<std::string>> selfPaths;
+    std::map<std::string, std::set<std::vector<std::string>>>
+        localPaths;
     std::set<std::string> staticClaims;
     bool operator==(const ViewSourceEvaluation&) const = default;
 };
@@ -755,6 +779,12 @@ struct FunctionSignature {
     // proven or specialized; a source with no entry borrows
     // its whole root.
     ViewSourcePaths viewReturnSourcePaths;
+    // Self-referential return provenance: paths inside
+    // the returned value its stored closure/carrier may
+    // borrow (a maker returning a Holder whose `fs`
+    // closure captured its own `xs`). The receiving
+    // binding guards those paths of itself.
+    std::set<std::vector<std::string>> viewReturnSelfPaths;
     // Proven writable plain-`Span` return: every return
     // path of the defining body yields a Span derived
     // from a unique mutable (`ref mut`) source, so a
@@ -820,6 +850,20 @@ struct FunctionSignature {
     // input is then named, which is the same guard set.
     struct StoreEffect {
         std::set<size_t> sources;
+        // Paths inside each source input the stored value
+        // may borrow (ViewSourcePaths convention: no entry
+        // borrows the whole input). A self-store (`arm`
+        // storing a closure capturing `self.xs` into
+        // `self.fs`) names source == target with path
+        // `xs`, so the caller guards exactly that sibling
+        // of the target place instead of dropping the
+        // effect as a same-place no-op.
+        ViewSourcePaths sourcePaths;
+        // Paths inside the target place itself the stored
+        // value may borrow, when the defining body proved
+        // the borrow is of the target's own storage rather
+        // than of a named input.
+        std::set<std::vector<std::string>> selfPaths;
         std::set<std::string> staticClaims;
     };
     std::map<size_t, StoreEffect> storeEffects;

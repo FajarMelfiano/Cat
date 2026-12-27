@@ -513,6 +513,112 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 }
             }
         };
+        // Self-referential store guard: the stored value
+        // may borrow a place inside the target itself
+        // (`arm` storing a closure capturing `self.xs`
+        // into `self.fs`). Guard exactly those paths of
+        // the target root, tagged with the target carrier,
+        // so a later sibling mutation or a method that
+        // mutates-then-calls conflicts at this frame
+        // exactly as a direct install here does. Paths are
+        // relative to the target root.
+        const auto placePathOf =
+            [](const Expr* place) {
+                std::vector<std::string> path;
+                while (place) {
+                    if (const auto* member =
+                            dynamic_cast<const MemberExpr*>(
+                                place)) {
+                        path.insert(path.begin(),
+                                    member->member);
+                        place = member->object.get();
+                    } else if (const auto* index =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       place)) {
+                        path.insert(path.begin(), "[]");
+                        place = index->object.get();
+                    } else if (const auto* borrow =
+                                   dynamic_cast<
+                                       const BorrowExpr*>(
+                                       place)) {
+                        place = borrow->target.get();
+                    } else {
+                        break;
+                    }
+                }
+                return path;
+            };
+        const auto rootIdentOf =
+            [](const Expr* place) -> const IdentExpr* {
+            while (place) {
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(place)) {
+                    place = member->object.get();
+                } else if (const auto* index =
+                               dynamic_cast<const IndexExpr*>(
+                                   place)) {
+                    place = index->object.get();
+                } else if (const auto* borrow =
+                               dynamic_cast<const BorrowExpr*>(
+                                   place)) {
+                    place = borrow->target.get();
+                } else {
+                    break;
+                }
+            }
+            return dynamic_cast<const IdentExpr*>(place);
+        };
+        const auto acquireSelfGuard =
+            [&](Expr* target,
+                const std::set<std::vector<std::string>>&
+                    paths) {
+                const IdentExpr* rootIdent =
+                    target ? rootIdentOf(target) : nullptr;
+                if (!rootIdent || paths.empty()) {
+                    return;
+                }
+                const auto rootIt =
+                    varStates.find(rootIdent->name);
+                if (rootIt == varStates.end() ||
+                    rootIt->second.backendBindingKey.empty()) {
+                    return;
+                }
+                auto targets =
+                    successorUltimateRoots(rootIdent);
+                if (targets.empty()) {
+                    targets.push_back(
+                        {rootIt->second.backendBindingKey,
+                         rootIdent->name});
+                }
+                for (const auto& [targetKey, targetName] :
+                     targets) {
+                    const auto targetIt =
+                        varStates.find(targetName);
+                    if (targetIt == varStates.end()) {
+                        continue;
+                    }
+                    const bool directRoot =
+                        targetName == rootIdent->name;
+                    for (const auto& path : paths) {
+                        BorrowToken token;
+                        token.rootName = targetName;
+                        // Through an alias the exact place
+                        // inside the ultimate root is not
+                        // named here; guard the whole root.
+                        token.accessPath =
+                            directRoot
+                                ? path
+                                : std::vector<std::string>{};
+                        token.viewKind = "ref";
+                        token.rootBindingIdentity =
+                            targetIt->second.bindingIdentity;
+                        token.borrowId = nextBorrowId++;
+                        token.carrierBindingKey = targetKey;
+                        acquireBorrowToken(token, call);
+                    }
+                }
+            };
         if (signature && signature->storeEffectsProven &&
             !signature->externalInfo.has_value()) {
             const std::function<bool(const ResolvedType&)>
@@ -546,9 +652,64 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                         continue;
                     }
                 }
+                {
+                    std::set<std::vector<std::string>>
+                        selfPaths;
+                    const std::vector<std::string> targetPath =
+                        placePathOf(target);
+                    for (const auto& path : effect.selfPaths) {
+                        std::vector<std::string> full =
+                            targetPath;
+                        full.insert(full.end(), path.begin(),
+                                    path.end());
+                        selfPaths.insert(std::move(full));
+                    }
+                    acquireSelfGuard(target, selfPaths);
+                }
                 for (const size_t sourceParam : effect.sources) {
-                    adoptIntoTarget(target,
-                                    inputExpr(sourceParam));
+                    Expr* source = inputExpr(sourceParam);
+                    const auto effectPaths =
+                        effect.sourcePaths.find(sourceParam);
+                    const std::set<std::vector<std::string>>
+                        suffixes =
+                            effectPaths ==
+                                    effect.sourcePaths.end()
+                                ? std::set<std::vector<
+                                      std::string>>{{}}
+                                : effectPaths->second;
+                    const IdentExpr* targetRoot =
+                        target ? rootIdentOf(target) : nullptr;
+                    const IdentExpr* sourceRoot =
+                        source ? rootIdentOf(source) : nullptr;
+                    if (sourceParam == targetParam ||
+                        (targetRoot && sourceRoot &&
+                         targetRoot->name ==
+                             sourceRoot->name)) {
+                        // The stored value borrows the
+                        // target place itself (self-store),
+                        // or a place of the same root the
+                        // target lives in.
+                        const std::vector<std::string> base =
+                            sourceParam == targetParam
+                                ? placePathOf(target)
+                                : placePathOf(source);
+                        std::set<std::vector<std::string>>
+                            selfPaths;
+                        for (const auto& suffix : suffixes) {
+                            std::vector<std::string> full =
+                                base;
+                            full.insert(full.end(),
+                                        suffix.begin(),
+                                        suffix.end());
+                            selfPaths.insert(
+                                std::move(full));
+                        }
+                        acquireSelfGuard(target, selfPaths);
+                        if (sourceParam == targetParam) {
+                            continue;
+                        }
+                    }
+                    adoptIntoTarget(target, source);
                 }
                 // Static claims stored through the target
                 // guard the root while the target lives.
@@ -698,6 +859,7 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
         }
     }
 
+    boundStoreGuardExemptIds.clear();
     for (auto it = borrowedArgs.rbegin(); it != borrowedArgs.rend(); ++it) {
         if (it->spanReceiver) {
             releaseView(it->expr, it->type, it->spanReceiver);

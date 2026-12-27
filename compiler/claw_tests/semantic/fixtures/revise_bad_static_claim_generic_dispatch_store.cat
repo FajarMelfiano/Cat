@@ -1,0 +1,23 @@
+// Integrasi42 audit: bound dispatch names no
+// implementation, but the admitted implementation
+// may store the claimer inside its receiver, so a
+// generic forwarder `t.put(f)` guards the receiver
+// place. Before the fix no store summary was
+// recorded for the dispatch and the stored claimer
+// panicked `already taken` beside a live handle.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+contract Sink { fn put(self: ref mut, f: fn() -> USize) }
+shape Bag { fs: Vec[fn() -> USize] }
+implements Bag with Sink {
+    fn put(self: ref mut, f: fn() -> USize) { self.fs[0] = f }
+}
+fn go[T](t: ref mut T, f: fn() -> USize) with T: Sink { t.put(f) }
+fn main() -> Int32 {
+    var bag = Bag { fs: vec[|| 9 as USize] }
+    go(ref mut bag, || claim_len())
+    var h = pool.take()
+    println(bag.fs[0]())
+    println(h.len())
+    return 0
+}

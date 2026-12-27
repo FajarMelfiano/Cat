@@ -239,8 +239,24 @@ Provenance joinProvenance(Provenance left, const Provenance& right,
     if (left.exprKnown && right.exprKnown) {
         left.expr = unionViewSources(std::move(left.expr), right.expr);
     } else {
+        // The equation is unknown, but the named
+        // self/local paths are a sound may-set on their
+        // own: dropping them lost the self-referential
+        // return paths of an exported maker whose local
+        // started from a shape literal.
+        ViewSourceExpr paths;
+        paths.selfPaths = left.expr.selfPaths;
+        paths.selfPaths.insert(right.expr.selfPaths.begin(),
+                               right.expr.selfPaths.end());
+        paths.localPaths = left.expr.localPaths;
+        for (const auto& [key, keyPaths] :
+             right.expr.localPaths) {
+            paths.localPaths[key].insert(keyPaths.begin(),
+                                         keyPaths.end());
+        }
         left.exprKnown = false;
-        left.expr = ViewSourceExpr{};
+        left.expr = std::move(paths);
+        left.expr.unknown = true;
     }
     unionClaimSummary(left.claim, right.claim);
     unionClaimSummary(left.event, right.event);
@@ -603,6 +619,7 @@ public:
 
     struct ProveResult {
         std::optional<std::set<size_t>> sources;
+        std::set<std::vector<std::string>> selfPaths;
         std::set<std::string> staticClaims;
         std::optional<ViewSourceExpr> expr;
         std::map<size_t, FunctionSignature::StoreEffect>
@@ -2415,6 +2432,7 @@ private:
             result.sources = joined.sources;
         }
         result.staticClaims = joined.staticClaims;
+        result.selfPaths = joined.expr.selfPaths;
         if (joined.exprKnown && !joined.expr.unknown) {
             result.expr = joined.expr;
         }
@@ -2609,6 +2627,20 @@ private:
             }
             result.sources.insert(inputs[index].sources.begin(),
                                   inputs[index].sources.end());
+            // A selected input borrowing a local owner
+            // (`make(ref h.xs)` in an exported maker)
+            // names that owner on the result, and a
+            // selected self-referential input carries
+            // its self-paths, mirroring the sema
+            // resolver (integrasi42 audit2).
+            for (const auto& [key, paths] :
+                 inputs[index].expr.localPaths) {
+                result.expr.localPaths[key].insert(
+                    paths.begin(), paths.end());
+            }
+            result.expr.selfPaths.insert(
+                inputs[index].expr.selfPaths.begin(),
+                inputs[index].expr.selfPaths.end());
         }
         for (const auto& input : inputs) {
             if (input.exprKnown) {
@@ -3429,6 +3461,7 @@ private:
         return {};
     }
 
+
     // Records one store of `value` into the place `target`
     // for the export summary: a parameter place becomes a
     // store effect, a local place joins the value's
@@ -3439,9 +3472,11 @@ private:
     // Semantic analysis of the defining module rejects the
     // static store itself with CAT0202; the export walk
     // only has to stay sound, never to diagnose.
-    void recordStorePlace(const Expr* target,
-                          const Provenance& value,
-                          ProvenanceEnv& env) {
+    void recordStorePlace(
+        const Expr* target, const Provenance& rawValue,
+        ProvenanceEnv& env,
+        const std::vector<std::string>& slotSuffix = {}) {
+        Provenance value = rawValue;
         const std::string root = placeRootName(target);
         if (root.empty()) {
             currentStoreUnknown = true;
@@ -3459,6 +3494,59 @@ private:
         if (value.unknown) {
             currentStoreUnknown = true;
         }
+        {
+            // Self/local provenance relative to the target
+            // root, mirroring the sema recorder: borrowing
+            // the target local itself becomes a self-path,
+            // borrowing inside the stored value prefixes
+            // the store slot, borrowing any other local
+            // escapes a parameter store (unproven here;
+            // sema reports it in the defining module).
+            std::vector<std::string> targetPath;
+            for (const Expr* place = target; place;) {
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(place)) {
+                    targetPath.insert(targetPath.begin(),
+                                      member->member);
+                    place = member->object.get();
+                } else if (const auto* index =
+                               dynamic_cast<const IndexExpr*>(
+                                   place)) {
+                    targetPath.insert(targetPath.begin(),
+                                      "[]");
+                    place = index->object.get();
+                } else if (const auto* borrow =
+                               dynamic_cast<const BorrowExpr*>(
+                                   place)) {
+                    place = borrow->target.get();
+                } else {
+                    break;
+                }
+            }
+            std::set<std::vector<std::string>> selfPaths;
+            for (const auto& path : value.expr.selfPaths) {
+                std::vector<std::string> prefixed =
+                    targetPath;
+                prefixed.insert(prefixed.end(),
+                                slotSuffix.begin(),
+                                slotSuffix.end());
+                prefixed.insert(prefixed.end(), path.begin(),
+                                path.end());
+                selfPaths.insert(std::move(prefixed));
+            }
+            const auto own =
+                value.expr.localPaths.find(root);
+            if (own != value.expr.localPaths.end()) {
+                selfPaths.insert(own->second.begin(),
+                                 own->second.end());
+                value.expr.localPaths.erase(own);
+            }
+            value.expr.selfPaths = std::move(selfPaths);
+            if (!value.expr.localPaths.empty() &&
+                found->second.paramIndex.has_value()) {
+                currentStoreUnknown = true;
+            }
+        }
         if (found->second.paramIndex.has_value()) {
             // Storing through a parameter place escapes
             // the frame.
@@ -3467,6 +3555,14 @@ private:
                 currentStoreEffects[*found->second.paramIndex];
             effect.sources.insert(value.sources.begin(),
                                   value.sources.end());
+            for (const auto& [source, paths] :
+                 value.expr.paramPaths) {
+                effect.sourcePaths[source].insert(
+                    paths.begin(), paths.end());
+            }
+            effect.selfPaths.insert(
+                value.expr.selfPaths.begin(),
+                value.expr.selfPaths.end());
             effect.staticClaims.insert(value.staticClaims.begin(),
                                        value.staticClaims.end());
             // The parameter binding itself now may hold the
@@ -3512,6 +3608,14 @@ private:
                     effect.sources.insert(
                         value.sources.begin(),
                         value.sources.end());
+                    for (const auto& [source, paths] :
+                         value.expr.paramPaths) {
+                        effect.sourcePaths[source].insert(
+                            paths.begin(), paths.end());
+                    }
+                    effect.selfPaths.insert(
+                        value.expr.selfPaths.begin(),
+                        value.expr.selfPaths.end());
                     effect.staticClaims.insert(
                         value.staticClaims.begin(),
                         value.staticClaims.end());
@@ -3589,12 +3693,59 @@ private:
             Provenance joined;
             joined.staticClaims = effect.staticClaims;
             joined.expr.staticClaims = effect.staticClaims;
+            joined.expr.selfPaths = effect.selfPaths;
             for (const size_t source : effect.sources) {
                 if (source >= inputs.size()) {
                     currentStoreUnknown = true;
                     continue;
                 }
-                joined = joinProvenance(joined, inputs[source]);
+                const auto effectPaths =
+                    effect.sourcePaths.find(source);
+                const std::set<std::vector<std::string>>
+                    suffixes =
+                        effectPaths == effect.sourcePaths.end()
+                            ? std::set<std::vector<std::string>>{
+                                  {}}
+                            : effectPaths->second;
+                if (source == target) {
+                    joined.expr.selfPaths.insert(
+                        suffixes.begin(), suffixes.end());
+                    continue;
+                }
+                Provenance input = inputs[source];
+                for (auto& [param, paths] :
+                     input.expr.paramPaths) {
+                    std::set<std::vector<std::string>>
+                        composed;
+                    for (const auto& prefix : paths) {
+                        for (const auto& suffix : suffixes) {
+                            std::vector<std::string> path =
+                                prefix;
+                            path.insert(path.end(),
+                                        suffix.begin(),
+                                        suffix.end());
+                            composed.insert(std::move(path));
+                        }
+                    }
+                    paths = std::move(composed);
+                }
+                for (auto& [key, paths] :
+                     input.expr.localPaths) {
+                    std::set<std::vector<std::string>>
+                        composed;
+                    for (const auto& prefix : paths) {
+                        for (const auto& suffix : suffixes) {
+                            std::vector<std::string> path =
+                                prefix;
+                            path.insert(path.end(),
+                                        suffix.begin(),
+                                        suffix.end());
+                            composed.insert(std::move(path));
+                        }
+                    }
+                    paths = std::move(composed);
+                }
+                joined = joinProvenance(joined, input);
             }
             if (target < places.size() && places[target]) {
                 recordStorePlace(places[target], joined, env);
@@ -4179,6 +4330,28 @@ private:
             object.event = FnClaimSummary{};
             object.eventCounts.clear();
             object.eventKeys.clear();
+            if (!object.expr.selfPaths.empty()) {
+                const std::string root =
+                    placeRootName(member->object.get());
+                const auto found = env.find(root);
+                if (!root.empty() && found != env.end() &&
+                    !found->second.paramIndex.has_value()) {
+                    object.expr.localPaths[root].insert(
+                        object.expr.selfPaths.begin(),
+                        object.expr.selfPaths.end());
+                } else if (found != env.end() &&
+                           found->second.paramIndex
+                               .has_value()) {
+                    const size_t place =
+                        *found->second.paramIndex;
+                    object.sources.insert(place);
+                    object.expr.params.insert(place);
+                    object.expr.paramPaths[place].insert(
+                        object.expr.selfPaths.begin(),
+                        object.expr.selfPaths.end());
+                }
+                object.expr.selfPaths.clear();
+            }
             return object;
         }
         if (const auto* index = dynamic_cast<const IndexExpr*>(expr)) {
@@ -4206,7 +4379,42 @@ private:
             return object;
         }
         if (const auto* borrow = dynamic_cast<const BorrowExpr*>(expr)) {
-            return classify(borrow->target.get(), env, returns, selfType);
+            Provenance result = classify(
+                borrow->target.get(), env, returns, selfType);
+            const std::string root =
+                placeRootName(borrow->target.get());
+            const auto found = env.find(root);
+            if (!root.empty() && found != env.end() &&
+                !found->second.paramIndex.has_value()) {
+                std::vector<std::string> placePath;
+                for (const Expr* place =
+                         borrow->target.get();
+                     place;) {
+                    if (const auto* member =
+                            dynamic_cast<const MemberExpr*>(
+                                place)) {
+                        placePath.insert(placePath.begin(),
+                                         member->member);
+                        place = member->object.get();
+                    } else if (const auto* index =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       place)) {
+                        placePath.insert(placePath.begin(),
+                                         "[]");
+                        place = index->object.get();
+                    } else if (const auto* inner =
+                                   dynamic_cast<
+                                       const BorrowExpr*>(
+                                       place)) {
+                        place = inner->target.get();
+                    } else {
+                        break;
+                    }
+                }
+                result.expr.localPaths[root].insert(placePath);
+            }
+            return result;
         }
         if (const auto* ifExpr = dynamic_cast<const IfExpr*>(expr)) {
             classify(ifExpr->condition.get(), env, returns, selfType);
@@ -5239,7 +5447,8 @@ private:
                     // the importer (union of the provenance
                     // and claim store walks).
                     recordStorePlace(member->object.get(),
-                                     storedAtPlace, env);
+                                     storedAtPlace, env,
+                                     {"[]"});
                     recordPairMutationPlace(member->object.get(),
                                             env);
                     if (rootIdent &&
@@ -5326,6 +5535,18 @@ private:
                      receiverType == "Array" ||
                      receiverType == "Span")) {
                     result.claim = receiver.claim;
+                    const std::string root =
+                        placeRootName(member->object.get());
+                    const auto found = env.find(root);
+                    if (!root.empty() &&
+                        found != env.end() &&
+                        !found->second.paramIndex
+                             .has_value() &&
+                        !result.unknown) {
+                        result.expr.localPaths[root].insert(
+                            placePathOf(
+                                member->object.get()));
+                    }
                     return result;
                 }
                 if (method == "try_span" &&
@@ -5416,7 +5637,8 @@ private:
                 } else if (!args.empty()) {
                     stored = args.front();
                 }
-                recordStorePlace(member->object.get(), stored, env);
+                recordStorePlace(member->object.get(), stored,
+                                 env, {"[]"});
                 recordPairMutationPlace(member->object.get(), env);
             } else {
                 recordUnknownCallStores(methodInputs, methodPlaces,
@@ -5795,6 +6017,29 @@ private:
                 if (closureReturnDepth > 0) {
                     value = closureReturnValue(
                         value, ret->value.get(), env, selfType);
+                }
+                if (ret->value && closureReturnDepth == 0) {
+                    // Returning a local container whose
+                    // stored closure borrows that same local
+                    // is self-referential; borrowing any
+                    // other local escapes (unproven here).
+                    const std::string root =
+                        placeRootName(ret->value.get());
+                    const auto own =
+                        value.expr.localPaths.find(root);
+                    if (!root.empty() &&
+                        own != value.expr.localPaths.end() &&
+                        dynamic_cast<const IdentExpr*>(
+                            ret->value.get())) {
+                        value.expr.selfPaths.insert(
+                            own->second.begin(),
+                            own->second.end());
+                        value.expr.localPaths.erase(own);
+                    }
+                    if (!value.expr.localPaths.empty()) {
+                        value.unknown = true;
+                        value.expr.unknown = true;
+                    }
                 }
                 returns.push_back(value);
             } else if (const auto* ifStmt =
@@ -7199,8 +7444,14 @@ void deriveExportedViewReturnSource(
         signature.tupleReturnProvenIndependent =
             summaryWalk.provenIndependentTuple(fn);
     }
+    // A nominal return whose fields hold closures
+    // (`make_holder() -> Holder`) carries provenance
+    // through its fields even though the pattern alone
+    // names no fn: the walk must run so the
+    // self-referential return paths travel.
     const bool returnCarries =
-        typeMayCarryProvenance(signature.returnType);
+        typeMayCarryProvenance(signature.returnType) ||
+        patternMayHoldFnIn(signature.returnType, context, 0);
     bool hasStoreTarget = false;
     if (signature.receiverType.has_value() &&
         signature.receiverType->viewKind == "ref mut" &&
@@ -7245,9 +7496,11 @@ void deriveExportedViewReturnSource(
             }
         }
     }
-    if ((!returnCarries && !hasStoreTarget) ||
-        (signature.hasViewReturnSourceSummary() &&
-         !hasStoreTarget)) {
+    // A carrier return always walks, even with a return
+    // summary already present: the self-referential
+    // return paths (a maker whose stored closure borrows
+    // its own sibling field) travel only from this walk.
+    if (!returnCarries && !hasStoreTarget) {
         return;
     }
     if (fn && fn->body) {
@@ -7273,6 +7526,7 @@ void deriveExportedViewReturnSource(
         signature.fnConflictPairs = proven.fnConflictPairs;
         signature.fnMutatedPaths = proven.fnMutatedPaths;
         signature.fnConflictProven = proven.fnConflictProven;
+        signature.viewReturnSelfPaths = proven.selfPaths;
         if (!returnCarries ||
             signature.hasViewReturnSourceSummary()) {
             return;

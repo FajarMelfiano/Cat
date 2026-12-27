@@ -1,0 +1,18 @@
+// Integrasi42 audit: a generic maker returning a
+// container of its parameter (`Bag[T]`, `Vec[T]`,
+// `Maybe[T]`) returns whatever claim the parameter
+// carries at instantiation. Before the fix the
+// return summary gate saw no concrete `fn` in the
+// return type and the extracted claimer panicked
+// `already taken` beside a live handle.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+shape Bag[T] { f: T }
+fn make[T](f: T) -> Bag[T] { return Bag { f: f } }
+fn main() -> Int32 {
+    var bag = make(|| claim_len())
+    var h = pool.take()
+    println(bag.f())
+    println(h.len())
+    return 0
+}

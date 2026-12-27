@@ -18,6 +18,23 @@ struct PrintKind {
     bool zeroExtend;    // widen to i32 unsigned before fprintf
 };
 
+// A NaN's sign bit is not observable Cat semantics:
+// the same `0.0 / 0.0` printed `-nan` in debug (the
+// hardware quiet NaN after a cast) and `nan` in
+// release (folded), so print/Show canonicalize every
+// NaN to one positive quiet NaN before formatting
+// (integrasi42 audit parity).
+llvm::Value* canonicalizeNan(RuntimeIr& rt,
+                             const std::string& suffix,
+                             llvm::Value* value) {
+    if (suffix != "float" && suffix != "double") {
+        return value;
+    }
+    auto* isNan = rt.builder.CreateFCmpUNO(value, value);
+    auto* canonical = llvm::ConstantFP::getNaN(rt.doubleTy);
+    return rt.builder.CreateSelect(isNan, canonical, value);
+}
+
 void definePrint(RuntimeIr& rt, const PrintKind& kind, bool newline) {
     const std::string name = std::string("claw.runtime.") +
                              (newline ? "println." : "print.") + kind.suffix;
@@ -63,6 +80,7 @@ void definePrint(RuntimeIr& rt, const PrintKind& kind, bool newline) {
         if (kind.signExtend) value = rt.builder.CreateSExt(arg, rt.i32Ty);
         if (kind.zeroExtend) value = rt.builder.CreateZExt(arg, rt.i32Ty);
         if (suffix == "float") value = rt.builder.CreateFPExt(arg, rt.doubleTy);
+        value = canonicalizeNan(rt, suffix, value);
         std::string format = kind.format;
         if (newline) format += "\n";
         rt.builder.CreateCall(rt.fprintfFn, {rt.loadStdout(), rt.cstr(format), value});
@@ -279,6 +297,7 @@ void defineShow(RuntimeIr& rt, const PrintKind& kind) {
     if (kind.signExtend) value = rt.builder.CreateSExt(arg, rt.i32Ty);
     if (kind.zeroExtend) value = rt.builder.CreateZExt(arg, rt.i32Ty);
     if (suffix == "float") value = rt.builder.CreateFPExt(arg, rt.doubleTy);
+    value = canonicalizeNan(rt, suffix, value);
     auto* written = rt.builder.CreateCall(
         rt.snprintfFn, {buffer, i64(64), rt.cstr(kind.format), value});
     rt.builder.CreateRet(rt.builder.CreateSExt(written, rt.i64Ty));

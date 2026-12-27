@@ -1,0 +1,28 @@
+// Integrasi42: consuming the replaced old element
+// before the sibling closure's last call stays
+// CAT0202; the guard retargets to the bound old
+// element as well as the container.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn go(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Map[Int32, fn() -> fn() -> Bool] =
+        map { 1: move || || false }
+    val old = makers.insert(1, m)
+    pick old {
+        Some(o) { println(o()()) }
+        None { println(true) }
+    }
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(go((m, f)))
+    return 0
+}

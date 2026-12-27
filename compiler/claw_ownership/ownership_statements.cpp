@@ -1125,12 +1125,12 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     false);
             }
             {
-                const Expr* savedTryPush =
-                    expectedTryPushCall;
-                expectedTryPushCall = bind->value.get();
+                const Expr* savedBoundStore =
+                    expectedBoundStoreCall;
+                expectedBoundStoreCall = bind->value.get();
                 checkExpr(bind->value.get(),
                           consumeInitializer);
-                expectedTryPushCall = savedTryPush;
+                expectedBoundStoreCall = savedBoundStore;
             }
             if (!pathReachable) {
                 return;
@@ -1239,7 +1239,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                                bind->backendBindingKey,
                                bindingType);
         applyPlainMakerTransfers(bind->name);
-        applyTryPushTransfers(bind->value.get(),
+        applyBoundStoreTransfers(bind->value.get(),
                               bind->name);
         return;
     }
@@ -1290,11 +1290,11 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 const bool consumeValue = assignedValueType.isOwned() &&
                     (!isBorrowCarrierType(it->second.type) ||
                      writeThroughValue);
-                const Expr* savedTryPush =
-                    expectedTryPushCall;
-                expectedTryPushCall = assign->value.get();
+                const Expr* savedBoundStore =
+                    expectedBoundStoreCall;
+                expectedBoundStoreCall = assign->value.get();
                 checkExpr(assign->value.get(), consumeValue);
-                expectedTryPushCall = savedTryPush;
+                expectedBoundStoreCall = savedBoundStore;
             } else if (assign->value) {
                 checkExpr(assign->value.get(), assignedValueType.isOwned());
             }
@@ -1582,7 +1582,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     }
                 }
                 applyPlainMakerTransfers(ident->name);
-                applyTryPushTransfers(assign->value.get(),
+                applyBoundStoreTransfers(assign->value.get(),
                                       ident->name);
                 state.storageState = StorageState::Initialized;
                 if (!writeThroughCarrier) {
@@ -1883,9 +1883,17 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             // guard tagged with any other binding (a closure
             // capturing the owner or the Span) still
             // conflicts below.
+            // The same authorization covers a store
+            // through a `ref mut` carrier that is not a
+            // Span (`fs[0] = ...` through an alias to an
+            // fn-carrying field, `row[0] = ...` through
+            // a Map `get_mut` payload): its capture
+            // guard names the whole owner, and writing
+            // through the carrier is the use that guard
+            // protects against other mutation.
             std::string spanCarrierKey;
-            if (authorizedCarrier && spanExpr) {
-                const Expr* root = spanExpr;
+            if (authorizedCarrier && (spanExpr || objectExpr)) {
+                const Expr* root = spanExpr ? spanExpr : objectExpr;
                 while (root) {
                     if (const auto* memberNode =
                             dynamic_cast<const MemberExpr*>(root)) {
@@ -1918,6 +1926,38 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     active.carrierBindingKey == spanCarrierKey &&
                     borrowPathIsPrefix(active, mutationTarget)) {
                     continue;
+                }
+                // The source carrier's own capture guard
+                // (`row` from Map `get_mut`, an fn-field
+                // alias) names the whole owner and is
+                // tagged with the source binding, whose
+                // lexical token this store's Span/carrier
+                // reborrows (its id is exempt above):
+                // storing through the derived writable
+                // view is the use that guard protects
+                // against other mutation, exactly as the
+                // clone tagged with the Span carrier is.
+                if (authorizedCarrier &&
+                    active.viewKind == "ref" &&
+                    !active.carrierBindingKey.empty() &&
+                    borrowPathIsPrefix(active, mutationTarget)) {
+                    bool sourceFamily = false;
+                    for (const auto& [name, state] : varStates) {
+                        (void)name;
+                        if (state.backendBindingKey ==
+                                active.carrierBindingKey &&
+                            state.lexicalBorrow.has_value() &&
+                            std::find(exemptBorrowIds.begin(),
+                                      exemptBorrowIds.end(),
+                                      state.lexicalBorrow
+                                          ->borrowId) !=
+                                exemptBorrowIds.end()) {
+                            sourceFamily = true;
+                        }
+                    }
+                    if (sourceFamily) {
+                        continue;
+                    }
                 }
                 if (authorizingBorrow.has_value() && !authorizingSkipped &&
                     active == *authorizingBorrow) {

@@ -1,0 +1,20 @@
+// Integrasi42 audit2: storing a closure that borrows a
+// local owner through a parameter escapes that owner.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn stash_into(box: ref mut Vec[fn() -> Int32]) {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    box.push(make(ref h.xs))
+}
+fn main() -> Int32 {
+    var fs: Vec[fn() -> Int32] = vec[]
+    stash_into(ref mut fs)
+    println(fs[0]())
+    return 0
+}
