@@ -2939,6 +2939,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedEscaping = escapingUseNames;
     const auto savedLoopCondition = loopConditionUseNames;
     const auto savedEvents = carrierEventsByName;
+    const auto savedNameInfo = carrierNameInfo;
     const auto savedExits = carrierExits;
     const auto savedContexts = carrierContexts;
     const auto savedAltGroups = carrierAltGroups;
@@ -2946,6 +2947,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedStmtContext = stmtContext;
     const auto savedFlowProofCache = flowProofCache;
     const auto savedFlowSegmentCache = flowSegmentCache;
+    const auto savedFlowCrossingCache = flowCrossingCache;
     const auto savedReleasedGuards = releasedLexicalGuards;
     const auto savedPending = pendingClosureCaptureFrames;
     const auto savedEnded = endedCaptureSourceIds;
@@ -2978,6 +2980,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     escapingUseNames = savedEscaping;
     loopConditionUseNames = savedLoopCondition;
     carrierEventsByName = savedEvents;
+    carrierNameInfo = savedNameInfo;
     carrierExits = savedExits;
     carrierContexts = savedContexts;
     carrierAltGroups = savedAltGroups;
@@ -2985,6 +2988,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     stmtContext = savedStmtContext;
     flowProofCache = savedFlowProofCache;
     flowSegmentCache = savedFlowSegmentCache;
+    flowCrossingCache = savedFlowCrossingCache;
     releasedLexicalGuards = savedReleasedGuards;
     pendingClosureCaptureFrames = savedPending;
     endedCaptureSourceIds = savedEnded;

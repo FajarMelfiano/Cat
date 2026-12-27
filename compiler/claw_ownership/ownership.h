@@ -328,7 +328,10 @@ struct FlowSegmentCacheEntry {
 };
 
 // Key of one segment transform within a carrier's cache:
-// sequence range, prefix length, and innermost context.
+// the entry-index range the sequence range selects (the
+// transform reads only those entries, so ranges selecting
+// the same entries share one result), prefix length, and
+// innermost context.
 struct FlowSegmentKey {
     size_t lo = 0;
     size_t hi = 0;
@@ -341,6 +344,33 @@ struct FlowSegmentKeyHash {
     size_t operator()(const FlowSegmentKey& key) const {
         size_t hash = key.lo * 1000003u ^ key.hi;
         hash = hash * 1000003u ^ key.prefixLen;
+        hash = hash * 1000003u ^
+            std::hash<const void*>{}(key.innermost);
+        return hash;
+    }
+};
+
+// Key of one crossing state of the flow proof within a
+// carrier's cache: the innermost structured context the
+// proof is about to cross out of (its chain is the unique
+// structured path to that node, so the id names the whole
+// context stack; null is the function top level), the
+// first proof entry at or after the current position,
+// and the live/stop-live/skip-live bits. The crossing
+// result depends only on those, so asking the proof from
+// every statement inside nested scans/loops reuses the
+// outer crossings instead of re-walking every level per
+// statement per carrier.
+struct FlowCrossingKey {
+    const void* innermost = nullptr;
+    size_t entryIndex = 0;
+    uint8_t bits = 0;
+    bool operator==(const FlowCrossingKey&) const = default;
+};
+
+struct FlowCrossingKeyHash {
+    size_t operator()(const FlowCrossingKey& key) const {
+        size_t hash = key.entryIndex * 1000003u ^ key.bits;
         hash = hash * 1000003u ^
             std::hash<const void*>{}(key.innermost);
         return hash;
@@ -402,6 +432,29 @@ private:
     // recorded for a name are name-based, so a shadowed use
     // after the statement only ever blocks the release.
     std::unordered_map<std::string, std::vector<CarrierLivenessEvent>> carrierEventsByName;
+    // Per-name walker facts releaseDeadLexicalBorrows
+    // consults for every carrier at every statement,
+    // folded into one lookup: the separate last-use /
+    // events / mentioned / escaping / loop-condition
+    // hash lookups per carrier per statement were a
+    // quadratic term of their own at carrier-per-level
+    // nesting. Built in collectLastUses from the walker
+    // records above; saved/restored with them.
+    struct CarrierNameInfo {
+        bool hasLastUse = false;
+        SourceSpan lastUse;
+        bool closureMentioned = false;
+        bool escaping = false;
+        bool loopCondition = false;
+        bool hasEvents = false;
+        // Greatest sequence of a Use event for the name:
+        // a use sits after a statement exactly when this
+        // exceeds the statement's sequence.
+        bool hasUseEvent = false;
+        size_t lastUseSequence = 0;
+    };
+    std::unordered_map<std::string, CarrierNameInfo>
+        carrierNameInfo;
     std::vector<CarrierExitEvent> carrierExits;
     std::unordered_map<const void*, CarrierContextInfo> carrierContexts;
     std::unordered_map<const void*, CarrierAltGroup> carrierAltGroups;
@@ -428,7 +481,13 @@ private:
     struct FlowProofCacheEntry {
         bool noUseBeforeKill = false;
         size_t validUntil = 0;
-        std::vector<const void*> context;
+        // The exact structured context, named by its
+        // innermost node and depth: the context chain is
+        // the unique structured path to that node, and
+        // comparing the whole chain per carrier per
+        // statement was itself quadratic in nesting depth.
+        const void* innermost = nullptr;
+        size_t contextSize = 0;
     };
     std::unordered_map<std::string, FlowProofCacheEntry>
         flowProofCache;
@@ -447,6 +506,14 @@ private:
         std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                            FlowSegmentKeyHash>>
         flowSegmentCache;
+    // Memoized crossing states of the flow proof, keyed
+    // by carrier binding key and FlowCrossingKey. Same
+    // clearing/save-restore as flowProofCache.
+    std::unordered_map<
+        std::string,
+        std::unordered_map<FlowCrossingKey, bool,
+                           FlowCrossingKeyHash>>
+        flowCrossingCache;
     // Lexical guards last-use release has already ended,
     // by carrier binding key. Release resets the carrier's
     // lexical borrow, so without this record a loop/scan

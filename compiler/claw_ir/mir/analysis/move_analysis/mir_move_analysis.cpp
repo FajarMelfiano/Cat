@@ -1,6 +1,8 @@
 #include "claw_ir/mir/analysis/move_analysis/mir_move_analysis.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -95,15 +97,16 @@ void checkUse(Sink& sink, const StateMap& state, size_t id,
     }
 }
 
+using EventList = std::vector<MirOperandEvent>;
+
 StateMap transferBlock(
     Sink& sink,
     const MirBlock& block,
+    const std::vector<EventList>& blockEvents,
     StateMap state,
     const KeyIndex& keyIndex,
-    const MirSignatures& signatures,
     std::unordered_map<size_t, StateMap>& trySnapshots,
-    size_t* movesInferred,
-    MirUseStats* useStats) {
+    size_t* movesInferred) {
     for (size_t i = 0; i < block.insts.size(); ++i) {
         const MirInst& inst = block.insts[i];
         if (const auto* pick = std::get_if<MirPickInst>(&inst);
@@ -117,8 +120,7 @@ StateMap transferBlock(
             // edge never reads a try snapshot.
             trySnapshots[i] = state;
         }
-        for (const MirOperandEvent& event :
-             mirInstEvents(inst, signatures, useStats)) {
+        for (const MirOperandEvent& event : blockEvents[i]) {
             if (event.provenanceOnly || event.key.empty()) {
                 continue;
             }
@@ -252,14 +254,26 @@ MirMoveAnalysisResult analyzeMirMoves(
         return result;
     }
 
+    // Events per block/instruction, computed once:
+    // rebuilding them (with their strings) per instruction
+    // per fixpoint round was the move analysis' share of
+    // the nested-scan cubic cost.
+    std::vector<std::vector<EventList>> blockEvents(fn.blocks.size());
+    for (size_t b = 0; b < fn.blocks.size(); ++b) {
+        for (const MirInst& inst : fn.blocks[b].insts) {
+            blockEvents[b].push_back(mirInstEvents(inst, signatures));
+        }
+    }
+
     // Bindings defined inside the function start uninitialized;
     // parameters and statics start live (same contract as drops).
     std::unordered_set<std::string> definedInFunction;
     std::unordered_set<std::string> allKeys;
-    for (const MirBlock& block : fn.blocks) {
-        for (const MirInst& inst : block.insts) {
-            for (const MirOperandEvent& event :
-                 mirInstEvents(inst, signatures)) {
+    for (size_t b = 0; b < fn.blocks.size(); ++b) {
+        const MirBlock& block = fn.blocks[b];
+        for (size_t i = 0; i < block.insts.size(); ++i) {
+            const MirInst& inst = block.insts[i];
+            for (const MirOperandEvent& event : blockEvents[b][i]) {
                 if (event.provenanceOnly || event.key.empty()) {
                     continue;
                 }
@@ -322,39 +336,65 @@ MirMoveAnalysisResult analyzeMirMoves(
     sink.fn = &fn;
     sink.findings = &result.findings;
 
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (const size_t blockIndex : cfg.reversePostOrder) {
-            if (!hasInState[blockIndex]) {
+    // Forward fixpoint as a reverse-postorder worklist,
+    // like the drop analysis: full rounds propagated one
+    // nesting level per round through nested scans, and
+    // the transfer is monotone with bit-adding joins, so
+    // chaotic iteration reaches the same fixpoint.
+    std::vector<size_t> rpoPosition(count, count);
+    for (size_t i = 0; i < cfg.reversePostOrder.size(); ++i) {
+        rpoPosition[cfg.reversePostOrder[i]] = i;
+    }
+    std::vector<std::pair<size_t, size_t>> worklist;
+    std::vector<char> queued(count, 0);
+    const auto enqueue = [&](size_t block) {
+        if (block < count && cfg.reachable[block] &&
+            !queued[block]) {
+            queued[block] = 1;
+            worklist.emplace_back(rpoPosition[block], block);
+            std::push_heap(worklist.begin(), worklist.end(),
+                           std::greater<>());
+        }
+    };
+    enqueue(0);
+    while (!worklist.empty()) {
+        std::pop_heap(worklist.begin(), worklist.end(),
+                      std::greater<>());
+        const size_t blockIndex = worklist.back().second;
+        worklist.pop_back();
+        queued[blockIndex] = 0;
+        if (!hasInState[blockIndex]) {
+            continue;
+        }
+        sink.block = &fn.blocks[blockIndex];
+        std::unordered_map<size_t, StateMap> trySnapshots;
+        const StateMap endState = transferBlock(
+            sink, fn.blocks[blockIndex], blockEvents[blockIndex],
+            inState[blockIndex], index, trySnapshots, nullptr);
+        for (const size_t edgeIndex : cfg.successors[blockIndex]) {
+            const MirEdge& edge = cfg.edges[edgeIndex];
+            if (!edge.to.has_value() || !cfg.reachable[*edge.to]) {
                 continue;
             }
-            sink.block = &fn.blocks[blockIndex];
-            std::unordered_map<size_t, StateMap> trySnapshots;
-            const StateMap endState = transferBlock(
-                sink, fn.blocks[blockIndex], inState[blockIndex], index, signatures,
-                trySnapshots, nullptr, nullptr);
-            for (const size_t edgeIndex : cfg.successors[blockIndex]) {
-                const MirEdge& edge = cfg.edges[edgeIndex];
-                if (!edge.to.has_value() || !cfg.reachable[*edge.to]) {
-                    continue;
-                }
-                const StateMap flowing =
-                    edgeState(fn, edge, endState, index, trySnapshots);
-                StateMap& target = inState[*edge.to];
-                if (!hasInState[*edge.to]) {
-                    target = flowing;
-                    hasInState[*edge.to] = true;
+            const StateMap flowing =
+                edgeState(fn, edge, endState, index, trySnapshots);
+            StateMap& target = inState[*edge.to];
+            if (!hasInState[*edge.to]) {
+                target = flowing;
+                hasInState[*edge.to] = true;
+                enqueue(*edge.to);
+                continue;
+            }
+            bool changed = false;
+            for (size_t id = 0; id < flowing.size(); ++id) {
+                const uint8_t joined = target[id] | flowing[id];
+                if (joined != target[id]) {
+                    target[id] = joined;
                     changed = true;
-                    continue;
                 }
-                for (size_t id = 0; id < flowing.size(); ++id) {
-                    const uint8_t joined = target[id] | flowing[id];
-                    if (joined != target[id]) {
-                        target[id] = joined;
-                        changed = true;
-                    }
-                }
+            }
+            if (changed) {
+                enqueue(*edge.to);
             }
         }
     }
@@ -367,9 +407,13 @@ MirMoveAnalysisResult analyzeMirMoves(
         sink.block = &fn.blocks[blockIndex];
         std::unordered_map<size_t, StateMap> trySnapshots;
         MirUseStats useStats;
+        for (const MirInst& inst : fn.blocks[blockIndex].insts) {
+            (void)mirInstEvents(inst, signatures, &useStats);
+        }
         (void)transferBlock(
-            sink, fn.blocks[blockIndex], inState[blockIndex], index, signatures,
-            trySnapshots, &result.movesInferred, &useStats);
+            sink, fn.blocks[blockIndex], blockEvents[blockIndex],
+            inState[blockIndex], index, trySnapshots,
+            &result.movesInferred);
         result.untrackedCallArgs += useStats.untrackedCallArgs;
         result.untrackedReceivers += useStats.untrackedReceivers;
         result.scrutineeConsumes += useStats.scrutineeConsumes;

@@ -1622,6 +1622,7 @@ bool OwnershipChecker::provParamRecheck(
     const auto savedEscaping = escapingUseNames;
     const auto savedLoopCondition = loopConditionUseNames;
     const auto savedEvents = carrierEventsByName;
+    const auto savedNameInfo = carrierNameInfo;
     const auto savedExits = carrierExits;
     const auto savedContexts = carrierContexts;
     const auto savedAltGroups = carrierAltGroups;
@@ -1629,6 +1630,7 @@ bool OwnershipChecker::provParamRecheck(
     const auto savedStmtContext = stmtContext;
     const auto savedFlowProofCache = flowProofCache;
     const auto savedFlowSegmentCache = flowSegmentCache;
+    const auto savedFlowCrossingCache = flowCrossingCache;
     const auto savedReleasedGuards = releasedLexicalGuards;
     const auto savedPending = pendingClosureCaptureFrames;
     const auto savedEnded = endedCaptureSourceIds;
@@ -1697,6 +1699,7 @@ bool OwnershipChecker::provParamRecheck(
     escapingUseNames = savedEscaping;
     loopConditionUseNames = savedLoopCondition;
     carrierEventsByName = savedEvents;
+    carrierNameInfo = savedNameInfo;
     carrierExits = savedExits;
     carrierContexts = savedContexts;
     carrierAltGroups = savedAltGroups;
@@ -1704,6 +1707,7 @@ bool OwnershipChecker::provParamRecheck(
     stmtContext = savedStmtContext;
     flowProofCache = savedFlowProofCache;
     flowSegmentCache = savedFlowSegmentCache;
+    flowCrossingCache = savedFlowCrossingCache;
     releasedLexicalGuards = savedReleasedGuards;
     pendingClosureCaptureFrames = savedPending;
     endedCaptureSourceIds = savedEnded;

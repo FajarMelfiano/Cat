@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <unordered_set>
 
 namespace claw::frontend {
 
@@ -56,7 +57,13 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     LoopEdgeCollector edges = std::move(loopEdgeStack.back());
     loopEdgeStack.pop_back();
 
-    const auto bodyState = retainExistingStates(baseline, varStates);
+    // The body-end state is varStates itself until the
+    // second pass replaces it; retaining a copy of every
+    // binding (and an owner's whole borrow list) per
+    // nesting level was pure overhead, since mergeEdge
+    // below already falls back to the baseline for
+    // bindings an edge does not carry.
+    const auto& bodyState = varStates;
     const bool bodyReachable = pathReachable;
 
     // State at the top of a later iteration: first entry merged with every
@@ -64,9 +71,16 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     auto entryState = baseline;
     const auto mergeEdge = [&](std::unordered_map<std::string, TrackedVar>& target,
                                const std::unordered_map<std::string, TrackedVar>& edge) {
-        const auto retained = retainExistingStates(baseline, edge);
+        // Merge each baseline binding's edge state (or its
+        // baseline state when the edge does not carry it)
+        // directly: materializing the retained map first
+        // copied every TrackedVar per edge per level.
         for (auto& [name, state] : target) {
-            mergeTrackedState(state, retained.at(name));
+            const auto found = edge.find(name);
+            mergeTrackedState(
+                state,
+                found != edge.end() ? found->second
+                                    : baseline.at(name));
         }
     };
     if (bodyReachable) {
@@ -158,35 +172,129 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
             a.moveCarrierCapture == b.moveCarrierCapture &&
             a.reservedPlace == b.reservedPlace;
     };
-    std::vector<BorrowToken> baselineLexicalGuards;
+    // Lexical guards by pointer into the baseline and
+    // released-guard records; only a guard whose carrier
+    // key must be filled from its binding is copied.
+    // Copying every carrier's token per nesting level
+    // (strings and access paths included) was quadratic
+    // allocation traffic on its own.
+    std::vector<BorrowToken> filledLexicalGuards;
+    std::vector<const BorrowToken*> baselineLexicalGuards;
+    baselineLexicalGuards.reserve(baselineReleasedGuards.size() +
+                                  baseline.size());
     for (const auto& [key, guard] : baselineReleasedGuards) {
         (void)key;
-        baselineLexicalGuards.push_back(guard);
+        baselineLexicalGuards.push_back(&guard);
     }
     for (const auto& [name, state] : baseline) {
         (void)name;
         if (state.lexicalBorrow.has_value()) {
-            BorrowToken guard = *state.lexicalBorrow;
-            if (guard.carrierBindingKey.empty()) {
+            if (state.lexicalBorrow->carrierBindingKey.empty()) {
+                BorrowToken guard = *state.lexicalBorrow;
                 guard.carrierBindingKey = state.backendBindingKey;
+                filledLexicalGuards.push_back(std::move(guard));
+            } else {
+                baselineLexicalGuards.push_back(
+                    &*state.lexicalBorrow);
             }
-            baselineLexicalGuards.push_back(std::move(guard));
         }
+    }
+    for (const BorrowToken& guard : filledLexicalGuards) {
+        baselineLexicalGuards.push_back(&guard);
+    }
+    // Coverage is a set-membership test over guard
+    // identities. Scanning both lists per entry guard is
+    // quadratic in the guards one owner holds (one per
+    // carrier-per-level nesting), at every level; index
+    // the lexical guards once and each binding's baseline
+    // guards on demand, keyed on exactly the fields
+    // sameGuard compares.
+    struct GuardKey {
+        const BorrowToken* token;
+        bool operator==(const GuardKey& other) const {
+            const BorrowToken& a = *token;
+            const BorrowToken& b = *other.token;
+            return a == b &&
+                a.carrierBindingKey == b.carrierBindingKey &&
+                a.captureSourceName == b.captureSourceName &&
+                a.captureSourceBindingIdentity ==
+                    b.captureSourceBindingIdentity &&
+                a.moveCarrierCapture == b.moveCarrierCapture &&
+                a.reservedPlace == b.reservedPlace;
+        }
+    };
+    struct GuardKeyHash {
+        size_t operator()(const GuardKey& key) const {
+            const BorrowToken& token = *key.token;
+            size_t hash = std::hash<std::string>{}(token.rootName);
+            const auto mix = [&hash](size_t value) {
+                hash ^= value + 0x9e3779b97f4a7c15ULL +
+                    (hash << 6) + (hash >> 2);
+            };
+            for (const std::string& step : token.accessPath) {
+                mix(std::hash<std::string>{}(step));
+            }
+            mix(std::hash<std::string>{}(token.viewKind));
+            mix(std::hash<std::string>{}(
+                token.rootBindingIdentity));
+            mix(std::hash<std::string>{}(token.carrierBindingKey));
+            mix(std::hash<std::string>{}(token.captureSourceName));
+            mix(std::hash<std::string>{}(
+                token.captureSourceBindingIdentity));
+            mix(token.moveCarrierCapture ? 1 : 0);
+            mix(token.reservedPlace ? 1 : 0);
+            return hash;
+        }
+    };
+    using GuardSet =
+        std::unordered_set<GuardKey, GuardKeyHash>;
+    const auto guardSetOf =
+        [](const std::vector<BorrowToken>& guards) {
+            GuardSet set;
+            set.reserve(guards.size() * 2);
+            for (const BorrowToken& guard : guards) {
+                set.insert(GuardKey{&guard});
+            }
+            return set;
+        };
+    GuardSet lexicalGuardSet;
+    lexicalGuardSet.reserve(baselineLexicalGuards.size() * 2);
+    for (const BorrowToken* guard : baselineLexicalGuards) {
+        lexicalGuardSet.insert(GuardKey{guard});
     }
     const auto guardsCovered =
         [&](const std::vector<BorrowToken>& entryGuards,
             const std::vector<BorrowToken>& baselineGuards) {
+            if (entryGuards.empty()) {
+                return true;
+            }
+            // Small lists keep the direct scan; the index
+            // pays off only when both sides are large.
+            if (entryGuards.size() *
+                    (baselineGuards.size() +
+                     baselineLexicalGuards.size()) <=
+                64) {
+                for (const BorrowToken& token : entryGuards) {
+                    const auto coveredBy =
+                        [&](const std::vector<BorrowToken>& by) {
+                            return std::any_of(
+                                by.begin(), by.end(),
+                                [&](const BorrowToken& other) {
+                                    return sameGuard(token, other);
+                                });
+                        };
+                    if (!coveredBy(baselineGuards) &&
+                        !lexicalGuardSet.count(GuardKey{&token})) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            const GuardSet baselineGuardSet =
+                guardSetOf(baselineGuards);
             for (const BorrowToken& token : entryGuards) {
-                const auto coveredBy =
-                    [&](const std::vector<BorrowToken>& by) {
-                        return std::any_of(
-                            by.begin(), by.end(),
-                            [&](const BorrowToken& other) {
-                                return sameGuard(token, other);
-                            });
-                    };
-                if (!coveredBy(baselineGuards) &&
-                    !coveredBy(baselineLexicalGuards)) {
+                if (!baselineGuardSet.count(GuardKey{&token}) &&
+                    !lexicalGuardSet.count(GuardKey{&token})) {
                     return false;
                 }
             }

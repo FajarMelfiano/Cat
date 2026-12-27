@@ -282,21 +282,25 @@ check("deep nested scan checks",
 # every level -- exponential (depth 12 seconds, depth 16
 # hung). The guard-set comparison removes the exponential
 # re-run; deep nesting stays superlinear, not linear.
+# Integrasi35 indexed the guard/token comparisons and
+# memoized the flow-proof crossings, so depth 128 is
+# the locked-in floor here (depth 200 measured ~0.7 s
+# CPU in Release check).
 check("nested scan rebinding carriers checks",
       "fn main() -> Int32 { var a = vec[1, 2] "
-      + "".join(f"var s{i} = a.span() " for i in range(64))
+      + "".join(f"var s{i} = a.span() " for i in range(128))
       + "".join(f"scan x{i} over [1] {{ s{i} = a.span() "
-                for i in range(64))
-      + "println(s0[0]) " + "} " * 64
-      + "".join(f"println(s{i}[0]) " for i in range(64))
+                for i in range(128))
+      + "println(s0[0]) " + "} " * 128
+      + "".join(f"println(s{i}[0]) " for i in range(128))
       + "return 0 }", 0)
 check("nested loop rebinding carriers checks",
       "fn main() -> Int32 { var a = vec[1, 2] var c = true "
-      + "".join(f"var s{i} = a.span() " for i in range(64))
+      + "".join(f"var s{i} = a.span() " for i in range(128))
       + "".join(f"loop c {{ s{i} = a.span() c = false "
-                for i in range(64))
-      + "println(s0[0]) " + "} " * 64
-      + "".join(f"println(s{i}[0]) " for i in range(64))
+                for i in range(128))
+      + "println(s0[0]) " + "} " * 128
+      + "".join(f"println(s{i}[0]) " for i in range(128))
       + "return 0 }", 0)
 # Deep must-enter scans: the MIR borrow gate's string-set
 # liveness and per-question ancestor DFS were cubic in

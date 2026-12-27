@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
+#include <string_view>
 
 // Last-use borrow release: the borrow specification is dataflow
 // (PRD section 22 point 5, Span; the same rule for every borrow
@@ -1376,6 +1377,7 @@ void OwnershipChecker::collectLastUses(const BlockStmt* body) {
     stmtContext.clear();
     flowProofCache.clear();
     flowSegmentCache.clear();
+    flowCrossingCache.clear();
     releasedLexicalGuards.clear();
     LastUseWalker walker{lastUseByName, closureMentionedNames,
                          escapingUseNames, loopConditionUseNames,
@@ -1383,52 +1385,105 @@ void OwnershipChecker::collectLastUses(const BlockStmt* body) {
                          carrierAltGroups, stmtSequence, stmtContext,
                          semantic};
     walker.block(body);
+    carrierNameInfo.clear();
+    for (const auto& [name, span] : lastUseByName) {
+        CarrierNameInfo& info = carrierNameInfo[name];
+        info.hasLastUse = true;
+        info.lastUse = span;
+    }
+    for (const std::string& name : closureMentionedNames) {
+        carrierNameInfo[name].closureMentioned = true;
+    }
+    for (const std::string& name : escapingUseNames) {
+        carrierNameInfo[name].escaping = true;
+    }
+    for (const std::string& name : loopConditionUseNames) {
+        carrierNameInfo[name].loopCondition = true;
+    }
+    for (const auto& [name, events] : carrierEventsByName) {
+        CarrierNameInfo& info = carrierNameInfo[name];
+        info.hasEvents = true;
+        for (const CarrierLivenessEvent& event : events) {
+            if (event.kind == CarrierEventKind::Use) {
+                info.hasUseEvent = true;
+                info.lastUseSequence =
+                    std::max(info.lastUseSequence, event.sequence);
+            }
+        }
+    }
 }
 
 void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
     if (!stmt || !stmt->span.isValid()) {
         return;
     }
-    // Which binding holds each lexical token id. A token
-    // shared with another live binding (a pick branch binding
-    // or a try binding inheriting the carrier's token) stays
-    // until scope end: releasing through one name would
-    // unprotect the other.
-    std::unordered_map<size_t, std::vector<std::string>> tokenHolders;
-    for (const auto& [name, state] : varStates) {
-        if (state.lexicalBorrow.has_value() &&
-            state.lexicalBorrow->borrowId != 0) {
-            tokenHolders[state.lexicalBorrow->borrowId].push_back(name);
-        }
-    }
+    const auto stmtSeq = stmtSequence.find(stmt);
+    const auto stmtCtx = stmtContext.find(stmt);
+    const bool haveStmtPos = stmtSeq != stmtSequence.end() &&
+                             stmtCtx != stmtContext.end();
 
-    // Token indices built once per statement: looking each
-    // carrier's tokens up by scanning every binding's
-    // active list (and re-scanning for a descendant clone
-    // per token) made release cubic in the number of live
-    // carriers at every statement.
-    std::unordered_map<std::string, std::vector<size_t>>
-        idsByCarrierKey;
+    // Token indices, built lazily on the first carrier
+    // that can actually release at this statement:
+    // building them at every statement (hashing every
+    // live carrier's key into a fresh map) was quadratic
+    // in live carriers even when no borrow was dead,
+    // which is most statements inside nested scans/loops.
+    // Which binding holds each lexical token id: a token
+    // shared with another live binding (a pick branch
+    // binding or a try binding inheriting the carrier's
+    // token) stays until scope end, since releasing
+    // through one name would unprotect the other. The
+    // carrier-key index maps a carrier binding key to
+    // its active token ids as a linked list over
+    // idNodes, keyed by string_view into the tokens
+    // themselves (varStates is not mutated while the
+    // index is read).
+    bool indicesBuilt = false;
+    std::unordered_map<size_t, const std::string*> tokenHolder;
+    std::unordered_set<size_t> sharedTokenIds;
+    std::unordered_map<std::string_view, size_t> idsHeadByCarrierKey;
+    std::vector<std::pair<size_t, size_t>> idNodes;
     std::unordered_set<size_t> descendantAncestorIds;
-    for (const auto& [ownerName, ownerState] : varStates) {
-        (void)ownerName;
-        for (const BorrowToken& active : ownerState.activeBorrows) {
-            if (!active.carrierBindingKey.empty() &&
-                active.borrowId != 0) {
-                idsByCarrierKey[active.carrierBindingKey].push_back(
-                    active.borrowId);
+    const auto ensureIndices = [&]() {
+        if (indicesBuilt) {
+            return;
+        }
+        indicesBuilt = true;
+        tokenHolder.reserve(varStates.size() * 2);
+        idsHeadByCarrierKey.reserve(varStates.size() * 2);
+        for (const auto& [name, state] : varStates) {
+            if (state.lexicalBorrow.has_value() &&
+                state.lexicalBorrow->borrowId != 0) {
+                const size_t id = state.lexicalBorrow->borrowId;
+                const auto [it, inserted] =
+                    tokenHolder.emplace(id, &name);
+                if (!inserted && *it->second != name) {
+                    sharedTokenIds.insert(id);
+                }
             }
-            for (const size_t ancestor :
-                 active.reborrowAncestorIds) {
-                if (ancestor != active.borrowId) {
-                    descendantAncestorIds.insert(ancestor);
+            for (const BorrowToken& active : state.activeBorrows) {
+                if (!active.carrierBindingKey.empty() &&
+                    active.borrowId != 0) {
+                    const std::string_view key =
+                        active.carrierBindingKey;
+                    const auto found =
+                        idsHeadByCarrierKey.find(key);
+                    const size_t next =
+                        found == idsHeadByCarrierKey.end()
+                            ? SIZE_MAX
+                            : found->second;
+                    idsHeadByCarrierKey[key] = idNodes.size();
+                    idNodes.emplace_back(active.borrowId, next);
+                }
+                for (const size_t ancestor :
+                     active.reborrowAncestorIds) {
+                    if (ancestor != active.borrowId) {
+                        descendantAncestorIds.insert(ancestor);
+                    }
                 }
             }
         }
-    }
-
-    const auto stmtSeq = stmtSequence.find(stmt);
-    const auto stmtCtx = stmtContext.find(stmt);
+    };
 
     struct DeadCarrier {
         std::string name;
@@ -1459,6 +1514,9 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             (!carrierType && !fnDeep())) {
             continue;
         }
+        const auto infoIt = carrierNameInfo.find(name);
+        const CarrierNameInfo* info =
+            infoIt == carrierNameInfo.end() ? nullptr : &infoIt->second;
         // A carrier defined outside this repeating body: the
         // next iteration may read it again, so only the flow
         // proof below (which re-evaluates the body for the
@@ -1466,9 +1524,59 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         // use of its name blocks even that.
         const bool outerCarrierInLoop =
             state.definedLoopDepth < loopDepth;
-        if (outerCarrierInLoop && loopConditionUseNames.count(name)) {
+        if (outerCarrierInLoop && info && info->loopCondition) {
             continue;
         }
+        // Decide dead-or-not before touching the token
+        // indices: most carriers at most statements are
+        // provably live (a cached false proof, or a use
+        // still ahead), and skipping them here keeps the
+        // per-statement scan to a few hash lookups.
+        // The textual shortcut is only sound when no use
+        // event sits after this statement in walker order:
+        // a write-through target use is recorded after the
+        // value it stores, so its span (`cell = if flag {
+        // pool.reset(); None } else { ... }`, the target on
+        // an earlier line than the branch) is textually
+        // before the branch statement while the use itself
+        // runs after it. Such a carrier falls through to
+        // the flow proof, which sees the deferred use.
+        const bool useEventAfterStmt =
+            haveStmtPos && info && info->hasUseEvent &&
+            info->lastUseSequence > stmtSeq->second;
+        const bool textualDead =
+            !outerCarrierInLoop && !useEventAfterStmt &&
+            (!info || !info->hasLastUse ||
+             spanBefore(info->lastUse, stmt->span));
+        bool proofDead = false;
+        bool proofPending = false;
+        if (!textualDead) {
+            // Flow-aware release: no path from this statement
+            // reads the carrier before a kill of the exact same
+            // binding, so every later use reads a new borrow (or
+            // the carrier is dead on that path).
+            if (!haveStmtPos || !info || !info->hasEvents) {
+                continue;
+            }
+            const auto cached =
+                flowProofCache.find(state.backendBindingKey);
+            if (cached != flowProofCache.end() &&
+                cached->second.contextSize ==
+                    stmtCtx->second.size() &&
+                cached->second.innermost ==
+                    (stmtCtx->second.empty()
+                         ? nullptr
+                         : stmtCtx->second.back()) &&
+                stmtSeq->second < cached->second.validUntil) {
+                if (!cached->second.noUseBeforeKill) {
+                    continue;
+                }
+                proofDead = true;
+            } else {
+                proofPending = true;
+            }
+        }
+        ensureIndices();
         // The carrier's active tokens: the one it still holds
         // lexically, plus every token it acquired that a
         // branch/loop join carried past the point where the
@@ -1487,10 +1595,11 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             addBorrowId(state.lexicalBorrow->borrowId);
         }
         if (const auto ids =
-                idsByCarrierKey.find(state.backendBindingKey);
-            ids != idsByCarrierKey.end()) {
-            for (const size_t borrowId : ids->second) {
-                addBorrowId(borrowId);
+                idsHeadByCarrierKey.find(state.backendBindingKey);
+            ids != idsHeadByCarrierKey.end()) {
+            for (size_t node = ids->second; node != SIZE_MAX;
+                 node = idNodes[node].second) {
+                addBorrowId(idNodes[node].first);
             }
         }
         if (borrowIds.empty() && !state.lexicalBorrow.has_value()) {
@@ -1505,8 +1614,8 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         // clone the carrier's token is the only guard on an
         // owner a stored/returned/captured closure may read
         // after any later statement, so it stays lexical.
-        if (closureMentionedNames.count(name) ||
-            (escapingUseNames.count(name) && fnDeep())) {
+        if (info && (info->closureMentioned ||
+                     (info->escaping && fnDeep()))) {
             bool guarded = !borrowIds.empty();
             for (const size_t borrowId : borrowIds) {
                 if (endedCaptureSourceIds.count(borrowId)) {
@@ -1523,103 +1632,66 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         }
         bool sharedWithOther = false;
         for (const size_t borrowId : borrowIds) {
-            const auto holders = tokenHolders.find(borrowId);
-            if (holders == tokenHolders.end()) {
-                continue;
-            }
-            for (const std::string& holder : holders->second) {
-                if (holder != name) {
-                    sharedWithOther = true;
-                }
+            const auto holder = tokenHolder.find(borrowId);
+            if (sharedTokenIds.count(borrowId) ||
+                (holder != tokenHolder.end() &&
+                 *holder->second != name)) {
+                sharedWithOther = true;
+                break;
             }
         }
         if (sharedWithOther) {
             continue;
         }
-        const auto lastUse = lastUseByName.find(name);
-        // The textual shortcut is only sound when no use
-        // event sits after this statement in walker order:
-        // a write-through target use is recorded after the
-        // value it stores, so its span (`cell = if flag {
-        // pool.reset(); None } else { ... }`, the target on
-        // an earlier line than the branch) is textually
-        // before the branch statement while the use itself
-        // runs after it. Such a carrier falls through to
-        // the flow proof, which sees the deferred use.
-        bool useEventAfterStmt = false;
-        if (stmtSeq != stmtSequence.end()) {
-            if (const auto events = carrierEventsByName.find(name);
-                events != carrierEventsByName.end()) {
-                useEventAfterStmt = std::any_of(
-                    events->second.begin(), events->second.end(),
-                    [&](const CarrierLivenessEvent& event) {
-                        return event.kind ==
-                                CarrierEventKind::Use &&
-                            event.sequence > stmtSeq->second;
-                    });
-            }
-        }
-        if (!outerCarrierInLoop && !useEventAfterStmt &&
-            (lastUse == lastUseByName.end() ||
-             spanBefore(lastUse->second, stmt->span))) {
+        if (textualDead || proofDead) {
             dead.push_back(DeadCarrier{name, borrowIds, state.lexicalBorrow});
             continue;
         }
-        // Flow-aware release: no path from this statement
-        // reads the carrier before a kill of the exact same
-        // binding, so every later use reads a new borrow (or
-        // the carrier is dead on that path).
-        if (stmtSeq == stmtSequence.end() || stmtCtx == stmtContext.end()) {
-            continue;
-        }
+        // proofPending: evaluate the flow proof now that
+        // the guards above allow release.
         const auto events = carrierEventsByName.find(name);
         if (events == carrierEventsByName.end()) {
             continue;
         }
-        bool noUseBeforeKill = false;
-        const auto cached =
-            flowProofCache.find(state.backendBindingKey);
-        if (cached != flowProofCache.end() &&
-            cached->second.context == stmtCtx->second &&
-            stmtSeq->second < cached->second.validUntil) {
-            noUseBeforeKill = cached->second.noUseBeforeKill;
-        } else {
-            noUseBeforeKill =
-                ownership_detail::carrierNoUseBeforeKill(
-                    events->second, carrierExits, carrierContexts,
-                    carrierAltGroups, state.backendBindingKey,
-                    stmtSeq->second, stmtCtx->second,
-                    flowSegmentCache);
-            // Valid until the next event that can change
-            // the answer: any event after a false result,
-            // the next kill of this binding after a true
-            // one (see flowProofCache in ownership.h).
-            size_t validUntil =
-                std::numeric_limits<size_t>::max();
-            for (const CarrierLivenessEvent& event :
-                 events->second) {
-                if (event.sequence <= stmtSeq->second) {
-                    continue;
-                }
-                if (!noUseBeforeKill ||
-                    (event.kind == CarrierEventKind::Kill &&
-                     event.bindingKey ==
-                         state.backendBindingKey)) {
-                    validUntil = event.sequence;
-                    break;
-                }
+        const bool noUseBeforeKill =
+            ownership_detail::carrierNoUseBeforeKill(
+                events->second, carrierExits, carrierContexts,
+                carrierAltGroups, state.backendBindingKey,
+                stmtSeq->second, stmtCtx->second,
+                flowSegmentCache, flowCrossingCache);
+        // Valid until the next event that can change
+        // the answer: any event after a false result,
+        // the next kill of this binding after a true
+        // one (see flowProofCache in ownership.h).
+        size_t validUntil =
+            std::numeric_limits<size_t>::max();
+        for (const CarrierLivenessEvent& event :
+             events->second) {
+            if (event.sequence <= stmtSeq->second) {
+                continue;
             }
-            for (const CarrierExitEvent& exit : carrierExits) {
-                if (exit.sequence > stmtSeq->second) {
-                    validUntil =
-                        std::min(validUntil, exit.sequence);
-                    break;
-                }
+            if (!noUseBeforeKill ||
+                (event.kind == CarrierEventKind::Kill &&
+                 event.bindingKey ==
+                     state.backendBindingKey)) {
+                validUntil = event.sequence;
+                break;
             }
-            flowProofCache[state.backendBindingKey] =
-                FlowProofCacheEntry{noUseBeforeKill, validUntil,
-                                    stmtCtx->second};
         }
+        for (const CarrierExitEvent& exit : carrierExits) {
+            if (exit.sequence > stmtSeq->second) {
+                validUntil =
+                    std::min(validUntil, exit.sequence);
+                break;
+            }
+        }
+        flowProofCache[state.backendBindingKey] =
+            FlowProofCacheEntry{
+                noUseBeforeKill, validUntil,
+                stmtCtx->second.empty()
+                    ? nullptr
+                    : stmtCtx->second.back(),
+                stmtCtx->second.size()};
         if (noUseBeforeKill) {
             dead.push_back(DeadCarrier{name, borrowIds, state.lexicalBorrow});
         }
