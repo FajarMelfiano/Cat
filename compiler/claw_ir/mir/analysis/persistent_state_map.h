@@ -6,6 +6,23 @@
 #include <utility>
 #include <vector>
 
+// AddressSanitizer detection: GCC and newer Clang
+// define __SANITIZE_ADDRESS__, Clang 18 (the CI
+// compiler) only answers __has_feature. Sanitizer
+// builds bypass the node free lists below so a stale
+// node pointer still traps and LeakSanitizer sees
+// every node returned to the general allocator.
+#if defined(__SANITIZE_ADDRESS__)
+#define CLAW_PERSISTENT_STATE_MAP_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define CLAW_PERSISTENT_STATE_MAP_ASAN 1
+#endif
+#endif
+#ifndef CLAW_PERSISTENT_STATE_MAP_ASAN
+#define CLAW_PERSISTENT_STATE_MAP_ASAN 0
+#endif
+
 namespace claw::frontend::mir_analysis {
 
 // Persistent (immutable, structurally shared) map from a
@@ -107,7 +124,7 @@ class PersistentStateMap {
             }
         }
         owned->value.~Value();
-#if defined(__SANITIZE_ADDRESS__)
+#if CLAW_PERSISTENT_STATE_MAP_ASAN
         // Sanitizer builds keep the general allocator so
         // a stale node pointer still traps.
         ::operator delete(owned);
@@ -190,7 +207,7 @@ class PersistentStateMap {
 
     static Node* allocateNode(size_t children) {
         void* memory;
-#if defined(__SANITIZE_ADDRESS__)
+#if CLAW_PERSISTENT_STATE_MAP_ASAN
         memory = ::operator new(nodeBytes(children));
 #else
         std::vector<void*>& list = freeList(children);
