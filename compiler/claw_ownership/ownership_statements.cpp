@@ -352,7 +352,8 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
         };
     // The merged entry state differs from the baseline
     // exactly when some back edge's merged fields do:
-    // storage joins, static-borrow ANDs, the lexical
+    // storage joins, static-borrow and proven-independent-
+    // tuple ANDs, the lexical
     // borrow survives only when every edge holds the
     // same one at an initialized join, Fn categories
     // join, and the merged guard list is covered exactly
@@ -373,6 +374,7 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
         for (const auto& [name, before] : baseline) {
             StorageState mergedStorage = before.storageState;
             bool staticKept = before.isStaticBorrow;
+            bool tupleKept = before.provenIndependentTuple;
             bool lexicalKept = true;
             bool differs = false;
             for (const auto* edge : backEdges) {
@@ -384,6 +386,8 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                     mergedStorage, state.storageState);
                 staticKept =
                     staticKept && state.isStaticBorrow;
+                tupleKept =
+                    tupleKept && state.provenIndependentTuple;
                 lexicalKept = lexicalKept &&
                     state.lexicalBorrow ==
                         before.lexicalBorrow;
@@ -402,6 +406,7 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
             if (differs ||
                 mergedStorage != before.storageState ||
                 staticKept != before.isStaticBorrow ||
+                tupleKept != before.provenIndependentTuple ||
                 lexicalDiffers) {
                 entryDiffers = true;
                 break;
@@ -537,6 +542,12 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                     bind->value.get(),
                     "Cannot destructure an owned tuple projection; move the whole tuple into a local first.");
             }
+            // Independence is proven before the value is
+            // consumed: consuming a maker element clears
+            // the derived guard that proves dependence.
+            const bool provenIndependent =
+                bind->value &&
+                tupleValueProvenIndependent(bind->value.get());
             if (bind->value) {
                 checkExpr(bind->value.get(), tupleType.name == "Tuple" && tupleType.isOwned() &&
                     !identifierSource && !projectedSource);
@@ -710,6 +721,20 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                     // transfer is proven independent here.
                     makerAggregate = true;
                 }
+                if (provenIndependent &&
+                    pendingAggregateTransferTokens.empty()) {
+                    // Proven independent elements (a literal
+                    // pair, a call whose local body returns
+                    // independent closures, a proven tuple
+                    // binding) destructure exactly: each
+                    // extracted binding adopts its own
+                    // capture guard below, and neither
+                    // element's environment is owned by the
+                    // other. A maker/result pair, a
+                    // parameter tuple, and an imported
+                    // tuple stay unproven and rejected.
+                    makerAggregate = false;
+                }
                 if (makerAggregate) {
                     reportError(
                         bind,
@@ -754,10 +779,19 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             : makeUnknownType();
 
         const size_t closureFrameDepth = pendingClosureCaptureFrames.size();
+        const bool provenIndependentTuple =
+            bind->value && bindingType.name == "Tuple" &&
+            tupleValueProvenIndependent(bind->value.get());
         if (bind->value) {
             const bool consumeInitializer = !bindingType.isView() && typeOfExpr(bind->value.get()).isOwned();
             if (consumeInitializer) {
                 markSelfGuardedTransfer(bind->value.get());
+                markPlainMakerTransfer(
+                    bind->value.get(), bind->name,
+                    scopeStack.empty()
+                        ? 0
+                        : scopeStack.size() - 1,
+                    false);
             }
             checkExpr(bind->value.get(), consumeInitializer);
             if (!pathReachable) {
@@ -795,7 +829,13 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                                       closureFrameDepth);
         }
 
+        if (bind->value) {
+            recordClosurePairIndependent(bind->name,
+                                         bind->value.get());
+        }
         TrackedVar state;
+        state.provenIndependentTuple =
+            provenIndependentTuple;
         state.type = bindingType;
         state.isMutableStorage = bind->isMutable;
         state.declaredUninitialized = !bind->value;
@@ -855,6 +895,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         stampAggregateEnvGuard(bind->name,
                                bind->backendBindingKey,
                                bindingType);
+        applyPlainMakerTransfers(bind->name);
         return;
     }
 
@@ -869,7 +910,24 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             const size_t closureFrameDepth =
                 pendingClosureCaptureFrames.size();
             const ResolvedType assignedValueType = assign->value ? typeOfExpr(assign->value.get()) : makeUnknownType();
+            const bool provenIndependentTuple =
+                assign->value && assign->op == "=" &&
+                assignedValueType.name == "Tuple" &&
+                tupleValueProvenIndependent(
+                    assign->value.get());
             auto it = varStates.find(ident->name);
+            if (it != varStates.end() && assign->value &&
+                assign->op == "=") {
+                const auto targetPosition =
+                    findBindingPosition(
+                        it->second.bindingIdentity);
+                markPlainMakerTransfer(
+                    assign->value.get(), ident->name,
+                    targetPosition.has_value()
+                        ? targetPosition->first
+                        : scopeStack.size(),
+                    it->second.isParameter);
+            }
             if (it != varStates.end() && assign->value) {
                 if (it->second.type->isUnknown() && !assignedValueType.isUnknown() && !assignedValueType.isOpaqueExternal()) {
                     it->second.type = assignedValueType;
@@ -1157,6 +1215,17 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     }
                     state.activeBorrows.clear();
                 }
+                if (assign->op == "=" &&
+                    !writeThroughCarrier) {
+                    state.provenIndependentTuple =
+                        provenIndependentTuple;
+                    if (assign->value) {
+                        recordClosurePairIndependent(
+                            ident->name,
+                            assign->value.get());
+                    }
+                }
+                applyPlainMakerTransfers(ident->name);
                 state.storageState = StorageState::Initialized;
                 if (!writeThroughCarrier) {
                     state.isStaticBorrow = isStaticBorrowExpr(assign->value.get());

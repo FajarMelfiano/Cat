@@ -1941,6 +1941,24 @@ MirBorrowCheckResult checkMirBorrows(
     // identity detects the no-op.
     const ProvStateMap emptyFlow = emptyProvMap();
     const ProvStateMap initialFlow = initialProv;
+    // Borrowers rooted at an environment slot, by root
+    // key: an Fn ownership transfer of that slot to a
+    // plain binding (`val m2 = m`) retargets those
+    // borrowers' roots to the new binding, so consuming
+    // or dropping the new binding while a derived result
+    // lives still conflicts exactly as consuming the
+    // maker did.
+    std::unordered_map<std::string,
+                       std::vector<std::string>>
+        envRootBorrowers;
+    for (const auto& [borrowKey, prov] : provenance) {
+        for (const Root& root : prov.roots) {
+            if (!root.key.empty()) {
+                envRootBorrowers[root.key].push_back(
+                    borrowKey);
+            }
+        }
+    }
 
     const auto transferInst = [&](const EventList& events,
                                   const ProvStateMap& in)
@@ -2141,6 +2159,40 @@ MirBorrowCheckResult checkMirBorrows(
                         event.name,
                         event.placeKind == MirPlaceKind::RefMut),
                     false});
+            }
+            if (fnTransfer && init) {
+                const auto borrowers =
+                    envRootBorrowers.find(init->key);
+                if (borrowers != envRootBorrowers.end()) {
+                    for (const std::string& borrowerKey :
+                         borrowers->second) {
+                        if (borrowerKey == target ||
+                            created.count(borrowerKey)) {
+                            continue;
+                        }
+                        const auto slotState =
+                            provAt(pre, borrowerKey);
+                        if (!slotState ||
+                            !slotState->present) {
+                            continue;
+                        }
+                        ProvState snap = *slotState;
+                        bool retargeted = false;
+                        for (Root& root : snap.roots) {
+                            if (root.key == init->key) {
+                                root.key = target;
+                                root.name = event.name;
+                                root.path = {};
+                                retargeted = true;
+                            }
+                        }
+                        if (retargeted) {
+                            actions.push_back(
+                                TransferAction{borrowerKey,
+                                               snap, false});
+                        }
+                    }
+                }
             }
             created.insert(target);
         }
@@ -2659,6 +2711,12 @@ MirBorrowCheckResult checkMirBorrows(
                         (destroys && createdHere.count(borrowKey))) {
                         continue;
                     }
+                    const Provenance& prov = provenance[borrowKey];
+                    const auto flowIt = provAt(provState, borrowKey);
+                    const bool hasFlow = flowIt && flowIt->present;
+                    const std::vector<Root>& borrowRoots = hasFlow
+                        ? flowIt->roots
+                        : prov.roots;
                     // Maker/result aggregate transfer: the
                     // borrower itself (or the aggregate
                     // already holding it) is the destination
@@ -2671,12 +2729,26 @@ MirBorrowCheckResult checkMirBorrows(
                              .count(borrowKey))) {
                         continue;
                     }
-                    const Provenance& prov = provenance[borrowKey];
-                    const auto flowIt = provAt(provState, borrowKey);
-                    const bool hasFlow = flowIt && flowIt->present;
-                    const std::vector<Root>& borrowRoots = hasFlow
-                        ? flowIt->roots
-                        : prov.roots;
+                    // Plain maker move (`val m2 = m`): the
+                    // environment slot transfers to the new
+                    // plain binding and the borrower's root
+                    // retargets there in the flow state, so
+                    // this move destroys nothing under the
+                    // derived result. A move rooted at a
+                    // storage owner (a Span over a Vec) has
+                    // no placeRoot and still conflicts.
+                    if (event.kind == MirEventKind::Move &&
+                        !event.plainDest.empty() &&
+                        event.plainDestFnValue) {
+                        bool envSlotMove = false;
+                        for (const Root& root : borrowRoots) {
+                            envSlotMove = envSlotMove ||
+                                root.key == event.key;
+                        }
+                        if (envSlotMove) {
+                            continue;
+                        }
+                    }
                     const bool borrowMut = hasFlow
                         ? flowIt->mut
                         : prov.mut;

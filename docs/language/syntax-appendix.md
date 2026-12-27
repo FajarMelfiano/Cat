@@ -1,6 +1,6 @@
 # Lampiran kanonik sintaks Cat (27 Des 2026)
 
-Basis: commit `cde3b8b9` (lane false-reject/staged integrasi 35 di atas batch integrasi 34; residual
+Basis: commit `4870b063` (lane false-reject integrasi 36 di atas integrasi 35; residual
 batch integrasi 34 di atasnya memperluas entri carrier closure
 tanpa entri/status baru: provenance parameter `fn` polos —
 closure yang meminjam owner tidak boleh dipasangkan dengan
@@ -356,7 +356,7 @@ keputusan desain teratifikasi 23 Des 2026), bentuk di luar irisan ditolak bernam
 
 Basis hitungan: entri tabel lampiran ini sendiri (satu entri = satu
 batas bentuk yang sumbernya menyebut statusnya), dihitung mekanis
-dari kolom Status di atas pada basis `cde3b8b9` 27 Des 2026 —
+dari kolom Status di atas pada basis `4870b063` 27 Des 2026 —
 197 entri 126N/6C/63R/2?; lane integrasi 35 memperluas
 cakupan entri yang sudah N/R tanpa entri/status/ledger
 baru; batch integrasi 34 dan
@@ -379,7 +379,7 @@ di bagian Delta status. Ini bukan hitungan 110 baris FFI maupun
 112 bentuk SFI seed, dan bukan ledger G2 (509 ID:
 101 `[diterima compiler]` / 284 `[diputuskan]` /
 124 `[diusulkan]`, dihitung ulang mekanis dari kolom Label baris
-tabel ledger pada basis `cde3b8b9` 27 Des 2026, sama dengan
+tabel ledger pada basis `4870b063` 27 Des 2026, sama dengan
 ringkasan ledger dan tidak berubah sejak Set/Map/Queue) —
 granularitas entri di sini dipilih per batas status, jadi
 persennya tidak boleh dibaca sebagai persen kelengkapan bahasa.
@@ -1453,7 +1453,26 @@ compiler tidak dijalankan lokal (bukti CI).
   destructure pasangan itu ditolak bernama dan
   destructure tuple closure biasa mengadopsi guard
   (`revise_anchor_fn_ref_native.cat`,
-  `revise_closure_maker_tuple_native.cat`). Escape closure MIR type-aware: successor
+  `revise_closure_maker_tuple_native.cat`). Lane
+  false-reject integrasi 36 menutup tiga residual
+  integrasi 35 tanpa entri/status baru: successor
+  alias hasil call (closure identity `ref mut`,
+  `Pool`/`Arena.get_mut`, Span writable di atas
+  alias/`get_mut`, `try_get_mut` terikat `try`)
+  exact dan return `ref mut` membawa alamat owner;
+  pindah maker polos (`val m2 = m`, rantai, assign,
+  maker parameter) selagi result hidup me-retarget
+  guard; destructure dua closure yang terbukti
+  independen (literal, call, forwarding, maker
+  closure) mengadopsi guard masing-masing.
+  Mutasi-lalu-call, consume maker pindahan, pindah
+  ke scope lebih sempit, pasangan maker/result, dan
+  pasangan parameter tak terbukti tetap `CAT0202`;
+  `Set[fn]` tetap staged `CAT0109`
+  (`revise_closure_successor_call_span_native.cat`,
+  `revise_closure_maker_move_native.cat`,
+  `revise_tuple_destructure_independent_native.cat`
+  exact debug+release). Escape closure MIR type-aware: successor
   scalar (`Vec[Int32]`, field scalar Bag) tidak lagi
   mewarisi identitas closure, result/ekstraksi
   may-contain-fn (termasuk shape berisi `Vec[fn]`) tetap

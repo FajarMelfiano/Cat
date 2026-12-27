@@ -654,6 +654,15 @@ struct TrackedVar {
     size_t proofContextSize = 0;
     size_t proofValidUntil = 0;
     size_t proofGeneration = 0;
+    // This tuple binding's closure elements are proven
+    // independent (no element borrows or shares another
+    // element's environment), so destructuring it apart
+    // is exact. Proven at the binding from a literal, a
+    // call whose local body returns independent elements,
+    // or a copy/merge of proven tuples; a parameter or
+    // imported tuple stays unproven and its destructure
+    // stays rejected by name. Branch joins AND the proof.
+    bool provenIndependentTuple = false;
 };
 
 struct ScopeBinding {
@@ -975,6 +984,57 @@ private:
     std::vector<BorrowToken> pendingAggregateTransferTokens;
     void markAggregateTransfers(
         const std::vector<Expr*>& elements);
+    // Plain maker move (`val m2 = m` / `m2 = m`) while a
+    // derived result closure still borrows the maker
+    // environment: the move transfers the environment to
+    // the new binding exactly as the aggregate transfer
+    // does, and the derived guard retargets to that
+    // binding, so consuming/assigning/returning it while
+    // the result lives still conflicts and the source
+    // releases at the result's last use. Marked before
+    // the value is checked (the consume conflict is
+    // exempted through aggregateTransferIdents), applied
+    // once the target binding state exists.
+    struct PlainMakerTransfer {
+        BorrowToken token;
+        std::string targetName;
+    };
+    std::vector<PlainMakerTransfer>
+        pendingPlainMakerTransfers;
+    void markPlainMakerTransfer(Expr* value,
+                                const std::string& targetName,
+                                size_t targetDepth,
+                                bool targetIsParameter);
+    void applyPlainMakerTransfers(
+        const std::string& targetName);
+    // Proven-independent tuple elements (see
+    // TrackedVar::provenIndependentTuple): a literal
+    // whose elements do not derive from or share a
+    // sibling, a call to a local declaration (or a
+    // recorded closure literal) whose every return path
+    // yields such a tuple, a proven tuple binding, or a
+    // branch merge of those.
+    bool tupleValueProvenIndependent(const Expr* value) const;
+    bool tupleElementsProvenIndependent(
+        const std::vector<Expr*>& elements) const;
+    bool callReturnsProvenIndependentTuple(
+        const CallExpr* call) const;
+    // Every return path of this body yields a tuple
+    // whose closure elements are proven independent
+    // (relations tracked through local bindings; a
+    // forwarding call recurses into its local body,
+    // `visited` breaks recursion conservatively).
+    bool tupleReturnBodyProvenIndependent(
+        const std::vector<std::string>& params,
+        const Expr* bodyExpr, const BlockStmt* bodyBlock,
+        std::set<std::string>& visited) const;
+    // Closure literals bound in this body whose result
+    // tuple is proven independent, by name; any other
+    // definition of the name poisons the entry.
+    std::unordered_map<std::string, bool>
+        closurePairIndependentByName;
+    void recordClosurePairIndependent(
+        const std::string& name, const Expr* value);
     void markSelfGuardedTransfer(Expr* value);
     bool consumeAggregateTransfer(const Expr* ident);
     // Stamp a fn-deep aggregate binding with a self guard

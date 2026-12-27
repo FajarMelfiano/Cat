@@ -392,7 +392,11 @@ void validate_function(const DirectProgram& program, const LirFunction& function
                     } else if (call->kind == LirCallKind::Builtin) {
                         const std::string builtin_tag =
                             call->builtinTag.value_or(tail_segment(call->callee));
-                        result_is_address = builtin_tag == "Anchor.get" ||
+                        result_is_address =
+                            (builtin_tag == "Closure.call" &&
+                             is_direct_ref_type(
+                                 normalize_direct_type(call->type))) ||
+                            builtin_tag == "Anchor.get" ||
                             builtin_tag == "Arena.get" ||
                             builtin_tag == "Arena.get_mut" ||
                             builtin_tag == "Pool.get" ||

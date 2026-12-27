@@ -1,0 +1,81 @@
+// Integrasi36 residual: destructuring a tuple of two
+// proven-independent closures is exact -- a literal
+// pair bound first, a call result destructured
+// directly or through a binding (including a forwarding
+// call and a closure-literal maker), a copy of a proven
+// tuple, and two results of one external maker. Each
+// extracted binding adopts its own capture guard, so
+// the source releases at the last extracted call. A
+// maker/result pair and a parameter tuple stay
+// rejected by name (bad fixtures). Exact debug and
+// release.
+fn make_pair(a: ref Vec[Int32])
+    -> (fn() -> Int32, fn() -> Int32) {
+    val s1 = a.span()
+    val s2 = a.span()
+    return (move || s1[0], move || s2[1])
+}
+
+fn forward_pair(a: ref Vec[Int32])
+    -> (fn() -> Int32, fn() -> Int32) {
+    return make_pair(a)
+}
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+
+    // Literal pair through a binding.
+    val s1 = a.span()
+    val s2 = a.span()
+    val p = (move || s1[0], move || s2[1])
+    val (f, g) = p
+    println(f())
+    println(g())
+    a.push(4)
+    println(a[3])
+
+    // Call result destructured directly.
+    val (f2, g2) = make_pair(ref a)
+    println(f2())
+    println(g2())
+    a.push(5)
+    println(a[4])
+
+    // Call result through a binding, then a copy.
+    val p3 = forward_pair(ref a)
+    val q3 = p3
+    val (f3, g3) = q3
+    println(f3())
+    println(g3())
+    a.push(6)
+    println(a[5])
+
+    // Closure-literal maker call.
+    val mk = |base: Int32| -> {
+        return (move || base + 1, move || base + 2)
+    }
+    val (f4, g4) = mk(a[2])
+    println(f4())
+    println(g4())
+    a.push(7)
+    println(a[6])
+
+    // Two results of one external maker: neither
+    // element owns the environment the other borrows.
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val h1 = m()
+    val h2 = m()
+    val pair = (h1, h2)
+    val (x, y) = pair
+    println(x())
+    println(y())
+    println(m()())
+    text = "x".to_string()
+    println(text)
+    return 0
+}

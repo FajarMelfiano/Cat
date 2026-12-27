@@ -4365,6 +4365,49 @@ run_check_fail "closure maker tuple destructure apart" \
 run_check_fail "tuple destructure mutate then call" \
   "$FIXTURE_DIR/revise_bad_tuple_destructure_mutate_call.cat" \
   "error[CAT0202]"
+# Integrasi36 false-reject: successor alias from a
+# call (closure identity, Pool/Arena get_mut, writable
+# Span over either) releases at last use (native
+# fixture); mutate-then-call and a parameter-rooted
+# call alias stay CAT0202. A plain maker move while
+# its result lives retargets the guard (native
+# fixture); mutate-then-call, consuming the moved
+# maker, and moving into a narrower scope stay
+# CAT0202. Destructuring two proven-independent
+# closures (literal, call, forwarding, closure maker)
+# adopts each guard (native fixture); mutate-then-call
+# stays CAT0202 and an unproven parameter pair stays
+# rejected by name.
+run_check_pass "closure successor call span" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_successor_call_span_native.cat"
+run_check_fail "closure successor call alias mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_call_alias_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure successor span mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_span_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure successor call alias param root" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_call_alias_param.cat" \
+  "error[CAT0202]"
+run_check_pass "closure maker plain move" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_maker_move_native.cat"
+run_check_fail "closure maker move mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_move_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure maker move consume" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_move_consume.cat" \
+  "error[CAT0202]"
+run_check_fail "closure maker move inner scope" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_move_inner_scope.cat" \
+  "error[CAT0202]"
+run_check_pass "tuple destructure independent" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_tuple_destructure_independent_native.cat"
+run_check_fail "tuple destructure independent mutate then call" \
+  "$FIXTURE_DIR/revise_bad_tuple_destructure_independent_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "tuple destructure param pair" \
+  "$FIXTURE_DIR/revise_bad_tuple_destructure_param_pair.cat" \
+  "Cannot destructure a maker and its result apart"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \
   "error[CAT0114]"

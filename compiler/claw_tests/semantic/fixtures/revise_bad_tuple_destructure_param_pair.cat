@@ -1,0 +1,13 @@
+// A parameter tuple may be a maker/result pair the
+// caller assembled, so destructuring it apart stays
+// rejected by name: independence is not proven.
+fn use_pair(p: (fn() -> Int32, fn() -> Int32)) -> Int32 {
+    val (f, g) = p
+    println(f())
+    println(g())
+    return 0
+}
+fn main() -> Int32 {
+    println(use_pair((|| 1, || 2)))
+    return 0
+}

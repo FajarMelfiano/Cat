@@ -96,6 +96,8 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
     // borrow at the join.
     if (target.storageState == source.storageState &&
         target.isStaticBorrow == source.isStaticBorrow &&
+        (!target.provenIndependentTuple ||
+         source.provenIndependentTuple) &&
         (!source.isClosureCapture || target.isClosureCapture) &&
         (!source.declaredUninitialized ||
          target.declaredUninitialized) &&
@@ -116,6 +118,9 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
     }
     target.storageState = mergeStorageState(target.storageState, source.storageState);
     target.isStaticBorrow = target.isStaticBorrow && source.isStaticBorrow;
+    target.provenIndependentTuple =
+        target.provenIndependentTuple &&
+        source.provenIndependentTuple;
     // If either branch still holds the closure capture, a later move
     // may move the capture, so the merged binding stays a capture.
     target.isClosureCapture = target.isClosureCapture || source.isClosureCapture;

@@ -325,10 +325,18 @@ void FunctionBuilder::build_closure_builtin(
                 values_by_identity.erase(*call.result);
             }
         } else if (call.result.has_value() && !unit_return) {
-            values_by_identity[*call.result] = builder.CreateCall(
+            llvm::Value* result = builder.CreateCall(
                 function_type, code, arguments,
                 sanitize_local_name(*call.result));
-            addresses_by_identity.erase(*call.result);
+            if (direct_ref_inline_is_address(
+                    module_builder.program,
+                    fn_type.fn_return_type)) {
+                addresses_by_identity[*call.result] = result;
+                values_by_identity.erase(*call.result);
+            } else {
+                values_by_identity[*call.result] = result;
+                addresses_by_identity.erase(*call.result);
+            }
         } else {
             builder.CreateCall(function_type, code, arguments);
             if (call.result.has_value()) {

@@ -1,0 +1,15 @@
+// Stored through a writable Span[fn], then the
+// captured source changes before the container calls
+// the closure: CAT0202.
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[|| 9]
+    val r = ref mut fs
+    var view = r.span()
+    view[0] = f
+    a.push(4)
+    println(fs[0]())
+    return 0
+}

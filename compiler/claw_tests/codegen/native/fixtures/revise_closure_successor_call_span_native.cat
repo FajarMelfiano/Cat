@@ -1,0 +1,98 @@
+// Integrasi36 residual: a successor alias produced by a
+// call (a closure identity returning its `ref mut`
+// parameter, `Pool`/`Arena.get_mut`, a `try`-bound
+// `Pool.try_get_mut` payload) and a writable `Span[fn]`
+// successor guard the captured source on the ultimate
+// container, exactly as the direct successor place
+// does: the source releases at the container's last
+// call, and the alias/Span token itself releases at
+// its last use so the container can grow or be read
+// again afterwards. Mutate-then-call and a
+// parameter-rooted call alias stay CAT0202 (bad
+// fixtures). Exact debug and release.
+fn stash(f: fn() -> Int32, fs: ref mut Vec[fn() -> Int32]) {
+    fs.push(f)
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+
+    // Closure-call identity alias.
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[]
+    val id = |x: ref mut Vec[fn() -> Int32]| x
+    val r = id(ref mut fs)
+    stash(f, r)
+    println(fs[0]())
+    a.push(4)
+    println(a[3])
+
+    // Pool.get_mut alias: the alias token releases at
+    // its last use, so the pool reads again afterwards.
+    val s2 = a.span()
+    val f2 = move || s2[1]
+    var pool: Pool[Vec[fn() -> Int32], 4] =
+        Pool[Vec[fn() -> Int32], 4].new()
+    val pid = pool.alloc(vec[])
+    val pr = pool.get_mut(pid)
+    stash(f2, pr)
+    println(pool.get(pid)[0]())
+    a.push(5)
+    println(a[4])
+
+    // Arena.get_mut alias.
+    val s3 = a.span()
+    val f3 = move || s3[2]
+    var arena: Arena[Vec[fn() -> Int32]] =
+        Arena[Vec[fn() -> Int32]].new()
+    val aid = arena.alloc(vec[])
+    val ar = arena.get_mut(aid)
+    stash(f3, ar)
+    println(arena.get(aid)[0]())
+    a.push(6)
+    println(a[5])
+
+    // Writable Span successor: the Span token releases
+    // at its last use, so the container grows after the
+    // store and before the call.
+    val s4 = a.span()
+    val f4 = move || s4[3]
+    var fs4: Vec[fn() -> Int32] = vec[|| 9]
+    val r4 = ref mut fs4
+    var view = r4.span()
+    view[0] = f4
+    fs4.push(|| 7)
+    println(fs4[0]())
+    a.push(7)
+    println(a[6])
+
+    // Writable Span over a Pool.get_mut alias.
+    val s5 = a.span()
+    val f5 = move || s5[4]
+    var pool5: Pool[Vec[fn() -> Int32], 4] =
+        Pool[Vec[fn() -> Int32], 4].new()
+    val pid5 = pool5.alloc(vec[|| 9])
+    val pr5 = pool5.get_mut(pid5)
+    var view5 = pr5.span()
+    view5[0] = f5
+    println(pool5.get(pid5)[0]())
+    a.push(8)
+    println(a[7])
+
+    // Try-bound Pool.try_get_mut payload alias.
+    val s6 = a.span()
+    val f6 = move || s6[5]
+    var pool6: Pool[Vec[fn() -> Int32], 4] =
+        Pool[Vec[fn() -> Int32], 4].new()
+    val pid6 = pool6.alloc(vec[])
+    val mr = try pool6.try_get_mut(pid6) else _ {
+        return 1
+    }
+    stash(f6, mr)
+    println(pool6.get(pid6)[0]())
+    a.push(9)
+    println(a[8])
+
+    return 0
+}
