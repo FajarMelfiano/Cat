@@ -1,0 +1,14 @@
+// A closure whose body hands a claiming closure to a
+// helper that invokes its parameter claims the static
+// Pool when called: calling it beside a live handle of
+// the same Pool rejects CAT0202 at check instead of
+// passing check/build and panicking `already taken`.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+fn main() -> Int32 {
+    val outer = || apply(|| claim_len())
+    var p = pool.take()
+    println(outer() + p.len())
+    return 0
+}

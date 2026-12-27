@@ -3911,6 +3911,29 @@ run_check_fail "write through ref mut capture via helper rejected at check" \
   "error[CAT0114]: Closure assigns through captured 'text'"
 run_check_pass "ref mut capture alias read and owned copy write stay accepted" \
   "$FIXTURE_DIR/revise_closure_refmut_alias_read_legal.cat"
+run_check_fail "closure handing claimer to invoking helper beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_apply_claimer_closure.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_apply_claimer_closure::pool\` while \`revise_bad_static_claim_apply_claimer_closure::pool\` is still borrowed."
+run_check_fail "closure parameter dispatch of claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_closure_param_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_closure_param_dispatch::pool\` while \`revise_bad_static_claim_closure_param_dispatch::pool\` is still borrowed."
+run_check_fail "bound dispatch scalar claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_bound_dispatch_scalar.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_bound_dispatch_scalar::pool\` while \`revise_bad_static_claim_bound_dispatch_scalar::pool\` is still borrowed."
+run_check_fail "higher-order apply of claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_higher_order_apply.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_higher_order_apply::pool\` while \`revise_bad_static_claim_higher_order_apply::pool\` is still borrowed."
+run_check_pass "apply of claimer beside different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_apply_legal.cat"
+run_check_fail "imported helper invoking claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_apply/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "imported maker returning apply closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_make_apply/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "imported bound dispatch scalar claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_bound_dispatch_scalar/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
 
 run_check_pass "temporary carrier by-value argument stays accepted" \
   "$FIXTURE_DIR/revise_borrow_carrier_temporary_argument.cat"
@@ -4333,8 +4356,11 @@ run_check_fail "closure param store successor mutate" \
 # mutate-then-call and a parameter-rooted alias stay
 # CAT0202. Anchor[fn() -> ref Pool] is an owned payload
 # (native fixture) with extraction claiming exactly
-# once. Set[fn] stays staged by name with an honest
-# tutor. Maker+result tuple/shape transfers together
+# once. A closure is never a Set/Map key by design
+# (ratified 2026-12-27): Set[fn]/Map[fn, V] reject
+# CAT0109 with the explicit-identity tutor, and the
+# wrapper/id-key form is exact (native fixture).
+# Maker+result tuple/shape transfers together
 # (native fixture); mutate-then-call, destructuring the
 # pair apart, and mutating before a destructured
 # closure call stay CAT0202.
@@ -4351,9 +4377,20 @@ run_check_pass "anchor fn ref payload" \
 run_check_fail "anchor fn ref claim twice" \
   "$FIXTURE_DIR/revise_bad_anchor_fn_ref_claim_twice.cat" \
   "error[CAT0202]"
-run_check_fail "set fn key staged" \
+run_check_fail "set fn key never by design" \
   "$FIXTURE_DIR/revise_bad_set_fn_key.cat" \
-  "whether two closures are the same key is not decided"
+  "a closure is never a key by design"
+run_check_fail "map fn key never by design" \
+  "$FIXTURE_DIR/revise_bad_map_fn_key.cat" \
+  "a closure is never a key by design"
+run_check_fail "generic fn key bound never by design" \
+  "$FIXTURE_DIR/revise_bad_generic_fn_key_bound.cat" \
+  "a closure is never a key by design"
+run_check_fail "shape derive fn field key never by design" \
+  "$FIXTURE_DIR/revise_bad_shape_derive_fn_field_key.cat" \
+  "a closure is never a key by design"
+run_check_pass "closure identity wrapper" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_identity_wrapper_native.cat"
 run_check_pass "closure maker tuple together" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_maker_tuple_native.cat"
 run_check_fail "closure maker tuple mutate then call" \
@@ -4365,6 +4402,52 @@ run_check_fail "closure maker tuple destructure apart" \
 run_check_fail "tuple destructure mutate then call" \
   "$FIXTURE_DIR/revise_bad_tuple_destructure_mutate_call.cat" \
   "error[CAT0202]"
+# Integrasi36 false-reject: successor alias from a
+# call (closure identity, Pool/Arena get_mut, writable
+# Span over either) releases at last use (native
+# fixture); mutate-then-call and a parameter-rooted
+# call alias stay CAT0202. A plain maker move while
+# its result lives retargets the guard (native
+# fixture); mutate-then-call, consuming the moved
+# maker, and moving into a narrower scope stay
+# CAT0202. Destructuring two proven-independent
+# closures (literal, call, forwarding, closure maker)
+# adopts each guard (native fixture); mutate-then-call
+# stays CAT0202 and an unproven parameter pair stays
+# rejected by name.
+run_check_pass "closure successor call span" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_successor_call_span_native.cat"
+run_check_fail "closure successor call alias mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_call_alias_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure successor span mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_span_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure successor call alias param root" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_call_alias_param.cat" \
+  "error[CAT0202]"
+run_check_pass "closure maker plain move" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_maker_move_native.cat"
+run_check_fail "closure maker move mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_move_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure maker move consume" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_move_consume.cat" \
+  "error[CAT0202]"
+run_check_fail "closure maker move inner scope" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_move_inner_scope.cat" \
+  "error[CAT0202]"
+run_check_pass "tuple destructure independent" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_tuple_destructure_independent_native.cat"
+run_check_fail "tuple destructure independent mutate then call" \
+  "$FIXTURE_DIR/revise_bad_tuple_destructure_independent_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "tuple destructure param pair" \
+  "$FIXTURE_DIR/revise_bad_tuple_destructure_param_pair.cat" \
+  "Cannot destructure a maker and its result apart"
+run_check_fail "tuple destructure branch mixed pair" \
+  "$FIXTURE_DIR/revise_bad_tuple_destructure_branch_mixed.cat" \
+  "Cannot destructure a maker and its result apart"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \
   "error[CAT0114]"

@@ -1,0 +1,58 @@
+// Integrasi36 residual: moving a maker plainly to a
+// new binding (or assigning it into an existing one)
+// while its derived result is still alive transfers
+// the maker environment alongside the result, exactly
+// as the maker+result aggregate does: both stay
+// callable with the captured source frozen, the source
+// releases at the last call, and consuming the moved
+// maker while the result lives stays CAT0202 (bad
+// fixtures). Exact debug and release.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn dummy_maker() -> fn() -> Bool {
+    return || true
+}
+
+fn use_maker(m: fn() -> fn() -> Bool)
+    -> fn() -> fn() -> Bool {
+    val f = m()
+    val m2 = m
+    println(f())
+    return m2
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+
+    // Plain binding move, then a chained move.
+    val m = move || make_show(ref text)
+    val f = m()
+    val m2 = m
+    println(f())
+    val m3 = m2
+    println(m3()())
+    text = "x".to_string()
+    println(text)
+
+    // Assignment into an existing binding.
+    text = "abcd".to_string()
+    val n = move || make_show(ref text)
+    val g = n()
+    var n2: fn() -> fn() -> Bool = move || dummy_maker()
+    n2 = n
+    println(g())
+    println(n2()())
+    text = "y".to_string()
+    println(text)
+
+    // Maker parameter moved plainly, returned after the
+    // result's last call.
+    text = "abcd".to_string()
+    val back = use_maker(move || make_show(ref text))
+    println(back()())
+    text = "z".to_string()
+    println(text)
+    return 0
+}

@@ -1,0 +1,17 @@
+// Maker moved plainly, then the captured source
+// changes before the derived result is called:
+// CAT0202, exactly as without the move.
+fn make(s: Span[Int32]) -> fn() -> Int32 {
+    return move || s[0]
+}
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val m = move || make(s)
+    val f = m()
+    val m2 = m
+    a.push(4)
+    println(f())
+    println(m2()())
+    return 0
+}

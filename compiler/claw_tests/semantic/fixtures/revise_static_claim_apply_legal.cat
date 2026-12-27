@@ -1,0 +1,12 @@
+// The same dispatch shapes beside a different Pool,
+// and with a non-claiming argument, stay accepted.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static other: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+fn main() -> Int32 {
+    val outer = || apply(|| claim_len())
+    var p = other.take()
+    println(outer() + p.len())
+    return 0
+}

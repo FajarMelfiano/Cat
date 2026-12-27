@@ -1,0 +1,17 @@
+// Independent closures destructured from a call, then
+// the captured source changes before an extracted
+// closure is called: CAT0202.
+fn make_pair(a: ref Vec[Int32])
+    -> (fn() -> Int32, fn() -> Int32) {
+    val s1 = a.span()
+    val s2 = a.span()
+    return (move || s1[0], move || s2[1])
+}
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val (f, g) = make_pair(ref a)
+    println(f())
+    a.push(4)
+    println(g())
+    return 0
+}

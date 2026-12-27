@@ -289,8 +289,18 @@ void FunctionBuilder::build_call(const LirCallInst& call) {
     } else if (call.result.has_value() && return_type != "Unit") {
         llvm::Value* result = builder.CreateCall(
             callee, arguments, sanitize_local_name(*call.result));
-        values_by_identity[*call.result] = result;
-        addresses_by_identity.erase(*call.result);
+        if (direct_ref_inline_is_address(
+                module_builder.program, return_type)) {
+            // A view return carries the owner's address:
+            // the result identity is that address, so a
+            // value use loads the pointee and an address
+            // use reaches the owner itself.
+            addresses_by_identity[*call.result] = result;
+            values_by_identity.erase(*call.result);
+        } else {
+            values_by_identity[*call.result] = result;
+            addresses_by_identity.erase(*call.result);
+        }
     } else {
         builder.CreateCall(callee, arguments);
     }

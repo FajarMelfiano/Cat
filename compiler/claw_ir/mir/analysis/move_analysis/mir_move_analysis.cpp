@@ -1,5 +1,7 @@
 #include "claw_ir/mir/analysis/move_analysis/mir_move_analysis.h"
 
+#include "claw_ir/mir/analysis/dense_bit_state.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <functional>
@@ -18,13 +20,16 @@ enum StateBits : uint8_t {
     kDropped = 1 << 3,
 };
 
-// Dense state: binding keys are interned to ids once, and a
-// state is one byte per key. The previous
-// unordered_map<string, uint8_t> copied per block per
-// fixpoint pass made sequential picks quadratic (400 picks
-// ~0.7 s in this analysis alone); a byte-vector copy and
-// join are linear in the key count with a tiny constant.
-using StateMap = std::vector<uint8_t>;
+// Dense bit-plane state: binding keys are interned to ids
+// once, and a state is one bit plane per state bit. The
+// previous unordered_map<string, uint8_t> copied per block
+// per fixpoint pass made sequential picks quadratic (400
+// picks ~0.7 s in this analysis alone), and the byte-vector
+// state that replaced it still copied/joined one byte per
+// key on every worklist pop -- blocks and keys both grow
+// with nesting depth. A bit-plane copy is a small memcpy
+// and a join a word-parallel OR.
+using StateMap = DenseBitState<4>;
 using KeyIndex = std::unordered_map<std::string, size_t>;
 
 size_t keyId(const KeyIndex& keyIndex, const std::string& key) {
@@ -68,8 +73,7 @@ struct Sink {
 };
 
 uint8_t stateOf(const StateMap& state, size_t id) {
-    return id == SIZE_MAX || id >= state.size() ? uint8_t{0}
-                                                : state[id];
+    return id == SIZE_MAX ? uint8_t{0} : state.get(id);
 }
 
 std::string display(const MirOperandEvent& event) {
@@ -137,7 +141,7 @@ StateMap transferBlock(
                     if (movesInferred) {
                         ++*movesInferred;
                     }
-                    if (id != SIZE_MAX) state[id] = kMoved;
+                    if (id != SIZE_MAX) state.set(id, kMoved);
                     break;
                 case MirEventKind::Drop: {
                     const uint8_t bits = stateOf(state, id);
@@ -161,13 +165,14 @@ StateMap transferBlock(
                                 " may be dropped after its value was "
                                 "moved out on some path");
                     }
-                    if (id != SIZE_MAX) state[id] = kDropped;
+                    if (id != SIZE_MAX) state.set(id, kDropped);
                     break;
                 }
                 case MirEventKind::Define:
                     if (id != SIZE_MAX) {
-                        state[id] =
-                            event.initialized ? kLive : kUninitialized;
+                        state.set(id, event.initialized
+                                          ? kLive
+                                          : kUninitialized);
                     }
                     break;
             }
@@ -177,12 +182,12 @@ StateMap transferBlock(
             StateMap failState = state;
             if (const size_t id = keyId(keyIndex, tryInst->failBindingKey);
                 id != SIZE_MAX) {
-                failState[id] = kLive;
+                failState.set(id, kLive);
             }
             trySnapshots[i] = std::move(failState);
             if (const size_t id = keyId(keyIndex, tryInst->okBindingKey);
                 id != SIZE_MAX) {
-                state[id] = kLive;
+                state.set(id, kLive);
             }
         }
     }
@@ -215,7 +220,7 @@ StateMap edgeState(
                     const size_t id =
                         keyId(keyIndex, pick->value.bindingKey);
                     if (id != SIZE_MAX) {
-                        state[id] = stateOf(snapshot->second, id);
+                        state.set(id, stateOf(snapshot->second, id));
                     }
                 }
             }
@@ -223,7 +228,7 @@ StateMap edgeState(
                  pick->cases[edge.caseIndex].bindingKeys) {
                 if (const size_t id = keyId(keyIndex, key);
                     id != SIZE_MAX) {
-                    state[id] = kLive;
+                    state.set(id, kLive);
                 }
             }
         }
@@ -231,11 +236,11 @@ StateMap edgeState(
         if (const auto* scan = std::get_if<MirScanInst>(&inst)) {
             if (const size_t id = keyId(keyIndex, scan->itemBindingKey);
                 id != SIZE_MAX) {
-                state[id] = kLive;
+                state.set(id, kLive);
             }
             if (const size_t id = keyId(keyIndex, scan->indexBindingKey);
                 id != SIZE_MAX) {
-                state[id] = kLive;
+                state.set(id, kLive);
             }
         }
     }
@@ -316,13 +321,13 @@ MirMoveAnalysisResult analyzeMirMoves(
 
     KeyIndex index;
     index.reserve(allKeys.size() * 2);
-    StateMap entryState;
-    entryState.reserve(allKeys.size());
+    StateMap entryState(allKeys.size());
+    size_t nextId = 0;
     for (const std::string& key : allKeys) {
-        index.emplace(key, entryState.size());
-        entryState.push_back(definedInFunction.count(key)
-                                 ? kUninitialized
-                                 : kLive);
+        index.emplace(key, nextId);
+        entryState.set(nextId++, definedInFunction.count(key)
+                                     ? kUninitialized
+                                     : kLive);
     }
 
     const size_t count = fn.blocks.size();
@@ -385,15 +390,7 @@ MirMoveAnalysisResult analyzeMirMoves(
                 enqueue(*edge.to);
                 continue;
             }
-            bool changed = false;
-            for (size_t id = 0; id < flowing.size(); ++id) {
-                const uint8_t joined = target[id] | flowing[id];
-                if (joined != target[id]) {
-                    target[id] = joined;
-                    changed = true;
-                }
-            }
-            if (changed) {
+            if (target.joinFrom(flowing)) {
                 enqueue(*edge.to);
             }
         }

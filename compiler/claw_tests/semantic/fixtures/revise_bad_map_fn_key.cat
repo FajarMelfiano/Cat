@@ -1,0 +1,25 @@
+// A closure is never a Map key by design (ratified
+// 2026-12-27): literal, insert, get, contains, and
+// remove all reject CAT0109 with the explicit-identity
+// tutor. Closures stay values: Map[Int32, fn(...)].
+fn main() -> Int32 {
+    var m: Map[fn() -> Int32, Int32] = map{|| 1: 10}
+    val old = m.insert(|| 2, 20)
+    pick old {
+        Some(value) { println(value) }
+        None { println(0) }
+    }
+    val probe = || 1
+    val found = m.get(ref probe)
+    pick found {
+        Some(value) { println(value) }
+        None { println(0) }
+    }
+    println(m.contains(ref probe))
+    val removed = m.remove(ref probe)
+    pick removed {
+        Some(value) { println(value) }
+        None { println(0) }
+    }
+    return 0
+}

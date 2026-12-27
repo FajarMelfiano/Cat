@@ -1583,6 +1583,45 @@ ADMITTED = {
         FIXTURES / "revise_closure_maker_tuple_native.cat",
         "true\ntrue\nx\ntrue\ntrue\ny\ntrue\ntrue\nz\n"
         "1\n7\n4\n"),
+    # Integrasi36 false-reject: successor alias from a
+    # call (closure identity returning ref mut, Pool and
+    # Arena get_mut, writable Span over a ref mut alias
+    # and over Pool.get_mut, try-bound try_get_mut)
+    # stores the closure, calls it through the ultimate
+    # container, then releases the captured source,
+    # exact in both modes. The closure identity form
+    # also proves a ref mut return carries the owner's
+    # address, so the push grows the caller's vector.
+    "closure-successor-call-span-native": (
+        FIXTURES / "revise_closure_successor_call_span_native.cat",
+        "1\n4\n2\n5\n3\n6\n4\n7\n5\n8\n6\n9\n"),
+    # Integrasi36 false-reject: a plain maker move
+    # (binding, chained, assignment, parameter maker
+    # returned after the result call) retargets the
+    # derived guard; the result and the moved maker
+    # both stay callable, exact in both modes.
+    "closure-maker-move-native": (
+        FIXTURES / "revise_closure_maker_move_native.cat",
+        "true\ntrue\nx\ntrue\ntrue\ny\ntrue\ntrue\nz\n"),
+    # Integrasi36 false-reject: destructuring two
+    # proven-independent closures (literal pair through
+    # a binding, direct call, forwarding call through a
+    # binding and a copy, closure-literal maker, two
+    # results of one external maker) adopts each guard
+    # and releases the source, exact in both modes.
+    "tuple-destructure-independent-native": (
+        FIXTURES / "revise_tuple_destructure_independent_native.cat",
+        "1\n2\n4\n1\n2\n5\n1\n2\n6\n4\n5\n7\n"
+        "true\ntrue\ntrue\nx\n"),
+    # Ratified 2026-12-27: a closure is never a Set/Map
+    # key; identity is explicit. A wrapper shape keys on
+    # its id field alone (hand-written Hash/Equal, equal
+    # id keeps the first closure), Map[Int32, fn] and
+    # Vec[fn] keep closures as values, exact both modes.
+    "closure-identity-wrapper-native": (
+        FIXTURES / "revise_closure_identity_wrapper_native.cat",
+        "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"
+        "true\n2\n20\ntrue\n20\n1\n7\n8\n"),
     # Audit integrasi33 P3: Vec[fn() -> ref Pool] is a
     # legal declaration and a fn() -> ref mut Pool grabber
     # pushes/binds through the shared signature, exact in

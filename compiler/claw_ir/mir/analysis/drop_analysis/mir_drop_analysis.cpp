@@ -1,5 +1,7 @@
 #include "claw_ir/mir/analysis/drop_analysis/mir_drop_analysis.h"
 
+#include "claw_ir/mir/analysis/dense_bit_state.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <functional>
@@ -19,12 +21,13 @@ enum StateBits : uint8_t {
     kDropped = 1 << 2,
 };
 
-// Dense state, like the move analysis: binding keys are
-// interned to ids once and a state is one byte per key, so
-// copying/joining a state per block per fixpoint pass is
-// linear with a tiny constant instead of quadratic in
-// string-keyed map copies (sequential picks).
-using StateMap = std::vector<uint8_t>;
+// Dense bit-plane state, like the move analysis: binding
+// keys are interned to ids once and a state is one bit
+// plane per state bit, so copying/joining a state per
+// block per fixpoint pass is word-parallel (and, at
+// nesting depths the source guard admits, allocation-free)
+// instead of a byte loop over every key per pop.
+using StateMap = DenseBitState<3>;
 using KeyIndex = std::unordered_map<std::string, size_t>;
 
 size_t keyId(const KeyIndex& keyIndex, const std::string& key) {
@@ -79,8 +82,7 @@ struct EventSink {
 };
 
 uint8_t stateOf(const StateMap& state, size_t id) {
-    return id == SIZE_MAX || id >= state.size() ? uint8_t{0}
-                                                : state[id];
+    return id == SIZE_MAX ? uint8_t{0} : state.get(id);
 }
 
 void checkUse(
@@ -140,7 +142,7 @@ void applyDrop(
                     sink.display(key) +
                         " may be dropped before it is initialized on some path");
     }
-    if (id != SIZE_MAX) state[id] = kDropped;
+    if (id != SIZE_MAX) state.set(id, kDropped);
 }
 
 void checkValueUse(
@@ -160,7 +162,7 @@ void checkValueUse(
 void define(StateMap& state, const KeyIndex& keyIndex,
             const std::string& key, uint8_t bits) {
     if (const size_t id = keyId(keyIndex, key); id != SIZE_MAX) {
-        state[id] = bits;
+        state.set(id, bits);
     }
 }
 
@@ -212,7 +214,7 @@ StateMap transferBlock(
                 if (const size_t id =
                         keyId(keyIndex, drop->bindingKey);
                     id != SIZE_MAX) {
-                    state[id] = kDropped;
+                    state.set(id, kDropped);
                 }
             } else {
                 applyDrop(sink, state, keyIndex, drop->bindingKey, span);
@@ -429,13 +431,13 @@ MirDropAnalysisResult analyzeMirDrops(
 
     KeyIndex index;
     index.reserve(bindings.size() * 2);
-    StateMap entryState;
-    entryState.reserve(bindings.size());
+    StateMap entryState(bindings.size());
+    size_t nextId = 0;
     for (const auto& [key, info] : bindings) {
-        index.emplace(key, entryState.size());
-        entryState.push_back(info.definedInFunction
-                                 ? kUninitialized
-                                 : kLive);
+        index.emplace(key, nextId);
+        entryState.set(nextId++, info.definedInFunction
+                                     ? kUninitialized
+                                     : kLive);
     }
 
     const size_t count = fn.blocks.size();
@@ -505,15 +507,7 @@ MirDropAnalysisResult analyzeMirDrops(
                 enqueue(*edge.to);
                 continue;
             }
-            bool changed = false;
-            for (size_t id = 0; id < flowing.size(); ++id) {
-                const uint8_t joined = target[id] | flowing[id];
-                if (joined != target[id]) {
-                    target[id] = joined;
-                    changed = true;
-                }
-            }
-            if (changed) {
+            if (target.joinFrom(flowing)) {
                 enqueue(*edge.to);
             }
         }

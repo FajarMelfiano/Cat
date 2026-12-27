@@ -261,7 +261,10 @@ void OwnershipChecker::checkPickExpr(
         if (auto* ident = dynamic_cast<IdentExpr*>(pickExpr->value.get())) {
             const auto it = varStates.find(ident->name);
             if (it != varStates.end()) {
-                carrierBorrow = it->second.lexicalBorrow;
+                if (it->second.lexicalBorrow.has_value()) {
+                    carrierBorrow =
+                        *it->second.lexicalBorrow;
+                }
                 if (!carrierBorrow.has_value() &&
                     it->second.isParameter) {
                     BorrowToken token;
@@ -715,14 +718,10 @@ void OwnershipChecker::checkClosureExpr(
                 for (auto& [ownerName, ownerState] : varStates) {
                     (void)ownerName;
                     auto& borrows = ownerState.activeBorrows;
-                    borrows.erase(
-                        std::remove_if(
-                            borrows.begin(), borrows.end(),
-                            [&](const BorrowToken& active) {
+                    borrows.eraseIf([&](const BorrowToken& active) {
                                 return seenIds.count(
                                     active.borrowId);
-                            }),
-                        borrows.end());
+                            });
                 }
             }
             recordDropFlagClear(closure, name, it->second);
@@ -896,14 +895,16 @@ void OwnershipChecker::checkClosureExpr(
             if (!captureIds.empty()) {
                 for (auto& [ownerName, ownerState] : varStates) {
                     (void)ownerName;
-                    for (BorrowToken& active :
-                         ownerState.activeBorrows) {
-                        if (captureIds.count(active.borrowId)) {
+                    ownerState.activeBorrows.updateIf(
+                        [&](const BorrowToken& active) {
+                            return captureIds.count(
+                                       active.borrowId) != 0;
+                        },
+                        [&](BorrowToken& active) {
                             active.captureSourceName = name;
                             active.captureSourceBindingIdentity =
                                 captureSourceIdentity;
-                        }
-                    }
+                        });
                 }
                 for (auto& [orphan, ownerDepth] :
                      orphanedCaptureTokens) {
@@ -1195,7 +1196,7 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
             // drop that environment under the aggregate.
             // Moving a whole aggregate is exempt: its
             // elements travel together.
-            if (state.type.name == "Fn") {
+            if (state.type->name == "Fn") {
                 const std::string carrierKey =
                     ident->backendBindingKey.empty()
                         ? state.backendBindingKey

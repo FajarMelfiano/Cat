@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <set>
@@ -61,9 +62,33 @@ std::string summaryEncode(const FnClaimSummary& summary, int depth) {
         for (const auto& [claimDepth, deps] : byDepth) {
             key += "|@" + path + ":" +
                 std::to_string(claimDepth) + ":";
-            for (const auto& [inputPath, input, delta] : deps) {
-                key += inputPath + ":" + std::to_string(input) +
-                    "+" + std::to_string(delta) + ",";
+            for (const auto& dep : deps) {
+                key += dep.path + ":" +
+                    std::to_string(dep.input) + "+" +
+                    std::to_string(dep.delta) + ":" +
+                    dep.placeholderId;
+                for (const FnClaimSummary& arg : dep.args) {
+                    key += "[" +
+                        summaryEncode(arg, depth + 1) + "]";
+                }
+                key += ",";
+            }
+        }
+    }
+    for (const auto& [path, byDepth] : summary.callDeps) {
+        for (const auto& [claimDepth, deps] : byDepth) {
+            key += "|#" + path + ":" +
+                std::to_string(claimDepth) + ":";
+            for (const auto& dep : deps) {
+                key += dep.path + ":" +
+                    std::to_string(dep.input) + "+" +
+                    std::to_string(dep.delta) + ":" +
+                    dep.placeholderId;
+                for (const FnClaimSummary& arg : dep.args) {
+                    key += "[" +
+                        summaryEncode(arg, depth + 1) + "]";
+                }
+                key += ",";
             }
         }
     }
@@ -1197,8 +1222,9 @@ private:
     // The claim obtaining a value with this summary
     // makes when called once, as event counts: concrete
     // roots, symbolic input claims, dispatch terms.
-    static void eventFromSummary(const FnClaimSummary& summary,
-                                 Provenance& prov) {
+    static void eventFromSummary(
+        const FnClaimSummary& summary, Provenance& prov,
+        const std::vector<FnClaimSummary>& inputs = {}) {
         prov.event = FnClaimSummary{};
         if (summary.unknown) {
             prov.event = unknownClaimSummary();
@@ -1225,13 +1251,71 @@ private:
                 if (found == pathIt->second.end()) {
                     continue;
                 }
-                for (const auto& dep : found->second) {
+                for (auto dep : found->second) {
+                    if (depDepth == 0 &&
+                        !dep.placeholderId.empty() &&
+                        dep.args.empty() && dep.delta == 0) {
+                        dep.identityPlaceholder = false;
+                        dep.args = inputs;
+                    }
                     prov.event.paramDeps[""][1].insert(dep);
-                    const auto& [path, input, delta] = dep;
                     EffectKey key;
                     key.kind = EffectKey::Kind::Param;
-                    key.dep = {path, input, delta + 1};
+                    key.dep = {dep.path, dep.input,
+                               dep.delta + 1};
                     addEventCount(prov, key, 1);
+                }
+            }
+        }
+        if (const auto pathIt = summary.callDeps.find("");
+            pathIt != summary.callDeps.end()) {
+            std::set<FnClaimSummary::ClaimDep> deps;
+            for (const size_t depDepth : {size_t{0}, size_t{1}}) {
+                if (const auto found =
+                        pathIt->second.find(depDepth);
+                    found != pathIt->second.end()) {
+                    deps.insert(found->second.begin(),
+                                found->second.end());
+                }
+            }
+            if (!deps.empty()) {
+                const FnClaimSummary composed =
+                    applyClaimCallDeps(deps, inputs);
+                if (composed.unknown) {
+                    prov.event.unknown = true;
+                }
+                unionClaimSummary(prov.event, composed);
+                if (const auto composedIt =
+                        composed.claims.find("");
+                    composedIt != composed.claims.end()) {
+                    if (const auto depthIt =
+                            composedIt->second.find(1);
+                        depthIt != composedIt->second.end()) {
+                        for (const std::string& root :
+                             depthIt->second) {
+                            EffectKey key;
+                            key.kind = EffectKey::Kind::Root;
+                            key.root = root;
+                            addEventCount(prov, key, 1);
+                        }
+                    }
+                }
+                if (const auto composedIt =
+                        composed.paramDeps.find("");
+                    composedIt != composed.paramDeps.end()) {
+                    if (const auto depthIt =
+                            composedIt->second.find(1);
+                        depthIt != composedIt->second.end()) {
+                        for (const auto& dep :
+                             depthIt->second) {
+                            EffectKey key;
+                            key.kind =
+                                EffectKey::Kind::Param;
+                            key.dep = {dep.path, dep.input,
+                                       dep.delta + 1};
+                            addEventCount(prov, key, 1);
+                        }
+                    }
                 }
             }
         }
@@ -1309,12 +1393,16 @@ private:
                     if (found == pathIt->second.end()) {
                         continue;
                     }
-                    for (const auto& [innerPath, inner,
-                                      innerDelta] : found->second) {
+                    for (auto innerDep : found->second) {
                         resolvedAny = true;
+                        const std::string innerPath =
+                            innerDep.path;
+                        const size_t inner = innerDep.input;
+                        const int innerDelta = innerDep.delta;
+                        innerDep.delta =
+                            delta + innerDelta - 1;
                         prov.event.paramDeps[""][1].insert(
-                            {innerPath, inner,
-                             delta + innerDelta - 1});
+                            std::move(innerDep));
                         EffectKey key;
                         key.kind = EffectKey::Kind::Param;
                         key.dep = {innerPath, inner,
@@ -1463,13 +1551,13 @@ private:
                         if (found == pathIt->second.end()) {
                             continue;
                         }
-                        for (const auto& [innerPath, inner,
-                                          innerDelta] :
+                        for (const auto& innerDep :
                              found->second) {
                             EffectKey key;
                             key.kind = EffectKey::Kind::Param;
-                            key.dep = {innerPath, inner,
-                                       delta + innerDelta};
+                            key.dep = {innerDep.path,
+                                       innerDep.input,
+                                       delta + innerDep.delta};
                             resolved.push_back(key);
                         }
                     }
@@ -1938,8 +2026,13 @@ private:
             }
             setEnvPattern(param, pattern);
             param.paramIndex = i;
+            FnClaimSummary::ClaimDep seed;
+            seed.input = i;
+            seed.identityPlaceholder = true;
+            seed.placeholderId =
+                "fn-param:" + std::to_string(i);
             param.prov.claim.paramDeps[""][0].insert(
-                {"", i, 0});
+                std::move(seed));
             // The input value may already hold a static
             // claim (a take handle handed over, a carrier
             // of one): seed it live under the held key
@@ -1986,7 +2079,7 @@ private:
                 for (auto& [depth, deps] : byDepth) {
                     (void)depth;
                     std::erase_if(deps, [&](const auto& dep) {
-                        return std::get<1>(dep) == i;
+                        return dep.input == i;
                     });
                 }
             }
@@ -2462,34 +2555,23 @@ private:
             claimTerm.inputs.push_back(input.claim);
         }
         result.claim.dispatches.push_back(claimTerm);
-        // A dispatch returning a view may claim through
-        // the implementation: an immediate dispatch
-        // effect the instantiation resolves.
+        // A dispatch may claim through the
+        // implementation whatever it returns: a
+        // scalar-returning claimer claims exactly as a
+        // view-returning one does, so the immediate
+        // dispatch effect is recorded unconditionally
+        // for the instantiation to resolve.
         if (methodIt != contract.methods.end()) {
-            std::unordered_map<std::string, ResolvedType>
-                bindings;
-            bindings["Self"] = stripPatternView(receiverPattern);
-            for (size_t i = 0;
-                 i < contract.typeParams.size() &&
-                 i < bound.contractArgs.size();
-                 ++i) {
-                bindings[contract.typeParams[i]] =
-                    bound.contractArgs[i];
-            }
-            const ResolvedType returnPattern = substituteType(
-                methodIt->second.returnPattern, bindings);
-            if (patternCarriesBorrow(returnPattern)) {
-                auto effectTerm = claimTerm;
-                effectTerm.onlyDepth = 1;
-                effectTerm.effect = true;
-                result.event.dispatches.push_back(effectTerm);
-                EffectKey key;
-                key.kind = EffectKey::Kind::Dispatch;
-                key.dispatch.term = claimTerm;
-                key.dispatch.depth = 0;
-                key.dispatch.liveMax = 1;
-                addEventCount(result, key, 1);
-            }
+            auto effectTerm = claimTerm;
+            effectTerm.onlyDepth = 1;
+            effectTerm.effect = true;
+            result.event.dispatches.push_back(effectTerm);
+            EffectKey key;
+            key.kind = EffectKey::Kind::Dispatch;
+            key.dispatch.term = effectTerm;
+            key.dispatch.depth = 1;
+            key.dispatch.liveMax = 1;
+            addEventCount(result, key, 1);
         }
         return result;
     }
@@ -3656,9 +3738,31 @@ private:
                 closure, env, returns, selfType);
             --suppressEffects;
             ProvenanceEnv bodyEnv = env;
-            for (const ClosureParam& param : closure->params) {
+            std::set<std::string> ownPlaceholderIds;
+            for (size_t i = 0; i < closure->params.size();
+                 ++i) {
+                const ClosureParam& param =
+                    closure->params[i];
                 EnvValue value;
                 value.prov = unknownProvenance();
+                FnClaimSummary::ClaimDep seed;
+                seed.input = i;
+                seed.identityPlaceholder = true;
+                seed.placeholderId =
+                    "closure-param:" +
+                    std::to_string(
+                        reinterpret_cast<uintptr_t>(
+                            closure)) +
+                    ":" + param.name;
+                ownPlaceholderIds.insert(seed.placeholderId);
+                // Provenance stays unknown (the captured
+                // sources are the actual closure's), but
+                // the claim summary is the symbolic seed,
+                // not unknown.
+                value.prov.claim = FnClaimSummary{};
+                value.prov.event = FnClaimSummary{};
+                value.prov.claim.callDeps[""][1].insert(
+                    std::move(seed));
                 setEnvPattern(value,
                               patternOf(param.type.get()));
                 bodyEnv[param.name] = value;
@@ -3711,6 +3815,38 @@ private:
             if (!bodyClaimRoots.empty() && !claim.unknown) {
                 claim.claims[""][1].insert(bodyClaimRoots.begin(),
                                            bodyClaimRoots.end());
+            }
+            for (auto& [path, byDepth] : claim.callDeps) {
+                for (auto& [depDepth, deps] : byDepth) {
+                    std::set<FnClaimSummary::ClaimDep> kept;
+                    for (const auto& dep : deps) {
+                        if (!dep.placeholderId.empty() &&
+                            !ownPlaceholderIds.contains(
+                                dep.placeholderId)) {
+                            claim.paramDeps[path][depDepth]
+                                .insert(dep);
+                        } else {
+                            kept.insert(dep);
+                        }
+                    }
+                    deps = std::move(kept);
+                }
+            }
+            for (auto& [path, byDepth] : claim.paramDeps) {
+                for (auto& [depDepth, deps] : byDepth) {
+                    std::set<FnClaimSummary::ClaimDep> kept;
+                    for (const auto& dep : deps) {
+                        if (!dep.placeholderId.empty() &&
+                            ownPlaceholderIds.contains(
+                                dep.placeholderId)) {
+                            claim.callDeps[path][depDepth]
+                                .insert(dep);
+                        } else {
+                            kept.insert(dep);
+                        }
+                    }
+                    deps = std::move(kept);
+                }
             }
             --closureReturnDepth;
             --suppressEffects;
@@ -4229,7 +4365,12 @@ private:
                     env[callee->name].prov.claim;
                 result.claim =
                     shiftedDownClaimSummary(calleeClaim);
-                eventFromSummary(calleeClaim, result);
+                std::vector<FnClaimSummary> argClaims;
+                for (size_t i = 1; i < inputs.size(); ++i) {
+                    argClaims.push_back(inputs[i].claim);
+                }
+                eventFromSummary(calleeClaim, result,
+                                 argClaims);
                 return result;
             }
         }
@@ -5125,7 +5266,13 @@ private:
         }
         Provenance result = unknownProvenance();
         result.claim = shiftedDownClaimSummary(callee.claim);
-        eventFromSummary(callee.claim, result);
+        std::vector<FnClaimSummary> argClaims;
+        for (const auto& arg : call->args) {
+            argClaims.push_back(
+                classify(arg.get(), env, returns, selfType)
+                    .claim);
+        }
+        eventFromSummary(callee.claim, result, argClaims);
         return result;
     }
 

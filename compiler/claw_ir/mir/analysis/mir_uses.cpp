@@ -320,6 +320,13 @@ std::vector<MirOperandEvent> mirInstEvents(
             out.value(*bind->init, Context::Consume, MirPlaceKind::Unknown,
                       bind->bindingKey, bind->name,
                       plainCopyOutKind(*bind->init, bind->plainCopyOut));
+            for (MirOperandEvent& event : out.events) {
+                if (event.kind == MirEventKind::Move) {
+                    event.plainDest = bind->bindingKey;
+                    event.plainDestFnValue =
+                        bind->init->type.rfind("fn(", 0) == 0;
+                }
+            }
         }
         MirOperandEvent define;
         define.kind = MirEventKind::Define;
@@ -348,6 +355,13 @@ std::vector<MirOperandEvent> mirInstEvents(
             out.value(store->value, Context::Consume, MirPlaceKind::Unknown,
                       store->targetBindingKey, store->target,
                       plainCopyOutKind(store->value, store->plainCopyOut));
+            for (MirOperandEvent& event : out.events) {
+                if (event.kind == MirEventKind::Move) {
+                    event.plainDest = store->targetBindingKey;
+                    event.plainDestFnValue =
+                        store->value.type.rfind("fn(", 0) == 0;
+                }
+            }
             MirOperandEvent define;
             define.kind = MirEventKind::Define;
             define.key = store->targetBindingKey;

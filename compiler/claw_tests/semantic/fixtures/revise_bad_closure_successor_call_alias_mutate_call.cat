@@ -1,0 +1,19 @@
+// Stored through a closure-call identity alias, then
+// the captured source changes before the container
+// calls the closure: CAT0202, exactly as the direct
+// successor place.
+fn stash(f: fn() -> Int32, fs: ref mut Vec[fn() -> Int32]) {
+    fs.push(f)
+}
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[]
+    val id = |x: ref mut Vec[fn() -> Int32]| x
+    val r = id(ref mut fs)
+    stash(f, r)
+    a.push(4)
+    println(fs[0]())
+    return 0
+}

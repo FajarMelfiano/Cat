@@ -37,6 +37,38 @@ bool fnCategoryTreeDiffers(const ResolvedType& left,
     return false;
 }
 
+// Whether joining edge's Fn categories into base's
+// changes base at any Fn node (the may-borrow lattice
+// View > Owned > Plain > Unknown, as in
+// mergeTrackedState's joinFnCategoryTree).
+bool fnCategoryJoinDiffers(const ResolvedType& base,
+                           const ResolvedType& edge) {
+    if (base.name != edge.name ||
+        base.params.size() != edge.params.size()) {
+        return false;
+    }
+    if (base.name == "Fn") {
+        const auto rank = [](TypeCategory category) {
+            switch (category) {
+                case TypeCategory::View: return 3;
+                case TypeCategory::Owned: return 2;
+                case TypeCategory::Plain: return 1;
+                default: return 0;
+            }
+        };
+        if (rank(edge.category) > rank(base.category)) {
+            return true;
+        }
+    }
+    for (size_t i = 0; i < base.params.size(); ++i) {
+        if (fnCategoryJoinDiffers(base.params[i],
+                                  edge.params[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIteration,
@@ -66,9 +98,13 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     const auto& bodyState = varStates;
     const bool bodyReachable = pathReachable;
 
-    // State at the top of a later iteration: first entry merged with every
-    // back edge (fallthrough and `skip`).
-    auto entryState = baseline;
+    // State at the top of a later iteration: first entry
+    // merged with every back edge (fallthrough and
+    // `skip`). Materialized only when the second pass
+    // actually runs (below): copying every binding per
+    // nesting level to answer entryDiffers was quadratic
+    // allocation traffic, and the difference test reads
+    // the merged fields directly from the edges.
     const auto mergeEdge = [&](std::unordered_map<std::string, TrackedVar>& target,
                                const std::unordered_map<std::string, TrackedVar>& edge) {
         // Merge each baseline binding's edge state (or its
@@ -83,13 +119,6 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                                     : baseline.at(name));
         }
     };
-    if (bodyReachable) {
-        mergeEdge(entryState, bodyState);
-    }
-    for (const auto& skipState : edges.skipStates) {
-        mergeEdge(entryState, skipState);
-    }
-
     // State after the loop, by how control can actually leave.
     // The zero-iteration edge only flows out when the body may
     // be skipped; an unconditional loop leaves only through
@@ -124,7 +153,13 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
             mergeAfter(stopState);
         }
     } else {
-        afterState = entryState;
+        afterState = baseline;
+        if (bodyReachable) {
+            mergeEdge(*afterState, bodyState);
+        }
+        for (const auto& skipState : edges.skipStates) {
+            mergeEdge(*afterState, skipState);
+        }
         for (const auto& stopState : edges.stopStates) {
             mergeEdge(*afterState, stopState);
         }
@@ -249,7 +284,7 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     using GuardSet =
         std::unordered_set<GuardKey, GuardKeyHash>;
     const auto guardSetOf =
-        [](const std::vector<BorrowToken>& guards) {
+        [](const BorrowTokenList& guards) {
             GuardSet set;
             set.reserve(guards.size() * 2);
             for (const BorrowToken& guard : guards) {
@@ -257,15 +292,30 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
             }
             return set;
         };
-    GuardSet lexicalGuardSet;
-    lexicalGuardSet.reserve(baselineLexicalGuards.size() * 2);
-    for (const BorrowToken* guard : baselineLexicalGuards) {
-        lexicalGuardSet.insert(GuardKey{guard});
-    }
+    // Built lazily on the first guard the baseline list
+    // itself does not cover: at carrier-per-level
+    // nesting most bindings' entry list is the baseline
+    // list object unchanged, and indexing every lexical
+    // guard (hashing seven strings each) at every level
+    // was quadratic on its own.
+    std::optional<GuardSet> lexicalGuardSet;
+    const auto lexicalGuards = [&]() -> const GuardSet& {
+        if (!lexicalGuardSet.has_value()) {
+            lexicalGuardSet.emplace();
+            lexicalGuardSet->reserve(
+                baselineLexicalGuards.size() * 2);
+            for (const BorrowToken* guard :
+                 baselineLexicalGuards) {
+                lexicalGuardSet->insert(GuardKey{guard});
+            }
+        }
+        return *lexicalGuardSet;
+    };
     const auto guardsCovered =
-        [&](const std::vector<BorrowToken>& entryGuards,
-            const std::vector<BorrowToken>& baselineGuards) {
-            if (entryGuards.empty()) {
+        [&](const BorrowTokenList& entryGuards,
+            const BorrowTokenList& baselineGuards) {
+            if (entryGuards.empty() ||
+                entryGuards.sharesWith(baselineGuards)) {
                 return true;
             }
             // Small lists keep the direct scan; the index
@@ -276,7 +326,7 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                 64) {
                 for (const BorrowToken& token : entryGuards) {
                     const auto coveredBy =
-                        [&](const std::vector<BorrowToken>& by) {
+                        [&](const BorrowTokenList& by) {
                             return std::any_of(
                                 by.begin(), by.end(),
                                 [&](const BorrowToken& other) {
@@ -284,7 +334,7 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                                 });
                         };
                     if (!coveredBy(baselineGuards) &&
-                        !lexicalGuardSet.count(GuardKey{&token})) {
+                        !lexicalGuards().count(GuardKey{&token})) {
                         return false;
                     }
                 }
@@ -294,23 +344,73 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                 guardSetOf(baselineGuards);
             for (const BorrowToken& token : entryGuards) {
                 if (!baselineGuardSet.count(GuardKey{&token}) &&
-                    !lexicalGuardSet.count(GuardKey{&token})) {
+                    !lexicalGuards().count(GuardKey{&token})) {
                     return false;
                 }
             }
             return true;
         };
+    // The merged entry state differs from the baseline
+    // exactly when some back edge's merged fields do:
+    // storage joins, static-borrow and proven-independent-
+    // tuple ANDs, the lexical
+    // borrow survives only when every edge holds the
+    // same one at an initialized join, Fn categories
+    // join, and the merged guard list is covered exactly
+    // when every edge's list is. Reading those off the
+    // edges avoids materializing the entry map (and
+    // merging every binding) at every nesting level.
     bool entryDiffers = false;
-    for (const auto& [name, state] : entryState) {
-        const auto& before = baseline.at(name);
-        if (state.storageState != before.storageState ||
-            !guardsCovered(state.activeBorrows,
-                           before.activeBorrows) ||
-            state.lexicalBorrow != before.lexicalBorrow ||
-            state.isStaticBorrow != before.isStaticBorrow ||
-            fnCategoryTreeDiffers(state.type, before.type)) {
-            entryDiffers = true;
-            break;
+    {
+        std::vector<const std::unordered_map<
+            std::string, TrackedVar>*>
+            backEdges;
+        if (bodyReachable) {
+            backEdges.push_back(&bodyState);
+        }
+        for (const auto& skipState : edges.skipStates) {
+            backEdges.push_back(&skipState);
+        }
+        for (const auto& [name, before] : baseline) {
+            StorageState mergedStorage = before.storageState;
+            bool staticKept = before.isStaticBorrow;
+            bool tupleKept = before.provenIndependentTuple;
+            bool lexicalKept = true;
+            bool differs = false;
+            for (const auto* edge : backEdges) {
+                const auto found = edge->find(name);
+                const TrackedVar& state =
+                    found != edge->end() ? found->second
+                                         : before;
+                mergedStorage = mergeStorageState(
+                    mergedStorage, state.storageState);
+                staticKept =
+                    staticKept && state.isStaticBorrow;
+                tupleKept =
+                    tupleKept && state.provenIndependentTuple;
+                lexicalKept = lexicalKept &&
+                    state.lexicalBorrow ==
+                        before.lexicalBorrow;
+                if (!guardsCovered(state.activeBorrows,
+                                   before.activeBorrows) ||
+                    fnCategoryJoinDiffers(before.type,
+                                          state.type)) {
+                    differs = true;
+                    break;
+                }
+            }
+            const bool lexicalDiffers =
+                before.lexicalBorrow.has_value() &&
+                (!lexicalKept ||
+                 mergedStorage != StorageState::Initialized);
+            if (differs ||
+                mergedStorage != before.storageState ||
+                staticKept != before.isStaticBorrow ||
+                tupleKept != before.provenIndependentTuple ||
+                lexicalDiffers) {
+                entryDiffers = true;
+                break;
+            }
         }
     }
 
@@ -331,7 +431,19 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
         const auto savedScopeStack = scopeStack;
         const size_t savedNextBindingIdentity = nextBindingIdentity;
 
-        varStates = entryState;
+        // Materialize the entry state before replacing
+        // varStates: bodyState aliases varStates, so
+        // seeding varStates from the baseline first would
+        // merge the baseline with itself and lose the
+        // body back edge.
+        auto entryState = baseline;
+        if (bodyReachable) {
+            mergeEdge(entryState, bodyState);
+        }
+        for (const auto& skipState : edges.skipStates) {
+            mergeEdge(entryState, skipState);
+        }
+        varStates = std::move(entryState);
         pathReachable = baselineReachable;
         loopEdgeStack.emplace_back();
         ++loopDepth;
@@ -430,6 +542,12 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                     bind->value.get(),
                     "Cannot destructure an owned tuple projection; move the whole tuple into a local first.");
             }
+            // Independence is proven before the value is
+            // consumed: consuming a maker element clears
+            // the derived guard that proves dependence.
+            const bool provenIndependent =
+                bind->value &&
+                tupleValueProvenIndependent(bind->value.get());
             if (bind->value) {
                 checkExpr(bind->value.get(), tupleType.name == "Tuple" && tupleType.isOwned() &&
                     !identifierSource && !projectedSource);
@@ -603,6 +721,20 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                     // transfer is proven independent here.
                     makerAggregate = true;
                 }
+                if (provenIndependent &&
+                    pendingAggregateTransferTokens.empty()) {
+                    // Proven independent elements (a literal
+                    // pair, a call whose local body returns
+                    // independent closures, a proven tuple
+                    // binding) destructure exactly: each
+                    // extracted binding adopts its own
+                    // capture guard below, and neither
+                    // element's environment is owned by the
+                    // other. A maker/result pair, a
+                    // parameter tuple, and an imported
+                    // tuple stay unproven and rejected.
+                    makerAggregate = false;
+                }
                 if (makerAggregate) {
                     reportError(
                         bind,
@@ -647,10 +779,19 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             : makeUnknownType();
 
         const size_t closureFrameDepth = pendingClosureCaptureFrames.size();
+        const bool provenIndependentTuple =
+            bind->value && bindingType.name == "Tuple" &&
+            tupleValueProvenIndependent(bind->value.get());
         if (bind->value) {
             const bool consumeInitializer = !bindingType.isView() && typeOfExpr(bind->value.get()).isOwned();
             if (consumeInitializer) {
                 markSelfGuardedTransfer(bind->value.get());
+                markPlainMakerTransfer(
+                    bind->value.get(), bind->name,
+                    scopeStack.empty()
+                        ? 0
+                        : scopeStack.size() - 1,
+                    false);
             }
             checkExpr(bind->value.get(), consumeInitializer);
             if (!pathReachable) {
@@ -688,7 +829,13 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                                       closureFrameDepth);
         }
 
+        if (bind->value) {
+            recordClosurePairIndependent(bind->name,
+                                         bind->value.get());
+        }
         TrackedVar state;
+        state.provenIndependentTuple =
+            provenIndependentTuple;
         state.type = bindingType;
         state.isMutableStorage = bind->isMutable;
         state.declaredUninitialized = !bind->value;
@@ -748,6 +895,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         stampAggregateEnvGuard(bind->name,
                                bind->backendBindingKey,
                                bindingType);
+        applyPlainMakerTransfers(bind->name);
         return;
     }
 
@@ -762,9 +910,26 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             const size_t closureFrameDepth =
                 pendingClosureCaptureFrames.size();
             const ResolvedType assignedValueType = assign->value ? typeOfExpr(assign->value.get()) : makeUnknownType();
+            const bool provenIndependentTuple =
+                assign->value && assign->op == "=" &&
+                assignedValueType.name == "Tuple" &&
+                tupleValueProvenIndependent(
+                    assign->value.get());
             auto it = varStates.find(ident->name);
+            if (it != varStates.end() && assign->value &&
+                assign->op == "=") {
+                const auto targetPosition =
+                    findBindingPosition(
+                        it->second.bindingIdentity);
+                markPlainMakerTransfer(
+                    assign->value.get(), ident->name,
+                    targetPosition.has_value()
+                        ? targetPosition->first
+                        : scopeStack.size(),
+                    it->second.isParameter);
+            }
             if (it != varStates.end() && assign->value) {
-                if (it->second.type.isUnknown() && !assignedValueType.isUnknown() && !assignedValueType.isOpaqueExternal()) {
+                if (it->second.type->isUnknown() && !assignedValueType.isUnknown() && !assignedValueType.isOpaqueExternal()) {
                     it->second.type = assignedValueType;
                 }
                 // A write-through into borrowed storage moves
@@ -867,14 +1032,15 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 // rejected (sema cannot tell the two apart, the
                 // dataflow state can).
                 if (assign->op == "=" && !writeThroughCarrier &&
-                    state.type.viewKind == "ref mut" &&
+                    state.type->viewKind == "ref mut" &&
                     assignedValueType.viewKind == "ref mut" &&
                     state.storageState != StorageState::Uninitialized &&
                     (state.isMutableStorage || !state.declaredUninitialized)) {
                     ResolvedType peeledType = semantic
                         ? semantic->refMutPointeeType(state.type)
-                              .value_or(state.type)
-                        : state.type;
+                              .value_or(
+                                  ResolvedType(state.type))
+                        : ResolvedType(state.type);
                     peeledType.viewKind.clear();
                     peeledType.viewScope.clear();
                     if (!rhsBorrow && semantic &&
@@ -908,7 +1074,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 if (writeThroughCarrier) {
                     checkWriteThroughCarrier(assign, state);
                     if (assign->op == "=" && semantic &&
-                        state.type.viewKind == "ref mut" &&
+                        state.type->viewKind == "ref mut" &&
                         semantic->refMutPointeeType(state.type)) {
                         ResolvedType peeledType =
                             *semantic->refMutPointeeType(state.type);
@@ -1020,7 +1186,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                             if (!targetPosition.has_value() || !borrowFitsBindingScope(*token, *targetPosition)) {
                                 reportError(
                                     assign,
-                                    "Borrowed view `" + state.type.describe() + "` would still be in use after the value it refers to is gone. Hint: keep the view inside the block where its owner lives, or return a view only from a ref parameter.");
+                                    "Borrowed view `" + state.type->describe() + "` would still be in use after the value it refers to is gone. Hint: keep the view inside the block where its owner lives, or return a view only from a ref parameter.");
                             } else if (acquireBorrowToken(*token, assign->value.get())) {
                                 state.lexicalBorrow = token;
                             }
@@ -1049,6 +1215,17 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     }
                     state.activeBorrows.clear();
                 }
+                if (assign->op == "=" &&
+                    !writeThroughCarrier) {
+                    state.provenIndependentTuple =
+                        provenIndependentTuple;
+                    if (assign->value) {
+                        recordClosurePairIndependent(
+                            ident->name,
+                            assign->value.get());
+                    }
+                }
+                applyPlainMakerTransfers(ident->name);
                 state.storageState = StorageState::Initialized;
                 if (!writeThroughCarrier) {
                     state.isStaticBorrow = isStaticBorrowExpr(assign->value.get());
@@ -1064,7 +1241,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     // stayed View, so a stored move literal was
                     // never consumed).
                     if (assign->op == "=") {
-                        copyFnCategories(state.type, assignedValueType);
+                        copyFnCategories(state.type.mut(), assignedValueType);
                     }
                 }
             }
@@ -1103,7 +1280,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 if (rootIt != varStates.end() &&
                     rootIt->second.bindingIdentity ==
                         targetPath->rootBindingIdentity &&
-                    !rootIt->second.type.isView() &&
+                    !rootIt->second.type->isView() &&
                     !isBorrowCarrierType(rootIt->second.type)) {
                     BorrowToken guard = *targetPath;
                     guard.viewKind = "ref mut";
@@ -1131,14 +1308,10 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             const auto rootIt = varStates.find(placeGuard->rootName);
             if (rootIt != varStates.end()) {
                 auto& borrows = rootIt->second.activeBorrows;
-                borrows.erase(
-                    std::remove_if(
-                        borrows.begin(), borrows.end(),
-                        [&](const BorrowToken& active) {
+                borrows.eraseIf([&](const BorrowToken& active) {
                             return active.borrowId ==
                                 placeGuard->borrowId;
-                        }),
-                    borrows.end());
+                        });
             }
         }
         if (!pathReachable) {
@@ -1609,15 +1782,10 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 it->second.bindingIdentity != scanBorrow->rootBindingIdentity) {
                 return;
             }
-            auto& borrows = it->second.activeBorrows;
-            const auto match = std::find_if(
-                borrows.rbegin(), borrows.rend(),
+            it->second.activeBorrows.eraseLastIf(
                 [&](const BorrowToken& active) {
                     return active.borrowId == scanBorrow->borrowId;
                 });
-            if (match != borrows.rend()) {
-                borrows.erase(std::prev(match.base()));
-            }
         };
 
         // A closure literal inside the iterable (a
@@ -1769,7 +1937,10 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             if (auto* ident = dynamic_cast<IdentExpr*>(pick->value.get())) {
                 const auto it = varStates.find(ident->name);
                 if (it != varStates.end()) {
-                    carrierBorrow = it->second.lexicalBorrow;
+                    if (it->second.lexicalBorrow.has_value()) {
+                        carrierBorrow =
+                            *it->second.lexicalBorrow;
+                    }
                     if (!carrierBorrow.has_value() &&
                         it->second.isParameter) {
                         // A parameter carrier has no lexical

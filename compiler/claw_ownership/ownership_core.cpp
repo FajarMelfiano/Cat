@@ -253,8 +253,8 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
             }
             TrackedVar& rootState = varStates[root];
             if (rootState.bindingIdentity.empty()) {
-                rootState.type.name = "Pool";
-                rootState.type.category = TypeCategory::Owned;
+                rootState.type.mut().name = "Pool";
+                rootState.type.mut().category = TypeCategory::Owned;
                 rootState.storageState =
                     StorageState::Initialized;
                 rootState.bindingIdentity =

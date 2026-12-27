@@ -380,19 +380,68 @@ struct FnClaimSummary {
         // first when the method has `self`.
         std::vector<FnClaimSummary> inputs;
     };
+    // One symbolic claim dependency: the value claims
+    // what the subvalue at `path` of input `input`
+    // claims at the shifted depth. `args` records the
+    // summaries the input closure was invoked with
+    // when the dependency was recorded (`f(claimer)`
+    // inside a body): composing the dependency with
+    // an actual input that itself claims through its
+    // arguments (`apply`) needs those invocation
+    // arguments, or the claim is lost. A non-empty
+    // `placeholderId` marks the identity dependency
+    // seeded for a parameter whose actual summary is
+    // not known yet; it names that parameter so the
+    // dependency can cross a closure boundary and
+    // still be composed in the namespace that owns
+    // the parameter, instead of aliasing an index in
+    // the wrong namespace.
+    struct ClaimDep {
+        std::string path;
+        size_t input = 0;
+        int delta = 0;
+        std::vector<FnClaimSummary> args;
+        std::string placeholderId;
+        // True only for the seed identity dependency
+        // itself, before any invocation is recorded on
+        // it: composing it records the invocation
+        // arguments instead of resolving the index,
+        // because the actual closure is not known in
+        // that namespace yet. Once recorded, the
+        // dependency is concrete in the owning
+        // namespace and composes by index.
+        bool identityPlaceholder = false;
+        bool operator<(const ClaimDep& other) const;
+        bool operator==(const ClaimDep& other) const {
+            return !(*this < other) && !(other < *this);
+        }
+    };
     bool unknown = false;
     std::map<std::string,
              std::map<size_t, std::set<std::string>>>
         claims;
-    // (place path inside the input, input index, depth
-    // delta): the result subvalue at the map key path
-    // claims what that input subvalue claims at the
-    // shifted depth.
+    // The result subvalue at the map key path claims
+    // what that enclosing-declaration input subvalue
+    // claims at the shifted depth.
     std::map<std::string,
-             std::map<size_t,
-                      std::set<std::tuple<std::string, size_t,
-                                          int>>>>
+             std::map<size_t, std::set<ClaimDep>>>
         paramDeps;
+    // Same dependency shape, different namespace: the
+    // subvalue at the map key path, when called at
+    // the key depth, claims what the call argument
+    // at the dependency index claims at depth
+    // 1 + delta. This is how a closure that calls
+    // one of its own parameters (`|f| f()`) stays
+    // symbolic instead of unknown: the claim is
+    // composed at the call site from the actual
+    // argument, never guessed at the definition.
+    // `paramDeps` names the enclosing declaration's
+    // inputs; `callDeps` names this value's own call
+    // arguments, so the two never alias each other's
+    // index space.
+    std::map<std::string,
+             std::map<size_t, std::set<ClaimDep>>>
+        callDeps;
     std::vector<DispatchTerm> dispatches;
     bool hasClaims() const {
         for (const auto& [path, byDepth] : claims) {
@@ -404,7 +453,19 @@ struct FnClaimSummary {
                 }
             }
         }
-        return !dispatches.empty();
+        if (!dispatches.empty()) {
+            return true;
+        }
+        for (const auto& [path, byDepth] : callDeps) {
+            (void)path;
+            for (const auto& [depth, deps] : byDepth) {
+                (void)depth;
+                if (!deps.empty()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
     bool operator==(const FnClaimSummary& other) const;
     bool operator!=(const FnClaimSummary& other) const {
@@ -521,6 +582,19 @@ FnClaimSummary shiftedUpClaimSummary(const FnClaimSummary& source);
 // a dependency actually selects it. `typeBindings`
 // substitutes the callee's type parameters in dispatch
 // receiver/contract-argument patterns.
+// Compose call dependencies with the actual argument
+// summaries of one call: the depth-1 claim event of
+// invoking a value whose summary carries `deps` at
+// depth 1 with `inputs`. A placeholder dependency
+// (the callee is a parameter whose actual summary is
+// not known yet) is recorded with these invocation
+// arguments instead of composed, so the namespace
+// that owns the parameter composes it later with the
+// actual closure -- including an actual that itself
+// claims through its arguments.
+FnClaimSummary applyClaimCallDeps(
+    const std::set<FnClaimSummary::ClaimDep>& deps,
+    const std::vector<FnClaimSummary>& inputs);
 FnClaimSummary applyClaimSummary(
     const FnClaimSummary& callee,
     const std::vector<FnClaimSummary>& inputs,

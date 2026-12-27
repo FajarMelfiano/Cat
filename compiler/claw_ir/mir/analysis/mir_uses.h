@@ -169,6 +169,21 @@ struct MirOperandEvent {
     // borrower; storing through a `ref`/`ref mut` place
     // sets no destination and stays escaping.
     std::string aggregateDest;
+    // Move only: destination plain binding key this value
+    // moves into through a binding initializer or a plain
+    // assignment store (`val m2 = m`, `m2 = m`). A maker
+    // moving plainly while a derived closure borrows its
+    // environment slot transfers that environment to the
+    // new binding (the borrower's root retargets there),
+    // so the borrow gate exempts that move for that
+    // borrower; a call argument, return, or container
+    // store sets no plain destination and stays a
+    // separation.
+    std::string plainDest;
+    // Move only: the moved value itself is an Fn closure
+    // (not a container holding one), so a plain-destination
+    // move transfers its environment slot.
+    bool plainDestFnValue = false;
 };
 
 // Coverage counters for the shapes classification could not
