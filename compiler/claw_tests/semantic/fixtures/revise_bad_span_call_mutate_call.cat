@@ -1,0 +1,19 @@
+// Storing a closure through a proven writable
+// call-returned Span guards the captured source on
+// the ultimate container: mutating the source before
+// calling through the container stays CAT0202.
+fn view_of(fs: ref mut Vec[fn() -> Int32])
+    -> Span[fn() -> Int32] {
+    return fs.span()
+}
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[|| 9]
+    var view = view_of(ref mut fs)
+    view[0] = f
+    a.push(4)
+    println(fs[0]())
+    return 0
+}

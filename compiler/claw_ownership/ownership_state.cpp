@@ -98,6 +98,8 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
         target.isStaticBorrow == source.isStaticBorrow &&
         (!target.provenIndependentTuple ||
          source.provenIndependentTuple) &&
+        (!target.provenWritableSpan ||
+         source.provenWritableSpan) &&
         (!source.isClosureCapture || target.isClosureCapture) &&
         (!source.declaredUninitialized ||
          target.declaredUninitialized) &&
@@ -121,6 +123,9 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
     target.provenIndependentTuple =
         target.provenIndependentTuple &&
         source.provenIndependentTuple;
+    target.provenWritableSpan =
+        target.provenWritableSpan &&
+        source.provenWritableSpan;
     // If either branch still holds the closure capture, a later move
     // may move the capture, so the merged binding stays a capture.
     target.isClosureCapture = target.isClosureCapture || source.isClosureCapture;
@@ -182,10 +187,20 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
     // the per-token presence tests entirely.
     if (!target.activeBorrows.sharesWith(
             source.activeBorrows)) {
+        // Only source tokens whose treap node the target
+        // does not share can be missing from the target:
+        // a shared-subtree token is literally present.
+        // At carrier-per-level nesting that is the one
+        // rebind token, so the presence index below is
+        // built only when the candidate set is large
+        // (branch joins whose lists share little), not
+        // at every nesting level.
+        std::vector<const BorrowToken*> candidates;
+        source.activeBorrows.tokensNotSharedWith(
+            target.activeBorrows, candidates);
         const bool indexed =
-            target.activeBorrows.size() *
-                    source.activeBorrows.size() >
-                64;
+            target.activeBorrows.size() * candidates.size() >
+                4096;
         std::unordered_set<TokenKey, TokenKeyHash> presentById;
         std::unordered_set<TokenKey, TokenKeyHash>
             presentByIdentity;
@@ -194,12 +209,13 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
                 target.activeBorrows.size() * 2);
             presentByIdentity.reserve(
                 target.activeBorrows.size() * 2);
-            for (const BorrowToken& existing :
-                 target.activeBorrows) {
-                presentById.insert(TokenKey{&existing, true});
-                presentByIdentity.insert(
-                    TokenKey{&existing, false});
-            }
+            target.activeBorrows.forEachToken(
+                [&](const BorrowToken& existing) {
+                    presentById.insert(
+                        TokenKey{&existing, true});
+                    presentByIdentity.insert(
+                        TokenKey{&existing, false});
+                });
         }
         // Collect the missing tokens first, then append:
         // the index holds pointers into both lists, and
@@ -211,7 +227,8 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
         // deduplicates repeats within the source exactly
         // as appending-as-you-go did.
         std::vector<const BorrowToken*> missing;
-        for (const auto& borrow : source.activeBorrows) {
+        for (const BorrowToken* candidate : candidates) {
+            const BorrowToken& borrow = *candidate;
             bool present = false;
             if (indexed) {
                 present = borrow.borrowId == 0
@@ -228,9 +245,7 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
                                  borrow.borrowId);
                     };
                 present =
-                    std::any_of(
-                        target.activeBorrows.begin(),
-                        target.activeBorrows.end(), matches) ||
+                    target.activeBorrows.anyToken(matches) ||
                     std::any_of(
                         missing.begin(), missing.end(),
                         [&](const BorrowToken* existing) {

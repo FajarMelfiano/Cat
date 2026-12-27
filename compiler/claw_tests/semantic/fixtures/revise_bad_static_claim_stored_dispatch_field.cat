@@ -1,0 +1,15 @@
+// The same stored dispatch closure in a shape field,
+// called with a claiming closure from another
+// closure beside a live handle of the same Pool:
+// CAT0202 at check.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+shape Holder { f: fn(fn() -> USize) -> USize }
+fn main() -> Int32 {
+    val h = Holder { f: |f: fn() -> USize| apply(f) }
+    val outer = || h.f(|| claim_len())
+    var p = pool.take()
+    println(outer() + p.len())
+    return 0
+}

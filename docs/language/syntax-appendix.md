@@ -1,6 +1,6 @@
 # Lampiran kanonik sintaks Cat (27 Des 2026)
 
-Basis: commit `79901801` (union integrasi 36 tiga lane + keputusan Set[fn] opsi B di atas integrasi 35; residual
+Basis: commit `b0dbd425` (union integrasi 36 tiga lane + keputusan Set[fn] opsi B; integrasi 37 di atasnya memperluas entri Span/tuple closure tanpa entri/status baru; residual
 batch integrasi 34 di atasnya memperluas entri carrier closure
 tanpa entri/status baru: provenance parameter `fn` polos —
 closure yang meminjam owner tidak boleh dipasangkan dengan
@@ -274,7 +274,7 @@ itu juga (fixture exact debug+release + fault-injection OOM).
 | `vec[a, b, c]`, `vec[]` berkonteks tipe | literal Vec elemen ter-resolve native, satu alokasi heap | N | STATUS Vec; BM `vec[...]` |
 | `Vec[T]` `len/is_empty/capacity/span/push/try_push/pop` | tumbuh geometris; `try_push`/`pop` must-use `Maybe`; elemen zero-size sah slot dummy internal 1 byte (25 Des 2026) | N | BM Vec push; STATUS Vec growth + OOM fault-injection; `revise_zero_size_containers.cat` + alloc-fault `Vec[Empty]` |
 | `Vec.truncate/clear/reserve/shrink_to_fit/has_capacity` | staged, hint push/try_push/pop; Vec/Set/Map/Queue tanpa nama konstruktor `new`/`from`; Set/Map dibangun literal atau kosong lewat kontrak `Default` (`Set[T].default()`/`Map[K, V].default()`, sama seperti `Vec[T].default()`), nama associated tak dikenal = error generik bertutor literal/default; `Queue` dibangun `Queue[T].default()` + `push` (diputuskan 24 Des 2026), literal `Queue` staged bernama dan `Queue.new()` bukan bentuk Cat | R | BM; SFI Builtin |
-| `Span[T]` view, `len/is_empty`, index, scan, store elemen lewat Span terbukti-mutabel dari `ref mut` (termasuk `Span[fn]` dan salinannya, parameter `ref mut Span[fn]`) | view borrow tanpa drop elemen; `Span[Empty]` sah (25 Des 2026); push owner di bawah Span hidup dan store lewat Span shared/plain tetap `CAT0202`/`CAT0112` | N | BM Span; STATUS Vec/Span owned; `revise_zero_size_containers.cat`; batch integrasi 29 `revise_span_fn_writable_native.cat` exact |
+| `Span[T]` view, `len/is_empty`, index, scan, store elemen lewat Span terbukti-mutabel dari `ref mut` (termasuk `Span[fn]` dan salinannya, parameter `ref mut Span[fn]`, dan Span polos/`Maybe[Span[T]]` hasil call yang semua jalur return-nya terbukti menurunkan Span dari sumber `ref mut` unik — forwarder lokal/generik/method/closure literal, forwarding, cabang dua sumber, rekursi, impor `share` dengan bukti badan di signature ekspor) | view borrow tanpa drop elemen; `Span[Empty]` sah (25 Des 2026); push owner di bawah Span hidup dan store lewat Span shared/plain/contract dispatch tetap `CAT0202`/`CAT0112` | N | BM Span; STATUS Vec/Span owned; `revise_zero_size_containers.cat`; batch integrasi 29 `revise_span_fn_writable_native.cat` exact; lane integrasi 37 `revise_span_call_writable_native.cat` + `revise_imported_pair_span_workspace/` exact debug+release |
 | `x.span()` utuh dan `x.span(a, b)`/`x.try_span(a, b)` terbatas | view setengah terbuka; `span(a,b)` trap OOB, `try_span` tak pernah trap | N | BM span(a,b); STATUS Span range (trap = pilihan maintainer belum diratifikasi terpisah) |
 | sub-span `Span.span(...)` | sub-span dari owner, bukan dari Span; method tak dikenal lain di Span = error umum bertutor `span(a,b)`/`try_span(a,b)` dari owner | R | BM unknown Span method; STATUS Span range |
 | `replace(i, v)` Array/Vec `ref mut` | ambil elemen keluar, bounds-check semua mode | N | BM replace; STATUS Span range |
@@ -306,7 +306,7 @@ milik; f-string interpolasi wajib `Show` tanpa mini-bahasa format.
 | closure owned (non-capturing/`move`) disimpan di elemen `Vec`/`Array`, dibaca lewat `Span`, payload `Arena`/`Pool`/`Anchor`/`Maybe`/`Result`/choice, koleksi bersarang/generik | fat pointer adalah slot elemen/payload; drop glue koleksi men-drop environment tepat sekali, tangkapan mutasi persisten lewat elemen; closure pinjam yang disimpan tetap R (baris escape di atas) | N | CL23 closure-collection (`revise_closure_collection_native.cat` exact + sanitizer) |
 | return binding/parameter closure owned, return elemen `pop`/`replace`, simpan parameter closure ke koleksi | nilai owned berpindah ke pemanggil/koleksi; closure pinjam tak pernah sampai ke return/simpan karena bukti escape di titik pembuatan | N | CL23 closure-collection |
 | signature owned/agregat/borrowed/fn bersarang (`fn(String) -> String`, `fn(ref mut Vec[T])`, `fn() -> Box[T]`/`Color`, nested `fn`, `Unit`, `Span`/`Str`, return `ref Array`), closure di field shape/elemen koleksi dengan signature itu, tangkapan borrowed-storage (`Span`, view `Str`, `Maybe[Span]`, carrier `ref T`/`ref mut` plain), tangkapan zero-size terpakai, mutasi tangkapan Tuple/`Id`, salinan closure borrow/static, klaim static Pool lewat tangkapan closure | ABI thunk mencerminkan ABI fn bernama yang diturunkan dari ejaan `fn(A) -> R` saja: owned/agregat indirect lewat slot hasil pemanggil, borrow alamat mencapai storage owner (mutasi terlihat pemanggil), tangkapan borrowed-storage menyalin bit view ke environment dengan guard frontend anti-escape/mutasi owner; signature yang tidak teresolusi native (`Float128`, raw) tetap staged bernama | N | batch integrasi 29 (`revise_closure_signature_native.cat` + fixture carrier/static-copy/generic-literal exact debug+release; changelog `2026-12-26-check-build-parity-closure-signature`) |
-| closure owned (`move`-capture/non-capturing) di field tuple | fat pointer field tuple langsung: environment drop tepat sekali bersama tuple, tangkapan mutasi persisten, return tuple closure dan destructure exact debug+release; closure borrow-capture di tuple `CAT0111`, move-out lewat proyeksi `CAT0201` (destructure), tuple closure disematkan ke tipe lain `CAT0113`, field owned lain tetap aturan field plain `CAT0111` | N | batch integrasi 31 (`revise_closure_tuple_field_native.cat` exact debug+release; changelog `2026-12-26-closure-ref-pointee-provenance-tuple`) |
+| closure owned (`move`-capture/non-capturing) di field tuple | fat pointer field tuple langsung: environment drop tepat sekali bersama tuple, tangkapan mutasi persisten, return tuple closure dan destructure exact debug+release; destructure pasangan yang tidak terbukti independen (parameter, contract dispatch, maker/result lokal, branch-mixed) sah ter-guard mutual — sibling tidak boleh di-consume/dimutasi/drop sebelum last use closure terekstrak (`CAT0202`), discard elemen owned di samping closure terekstrak ditolak bernama `CAT0202`; pasangan terbukti independen (literal, call lokal, impor `share` dengan bukti badan di signature ekspor) tanpa guard mutual; closure borrow-capture di tuple `CAT0111`, move-out lewat proyeksi `CAT0201` (destructure), tuple closure disematkan ke tipe lain `CAT0113`, field owned lain tetap aturan field plain `CAT0111` | N | batch integrasi 31 (`revise_closure_tuple_field_native.cat` exact debug+release; changelog `2026-12-26-closure-ref-pointee-provenance-tuple`); lane integrasi 37 `revise_tuple_destructure_unproven_native.cat` + `revise_imported_pair_span_workspace/` exact debug+release |
 | tangkapan mutasi bersarang (closure `move` di dalam closure `move` memutasi tangkapan plain/copyable outer) | inner menyalin nilai slot environment outer saat dibuat; mutasi inner persisten antar-call inner, slot outer mempertahankan nilainya untuk call outer berikutnya; tangkapan owned bersarang tetap `CAT0201`, mutasi tangkapan pinjam `CAT0114` | N | batch integrasi 30 (`revise_closure_nested_mutated_native.cat` exact debug+release) |
 | closure di fn/metode generik menyebut parameter tipe `T` (tangkapan pinjam/`move` nilai `T`, signature `fn(T) -> T`, `T.default()`/bound `Show`/`Default`/kontrak pengguna di badan, closure bersarang, return/simpan/mutasi tangkapan `move`) | satu salinan outlined per set argumen tipe konkret yang disebutnya, dedupe; tangkapan carrier `ref T` dan signature owned pada argumen owned native seperti padanan konkretnya (batch integrasi 29) | N | CL23 monomorph-closure-native (`revise_monomorph_closure.cat` exact + sanitizer, workspace lintas modul) |
 | f-string `f"...{expr}..."`, `{{`/`}}`, bersarang | interpolasi wajib `Show`, hasil `String` | N | STATUS Literals + matrix S12 (builtin Show native); SFI f-string row |
@@ -356,7 +356,7 @@ keputusan desain teratifikasi 23 Des 2026), bentuk di luar irisan ditolak bernam
 
 Basis hitungan: entri tabel lampiran ini sendiri (satu entri = satu
 batas bentuk yang sumbernya menyebut statusnya), dihitung mekanis
-dari kolom Status di atas pada basis `79901801` 27 Des 2026 —
+dari kolom Status di atas pada basis `b0dbd425` 27 Des 2026 —
 197 entri 126N/6C/63R/2?; lane integrasi 35 memperluas
 cakupan entri yang sudah N/R tanpa entri/status/ledger
 baru; batch integrasi 34 dan
@@ -379,7 +379,7 @@ di bagian Delta status. Ini bukan hitungan 110 baris FFI maupun
 112 bentuk SFI seed, dan bukan ledger G2 (509 ID:
 101 `[diterima compiler]` / 284 `[diputuskan]` /
 124 `[diusulkan]`, dihitung ulang mekanis dari kolom Label baris
-tabel ledger pada basis `79901801` 27 Des 2026, sama dengan
+tabel ledger pada basis `b0dbd425` 27 Des 2026, sama dengan
 ringkasan ledger dan tidak berubah sejak Set/Map/Queue) —
 granularitas entri di sini dipilih per batas status, jadi
 persennya tidak boleh dibaca sebagai persen kelengkapan bahasa.
@@ -1491,3 +1491,25 @@ compiler tidak dijalankan lokal (bukti CI).
   Basis header dinaikkan `fe7addac` → `0b72f7be` sesuai
   disiplin basis checker. Bukti changelog
   `2026-12-26-integrasi34-residual`.
+
+### Lane false-reject integrasi 37 (27 Des 2026)
+
+- **Delta entri**: tidak ada entri/status baru; total tetap
+  197 entri 126N/6C/63R/2?, ledger G2 tetap 101/509.
+  Entri Span kelompok 7 dan field tuple closure
+  kelompok 8 diperluas: destructure pasangan tuple yang
+  tidak terbukti independen (parameter, contract,
+  maker/result lokal, branch-mixed) ter-guard mutual,
+  consume/mutasi sibling sebelum last use closure dan
+  discard elemen owned di samping closure terekstrak
+  tetap `CAT0202`; Span polos hasil call terbukti
+  writable dari badan callee (lokal/generik/method/
+  closure literal/forwarding/cabang/rekursi) dan dari
+  bukti badan signature ekspor impor, sedangkan Span
+  shared/contract tetap read-only `CAT0202`. Pasangan
+  `fn` lewat `foreign c` tetap `CAT0115` di tipe.
+  Bukti `revise_tuple_destructure_unproven_native.cat`,
+  `revise_span_call_writable_native.cat`, dan
+  `revise_imported_pair_span_workspace/` exact
+  debug+release; changelog
+  `2026-12-27-integrasi37-false-reject`.

@@ -1,0 +1,11 @@
+// An imported maker capturing a dispatch closure
+// parameter, handed a stored dispatch closure and
+// called beside a live handle of the same Pool:
+// CAT0202 at check.
+import src.lib.{ claim_len, take_handle, apply, make }
+fn main() -> Int32 {
+    val outer = make(|f: fn() -> USize| apply(f))
+    var p = take_handle()
+    println(outer() + p.len())
+    return 0
+}

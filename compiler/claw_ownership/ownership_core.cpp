@@ -94,6 +94,7 @@ void OwnershipChecker::check(ModuleDecl* module, const SemanticAnalyzer& semanti
     }
 
     computeFnClaimSummaries(module);
+    computeWritableSpanIdentities();
 
     for (auto& decl : module->declarations) {
         checkDecl(decl.get());
@@ -457,7 +458,8 @@ void OwnershipChecker::registerPickPatternBindings(
     const PickPattern* pattern, const ResolvedType& type, int depth, bool dropFlatWildcards,
     const BorrowToken* carrierBorrow, const std::string& scrutineeCarrierKey,
     bool borrowed, const FnClaimSummary* scrutineeSummary,
-    const std::string& summaryPath) {
+    const std::string& summaryPath,
+    bool scrutineeProvenWritableSpan) {
     const bool columnBorrowed = borrowed || type.isView();
     if (!pattern) {
         return;
@@ -488,6 +490,10 @@ void OwnershipChecker::registerPickPatternBindings(
                 ? semantic->borrowedPickBindingType(type)
                 : type;
         TrackedVar state{bindingType, false, StorageState::Initialized, {}, std::nullopt, pattern->backendBindingKey};
+        state.provenWritableSpan =
+            scrutineeProvenWritableSpan &&
+            bindingType.name == "Span" &&
+            !bindingType.isView();
         if (carrierBorrow && isBorrowCarrierType(bindingType)) {
             state.lexicalBorrow = *carrierBorrow;
         }
@@ -549,7 +555,7 @@ void OwnershipChecker::registerPickPatternBindings(
             return;
         }
         for (size_t i = 0; i < pattern->elements.size() && i < type.params.size(); ++i) {
-            registerPickPatternBindings(pattern->elements[i].get(), type.params[i], depth + 1, dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed, scrutineeSummary, summaryPath + "." + std::to_string(i));
+            registerPickPatternBindings(pattern->elements[i].get(), type.params[i], depth + 1, dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed, scrutineeSummary, summaryPath + "." + std::to_string(i), scrutineeProvenWritableSpan);
         }
         return;
     }
@@ -570,7 +576,8 @@ void OwnershipChecker::registerPickPatternBindings(
             scrutineeSummary,
             summaryPath + (payloadTypes.size() == 1
                                ? std::string("[]")
-                               : "[]." + std::to_string(i)));
+                               : "[]." + std::to_string(i)),
+            scrutineeProvenWritableSpan);
     }
 }
 

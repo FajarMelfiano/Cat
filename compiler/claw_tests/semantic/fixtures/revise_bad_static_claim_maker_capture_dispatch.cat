@@ -1,0 +1,17 @@
+// A maker capturing a dispatch closure parameter
+// and returning a closure that hands it a claiming
+// closure claims the static Pool when the returned
+// closure is called beside a live handle of the
+// same Pool: CAT0202 at check.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+fn make(g: fn(fn() -> USize) -> USize) -> fn() -> USize {
+    return move || g(|| claim_len())
+}
+fn main() -> Int32 {
+    val outer = make(|f: fn() -> USize| apply(f))
+    var p = pool.take()
+    println(outer() + p.len())
+    return 0
+}

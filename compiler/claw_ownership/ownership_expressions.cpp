@@ -425,7 +425,8 @@ void OwnershipChecker::checkPickExpr(
                 !pickUsesDecisionTree,
                 carrierBorrow.has_value() ? &*carrierBorrow : nullptr,
                 scrutineeCarrierKey, pickedType.isView(),
-                &scrutineeSummary);
+                &scrutineeSummary, {},
+                exprProvenWritableSpan(pickExpr->value.get()));
         }
 
         if (branch.body) {
@@ -1199,7 +1200,7 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
             if (state.type->name == "Fn") {
                 const std::string carrierKey =
                     ident->backendBindingKey.empty()
-                        ? state.backendBindingKey
+                        ? state.backendBindingKey.str()
                         : ident->backendBindingKey;
                 bool extracted = false;
                 for (const auto& [ownerName, ownerState] :

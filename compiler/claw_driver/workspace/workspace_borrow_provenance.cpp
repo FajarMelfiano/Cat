@@ -3816,38 +3816,7 @@ private:
                 claim.claims[""][1].insert(bodyClaimRoots.begin(),
                                            bodyClaimRoots.end());
             }
-            for (auto& [path, byDepth] : claim.callDeps) {
-                for (auto& [depDepth, deps] : byDepth) {
-                    std::set<FnClaimSummary::ClaimDep> kept;
-                    for (const auto& dep : deps) {
-                        if (!dep.placeholderId.empty() &&
-                            !ownPlaceholderIds.contains(
-                                dep.placeholderId)) {
-                            claim.paramDeps[path][depDepth]
-                                .insert(dep);
-                        } else {
-                            kept.insert(dep);
-                        }
-                    }
-                    deps = std::move(kept);
-                }
-            }
-            for (auto& [path, byDepth] : claim.paramDeps) {
-                for (auto& [depDepth, deps] : byDepth) {
-                    std::set<FnClaimSummary::ClaimDep> kept;
-                    for (const auto& dep : deps) {
-                        if (!dep.placeholderId.empty() &&
-                            ownPlaceholderIds.contains(
-                                dep.placeholderId)) {
-                            claim.callDeps[path][depDepth]
-                                .insert(dep);
-                        } else {
-                            kept.insert(dep);
-                        }
-                    }
-                    deps = std::move(kept);
-                }
-            }
+            routeClosureClaimDeps(claim, ownPlaceholderIds);
             --closureReturnDepth;
             --suppressEffects;
             // A closure body may assign a captured
@@ -5789,6 +5758,1070 @@ private:
 // references, so the importer narrows per instantiation
 // even when the collapsed set stays conservative here (a
 // generic forward through a bound dispatch).
+// Exported provenance summaries proved syntactically from
+// the defining body, so an imported maker/Span forwarder
+// carries the same proof a local declaration's body gives
+// the ownership checker: a tuple return whose closure
+// elements are proven independent, and a plain-Span
+// return proven writable (every return path derives it
+// from a unique mutable source). Anything the walk
+// cannot classify stays unproven; a contract dispatch
+// and a foreign call never prove either summary.
+struct ExportedSummaryWalk {
+    const BorrowWalkContext& context;
+    // Input patterns by parameter name (self first in
+    // declaration order, patterns aligned by name).
+    std::unordered_map<std::string, ResolvedType> inputs;
+    ResolvedType returnPattern;
+    std::set<std::string> visited;
+
+    static bool plainSpanLike(const ResolvedType& type) {
+        if (type.name == "Span" && !type.isView()) {
+            return true;
+        }
+        return (type.name == "Maybe" ||
+                type.name == "Result") &&
+            !type.params.empty() &&
+            type.params.front().name == "Span" &&
+            !type.params.front().isView();
+    }
+    static bool fnDeepPattern(const ResolvedType& type) {
+        if (type.name == "Fn") {
+            return true;
+        }
+        for (const ResolvedType& param : type.params) {
+            if (fnDeepPattern(param)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    static const IdentExpr* rootIdent(const Expr* node) {
+        const Expr* root = node;
+        while (root) {
+            if (const auto* member =
+                    dynamic_cast<const MemberExpr*>(root)) {
+                root = member->object.get();
+            } else if (const auto* index =
+                           dynamic_cast<const IndexExpr*>(
+                               root)) {
+                root = index->object.get();
+            } else if (const auto* borrow =
+                           dynamic_cast<const BorrowExpr*>(
+                               root)) {
+                root = borrow->target.get();
+            } else {
+                break;
+            }
+        }
+        return dynamic_cast<const IdentExpr*>(root);
+    }
+    static const Expr* tailOf(const BlockStmt* block) {
+        if (!block || block->statements.empty()) {
+            return nullptr;
+        }
+        const Stmt* last =
+            block->statements.back().get();
+        if (const auto* tail =
+                dynamic_cast<const ExprStmt*>(last)) {
+            return tail->expr.get();
+        }
+        if (const auto* ret =
+                dynamic_cast<const ReturnStmt*>(last)) {
+            return ret->value.get();
+        }
+        return nullptr;
+    }
+
+    // Sibling/imported candidates for a forwarding call,
+    // with the summary field that proves it. A plain
+    // function name resolves to this module's siblings
+    // or an imported signature; a method call resolves
+    // only when the receiver root's pattern names a
+    // concrete nominal type (a generic receiver is a
+    // contract dispatch, which proves nothing).
+    struct Candidate {
+        const FnDecl* fn = nullptr;
+        std::optional<ResolvedType> receiverPattern;
+        std::vector<ResolvedType> paramPatterns;
+        ResolvedType returnPattern;
+        std::string identity;
+        bool importedWritable = false;
+        bool importedIndependent = false;
+        bool isImported = false;
+    };
+    std::vector<Candidate> candidatesOf(
+        const CallExpr* call) const {
+        std::vector<Candidate> out;
+        if (const auto* calleeIdent =
+                dynamic_cast<const IdentExpr*>(
+                    call->callee.get())) {
+            const auto siblings =
+                context.functions.find(calleeIdent->name);
+            if (siblings != context.functions.end()) {
+                for (const BorrowSibling& sibling :
+                     siblings->second) {
+                    Candidate candidate;
+                    candidate.fn = sibling.fn;
+                    candidate.receiverPattern =
+                        sibling.receiverPattern;
+                    candidate.paramPatterns =
+                        sibling.paramPatterns;
+                    candidate.returnPattern =
+                        sibling.returnPattern;
+                    candidate.identity = sibling.identity;
+                    out.push_back(std::move(candidate));
+                }
+                return out;
+            }
+            const auto imported =
+                context.importedFunctions.find(
+                    calleeIdent->name);
+            if (imported !=
+                context.importedFunctions.end()) {
+                Candidate candidate;
+                candidate.isImported = true;
+                candidate.returnPattern =
+                    imported->second.returnType;
+                candidate.identity =
+                    imported->second.identity;
+                candidate.importedWritable =
+                    imported->second
+                        .viewReturnProvenWritableSpan;
+                candidate.importedIndependent =
+                    imported->second
+                        .tupleReturnProvenIndependent;
+                out.push_back(std::move(candidate));
+            }
+            return out;
+        }
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(
+                    call->callee.get())) {
+            const IdentExpr* root =
+                rootIdent(member->object.get());
+            if (!root) {
+                return out;
+            }
+            const auto input = inputs.find(root->name);
+            if (input == inputs.end() ||
+                input->second.isGeneric) {
+                return out;
+            }
+            const std::string key =
+                input->second.name + "." + member->member;
+            const auto siblings = context.methods.find(key);
+            if (siblings != context.methods.end()) {
+                for (const BorrowSibling& sibling :
+                     siblings->second) {
+                    Candidate candidate;
+                    candidate.fn = sibling.fn;
+                    candidate.receiverPattern =
+                        sibling.receiverPattern;
+                    candidate.paramPatterns =
+                        sibling.paramPatterns;
+                    candidate.returnPattern =
+                        sibling.returnPattern;
+                    candidate.identity = sibling.identity;
+                    out.push_back(std::move(candidate));
+                }
+                return out;
+            }
+            for (const FunctionSignature& imported :
+                 context.importedMethods) {
+                if (imported.receiverType.has_value() &&
+                    imported.receiverType->name ==
+                        input->second.name &&
+                    imported.identity.size() >
+                        member->member.size() &&
+                    imported.identity.compare(
+                        imported.identity.size() -
+                            member->member.size(),
+                        member->member.size(), member->member) ==
+                        0) {
+                    Candidate candidate;
+                    candidate.isImported = true;
+                    candidate.returnPattern =
+                        imported.returnType;
+                    candidate.identity = imported.identity;
+                    candidate.importedWritable =
+                        imported
+                            .viewReturnProvenWritableSpan;
+                    candidate.importedIndependent =
+                        imported
+                            .tupleReturnProvenIndependent;
+                    out.push_back(std::move(candidate));
+                }
+            }
+        }
+        return out;
+    }
+
+    // Walk a body with caller-supplied environment
+    // callbacks; returns true when a return was seen and
+    // every return value satisfied `returnProven`.
+    template <typename Env>
+    bool walkBody(
+        const FnDecl* fn, const Expr* bodyExpr,
+        const BlockStmt* bodyBlock, Env& env,
+        const std::function<void(Env&, const std::string&,
+                                 const Expr*)>& recordBinding,
+        const std::function<void(Env&, const std::string&)>&
+            recordUnknown,
+        const std::function<void(
+            Env&, const std::vector<std::string>&,
+            const Expr*)>& recordPickBindings,
+        const std::function<void(Env&, const Env&)>& mergeInto,
+        const std::function<bool(const Expr*)>&
+            returnProven) const {
+        bool sawReturn = false;
+        bool allProven = true;
+        const std::function<void(const BlockStmt*, bool)>
+            walk = [&](const BlockStmt* block,
+                       bool tailIsReturn) {
+                if (!block) {
+                    return;
+                }
+                for (size_t i = 0;
+                     i < block->statements.size(); ++i) {
+                    const Stmt* statement =
+                        block->statements[i].get();
+                    const bool last =
+                        i + 1 == block->statements.size();
+                    if (const auto* binding =
+                            dynamic_cast<const BindingStmt*>(
+                                statement)) {
+                        if (binding->tuplePattern) {
+                            const std::function<void(
+                                const PickPattern*)>
+                                markUnknown =
+                                    [&](const PickPattern*
+                                            pattern) {
+                                        if (!pattern) {
+                                            return;
+                                        }
+                                        if (pattern->kind ==
+                                            PickPatternKind::
+                                                Binding) {
+                                            recordUnknown(
+                                                env,
+                                                pattern->name);
+                                        }
+                                        for (const auto& element :
+                                             pattern
+                                                 ->elements) {
+                                            markUnknown(
+                                                element.get());
+                                        }
+                                    };
+                            markUnknown(
+                                binding->tuplePattern.get());
+                        } else {
+                            recordBinding(
+                                env, binding->name,
+                                binding->value.get());
+                        }
+                    } else if (const auto* assign =
+                                   dynamic_cast<
+                                       const AssignStmt*>(
+                                       statement)) {
+                        if (const auto* target =
+                                dynamic_cast<
+                                    const IdentExpr*>(
+                                    assign->target.get())) {
+                            recordBinding(
+                                env, target->name,
+                                assign->value.get());
+                        }
+                    } else if (const auto* tryStmt =
+                                   dynamic_cast<const TryStmt*>(
+                                       statement)) {
+                        recordBinding(env, tryStmt->name,
+                                      tryStmt->expr.get());
+                        const Env base = env;
+                        walk(tryStmt->failBlock.get(),
+                             false);
+                        const Env branch = env;
+                        env = base;
+                        mergeInto(env, branch);
+                    } else if (const auto* ret =
+                                   dynamic_cast<
+                                       const ReturnStmt*>(
+                                       statement)) {
+                        sawReturn = true;
+                        allProven = allProven &&
+                            returnProven(ret->value.get());
+                    } else if (const auto* exprStmt =
+                                   dynamic_cast<
+                                       const ExprStmt*>(
+                                       statement)) {
+                        if (last && tailIsReturn) {
+                            sawReturn = true;
+                            allProven = allProven &&
+                                returnProven(
+                                    exprStmt->expr.get());
+                        }
+                    } else if (const auto* ifStmt =
+                                   dynamic_cast<const IfStmt*>(
+                                       statement)) {
+                        const Env base = env;
+                        walk(ifStmt->thenBlock.get(),
+                             last && tailIsReturn);
+                        const Env thenBranch = env;
+                        env = base;
+                        walk(ifStmt->elseBlock.get(),
+                             last && tailIsReturn);
+                        const Env elseBranch = env;
+                        env = base;
+                        mergeInto(env, thenBranch);
+                        mergeInto(env, elseBranch);
+                    } else if (const auto* pickStmt =
+                                   dynamic_cast<
+                                       const PickStmt*>(
+                                       statement)) {
+                        const Env base = env;
+                        std::vector<Env> branches;
+                        for (const PickBranch& branch :
+                             pickStmt->branches) {
+                            env = base;
+                            recordPickBindings(
+                                env, branch.bindings,
+                                pickStmt->value.get());
+                            walk(branch.body.get(),
+                                 last && tailIsReturn);
+                            branches.push_back(env);
+                        }
+                        env = base;
+                        for (const Env& branch : branches) {
+                            mergeInto(env, branch);
+                        }
+                    } else if (const auto* loop =
+                                   dynamic_cast<
+                                       const LoopStmt*>(
+                                       statement)) {
+                        const Env base = env;
+                        walk(loop->body.get(), false);
+                        const Env branch = env;
+                        env = base;
+                        mergeInto(env, branch);
+                    } else if (const auto* scan =
+                                   dynamic_cast<
+                                       const ScanStmt*>(
+                                       statement)) {
+                        const Env base = env;
+                        recordUnknown(env, scan->itemName);
+                        walk(scan->body.get(), false);
+                        const Env branch = env;
+                        env = base;
+                        mergeInto(env, branch);
+                    } else if (const auto* scoped =
+                                   dynamic_cast<
+                                       const ScopeStmt*>(
+                                       statement)) {
+                        walk(scoped->body.get(),
+                             last && tailIsReturn);
+                    } else if (const auto* blockStmt =
+                                   dynamic_cast<
+                                       const BlockStmt*>(
+                                       statement)) {
+                        walk(blockStmt,
+                             last && tailIsReturn);
+                    } else if (const auto* raw =
+                                   dynamic_cast<const RawStmt*>(
+                                       statement)) {
+                        walk(raw->body.get(), false);
+                    }
+                }
+            };
+        (void)fn;
+        if (bodyExpr) {
+            sawReturn = true;
+            allProven = returnProven(bodyExpr);
+        }
+        walk(bodyBlock, true);
+        return sawReturn && allProven;
+    }
+
+    ExportedSummaryWalk forCandidate(
+        const Candidate& candidate) const {
+        ExportedSummaryWalk next{context};
+        next.returnPattern = candidate.returnPattern;
+        next.visited = visited;
+        if (candidate.fn) {
+            size_t paramIndex = 0;
+            for (const FnParam& param :
+                 candidate.fn->params) {
+                if (param.isSelf) {
+                    if (candidate.receiverPattern
+                            .has_value()) {
+                        next.inputs[param.name] =
+                            *candidate.receiverPattern;
+                    }
+                } else if (paramIndex <
+                           candidate.paramPatterns.size()) {
+                    next.inputs[param.name] =
+                        candidate
+                            .paramPatterns[paramIndex++];
+                }
+            }
+        }
+        return next;
+    }
+
+    bool provenWritableSpan(const FnDecl* fn) {
+        if (!fn || !fn->body ||
+            !plainSpanLike(returnPattern)) {
+            return false;
+        }
+        using Env = std::unordered_map<std::string, bool>;
+        Env env;
+        for (const auto& [name, pattern] : inputs) {
+            (void)pattern;
+            env[name] = false;
+        }
+        const std::function<bool(const Expr*)> classify =
+            [&](const Expr* node) -> bool {
+            if (!node) {
+                return false;
+            }
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(node)) {
+                const auto found = env.find(ident->name);
+                if (found != env.end() && found->second) {
+                    return true;
+                }
+                const auto input = inputs.find(ident->name);
+                return input != inputs.end() &&
+                    input->second.name == "Span" &&
+                    input->second.viewKind == "ref mut";
+            }
+            if (const auto* call =
+                    dynamic_cast<const CallExpr*>(node)) {
+                if (const auto* calleeIdent =
+                        dynamic_cast<const IdentExpr*>(
+                            call->callee.get())) {
+                    if ((calleeIdent->name == "Some" ||
+                         calleeIdent->name == "Ok") &&
+                        call->args.size() == 1) {
+                        return classify(
+                            call->args[0].get());
+                    }
+                }
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(
+                            call->callee.get())) {
+                    if (member->member == "span" ||
+                        member->member == "try_span") {
+                        const Expr* receiver =
+                            member->object.get();
+                        if (classify(receiver)) {
+                            return true;
+                        }
+                        const IdentExpr* root =
+                            rootIdent(receiver);
+                        if (!root) {
+                            return false;
+                        }
+                        const auto input =
+                            inputs.find(root->name);
+                        if (input != inputs.end() &&
+                            input->second.viewKind ==
+                                "ref mut") {
+                            return true;
+                        }
+                        const auto found =
+                            env.find(root->name);
+                        return found != env.end() &&
+                            found->second;
+                    }
+                }
+                const std::vector<Candidate> candidates =
+                    candidatesOf(call);
+                if (candidates.empty()) {
+                    return false;
+                }
+                for (const Candidate& candidate :
+                     candidates) {
+                    if (candidate.isImported) {
+                        if (!candidate.importedWritable) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (!candidate.fn ||
+                        visited.count(candidate.identity)) {
+                        return false;
+                    }
+                    ExportedSummaryWalk next =
+                        forCandidate(candidate);
+                    next.visited.insert(candidate.identity);
+                    if (!next.provenWritableSpan(
+                            candidate.fn)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            if (const auto* ifExpr =
+                    dynamic_cast<const IfExpr*>(node)) {
+                return classify(
+                           tailOf(ifExpr->thenBlock.get())) &&
+                    classify(
+                        tailOf(ifExpr->elseBlock.get()));
+            }
+            if (const auto* pick =
+                    dynamic_cast<const PickExpr*>(node)) {
+                if (pick->branches.empty()) {
+                    return false;
+                }
+                const bool scrutineeWritable =
+                    classify(pick->value.get());
+                for (const PickBranch& branch :
+                     pick->branches) {
+                    Env saved = env;
+                    for (const std::string& name :
+                         branch.bindings) {
+                        env[name] = scrutineeWritable;
+                    }
+                    const bool proven =
+                        classify(tailOf(branch.body.get()));
+                    env = saved;
+                    if (!proven) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            return false;
+        };
+        return walkBody<Env>(
+            fn, nullptr, fn->body.get(), env,
+            [&](Env& state, const std::string& name,
+                const Expr* value) {
+                if (!name.empty() && name != "_") {
+                    state[name] = value && classify(value);
+                }
+            },
+            [](Env& state, const std::string& name) {
+                state[name] = false;
+            },
+            [&](Env& state,
+                const std::vector<std::string>& names,
+                const Expr* scrutinee) {
+                const bool writable =
+                    scrutinee && classify(scrutinee);
+                for (const std::string& name : names) {
+                    state[name] = writable;
+                }
+            },
+            [](Env& state, const Env& branch) {
+                for (const auto& [name, value] : branch) {
+                    const auto found = state.find(name);
+                    state[name] =
+                        found != state.end() &&
+                        found->second && value;
+                }
+            },
+            classify);
+    }
+
+    struct Relation {
+        bool unknown = false;
+        bool isParameter = false;
+        std::set<std::string> depends;
+        std::string extractionRoot;
+    };
+    struct TupleEnv {
+        std::unordered_map<std::string, Relation> relations;
+        std::unordered_set<std::string> provenTuples;
+        std::unordered_map<std::string, bool> closurePairs;
+    };
+
+    bool provenIndependentTuple(const FnDecl* fn) {
+        if (!fn || !fn->body ||
+            returnPattern.name != "Tuple") {
+            return false;
+        }
+        TupleEnv env;
+        for (const auto& [name, pattern] : inputs) {
+            (void)pattern;
+            Relation relation;
+            relation.isParameter = true;
+            relation.depends.insert(name);
+            env.relations[name] = relation;
+        }
+        const std::function<Relation(const Expr*)> classify =
+            [&](const Expr* node) -> Relation {
+            Relation relation;
+            if (!node) {
+                relation.unknown = true;
+                return relation;
+            }
+            if (const auto* literal =
+                    dynamic_cast<const ClosureExpr*>(node)) {
+                for (const ClosureCapture& capture :
+                     literal->captures) {
+                    relation.depends.insert(capture.name);
+                }
+                return relation;
+            }
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(node)) {
+                const auto found =
+                    env.relations.find(ident->name);
+                if (found != env.relations.end()) {
+                    return found->second;
+                }
+                if (context.functions.count(ident->name) ||
+                    context.importedFunctions.count(
+                        ident->name)) {
+                    return relation;
+                }
+                relation.unknown = true;
+                return relation;
+            }
+            if (dynamic_cast<const MemberExpr*>(node) ||
+                dynamic_cast<const IndexExpr*>(node)) {
+                const IdentExpr* root = rootIdent(node);
+                if (!root) {
+                    relation.unknown = true;
+                    return relation;
+                }
+                relation.extractionRoot = root->name;
+                relation.depends.insert(root->name);
+                return relation;
+            }
+            if (const auto* call =
+                    dynamic_cast<const CallExpr*>(node)) {
+                if (const auto* calleeIdent =
+                        dynamic_cast<const IdentExpr*>(
+                            call->callee.get())) {
+                    if ((calleeIdent->name == "Some" ||
+                         calleeIdent->name == "Ok") &&
+                        call->args.size() == 1) {
+                        return classify(
+                            call->args[0].get());
+                    }
+                    if (!context.functions.count(
+                            calleeIdent->name) &&
+                        !context.importedFunctions.count(
+                            calleeIdent->name)) {
+                        relation.depends.insert(
+                            calleeIdent->name);
+                        const auto found = env.relations.find(
+                            calleeIdent->name);
+                        if (found != env.relations.end()) {
+                            relation.depends.insert(
+                                found->second.depends
+                                    .begin(),
+                                found->second.depends.end());
+                            relation.unknown =
+                                found->second.unknown;
+                        }
+                    }
+                } else if (const IdentExpr* root =
+                               rootIdent(
+                                   call->callee.get())) {
+                    relation.depends.insert(root->name);
+                }
+                for (const auto& arg : call->args) {
+                    if (const IdentExpr* root =
+                            rootIdent(arg.get())) {
+                        const auto found =
+                            env.relations.find(root->name);
+                        if (found != env.relations.end()) {
+                            relation.depends.insert(
+                                root->name);
+                        }
+                    } else if (dynamic_cast<const CallExpr*>(
+                                   arg.get())) {
+                        const Relation inner =
+                            classify(arg.get());
+                        relation.depends.insert(
+                            inner.depends.begin(),
+                            inner.depends.end());
+                        relation.unknown =
+                            relation.unknown ||
+                            inner.unknown;
+                    }
+                }
+                return relation;
+            }
+            std::vector<const Expr*> tails;
+            if (const auto* ifExpr =
+                    dynamic_cast<const IfExpr*>(node)) {
+                tails.push_back(
+                    tailOf(ifExpr->thenBlock.get()));
+                tails.push_back(
+                    tailOf(ifExpr->elseBlock.get()));
+            } else if (const auto* pick =
+                           dynamic_cast<const PickExpr*>(
+                               node)) {
+                for (const PickBranch& branch :
+                     pick->branches) {
+                    tails.push_back(
+                        tailOf(branch.body.get()));
+                }
+            }
+            if (!tails.empty()) {
+                for (const Expr* tail : tails) {
+                    const Relation branch = classify(tail);
+                    relation.unknown =
+                        relation.unknown || branch.unknown;
+                    relation.isParameter =
+                        relation.isParameter ||
+                        branch.isParameter;
+                    relation.depends.insert(
+                        branch.depends.begin(),
+                        branch.depends.end());
+                    if (relation.extractionRoot.empty()) {
+                        relation.extractionRoot =
+                            branch.extractionRoot;
+                    } else if (relation.extractionRoot !=
+                               branch.extractionRoot) {
+                        relation.depends.insert(
+                            branch.extractionRoot);
+                    }
+                }
+                return relation;
+            }
+            relation.unknown = true;
+            return relation;
+        };
+        const std::function<bool(const Expr*)> valueProven =
+            [&](const Expr* node) -> bool {
+            if (!node) {
+                return false;
+            }
+            if (const auto* tuple =
+                    dynamic_cast<const TupleExpr*>(node)) {
+                std::vector<Relation> relations;
+                std::vector<std::string> names;
+                size_t fnDeep = 0;
+                for (size_t i = 0;
+                     i < tuple->elements.size(); ++i) {
+                    const bool elementFnDeep =
+                        i < returnPattern.params.size() &&
+                        fnDeepPattern(
+                            returnPattern.params[i]);
+                    if (!elementFnDeep) {
+                        continue;
+                    }
+                    ++fnDeep;
+                    if (returnPattern.params[i].name !=
+                        "Fn") {
+                        return false;
+                    }
+                    relations.push_back(classify(
+                        tuple->elements[i].get()));
+                    const auto* ident =
+                        dynamic_cast<const IdentExpr*>(
+                            tuple->elements[i].get());
+                    names.push_back(
+                        ident ? ident->name
+                              : std::string{});
+                }
+                if (fnDeep < 2) {
+                    return true;
+                }
+                for (size_t i = 0; i < relations.size();
+                     ++i) {
+                    for (size_t j = i + 1;
+                         j < relations.size(); ++j) {
+                        const Relation& left = relations[i];
+                        const Relation& right =
+                            relations[j];
+                        if (left.unknown || right.unknown ||
+                            (left.isParameter &&
+                             right.isParameter) ||
+                            (!names[i].empty() &&
+                             names[i] == names[j]) ||
+                            (!names[j].empty() &&
+                             left.depends.count(names[j])) ||
+                            (!names[i].empty() &&
+                             right.depends.count(names[i])) ||
+                            (!left.extractionRoot.empty() &&
+                             left.extractionRoot ==
+                                 right.extractionRoot)) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(node)) {
+                return env.provenTuples.count(ident->name) !=
+                    0;
+            }
+            if (const auto* call =
+                    dynamic_cast<const CallExpr*>(node)) {
+                if (const auto* calleeIdent =
+                        dynamic_cast<const IdentExpr*>(
+                            call->callee.get())) {
+                    const auto found =
+                        env.closurePairs.find(
+                            calleeIdent->name);
+                    if (found != env.closurePairs.end()) {
+                        return found->second;
+                    }
+                }
+                const std::vector<Candidate> candidates =
+                    candidatesOf(call);
+                if (candidates.empty()) {
+                    return false;
+                }
+                for (const Candidate& candidate :
+                     candidates) {
+                    if (candidate.isImported) {
+                        if (!candidate
+                                 .importedIndependent) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (!candidate.fn ||
+                        visited.count(candidate.identity)) {
+                        return false;
+                    }
+                    ExportedSummaryWalk next =
+                        forCandidate(candidate);
+                    next.visited.insert(candidate.identity);
+                    if (!next.provenIndependentTuple(
+                            candidate.fn)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            if (const auto* ifExpr =
+                    dynamic_cast<const IfExpr*>(node)) {
+                return valueProven(
+                           tailOf(ifExpr->thenBlock.get())) &&
+                    valueProven(
+                        tailOf(ifExpr->elseBlock.get()));
+            }
+            if (const auto* pick =
+                    dynamic_cast<const PickExpr*>(node)) {
+                if (pick->branches.empty()) {
+                    return false;
+                }
+                for (const PickBranch& branch :
+                     pick->branches) {
+                    if (!valueProven(
+                            tailOf(branch.body.get()))) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            return false;
+        };
+        const auto recordBinding =
+            [&](TupleEnv& state, const std::string& name,
+                const Expr* value) {
+                if (name.empty() || name == "_") {
+                    return;
+                }
+                if (value &&
+                    dynamic_cast<const TupleExpr*>(value)) {
+                    if (valueProven(value)) {
+                        state.provenTuples.insert(name);
+                    } else {
+                        state.provenTuples.erase(name);
+                    }
+                } else if (value &&
+                           dynamic_cast<const CallExpr*>(
+                               value)) {
+                    // A forwarding call result bound first:
+                    // proven exactly when the call is.
+                    if (valueProven(value)) {
+                        state.provenTuples.insert(name);
+                    } else {
+                        state.provenTuples.erase(name);
+                    }
+                }
+                Relation relation = classify(value);
+                if (const auto* ident =
+                        dynamic_cast<const IdentExpr*>(
+                            value)) {
+                    relation.depends.insert(ident->name);
+                    if (state.provenTuples.count(
+                            ident->name)) {
+                        state.provenTuples.insert(name);
+                    }
+                }
+                const auto existing =
+                    state.relations.find(name);
+                if (existing != state.relations.end() &&
+                    existing->second.isParameter) {
+                    relation.isParameter = true;
+                }
+                state.relations[name] = relation;
+                bool pairProven = false;
+                if (const auto* literal =
+                        dynamic_cast<const ClosureExpr*>(
+                            value)) {
+                    ExportedSummaryWalk next = *this;
+                    next.inputs.clear();
+                    for (const ClosureParam& param :
+                         literal->params) {
+                        ResolvedType pattern;
+                        pattern.name = "Unknown";
+                        next.inputs[param.name] = pattern;
+                    }
+                    // The closure body's tuple return is
+                    // judged against the same return
+                    // pattern; its captures are relations
+                    // of this body, recorded through the
+                    // dependency names classify reads.
+                    TupleEnv closureEnv;
+                    for (const auto& [inputName, pattern] :
+                         next.inputs) {
+                        (void)pattern;
+                        Relation paramRelation;
+                        paramRelation.isParameter = true;
+                        paramRelation.depends.insert(
+                            inputName);
+                        closureEnv.relations[inputName] =
+                            paramRelation;
+                    }
+                    (void)closureEnv;
+                    pairProven =
+                        next.provenIndependentTupleBody(
+                            literal->bodyExpr.get(),
+                            literal->bodyBlock.get());
+                } else if (const auto* ident =
+                               dynamic_cast<
+                                   const IdentExpr*>(value)) {
+                    const auto found =
+                        state.closurePairs.find(ident->name);
+                    pairProven =
+                        found != state.closurePairs.end() &&
+                        found->second;
+                }
+                const auto pairIt =
+                    state.closurePairs.find(name);
+                state.closurePairs[name] =
+                    pairIt == state.closurePairs.end()
+                        ? pairProven
+                        : (pairIt->second && pairProven);
+            };
+        return walkBody<TupleEnv>(
+            fn, nullptr, fn->body.get(), env, recordBinding,
+            [](TupleEnv& state, const std::string& name) {
+                Relation relation;
+                relation.unknown = true;
+                state.relations[name] = relation;
+                state.provenTuples.erase(name);
+            },
+            [](TupleEnv& state,
+               const std::vector<std::string>& names,
+               const Expr*) {
+                for (const std::string& name : names) {
+                    Relation relation;
+                    relation.unknown = true;
+                    state.relations[name] = relation;
+                    state.provenTuples.erase(name);
+                }
+            },
+            [](TupleEnv& state, const TupleEnv& branch) {
+                for (const auto& [name, relation] :
+                     branch.relations) {
+                    Relation& slot = state.relations[name];
+                    slot.unknown =
+                        slot.unknown || relation.unknown;
+                    slot.isParameter = slot.isParameter ||
+                        relation.isParameter;
+                    slot.depends.insert(
+                        relation.depends.begin(),
+                        relation.depends.end());
+                    if (slot.extractionRoot.empty()) {
+                        slot.extractionRoot =
+                            relation.extractionRoot;
+                    } else if (slot.extractionRoot !=
+                               relation.extractionRoot) {
+                        slot.depends.insert(
+                            relation.extractionRoot);
+                    }
+                }
+                std::unordered_set<std::string> kept;
+                for (const std::string& name :
+                     state.provenTuples) {
+                    if (branch.provenTuples.count(name)) {
+                        kept.insert(name);
+                    }
+                }
+                state.provenTuples = std::move(kept);
+                for (const auto& [name, proven] :
+                     branch.closurePairs) {
+                    const auto found =
+                        state.closurePairs.find(name);
+                    state.closurePairs[name] =
+                        found == state.closurePairs.end()
+                            ? proven
+                            : (found->second && proven);
+                }
+            },
+            valueProven);
+    }
+
+    // Closure-literal maker body: same proof with the
+    // closure parameters as inputs. The return pattern
+    // is the enclosing declaration's, which is the tuple
+    // shape the maker must yield for the pair proof to
+    // matter at the call.
+    bool provenIndependentTupleBody(
+        const Expr* bodyExpr, const BlockStmt* bodyBlock) {
+        // Reuse the declaration proof by wrapping the
+        // body in a synthetic walk: relations start from
+        // the closure parameters in `inputs`.
+        FnDecl synthetic;
+        synthetic.body = nullptr;
+        TupleEnv env;
+        for (const auto& [name, pattern] : inputs) {
+            (void)pattern;
+            Relation relation;
+            relation.isParameter = true;
+            relation.depends.insert(name);
+            env.relations[name] = relation;
+        }
+        // Only a direct tuple/if/pick tail is proven
+        // here; statement bodies stay conservative in
+        // the exported walk (the local checker proves
+        // those from the body it owns).
+        (void)env;
+        (void)synthetic;
+        if (bodyExpr) {
+            // A tuple literal of closure literals whose
+            // captures do not name each other: the
+            // elements have no binding names, so only an
+            // unknown element can break independence.
+            if (const auto* tuple =
+                    dynamic_cast<const TupleExpr*>(
+                        bodyExpr)) {
+                size_t fnDeep = 0;
+                for (size_t i = 0;
+                     i < tuple->elements.size(); ++i) {
+                    if (i < returnPattern.params.size() &&
+                        fnDeepPattern(
+                            returnPattern.params[i])) {
+                        ++fnDeep;
+                        if (!dynamic_cast<
+                                const ClosureExpr*>(
+                                tuple->elements[i].get())) {
+                            return false;
+                        }
+                    }
+                }
+                return fnDeep >= 2;
+            }
+        }
+        (void)bodyBlock;
+        return false;
+    }
+};
+
 void deriveExportedViewReturnSource(
     FunctionSignature& signature, const FnDecl* fn,
     const std::string& selfType,
@@ -5801,6 +6834,27 @@ void deriveExportedViewReturnSource(
     // carries nothing. The walk proves the exact source
     // parameter set; only an unproven walk falls back to
     // the conservative signature derivation.
+    if (fn && fn->body) {
+        ExportedSummaryWalk summaryWalk{context};
+        summaryWalk.returnPattern = signature.returnType;
+        size_t paramIndex = 0;
+        for (const FnParam& param : fn->params) {
+            if (param.isSelf) {
+                if (signature.receiverType.has_value()) {
+                    summaryWalk.inputs[param.name] =
+                        *signature.receiverType;
+                }
+            } else if (paramIndex <
+                       signature.paramTypes.size()) {
+                summaryWalk.inputs[param.name] =
+                    signature.paramTypes[paramIndex++];
+            }
+        }
+        signature.viewReturnProvenWritableSpan =
+            summaryWalk.provenWritableSpan(fn);
+        signature.tupleReturnProvenIndependent =
+            summaryWalk.provenIndependentTuple(fn);
+    }
     const bool returnCarries =
         typeMayCarryProvenance(signature.returnType);
     bool hasStoreTarget = false;

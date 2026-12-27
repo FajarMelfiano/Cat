@@ -1613,6 +1613,33 @@ ADMITTED = {
         FIXTURES / "revise_tuple_destructure_independent_native.cat",
         "1\n2\n4\n1\n2\n5\n1\n2\n6\n4\n5\n7\n"
         "true\ntrue\ntrue\nx\n"),
+    # Integrasi37 false-reject: destructuring an
+    # unproven closure tuple (parameter pair, contract
+    # maker pair, local maker/result pair, branch-mixed
+    # pair) guards each sibling until the extracted
+    # closure's last call; exact in both modes.
+    "tuple-destructure-unproven-native": (
+        FIXTURES / "revise_tuple_destructure_unproven_native.cat",
+        "1\n2\n0\n4\n1\n1\n2\n0\n5\n"
+        "true\ntrue\nx\nfalse\nfalse\n"),
+    # Integrasi37 false-reject: a plain Span returned
+    # from a call is proven writable from the callee
+    # body (local, forwarding, closure, branch merge,
+    # Maybe try_span forwarder, generic, method);
+    # storing a closure through it releases the captured
+    # source at the ultimate container's last call,
+    # exact in both modes.
+    "span-call-writable-native": (
+        FIXTURES / "revise_span_call_writable_native.cat",
+        "1\n4\n2\n5\n3\n6\n4\n7\n5\n8\n5\n6\n5\n"),
+    # Integrasi37 false-reject: an imported maker pair
+    # and Span forwarder carry their body proofs in the
+    # exported signatures, so the importer destructures
+    # and stores exact in both modes.
+    "imported-pair-span-workspace": (
+        FIXTURES / "revise_imported_pair_span_workspace"
+        / "main.cat",
+        "1\n2\n4\n1\n5\n2\n1\n6\n"),
     # Ratified 2026-12-27: a closure is never a Set/Map
     # key; identity is explicit. A wrapper shape keys on
     # its id field alone (hand-written Hash/Equal, equal

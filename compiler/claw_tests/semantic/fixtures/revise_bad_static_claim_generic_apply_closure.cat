@@ -1,0 +1,15 @@
+// A generic invoking helper handed a claiming
+// closure inside another closure claims the static
+// Pool when the outer closure is called: beside a
+// live handle of the same Pool it rejects CAT0202
+// at check, exactly as the non-generic helper does.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+fn gapply[T](f: fn() -> T) -> T { return f() }
+fn main() -> Int32 {
+    val outer = || gapply(|| claim_len())
+    var p = pool.take()
+    println(outer() + p.len())
+    return 0
+}
