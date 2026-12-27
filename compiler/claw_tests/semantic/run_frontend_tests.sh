@@ -4801,6 +4801,26 @@ run_check_pass "alias bound store" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_alias_bound_store_native.cat"
 run_check_pass "self store provenance" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_self_store_provenance_native.cat"
+# Integrasi43 false-reject: own-field reset, dispatch
+# chain forwarding, call-then-push, Map-literal wrap,
+# and 70-deep partial claim are exact (native
+# fixture); calling the stored closure after sibling
+# growth, a storing dispatch chain, a duplicate-key
+# Map wrap, and a full 70-deep claim stay CAT0202.
+run_check_pass "i43 false reject" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i43_false_reject_native.cat"
+run_check_fail "i43 call then push call" \
+  "$FIXTURE_DIR/revise_bad_i43_call_then_push_call.cat" \
+  "error[CAT0202]"
+run_check_fail "i43 dispatch chain store" \
+  "$FIXTURE_DIR/revise_bad_i43_dispatch_chain_store.cat" \
+  "error[CAT0202]"
+run_check_fail "i43 map wrap dup" \
+  "$FIXTURE_DIR/revise_bad_i43_map_wrap_dup.cat" \
+  "error[CAT0202]"
+run_check_fail "i43 claim depth full" \
+  "$FIXTURE_DIR/revise_bad_i43_claim_depth_full.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a
@@ -4823,6 +4843,48 @@ run_check_fail "self store escape param" \
 run_check_fail "self store dispatch go" \
   "$FIXTURE_DIR/revise_bad_self_store_dispatch_go.cat" \
   "error[CAT0202]"
+# Integrasi43 audit: store summaries through
+# carriers and forwarded dispatch name the ultimate
+# place -- a self-storing arm through a helper /
+# method / nested generic around bound dispatch, a
+# dispatch-created claimer, a get_mut payload
+# assign (claim and provenance twins), and Span
+# parameter / Span contract stores stay CAT0202.
+# The legal pairs run exact in the native fixture.
+run_check_pass "store carrier dispatch legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_store_carrier_dispatch_legal_native.cat"
+run_check_fail "self store dispatch wrapper go" \
+  "$FIXTURE_DIR/revise_bad_self_store_dispatch_wrapper_go.cat" \
+  "error[CAT0202]"
+run_check_fail "self store dispatch method go" \
+  "$FIXTURE_DIR/revise_bad_self_store_dispatch_method_go.cat" \
+  "error[CAT0202]"
+run_check_fail "self store dispatch nested go" \
+  "$FIXTURE_DIR/revise_bad_self_store_dispatch_nested_go.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim dispatch arm store" \
+  "$FIXTURE_DIR/revise_bad_static_claim_dispatch_arm_store.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim dispatch wrapper store" \
+  "$FIXTURE_DIR/revise_bad_static_claim_dispatch_wrapper_store.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim get mut assign store" \
+  "$FIXTURE_DIR/revise_bad_static_claim_get_mut_assign_store.cat" \
+  "error[CAT0202]"
+run_check_fail "span fn get mut assign store" \
+  "$FIXTURE_DIR/revise_bad_span_fn_get_mut_assign_store.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim span param store" \
+  "$FIXTURE_DIR/revise_bad_static_claim_span_param_store.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim span contract store" \
+  "$FIXTURE_DIR/revise_bad_static_claim_span_contract_store.cat" \
+  "error[CAT0202]"
+run_check_fail "self store dispatch workspace" \
+  "$FIXTURE_DIR/revise_bad_self_store_dispatch_workspace" \
+  "error[CAT0202]"
+run_check_pass "dispatch store workspace legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_dispatch_store_workspace"
 run_check_fail "alias sibling mutate" \
   "$FIXTURE_DIR/revise_bad_alias_sibling_mutate.cat" \
   "error[CAT0202]"

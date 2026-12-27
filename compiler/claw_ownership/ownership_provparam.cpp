@@ -601,14 +601,25 @@ OwnershipChecker::provParamScanCall(
         }
     }
     // Builtin container methods that never call the
-    // closures already stored in the receiver and never
-    // drop them: storing (push/alloc/insert/replace),
-    // view derivation (span/try_span/get/get_mut and
-    // their try_ forms), extraction that hands the
-    // element back (pop/remove), and plain reads
-    // (len/is_empty/capacity/contains). `reset` is
-    // deliberately absent: it drops every stored
-    // closure, so its receiver pair stays conservative.
+    // closures already stored in the receiver: storing
+    // (push/alloc/insert/replace), view derivation
+    // (span/try_span/get/get_mut and their try_ forms),
+    // extraction that hands the element back
+    // (pop/remove), plain reads
+    // (len/is_empty/capacity/contains), and `reset`.
+    // Reset drops every stored closure, but dropping a
+    // closure never calls it and Cat drop glue runs no
+    // user code: it only frees the environment and its
+    // owned captures, never reading through a borrowed
+    // view of a sibling field. A sibling closure that
+    // borrows a stored element's environment, and a
+    // live view into the receiver, are guarded by
+    // their own carrier tokens against this mutation
+    // of the receiver place, exactly as against a
+    // pop-and-drop method, so the receiver's own
+    // over-approximate root candidate is not a pair
+    // against the reset itself (`self.a.reset()` in a
+    // method over its own Arena/Pool field).
     const bool receiverBuiltin =
         methodSignature.has_value() &&
         methodSignature->isBuiltin &&
@@ -629,7 +640,8 @@ OwnershipChecker::provParamScanCall(
          methodSignature->name == "len" ||
          methodSignature->name == "is_empty" ||
          methodSignature->name == "capacity" ||
-         methodSignature->name == "contains");
+         methodSignature->name == "contains" ||
+         methodSignature->name == "reset");
     for (size_t s = 0; s < inputs.size(); ++s) {
         if (!inputs[s].mayHoldFn) {
             continue;
@@ -640,8 +652,9 @@ OwnershipChecker::provParamScanCall(
                 continue;
             }
             if (receiverBuiltin && s == 0 && m == 0) {
-                // The builtin does not call or drop the
-                // closures already in the receiver, so the
+                // The builtin does not call the closures
+                // already in the receiver (reset only
+                // drops them, see above), so the
                 // receiver container's own
                 // over-approximate root candidate is not a
                 // pair against the operation itself

@@ -32,6 +32,7 @@ std::string dispatchKey(const DispatchTerm& term, int depth) {
     std::string key = term.path + "\x1f" + term.resultPath +
         "\x1f" + std::to_string(term.depthDelta) + ":" +
         std::to_string(term.onlyDepth) + (term.effect ? "E" : "V") +
+        "S" + std::to_string(term.storeTarget) +
         "\x1f" +
         term.contractIdentity + "\x1f" + term.contractName +
         "\x1f" + term.methodName + "\x1f" +

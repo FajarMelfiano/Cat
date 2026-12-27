@@ -1827,6 +1827,56 @@ void SemanticAnalyzer::recordProvenanceStore(
         return;
     }
     auto sources = resolveViewSources(value);
+    // The exact slot this store writes, relative to the
+    // target root (`self.fs.push(f)` writes `fs[]`), when
+    // the root is a parameter or an owned local and the
+    // descent is member/index/borrow only. A local
+    // alias/carrier root (`val r = ref mut h.fs; r.push(f)`)
+    // names no ultimate slot here: unknown.
+    std::optional<std::vector<std::string>> storePlacePath;
+    {
+        std::vector<std::string> path;
+        const Expr* place = target;
+        bool descentKnown = true;
+        while (place &&
+               !dynamic_cast<const IdentExpr*>(place)) {
+            if (const auto* member =
+                    dynamic_cast<const MemberExpr*>(place)) {
+                path.insert(path.begin(), member->member);
+                place = member->object.get();
+            } else if (const auto* index =
+                           dynamic_cast<const IndexExpr*>(
+                               place)) {
+                path.insert(path.begin(), "[]");
+                place = index->object.get();
+            } else if (const auto* borrow =
+                           dynamic_cast<const BorrowExpr*>(
+                               place)) {
+                place = borrow->target.get();
+            } else {
+                descentKnown = false;
+                break;
+            }
+        }
+        const bool carrierRoot =
+            symbol->origin != BindingOrigin::Parameter &&
+            (symbol->type.viewKind == "ref mut" ||
+             symbol->type.viewKind == "ref" ||
+             symbol->type.name == "Span");
+        if (descentKnown && place && !carrierRoot) {
+            path.insert(path.end(), slotSuffix.begin(),
+                        slotSuffix.end());
+            storePlacePath = std::move(path);
+        }
+    }
+    const auto recordEquationPlace =
+        [&](StoreEffectEquation& equation) {
+            if (!storePlacePath.has_value()) {
+                equation.placePaths = std::nullopt;
+            } else if (equation.placePaths.has_value()) {
+                equation.placePaths->insert(*storePlacePath);
+            }
+        };
     if (sources.has_value() && !sources->unknown) {
         // Self/local provenance of the stored value,
         // spelled relative to the target root: a closure
@@ -1939,6 +1989,7 @@ void SemanticAnalyzer::recordProvenanceStore(
             }
             equation.sources = unionViewSources(
                 std::move(equation.sources), joined);
+            equation.placePaths = std::nullopt;
             if (const auto* valueIdent =
                     dynamic_cast<const IdentExpr*>(value)) {
                 if (const auto valueSymbol =
@@ -2014,6 +2065,7 @@ void SemanticAnalyzer::recordProvenanceStore(
                 }
                 equation.sources = unionViewSources(
                     std::move(equation.sources), joined);
+                equation.placePaths = std::nullopt;
                 if (const auto* valueIdent =
                         dynamic_cast<const IdentExpr*>(value)) {
                     if (const auto valueSymbol =
@@ -2063,6 +2115,7 @@ void SemanticAnalyzer::recordProvenanceStore(
                 currentStoreEffectEquations[*targetParam];
             equation.sources = unionViewSources(
                 std::move(equation.sources), poison);
+            equation.placePaths = std::nullopt;
             equation.node = node;
             return;
         }
@@ -2070,6 +2123,7 @@ void SemanticAnalyzer::recordProvenanceStore(
             currentStoreEffectEquations[*targetParam];
         equation.sources = unionViewSources(
             std::move(equation.sources), *sources);
+        recordEquationPlace(equation);
         if (const auto* valueIdent =
                 dynamic_cast<const IdentExpr*>(value)) {
             if (const auto valueSymbol =
@@ -2097,6 +2151,15 @@ void SemanticAnalyzer::recordProvenanceStore(
         auto& local =
             currentLocalStoreSources[symbol->backendBindingKey];
         local = unionViewSources(std::move(local), joined);
+        auto& localPlaces = currentLocalStorePlacePaths
+            .try_emplace(symbol->backendBindingKey,
+                         std::set<std::vector<std::string>>{})
+            .first->second;
+        if (!storePlacePath.has_value()) {
+            localPlaces = std::nullopt;
+        } else if (localPlaces.has_value()) {
+            localPlaces->insert(*storePlacePath);
+        }
         if (const auto* valueIdent =
                 dynamic_cast<const IdentExpr*>(value)) {
             if (const auto valueSymbol =
@@ -2462,6 +2525,14 @@ void SemanticAnalyzer::recordCallStoreEffects(
             }
             StoreForward forward;
             forward.calleeIdentity = signature->identity;
+            if (const auto instantiation =
+                    analysisResult.callInstantiations.find(
+                        call);
+                instantiation !=
+                analysisResult.callInstantiations.end()) {
+                forward.calleeTypeArgs =
+                    instantiation->second.typeArgs;
+            }
             if (isBoundDispatch) {
                 forward.contractName =
                     methodSignature->contractName;
@@ -2476,6 +2547,55 @@ void SemanticAnalyzer::recordCallStoreEffects(
             forward.inputs = inputs;
             forward.inputLocalKeys = inputLocalKeys;
             forward.node = call;
+            {
+                std::vector<std::string> path;
+                const Expr* place = target;
+                bool descentKnown = true;
+                while (place &&
+                       !dynamic_cast<const IdentExpr*>(
+                           place)) {
+                    if (const auto* member =
+                            dynamic_cast<const MemberExpr*>(
+                                place)) {
+                        path.insert(path.begin(),
+                                    member->member);
+                        place = member->object.get();
+                    } else if (const auto* index =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       place)) {
+                        path.insert(path.begin(), "[]");
+                        place = index->object.get();
+                    } else if (const auto* borrow =
+                                   dynamic_cast<
+                                       const BorrowExpr*>(
+                                       place)) {
+                        place = borrow->target.get();
+                    } else {
+                        descentKnown = false;
+                        break;
+                    }
+                }
+                const IdentExpr* placeRoot =
+                    storeTargetRoot(target);
+                const auto placeSymbol =
+                    placeRoot
+                        ? lookupSymbol(placeRoot->name)
+                        : nullptr;
+                const bool carrierRoot =
+                    placeSymbol &&
+                    placeSymbol->origin !=
+                        BindingOrigin::Parameter &&
+                    (placeSymbol->type.viewKind ==
+                         "ref mut" ||
+                     placeSymbol->type.viewKind == "ref" ||
+                     placeSymbol->type.name == "Span");
+                if (descentKnown && place && placeSymbol &&
+                    !carrierRoot) {
+                    forward.targetPlacePath =
+                        std::move(path);
+                }
+            }
             const IdentExpr* root = storeTargetRoot(target);
             const auto symbol =
                 root ? lookupSymbol(root->name) : nullptr;
@@ -2684,6 +2804,12 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                  std::set<std::vector<std::string>>>
             localPaths;
         std::set<std::string> staticClaims;
+        // Store slots inside the target place; empty set
+        // is no store recorded, nullopt is a store whose
+        // slot could not be named.
+        std::optional<std::set<std::vector<std::string>>>
+            placePaths =
+                std::set<std::vector<std::string>>{};
         bool unknown = false;
         bool proven = true;
     };
@@ -2717,9 +2843,15 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
             const ViewSourceExpr& expr,
             const std::string& localKey, EvaluatedStore& out,
             const std::set<std::vector<std::string>>& suffixes =
-                {{}}) {
-            const auto [bindings, bounds] =
+                {{}},
+            const std::unordered_map<std::string,
+                                     ResolvedType>*
+                bindingsOverride = nullptr) {
+            const auto [declaredBindings, bounds] =
                 declarationBindings(identity);
+            const auto& bindings = bindingsOverride
+                ? *bindingsOverride
+                : declaredBindings;
             bool stable = true;
             const auto evaluated = evaluateViewSourceEquation(
                 expr, bindings, bounds, {}, &stable);
@@ -2832,6 +2964,36 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
         };
     for (int round = 0; round < 256; ++round) {
         bool changed = false;
+        // Merge store slots `add` (relative to a callee
+        // target place) into `target`, prefixed by the
+        // place that target occupies in this frame. An
+        // empty add set is no store and merges nothing; a
+        // nullopt add or prefix poisons the place to
+        // unknown, never guessed.
+        const auto mergePlace =
+            [](EvaluatedStore& target,
+               const std::optional<
+                   std::set<std::vector<std::string>>>& add,
+               const std::optional<std::vector<std::string>>&
+                   prefix) {
+                if (add.has_value() && add->empty()) {
+                    return;
+                }
+                if (!add.has_value() || !prefix.has_value()) {
+                    target.placePaths = std::nullopt;
+                    return;
+                }
+                if (!target.placePaths.has_value()) {
+                    return;
+                }
+                for (const auto& path : *add) {
+                    std::vector<std::string> full = *prefix;
+                    full.insert(full.end(), path.begin(),
+                                path.end());
+                    target.placePaths->insert(
+                        std::move(full));
+                }
+            };
         const auto mergeInto =
             [&](EvaluatedStore& target,
                 const EvaluatedStore& add) {
@@ -2868,6 +3030,8 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                 target.staticClaims.insert(
                     add.staticClaims.begin(),
                     add.staticClaims.end());
+                mergePlace(target, add.placePaths,
+                           std::vector<std::string>{});
                 target.unknown = target.unknown || add.unknown;
                 target.proven = target.proven && add.proven;
                 changed = changed ||
@@ -2877,15 +3041,58 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                     target.localPaths != before.localPaths ||
                     target.staticClaims !=
                         before.staticClaims ||
+                    target.placePaths != before.placePaths ||
                     target.unknown != before.unknown ||
                     target.proven != before.proven;
             };
-        const auto evalForward =
+        // Memoized re-evaluations for this round: a
+        // recursive generic impl forwarding through
+        // several bound dispatches otherwise re-evaluates
+        // exponentially in the depth cap (integrasi43
+        // audit). The key carries the chain flag: a
+        // per-call specialization re-evaluation may
+        // resolve forward chains the generic fixpoint
+        // must not (integrasi43 false-reject).
+        std::map<std::string, EvaluatedStore> reevalCache;
+        std::set<std::string> reevalInProgress;
+        // Re-evaluate one declaration's store effect (or
+        // local container) at concrete type bindings, for
+        // a generic forward chain (`go2[T]` forwarding to
+        // `go[T]` forwarding to bound dispatch): the
+        // generic fixpoint effect stays conservative, the
+        // instantiation resolves every level. Defined
+        // below, after evalForward. The chain flag says
+        // whether inner forwards may resolve through
+        // their recorded instantiation (per-call
+        // specialization only); the audit re-evaluation
+        // below runs in both contexts but only through
+        // the type arguments captured on the forward
+        // itself, never the recorded instantiation.
+        std::function<EvaluatedStore(
+            const std::string&, size_t,
+            const std::unordered_map<std::string,
+                                     ResolvedType>&,
+            int, std::set<std::string>, bool)>
+            evalEffectAt;
+        std::function<EvaluatedStore(
+            const std::string&, const std::string&,
+            const std::unordered_map<std::string,
+                                     ResolvedType>&,
+            int, std::set<std::string>, bool)>
+            evalLocalAt;
+        const std::function<void(
+            const StoreForward&, EvaluatedStore&,
+            const std::unordered_map<std::string,
+                                     ResolvedType>&,
+            const std::string&, int,
+            std::set<std::string>, bool)>
+            evalForward =
             [&](const StoreForward& forward,
                 EvaluatedStore& out,
                 const std::unordered_map<
                     std::string, ResolvedType>& bindings,
-                const std::string& ownerIdentity) {
+                const std::string& ownerIdentity, int depth,
+                std::set<std::string> visiting, bool chain) {
                 // Bound dispatch resolves to the
                 // admitted implementation once the
                 // receiver pattern is concrete (per-call
@@ -3002,7 +3209,8 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                                                   .inputLocalKeys
                                                       [source]
                                             : std::string{},
-                                        out, suffixes);
+                                        out, suffixes,
+                                        &bindings);
                                 }
                             }
                             out.staticClaims.insert(
@@ -3010,12 +3218,17 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                                     .begin(),
                                 effect->second.staticClaims
                                     .end());
+                            mergePlace(
+                                out,
+                                effect->second.placePaths,
+                                forward.targetPlacePath);
                         }
                         return;
                     }
                     // Unproven callee: it may store any
                     // may-carry input into the target.
                     out.proven = false;
+                    out.placePaths = std::nullopt;
                     for (size_t i = 0;
                          i < forward.inputs.size(); ++i) {
                         if (!forward.inputs[i].unknown ||
@@ -3024,14 +3237,209 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                             evaluateInput(
                                 ownerIdentity, forward.inputs[i],
                                 forward.inputLocalKeys[i],
-                                out);
+                                out, {{}}, &bindings);
                         }
                     }
                     return;
                 }
-                const EvaluatedStore& calleeEffect =
+                // Re-evaluate a generic callee's equation
+                // at concrete bindings instead of reading
+                // only its conservative generic effect,
+                // which left wrappers unproven (ownership
+                // adoption cannot guard an unproven
+                // self-store, integrasi43 audit) and lost
+                // the instantiation specialization of a
+                // forward chain (integrasi43
+                // false-reject). Two triggers, one
+                // re-evaluation path (evalEffectAt, so
+                // locals, store slots, and binding-aware
+                // sources stay exact in both):
+                //
+                // Audit: the forward carries the type
+                // arguments captured when its equation
+                // was recorded (`run_arm[Holder](h)` in a
+                // concrete helper, `run_arm[T](v)` under a
+                // concrete specialization of the outer
+                // generic). Captured arguments are this
+                // call site's own, so this trigger is
+                // sound in the generic fixpoint too.
+                //
+                // False-reject: a per-call specialization
+                // chain (`go2[T]` forwarding to `go[T]`
+                // forwarding to bound dispatch) composes
+                // the forward node's recorded
+                // instantiation with this frame's
+                // bindings. Only in chain context: the
+                // recorded instantiation is whichever
+                // concrete call was analyzed last, so
+                // chaining in the generic fixpoint would
+                // let one instantiation's effect (a
+                // storing Stash) contaminate the generic
+                // effect every other call reads.
+                EvaluatedStore calleeEffect =
                     evaluatedEffects[effectiveIdentity]
                                     [forward.targetParam];
+                bool reevaluated = false;
+                if (!forward.calleeTypeArgs.empty() &&
+                    depth < 16) {
+                    std::unordered_map<std::string,
+                                       ResolvedType>
+                        calleeBindings;
+                    if (const FunctionSignature* calleeDecl =
+                            findSignatureByIdentity(
+                                effectiveIdentity)) {
+                        for (size_t i = 0;
+                             i <
+                                 forward.calleeTypeArgs
+                                     .size() &&
+                             i < calleeDecl->typeParams.size();
+                             ++i) {
+                            calleeBindings
+                                [calleeDecl->typeParams[i]] =
+                                substituteType(
+                                    forward.calleeTypeArgs[i],
+                                    bindings);
+                        }
+                    }
+                    // Identity bindings re-evaluate to
+                    // the generic effect already read
+                    // above; only a binding that changes
+                    // a parameter (concrete type or a
+                    // different parameter) can resolve a
+                    // dispatch the generic body could not.
+                    bool bindingChanges = false;
+                    for (const auto& [param, bound] :
+                         calleeBindings) {
+                        if (!bound.isGeneric ||
+                            bound.name != param) {
+                            bindingChanges = true;
+                        }
+                    }
+                    if (bindingChanges) {
+                        const std::function<std::string(
+                            const ResolvedType&)>
+                            serializeType =
+                            [&](const ResolvedType& type) {
+                                std::string key = type.name;
+                                key += type.isGeneric ? "?"
+                                                      : "!";
+                                key += type.nominalIdentity;
+                                key += "<";
+                                for (const ResolvedType&
+                                         param : type.params) {
+                                    key +=
+                                        serializeType(param);
+                                    key += ",";
+                                }
+                                key += ">";
+                                return key;
+                            };
+                        std::string reevalKey =
+                            effectiveIdentity + "|" +
+                            std::to_string(
+                                forward.targetParam) +
+                            (chain ? "|chain" : "|generic");
+                        for (const auto& [param, bound] :
+                             calleeBindings) {
+                            reevalKey += "|" + param + "=" +
+                                serializeType(bound);
+                        }
+                        if (const auto cached =
+                                reevalCache.find(reevalKey);
+                            cached != reevalCache.end()) {
+                            calleeEffect = cached->second;
+                            reevaluated = true;
+                        } else if (!reevalInProgress.contains(
+                                       reevalKey)) {
+                            // A recursive generic impl
+                            // (`Pair[T]` dispatching to
+                            // its inner `T`) re-entering
+                            // the same key keeps the
+                            // generic effect,
+                            // conservative, instead of
+                            // re-evaluating to the depth
+                            // cap at every branch.
+                            reevalInProgress.insert(reevalKey);
+                            // Re-evaluation is a pure read
+                            // of the equations: its merges
+                            // must not mark the fixpoint
+                            // changed every round.
+                            const bool changedBefore = changed;
+                            calleeEffect = evalEffectAt(
+                                effectiveIdentity,
+                                forward.targetParam,
+                                calleeBindings, depth + 1,
+                                visiting, chain);
+                            changed = changedBefore;
+                            reevalCache[reevalKey] =
+                                calleeEffect;
+                            reevalInProgress.erase(reevalKey);
+                            reevaluated = true;
+                        }
+                    }
+                }
+                if (!reevaluated && chain && depth < 16 &&
+                    forward.node) {
+                    const FunctionSignature* calleeDecl =
+                        findSignatureByIdentity(
+                            effectiveIdentity);
+                    const auto* forwardCall =
+                        dynamic_cast<const CallExpr*>(
+                            forward.node);
+                    const auto instantiation =
+                        forwardCall
+                            ? analysisResult
+                                  .callInstantiations.find(
+                                      forwardCall)
+                            : analysisResult
+                                  .callInstantiations.end();
+                    if (calleeDecl &&
+                        !calleeDecl->typeParams.empty() &&
+                        instantiation !=
+                            analysisResult
+                                .callInstantiations.end()) {
+                        std::unordered_map<
+                            std::string, ResolvedType>
+                            composed;
+                        bool anyConcrete = false;
+                        const auto& typeArgs =
+                            instantiation->second.typeArgs;
+                        for (size_t i = 0;
+                             i < calleeDecl->typeParams.size() &&
+                             i < typeArgs.size();
+                             ++i) {
+                            ResolvedType arg =
+                                substituteType(typeArgs[i],
+                                               bindings);
+                            anyConcrete = anyConcrete ||
+                                !arg.isGeneric;
+                            composed[calleeDecl
+                                         ->typeParams[i]] =
+                                std::move(arg);
+                        }
+                        std::string visitKey =
+                            effectiveIdentity + ":" +
+                            std::to_string(
+                                forward.targetParam);
+                        for (const auto& [param, arg] :
+                             composed) {
+                            visitKey += "|" + param + "=" +
+                                arg.describeQualified();
+                        }
+                        if (anyConcrete &&
+                            composed.size() ==
+                                calleeDecl->typeParams
+                                    .size() &&
+                            !visiting.contains(visitKey)) {
+                            visiting.insert(visitKey);
+                            calleeEffect = evalEffectAt(
+                                effectiveIdentity,
+                                forward.targetParam,
+                                composed, depth + 1,
+                                visiting, true);
+                        }
+                    }
+                }
                 if (calleeEffect.unknown) {
                     out.unknown = true;
                 }
@@ -3068,19 +3476,134 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                                         .size()
                                 ? forward.inputLocalKeys[source]
                                 : std::string{},
-                            out, suffixes);
+                            out, suffixes, &bindings);
                     }
                 }
                 out.staticClaims.insert(
                     calleeEffect.staticClaims.begin(),
                     calleeEffect.staticClaims.end());
+                mergePlace(out, calleeEffect.placePaths,
+                           forward.targetPlacePath);
             };
+        evalLocalAt =
+            [&](const std::string& identity,
+                const std::string& key,
+                const std::unordered_map<
+                    std::string, ResolvedType>& bindings,
+                int depth,
+                std::set<std::string> visiting, bool chain)
+                -> EvaluatedStore {
+            EvaluatedStore out;
+            const auto record =
+                storeEffectEquations.find(identity);
+            if (record == storeEffectEquations.end() ||
+                depth >= 16) {
+                return evaluatedLocals[identity][key];
+            }
+            std::string visitKey = identity + ":local:" + key;
+            for (const auto& [param, arg] : bindings) {
+                visitKey += "|" + param + "=" +
+                    arg.describeQualified();
+            }
+            if (!visiting.insert(visitKey).second) {
+                return evaluatedLocals[identity][key];
+            }
+            if (const auto sources =
+                    record->second.localSources.find(key);
+                sources !=
+                record->second.localSources.end()) {
+                evaluateInput(identity, sources->second, "",
+                              out, {{}}, &bindings);
+            }
+            if (const auto places =
+                    record->second.localPlacePaths.find(key);
+                places !=
+                record->second.localPlacePaths.end()) {
+                mergePlace(out, places->second,
+                           std::vector<std::string>{});
+            }
+            if (const auto sourceKeys =
+                    record->second.localSourceKeys.find(key);
+                sourceKeys !=
+                record->second.localSourceKeys.end()) {
+                for (const std::string& sourceKey :
+                     sourceKeys->second) {
+                    mergeInto(out,
+                              evalLocalAt(identity,
+                                          sourceKey,
+                                          bindings,
+                                          depth + 1,
+                                          visiting, chain));
+                }
+            }
+            if (const auto forwards =
+                    record->second.localForwards.find(key);
+                forwards !=
+                record->second.localForwards.end()) {
+                for (const StoreForward& forward :
+                     forwards->second) {
+                    EvaluatedStore add;
+                    evalForward(forward, add, bindings,
+                                identity, depth, visiting,
+                                chain);
+                    mergeInto(out, add);
+                }
+            }
+            return out;
+        };
+        evalEffectAt =
+            [&](const std::string& identity, size_t place,
+                const std::unordered_map<
+                    std::string, ResolvedType>& bindings,
+                int depth,
+                std::set<std::string> visiting, bool chain)
+                -> EvaluatedStore {
+            EvaluatedStore out;
+            const auto record =
+                storeEffectEquations.find(identity);
+            if (record == storeEffectEquations.end()) {
+                return out;
+            }
+            const auto equation =
+                record->second.effects.find(place);
+            if (equation == record->second.effects.end()) {
+                return out;
+            }
+            evaluateInput(identity,
+                          equation->second.sources, "",
+                          out, {{}}, &bindings);
+            mergePlace(out, equation->second.placePaths,
+                       std::vector<std::string>{});
+            for (const std::string& key :
+                 equation->second.sourceLocalKeys) {
+                mergeInto(out,
+                          evalLocalAt(identity, key,
+                                      bindings, depth,
+                                      visiting, chain));
+            }
+            for (const StoreForward& forward :
+                 equation->second.forwards) {
+                EvaluatedStore add;
+                evalForward(forward, add, bindings,
+                            identity, depth, visiting,
+                            chain);
+                mergeInto(out, add);
+            }
+            return out;
+        };
         for (const auto& [identity, record] :
              storeEffectEquations) {
             for (const auto& [key, sources] :
                  record.localSources) {
                 EvaluatedStore add;
                 evaluateInput(identity, sources, "", add);
+                if (const auto places =
+                        record.localPlacePaths.find(key);
+                    places !=
+                    record.localPlacePaths.end()) {
+                    mergePlace(add, places->second,
+                               std::vector<std::string>{});
+                }
                 mergeInto(evaluatedLocals[identity][key], add);
             }
             for (const auto& [key, sourceKeys] :
@@ -3095,9 +3618,10 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                  record.localForwards) {
                 for (const StoreForward& forward : forwards) {
                     EvaluatedStore add;
-                    evalForward(forward, add,
-                                declarationBindings(identity).first,
-                                identity);
+                    evalForward(
+                        forward, add,
+                        declarationBindings(identity).first,
+                        identity, 0, {}, false);
                     mergeInto(evaluatedLocals[identity][key],
                               add);
                 }
@@ -3107,6 +3631,8 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                 EvaluatedStore add;
                 evaluateInput(identity, equation.sources, "",
                               add);
+                mergePlace(add, equation.placePaths,
+                           std::vector<std::string>{});
                 for (const std::string& key :
                      equation.sourceLocalKeys) {
                     mergeInto(
@@ -3114,9 +3640,10 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                 }
                 for (const StoreForward& forward :
                      equation.forwards) {
-                    evalForward(forward, add,
-                                declarationBindings(identity).first,
-                                identity);
+                    evalForward(
+                        forward, add,
+                        declarationBindings(identity).first,
+                        identity, 0, {}, false);
                 }
                 mergeInto(evaluatedEffects[identity][place],
                           add);
@@ -3157,24 +3684,10 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                 bool proven = true;
                 for (const auto& [place, equation] :
                      record->second.effects) {
-                    EvaluatedStore out;
-                    evaluateInput(base->identity, equation.sources,
-                                  std::string{}, out);
-                    for (const auto& key :
-                         equation.sourceLocalKeys) {
-                        const auto local =
-                            evaluatedLocals[base->identity].find(key);
-                        if (local !=
-                            evaluatedLocals[base->identity].end()) {
-                            mergeInto(out, local->second);
-                        }
-                    }
-                    for (const auto& forward : equation.forwards) {
-                        EvaluatedStore add;
-                        evalForward(forward, add, bindings,
-                                    base->identity);
-                        mergeInto(out, add);
-                    }
+                    (void)equation;
+                    EvaluatedStore out = evalEffectAt(
+                        base->identity, place, bindings, 0,
+                        {}, true);
                     if (!out.localPaths.empty()) {
                         proven = false;
                     }
@@ -3183,6 +3696,7 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                     effect.sourcePaths = out.sourcePaths;
                     effect.selfPaths = out.selfPaths;
                     effect.staticClaims = out.staticClaims;
+                    effect.placePaths = out.placePaths;
                     specialized[place] = std::move(effect);
                     proven = proven && out.proven && !out.unknown;
                 }
@@ -3296,6 +3810,7 @@ void SemanticAnalyzer::refineViewReturnSummaries() {
                     effect.selfPaths = evaluated.selfPaths;
                     effect.staticClaims =
                         evaluated.staticClaims;
+                    effect.placePaths = evaluated.placePaths;
                     signature.storeEffects[place] =
                         std::move(effect);
                     signature.storeEffectsProven =

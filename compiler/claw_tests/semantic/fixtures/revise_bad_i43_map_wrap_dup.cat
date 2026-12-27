@@ -1,0 +1,21 @@
+// Integrasi43: a duplicate Map literal key drops
+// the first entry, whose environment the sibling
+// borrows, so the wrap stays CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+fn probe(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Map[Int32, fn() -> fn() -> Bool] =
+        map { 1: m, 1: || (|| true) }
+    println(makers.len())
+    println(f())
+    return 0
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(probe((m, f)))
+    return 0
+}

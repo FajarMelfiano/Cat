@@ -1459,6 +1459,48 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                                 assign->value.get(),
                                 state.backendBindingKey,
                                 closureFrameDepth, ident->name);
+                            // The stored value lives in
+                            // the ultimate container the
+                            // carrier writes through
+                            // (`slot = claimer` from
+                            // `get_mut`), not in the
+                            // carrier binding that dies
+                            // with its branch: adopt the
+                            // capture guard and claim
+                            // summary there too, at the
+                            // carrier's place, or
+                            // mutating the captured owner
+                            // / claiming beside a live
+                            // handle after extraction
+                            // read stale storage / panicked
+                            // (integrasi43 audit).
+                            recordClaimSummary(
+                                state.backendBindingKey,
+                                ident->name,
+                                claimSummaryOf(
+                                    assign->value.get()));
+                            for (const auto& [ultimateKey,
+                                              ultimateName,
+                                              ultimatePath] :
+                                 successorUltimatePlaces(
+                                     ident)) {
+                                if (ultimateKey ==
+                                    state.backendBindingKey) {
+                                    continue;
+                                }
+                                adoptClosureValue(
+                                    assign->value.get(),
+                                    ultimateKey,
+                                    closureFrameDepth,
+                                    ultimateName);
+                                recordClaimSummary(
+                                    ultimateKey, ultimateName,
+                                    prefixedClaimSummary(
+                                        claimSummaryOf(
+                                            assign->value
+                                                .get()),
+                                        ultimatePath));
+                            }
                             if (const auto targetPosition =
                                     findBindingPosition(
                                         state.bindingIdentity)) {
@@ -1710,20 +1752,27 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     // alias, exactly as the direct place
                     // store guards its root.
                     auto targets =
-                        successorUltimateRoots(rootIdent);
+                        successorUltimatePlaces(rootIdent);
                     if (targets.empty()) {
-                        targets.push_back(
-                            {rootIt->second.backendBindingKey,
-                             rootIdent->name});
+                        targets.emplace_back(
+                            rootIt->second.backendBindingKey,
+                            rootIdent->name, std::string{});
                     }
-                    for (const auto& [targetKey, targetName] :
+                    for (const auto& [targetKey, targetName,
+                                      targetPlace] :
                          targets) {
                         // The stored closure's claim summary
                         // travels to the place, so calling
                         // `holder.f()` stamps the root exactly
                         // as calling the maker result did.
+                        // Through a carrier (`row[0] = f`
+                        // from `get_mut`) the place is the
+                        // carrier's place in the ultimate
+                        // container plus the store path.
+                        const std::string totalPath =
+                            targetPlace + placePath;
                         recordClaimSummary(
-                            targetKey + "|" + placePath, {},
+                            targetKey + "|" + totalPath, {},
                             claimSummaryOf(assign->value.get()));
                         // The root binding's own summary
                         // carries the place claim too, so
@@ -1733,7 +1782,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                             prefixedClaimSummary(
                                 claimSummaryOf(
                                     assign->value.get()),
-                                placePath));
+                                totalPath));
                         duplicateClosureCaptureTokens(
                             assign->value.get(), targetKey);
                         if (!dynamic_cast<IdentExpr*>(

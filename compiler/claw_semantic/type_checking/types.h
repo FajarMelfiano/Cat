@@ -422,6 +422,18 @@ struct FnClaimSummary {
         // nested summary: a dispatch returning a view
         // that claims through the implementation.
         bool effect = false;
+        // When >= 0, this term names what the dispatch
+        // may have stored into that input place (the
+        // receiver counting as input 0), not the
+        // returned value: the implementation's store
+        // summary for that place, read at `resultPath`
+        // inside it. An implementation that creates a
+        // claimer itself and stores it into its
+        // receiver (`arm` pushing `|| claim()`) names
+        // no argument summary, so unioning argument
+        // summaries into the receiver lost the claim
+        // entirely (integrasi43 audit).
+        int storeTarget = -1;
         std::string contractName;
         std::string contractIdentity;
         std::string methodName;
@@ -641,10 +653,16 @@ struct ClaimEffectSummary {
 // at the cap, so a full invocation beside a live
 // handle still rejects. Saturation is conservative
 // only for a partial invocation that stops exactly
-// at the cap while the claim sits deeper; the cap
-// is far past ordinary nesting so that shape stays
-// exact for realistic programs.
-inline constexpr size_t kMaxClaimDepth = 64;
+// at the cap while the claim sits deeper. The cap
+// matches the parser's source-nesting limit (256):
+// a claim depth a program can spell is bounded by
+// the nested closure literals or the nested `fn`
+// return type that carries it, both of which the
+// parser already bounds at 256, so every spellable
+// partial invocation is exact and saturation only
+// absorbs depths a recursive summary composition
+// invents past anything the source can name.
+inline constexpr size_t kMaxClaimDepth = 256;
 FnClaimSummary unknownClaimSummary();
 void unionClaimSummary(FnClaimSummary& target,
                        const FnClaimSummary& source);
@@ -865,6 +883,19 @@ struct FunctionSignature {
         // than of a named input.
         std::set<std::vector<std::string>> selfPaths;
         std::set<std::string> staticClaims;
+        // Places inside the target parameter the stored
+        // value may land in (`arm` stores into `self.fs`
+        // at path `fs[]`), when every store in the
+        // defining body named its slot exactly. Nullopt
+        // is unknown (a carrier write-through, an
+        // unproven import): the caller then guards the
+        // whole target root. A known place lets the
+        // self-guard release once that place's last use
+        // passes, even while a disjoint sibling field of
+        // the root is still used (call-then-push after
+        // `arm`).
+        std::optional<std::set<std::vector<std::string>>>
+            placePaths;
     };
     std::map<size_t, StoreEffect> storeEffects;
     bool storeEffectsProven = false;
