@@ -4004,6 +4004,17 @@ run_check_pass "70-deep nested closure claim with no live handle stays accepted"
   "$FIXTURE_DIR/revise_static_claim_deep_unknown_legal.cat"
 run_check_pass "20-deep partial invocation beside live handle stays accepted" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_claim_depth_partial_legal_native.cat"
+run_check_fail "maker closure returning dispatch beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_maker_closure_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_maker_closure_dispatch::pool\` while \`revise_bad_static_claim_maker_closure_dispatch::pool\` is still borrowed."
+run_check_fail "method helper-of-helper dispatch+claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_method_helper_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_method_helper_dispatch::pool\` while \`revise_bad_static_claim_method_helper_dispatch::pool\` is still borrowed."
+run_check_fail "imported method helper-of-helper dispatch+claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_method_helper/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_pass "maker closure and method helper legal pairs stay accepted" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_static_claim_maker_method_legal_native.cat"
 
 run_check_pass "temporary carrier by-value argument stays accepted" \
   "$FIXTURE_DIR/revise_borrow_carrier_temporary_argument.cat"

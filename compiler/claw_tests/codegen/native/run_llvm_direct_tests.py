@@ -1674,6 +1674,14 @@ ADMITTED = {
         FIXTURES
         / "revise_static_claim_branch_return_legal_native.cat",
         "12\n"),
+    # Integrasi40 audit: maker closure returning a
+    # dispatch closure and a plain method forwarding
+    # dispatch+claimer to a helper beside a different
+    # Pool stay exact in both modes.
+    "static-claim-maker-method-legal-native": (
+        FIXTURES
+        / "revise_static_claim_maker_method_legal_native.cat",
+        "12\n"),
     # Integrasi39 false-reject: a 20-deep nested
     # claiming closure invoked only partially beside a
     # live handle of the same Pool does not claim yet;

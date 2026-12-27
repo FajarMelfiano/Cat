@@ -1453,18 +1453,21 @@ private:
                         key.dep = {innerPath, inner,
                                    delta + innerDelta};
                         if (innerDep.args.empty() &&
-                            innerDep.identityPlaceholder &&
-                            inner == input) {
-                            // The input is this parameter
+                            innerDep.identityPlaceholder) {
+                            // The input is a parameter seed
                             // itself (`call_with2(g, f)`
                             // forwarding to
-                            // `call_with(g, f)`): invoking
+                            // `call_with(g, f)`, or a method
+                            // forwarding its dispatch
+                            // parameter, whose seed index is
+                            // shifted by `self`): invoking
                             // it with the recorded
                             // arguments is invoking the
                             // seed with them, substituted
-                            // into this namespace. Dropping
-                            // them exported a dispatch
-                            // invoked with nothing.
+                            // into this namespace, whatever
+                            // index the seed carries here.
+                            // Dropping them exported a
+                            // dispatch invoked with nothing.
                             const auto argsIt =
                                 effects.paramArgs.find(dep);
                             if (argsIt !=
