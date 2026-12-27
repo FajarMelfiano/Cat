@@ -408,6 +408,77 @@ std::optional<std::set<size_t>> evaluateViewSources(
 // resolves the one admitted implementation at the
 // instantiation instead of guessing a root.
 struct FnClaimSummary {
+    // A dependency's recorded invocation arguments,
+    // shared copy-on-write: dependencies are copied
+    // into a set per claim depth (a wildcard
+    // dependency materializes at every depth up to
+    // the saturation cap), per fixpoint pass, and per
+    // union, and a plain vector deep-copied every
+    // argument summary -- maps, sets, and nested
+    // dependencies included -- on each copy. The
+    // arguments are only ever replaced whole or
+    // appended to before the dependency is published,
+    // so sharing with detach-on-append is exact.
+    class SharedClaimArgs {
+        std::shared_ptr<const std::vector<FnClaimSummary>>
+            args_;
+
+    public:
+        SharedClaimArgs() = default;
+        SharedClaimArgs(
+            const std::vector<FnClaimSummary>& args)
+            : args_(args.empty()
+                        ? nullptr
+                        : std::make_shared<
+                              const std::vector<
+                                  FnClaimSummary>>(args)) {}
+        SharedClaimArgs(std::vector<FnClaimSummary>&& args)
+            : args_(args.empty()
+                        ? nullptr
+                        : std::make_shared<
+                              const std::vector<
+                                  FnClaimSummary>>(
+                              std::move(args))) {}
+        SharedClaimArgs& operator=(
+            const std::vector<FnClaimSummary>& args) {
+            *this = SharedClaimArgs(args);
+            return *this;
+        }
+        SharedClaimArgs& operator=(
+            std::vector<FnClaimSummary>&& args) {
+            *this = SharedClaimArgs(std::move(args));
+            return *this;
+        }
+        bool empty() const { return !args_ || args_->empty(); }
+        size_t size() const { return args_ ? args_->size() : 0; }
+        const FnClaimSummary& operator[](size_t index) const {
+            return (*args_)[index];
+        }
+        auto begin() const {
+            static const std::vector<FnClaimSummary> none;
+            return args_ ? args_->begin() : none.begin();
+        }
+        auto end() const {
+            static const std::vector<FnClaimSummary> none;
+            return args_ ? args_->end() : none.end();
+        }
+        void push_back(const FnClaimSummary& arg) {
+            std::vector<FnClaimSummary> next =
+                args_ ? *args_
+                      : std::vector<FnClaimSummary>{};
+            next.push_back(arg);
+            *this = SharedClaimArgs(std::move(next));
+        }
+        // The plain vector, for the places that store
+        // the arguments in their own container.
+        const std::vector<FnClaimSummary>& vec() const {
+            static const std::vector<FnClaimSummary> none;
+            return args_ ? *args_ : none;
+        }
+        operator const std::vector<FnClaimSummary>&() const {
+            return vec();
+        }
+    };
     struct DispatchTerm {
         std::string path;
         std::string resultPath;
@@ -475,7 +546,7 @@ struct FnClaimSummary {
         std::string path;
         size_t input = 0;
         int delta = 0;
-        std::vector<FnClaimSummary> args;
+        SharedClaimArgs args;
         std::string placeholderId;
         // True only for the seed identity dependency
         // itself, before any invocation is recorded on
@@ -664,7 +735,13 @@ struct ClaimEffectSummary {
 // invents past anything the source can name.
 inline constexpr size_t kMaxClaimDepth = 256;
 FnClaimSummary unknownClaimSummary();
-void unionClaimSummary(FnClaimSummary& target,
+// Unions source into target; returns whether target
+// changed, so fixpoint callers need not copy the
+// whole summary to compare before and after (a
+// saturated summary carries a dependency set per
+// claim depth, and the copy plus compare per pass
+// per declaration was allocation traffic of its own).
+bool unionClaimSummary(FnClaimSummary& target,
                        const FnClaimSummary& source);
 FnClaimSummary prefixedClaimSummary(const FnClaimSummary& source,
                                     const std::string& prefix);

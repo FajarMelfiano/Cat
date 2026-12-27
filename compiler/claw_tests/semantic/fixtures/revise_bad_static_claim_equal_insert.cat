@@ -1,0 +1,24 @@
+// Integrasi44 audit: Set insert compares with Equal on a hash
+// match; a claiming Equal beside a live handle
+// is CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Token { id: Int32 }
+implements Token with Hash {
+    fn hash(self: ref) -> UInt64 { return 7 }
+}
+implements Token with Equal {
+    fn equal(self: ref, other: ref Token) -> Bool {
+        val n = claim_len()
+        if n > 0 { return self.id == other.id }
+        return false
+    }
+}
+fn main() -> Int32 {
+    var s: Set[Token] = set(Token { id: 0 })
+    var h = pool.take()
+    println(s.insert(Token { id: 0 }))
+    println(h.len())
+    return 0
+}

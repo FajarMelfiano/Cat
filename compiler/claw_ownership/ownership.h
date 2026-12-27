@@ -31,6 +31,7 @@ struct PickExpr;
 struct ClosureExpr;
 struct IdentExpr;
 struct BlockStmt;
+struct AssignStmt;
 struct PickPattern;
 struct PickBranch;
 
@@ -1071,6 +1072,19 @@ struct TrackedVar {
     // result tags one token per candidate owner), so
     // the proof rides the binding. Branch joins AND it.
     bool provenWritableSpan = false;
+    // Places inside this binding whose current element
+    // is a known harmless value (a non-capturing closure
+    // literal, recursively through shape/Vec/Array/Map
+    // literals): replacing that element drops nothing a
+    // sibling closure could borrow, so a guarded sibling
+    // may store there by assign exactly as by a keeping
+    // growth store. Nullopt is unknown (a parameter, a
+    // call result, any intervening mutation or
+    // ref-mut/owned hand-off of the root); branch joins
+    // intersect. A place is a path of field names and
+    // "[]" element steps from this binding.
+    std::optional<std::set<std::vector<std::string>>>
+        knownHarmlessPlaces;
 };
 
 struct ScopeBinding {
@@ -1197,6 +1211,113 @@ struct CarrierAltGroup {
     size_t endSequence = 0;
 };
 
+// Flat open-addressing memo table for the last-use
+// release records: the flow proof's segment/crossing
+// caches, the walker's context tables, and the
+// statement position records. An unordered_map entry
+// is a heap node, and at carrier-per-level nesting
+// these tables take one entry per carrier per nesting
+// level (crossings) or per statement, so node
+// allocation and pointer-chasing finds were a
+// measurable share of every shape. Slots live in one
+// vector, a find probes it directly, and a copy (the
+// synthetic-check save/restore) is one vector copy.
+// No erase and no iteration: entries only accumulate
+// until the per-function clear, which is exactly how
+// every table below is used. The hash is mixed before
+// masking because pointer keys arrive with their low
+// bits already zero.
+template <typename Key, typename Value,
+          typename Hash = std::hash<Key>>
+class FlatMemoMap {
+    struct Slot {
+        Key key{};
+        Value value{};
+        bool occupied = false;
+    };
+    std::vector<Slot> slots_;
+    size_t size_ = 0;
+
+    static size_t mixedHash(const Key& key) {
+        size_t hash = Hash{}(key);
+        hash ^= hash >> 33;
+        hash *= 0xff51afd7ed558ccdULL;
+        hash ^= hash >> 33;
+        return hash;
+    }
+    size_t probe(const Key& key) const {
+        const size_t mask = slots_.size() - 1;
+        size_t index = mixedHash(key) & mask;
+        while (slots_[index].occupied &&
+               !(slots_[index].key == key)) {
+            index = (index + 1) & mask;
+        }
+        return index;
+    }
+    void grow() {
+        std::vector<Slot> old = std::move(slots_);
+        slots_.assign(old.empty() ? 16 : old.size() * 2,
+                      Slot{});
+        for (Slot& slot : old) {
+            if (slot.occupied) {
+                slots_[probe(slot.key)] = std::move(slot);
+            }
+        }
+    }
+
+public:
+    bool empty() const { return size_ == 0; }
+    size_t size() const { return size_; }
+    void clear() {
+        slots_.clear();
+        size_ = 0;
+    }
+    const Value* find(const Key& key) const {
+        if (slots_.empty()) {
+            return nullptr;
+        }
+        const Slot& slot = slots_[probe(key)];
+        return slot.occupied ? &slot.value : nullptr;
+    }
+    Value* find(const Key& key) {
+        if (slots_.empty()) {
+            return nullptr;
+        }
+        Slot& slot = slots_[probe(key)];
+        return slot.occupied ? &slot.value : nullptr;
+    }
+    // Insert when absent; an existing entry keeps its
+    // value, as unordered_map::emplace did at the call
+    // sites this replaces.
+    void emplace(const Key& key, const Value& value) {
+        if (slots_.empty() ||
+            (size_ + 1) * 10 >= slots_.size() * 7) {
+            grow();
+        }
+        Slot& slot = slots_[probe(key)];
+        if (!slot.occupied) {
+            slot.key = key;
+            slot.value = value;
+            slot.occupied = true;
+            ++size_;
+        }
+    }
+    Value& operator[](const Key& key) {
+        if (slots_.empty() ||
+            (size_ + 1) * 10 >= slots_.size() * 7) {
+            grow();
+        }
+        Slot& slot = slots_[probe(key)];
+        if (!slot.occupied) {
+            slot.key = key;
+            slot.value = Value{};
+            slot.occupied = true;
+            ++size_;
+        }
+        return slot.value;
+    }
+};
+
 // FnClaimSummary lives in types.h: the summary travels
 // in an exported signature across the module boundary.
 struct ClaimEnv;
@@ -1266,12 +1387,11 @@ struct FlowCrossingKeyHash {
 // query hashes the (long) binding key once, not once
 // per table.
 struct FlowCarrierCache {
-    std::unordered_map<FlowSegmentKey,
-                       FlowSegmentCacheEntry,
-                       FlowSegmentKeyHash>
+    FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
+                FlowSegmentKeyHash>
         segments;
-    std::unordered_map<FlowCrossingKey, bool,
-                       FlowCrossingKeyHash>
+    FlatMemoMap<FlowCrossingKey, bool,
+                FlowCrossingKeyHash>
         crossings;
 };
 
@@ -1342,10 +1462,10 @@ private:
     // that have one. Cleared per body in collectLastUses.
     bool hasSelfGuardTokens = false;
     std::vector<CarrierExitEvent> carrierExits;
-    std::unordered_map<const void*, CarrierContextInfo> carrierContexts;
-    std::unordered_map<const void*, CarrierAltGroup> carrierAltGroups;
-    std::unordered_map<const Stmt*, size_t> stmtSequence;
-    std::unordered_map<const Stmt*, CarrierContextChain> stmtContext;
+    FlatMemoMap<const void*, CarrierContextInfo> carrierContexts;
+    FlatMemoMap<const void*, CarrierAltGroup> carrierAltGroups;
+    FlatMemoMap<const Stmt*, size_t> stmtSequence;
+    FlatMemoMap<const Stmt*, CarrierContextChain> stmtContext;
     // Memoized structured-segment transforms of the flow
     // proof, keyed by carrier binding key, sequence range,
     // and innermost context. A segment transform depends
@@ -1367,8 +1487,8 @@ private:
     // the body segment of each of depth nesting levels
     // that contain no event of its own. Same
     // clearing/save-restore as flowSegmentCache.
-    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
-                       FlowSegmentKeyHash>
+    FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
+                FlowSegmentKeyHash>
         flowSharedSegmentCache;
     // Scratch context-prefix stack reused by every flow
     // proof query (the proof never re-enters release, so
@@ -1382,8 +1502,7 @@ private:
     // is the unique structured path to its innermost
     // context, so that id keys the whole chain.
     std::vector<const void*> flowPrefixScratch;
-    std::unordered_map<const void*, bool>
-        flowChainFailsClosed;
+    FlatMemoMap<const void*, bool> flowChainFailsClosed;
     // Lexical guards last-use release has already ended,
     // by carrier binding key. Release resets the carrier's
     // lexical borrow, so without this record a loop/scan
@@ -1523,6 +1642,45 @@ private:
     // this frame; anything else keeps the conflict.
     void markStoredSiblingTransfer(CallExpr* call,
                                    Expr* arg);
+    // Shared core of every keeping sibling store: the
+    // guarded element `arg` moves into the place rooted
+    // at `targetRoot` and stays there (or lands in the
+    // bound result of `boundCall` when `boundResult`),
+    // so its guards retarget to that root. Returns
+    // false, changing nothing, when any guard or the
+    // container shape does not qualify.
+    bool retargetSiblingGuards(Expr* arg,
+                               const IdentExpr* targetRoot,
+                               bool boundResult,
+                               const Expr* storeCall,
+                               const void* exemptNode = nullptr);
+    // Assign store of a guarded sibling into a place
+    // whose old element is known harmless
+    // (`makers[0] = m`, `bag.f = m`, `v[0] = m` through
+    // a writable Span over a known local): the old
+    // element drops nothing the carrier could borrow,
+    // and the sibling stays in the container, so the
+    // guard retargets exactly as a growth store's.
+    // An unknown old element (a parameter container, a
+    // replaced element) keeps the move conflict.
+    void markAssignSiblingTransfer(AssignStmt* assign);
+    // Helper store of a guarded sibling: a local
+    // callee whose body provably stores the argument
+    // into a `ref mut` parameter place (or its own
+    // field) by a keeping growth store and never
+    // drops, extracts, or escapes it (`stash(m, ref
+    // mut makers)`), so the guard retargets to the
+    // caller's container place. A helper that may
+    // pop/drop/return the element, a conditional
+    // store, and an imported/dispatch callee with no
+    // body proof keep the move conflict.
+    void markHelperSiblingTransfer(CallExpr* call,
+                                   Expr* arg);
+    // Known-harmless places of a literal value (see
+    // TrackedVar::knownHarmlessPlaces), or nullopt
+    // when the value's elements are not all known.
+    std::optional<std::set<std::vector<std::string>>>
+    knownHarmlessPlacesOf(const Expr* value) const;
     struct BoundStoreTransfer {
         const Expr* call = nullptr;
         std::vector<BorrowToken> guards;
@@ -1558,13 +1716,25 @@ private:
     // call finishes acquiring its receiver.
     std::unordered_set<size_t> boundStoreGuardExemptIds;
     // Keeping stores whose element guard retargeted to
-    // the container, keyed by (call, element identity):
-    // the plain-`fn` provenance pair check for that
-    // call must not re-report the alias the retarget
-    // already decided exactly (the element is stored,
-    // not changed or dropped).
-    std::set<std::pair<const Expr*, std::string>>
+    // the container, keyed by (call, element identity,
+    // container identity): the plain-`fn` provenance
+    // pair check for that call must not re-report the
+    // alias the retarget already decided exactly (the
+    // element is stored, not changed or dropped).
+    std::set<std::tuple<const Expr*, std::string,
+                        std::string>>
         storedSiblingExemptions;
+    // Stored-element guards retargeted by an assign or
+    // helper store, keyed by (store node, borrow id):
+    // that very store (the assign's place mutation, the
+    // `ref mut` container argument) must not conflict
+    // with the guard it just retargeted to the
+    // container, exactly as a growth store's receiver
+    // borrow does not. Keyed to the one AST node, so a
+    // later change or drop of the container still
+    // conflicts with the guard.
+    std::set<std::pair<const void*, size_t>>
+        siblingStoreGuardExemptions;
     // Proven-independent tuple elements (see
     // TrackedVar::provenIndependentTuple): a literal
     // whose elements do not derive from or share a
@@ -1869,6 +2039,29 @@ private:
     FnClaimSummary claimEventSummaryIn(
         const Expr* expr, const ClaimEnv& env,
         size_t depth) const;
+    // Claim event of the implicit invocation this
+    // expression itself performs, if any: a custom
+    // operator method (`a + b`, `a == b`, `a < b`),
+    // the Show conversion of an f-string part, the
+    // Hash/Equal calls a Set/Map literal or a
+    // Set/Map search/store builtin makes on its key
+    // type, and a derived/builtin `show`/`hash`/
+    // `equal` call. Subexpression events are not
+    // included; walkers union those separately.
+    // Integrasi44 audit: these sites claimed a static
+    // Pool beside a live handle and panicked
+    // `already taken`, because only explicit calls
+    // carried a claim event.
+    FnClaimSummary implicitClaimEventSummaryIn(
+        const Expr* expr, const ClaimEnv& env,
+        size_t depth) const;
+    // Reject an implicit invocation (above) whose
+    // resolved claim roots collide with a claim the
+    // caller already holds live across it, exactly
+    // as a closure/bound-dispatch call is rejected.
+    void checkImplicitClaimExpr(
+        Expr* expr,
+        const std::vector<const Expr*>& inputs);
     // Exclusive root tokens for the claim obtaining
     // `expr`'s value makes, resolved at this
     // instantiation: a bound dispatch whose admitted
@@ -2022,6 +2215,16 @@ private:
     // modules' same-named statics stay distinct roots.
     std::string moduleName;
     size_t loopDepth = 0;
+    // Depth inside a closure literal body being checked.
+    // A static claim in the body happens at invocation,
+    // not at creation, so a handle live in the outer
+    // frame at creation does not seed the body's claim
+    // rechecks: storing the claimer and dropping it
+    // uncalled (`alloc` then `reset`), or calling it
+    // after the handle's last use, is exact, and every
+    // invocation site still checks the claim against
+    // the roots live there.
+    size_t closureBodyDepth = 0;
     // Depth inside a branch a literal condition proves
     // dead (`if false { ... }`, `loop false { ... }`).
     // Only a reserved destination-place conflict is
@@ -2077,6 +2280,27 @@ private:
                                    size_t frameDepth);
     void duplicateClosureCaptureTokens(const Expr* source,
                                        const std::string& carrierKey);
+    // Name the exact slot a just-stored closure landed
+    // in on the guard tokens this store adopted
+    // (`h.fs[0] = make(ref h.xs)`, `v[0] = ...` through
+    // a Span over `h.fs`, `h.fs.push(...)`): tokens
+    // newly tagged with the root carrier, guarding a
+    // disjoint sibling path of the same root, become
+    // self-guards with that slot, so the liveness
+    // phase releases them after the slot's last use
+    // (call-then-push in the same frame, exactly as a
+    // summary `arm` store releases in the caller).
+    // `beforeIds` are the borrow ids already tagged
+    // with the carrier before this store: an older
+    // guard may name a different slot and is never
+    // retagged.
+    void tagSelfGuardSlot(
+        const std::string& rootName,
+        const std::string& rootKey,
+        const std::vector<std::string>& slot,
+        const std::unordered_set<size_t>& beforeIds);
+    std::unordered_set<size_t> carrierTokenIds(
+        const std::string& carrierKey) const;
     // The tracked local owned roots a store successor place
     // ultimately writes into, as (binding key, name) pairs:
     // the root itself for an owned place, or every owned

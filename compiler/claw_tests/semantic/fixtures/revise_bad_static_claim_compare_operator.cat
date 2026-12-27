@@ -1,0 +1,22 @@
+// Integrasi44 audit: The < operator runs the compare
+// implementation; claiming there beside a live
+// handle is CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Token { id: Int32 }
+implements Token {
+    fn compare(self: ref, other: ref Token) -> Int32 {
+        val n = claim_len()
+        if n > 0 { return self.id - other.id }
+        return 0
+    }
+}
+fn main() -> Int32 {
+    val a = Token { id: 1 }
+    val b = Token { id: 2 }
+    var h = pool.take()
+    println(a < b)
+    println(h.len())
+    return 0
+}

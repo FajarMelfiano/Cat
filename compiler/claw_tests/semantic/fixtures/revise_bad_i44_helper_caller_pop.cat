@@ -1,0 +1,29 @@
+// A proven keeping helper store retargets the
+// guard to the caller's container, so the caller
+// popping the element before the carrier's last
+// call stays CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+fn stash(m: fn() -> fn() -> Bool,
+         makers: ref mut Vec[fn() -> fn() -> Bool]) {
+    makers.push(m)
+}
+fn probe(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    stash(m, ref mut makers)
+    val out = makers.pop()
+    pick out {
+        Some(_) { }
+        None { }
+    }
+    println(f())
+    return 0
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    return probe((m, f))
+}
