@@ -4,6 +4,7 @@
 #include "claw_frontend/ast/ast.h"
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace claw::frontend {
 
@@ -98,28 +99,97 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
     target.isClosureCapture = target.isClosureCapture || source.isClosureCapture;
     target.declaredUninitialized =
         target.declaredUninitialized || source.declaredUninitialized;
+    // Token equality ignores borrowId/carrierBindingKey so
+    // the same borrow snapshot on both paths joins as one,
+    // but two distinct borrows of the same root acquired
+    // on different paths (a carrier's own token on one
+    // path, the clone a move-capture closure adopted on
+    // the other) are separate may-guards: dropping either
+    // loses the carrier identity last-use release and
+    // rebind kill key on, so the surviving token either
+    // never releases (false reject after the closure is
+    // rebound) or releases while the closure is still
+    // live. Keep both when their ids differ; a transient
+    // token (id 0) still joins by equality.
+    //
+    // The presence test is indexed once the lists are
+    // large: an owner borrowed by one carrier per nesting
+    // level holds O(depth) tokens, and the linear scan per
+    // source token made every loop/scan join quadratic in
+    // that count (cubic over the nesting). The index keys
+    // on the same identity the scan compared -- token
+    // equality fields plus borrowId, with a second
+    // identity-only set for transient (id 0) joins -- so
+    // the merged list is exactly the scan's result.
+    struct TokenKey {
+        const BorrowToken* token;
+        bool withId;
+        bool operator==(const TokenKey& other) const {
+            return *token == *other.token &&
+                (!withId || token->borrowId == other.token->borrowId);
+        }
+    };
+    struct TokenKeyHash {
+        size_t operator()(const TokenKey& key) const {
+            const BorrowToken& token = *key.token;
+            size_t hash = std::hash<std::string>{}(token.rootName);
+            const auto mix = [&hash](size_t value) {
+                hash ^= value + 0x9e3779b97f4a7c15ULL +
+                    (hash << 6) + (hash >> 2);
+            };
+            for (const std::string& step : token.accessPath) {
+                mix(std::hash<std::string>{}(step));
+            }
+            mix(std::hash<std::string>{}(token.viewKind));
+            mix(std::hash<std::string>{}(
+                token.rootBindingIdentity));
+            if (key.withId) {
+                mix(token.borrowId);
+            }
+            return hash;
+        }
+    };
+    const bool indexed =
+        target.activeBorrows.size() * source.activeBorrows.size() > 64;
+    std::unordered_set<TokenKey, TokenKeyHash> presentById;
+    std::unordered_set<TokenKey, TokenKeyHash> presentByIdentity;
+    if (indexed) {
+        target.activeBorrows.reserve(
+            target.activeBorrows.size() + source.activeBorrows.size());
+        presentById.reserve(target.activeBorrows.size() * 2);
+        presentByIdentity.reserve(target.activeBorrows.size() * 2);
+        for (const BorrowToken& existing : target.activeBorrows) {
+            presentById.insert(TokenKey{&existing, true});
+            presentByIdentity.insert(TokenKey{&existing, false});
+        }
+    }
     for (const auto& borrow : source.activeBorrows) {
-        // Token equality ignores borrowId/carrierBindingKey so
-        // the same borrow snapshot on both paths joins as one,
-        // but two distinct borrows of the same root acquired
-        // on different paths (a carrier's own token on one
-        // path, the clone a move-capture closure adopted on
-        // the other) are separate may-guards: dropping either
-        // loses the carrier identity last-use release and
-        // rebind kill key on, so the surviving token either
-        // never releases (false reject after the closure is
-        // rebound) or releases while the closure is still
-        // live. Keep both when their ids differ; a transient
-        // token (id 0) still joins by equality.
-        const bool present = std::any_of(
-            target.activeBorrows.begin(), target.activeBorrows.end(),
-            [&](const BorrowToken& existing) {
-                return existing == borrow &&
-                    (borrow.borrowId == 0 ||
-                     existing.borrowId == borrow.borrowId);
-            });
+        bool present = false;
+        if (indexed) {
+            present = borrow.borrowId == 0
+                ? presentByIdentity.count(TokenKey{&borrow, false}) != 0
+                : presentById.count(TokenKey{&borrow, true}) != 0;
+        } else {
+            present = std::any_of(
+                target.activeBorrows.begin(), target.activeBorrows.end(),
+                [&](const BorrowToken& existing) {
+                    return existing == borrow &&
+                        (borrow.borrowId == 0 ||
+                         existing.borrowId == borrow.borrowId);
+                });
+        }
         if (!present) {
             target.activeBorrows.push_back(borrow);
+            if (indexed) {
+                // The pushed copy lives in the target vector;
+                // reallocation would invalidate the indexed
+                // pointers, so index by the new element's
+                // address only after reserving room below.
+                const BorrowToken& pushed =
+                    target.activeBorrows.back();
+                presentById.insert(TokenKey{&pushed, true});
+                presentByIdentity.insert(TokenKey{&pushed, false});
+            }
         }
     }
     if (target.storageState != StorageState::Initialized || target.lexicalBorrow != source.lexicalBorrow) {
@@ -130,12 +200,17 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
 std::unordered_map<std::string, TrackedVar> OwnershipChecker::retainExistingStates(
     const std::unordered_map<std::string, TrackedVar>& baseline,
     const std::unordered_map<std::string, TrackedVar>& current) const {
-    auto retained = baseline;
-    for (auto& [name, state] : retained) {
+    // One copy per retained binding: copying the baseline
+    // map and then overwriting every entry with the
+    // current state copied each TrackedVar (and an
+    // owner's whole active-borrow list) twice per join,
+    // at every nesting level of a carrier-per-level scan.
+    std::unordered_map<std::string, TrackedVar> retained;
+    retained.reserve(baseline.size() * 2);
+    for (const auto& [name, state] : baseline) {
         const auto it = current.find(name);
-        if (it != current.end()) {
-            state = it->second;
-        }
+        retained.emplace(name,
+                         it != current.end() ? it->second : state);
     }
     return retained;
 }

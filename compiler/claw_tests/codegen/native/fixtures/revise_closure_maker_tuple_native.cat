@@ -1,0 +1,68 @@
+// Integrasi35 residual: returning a maker together with
+// its result in one tuple/shape transfers the maker
+// environment alongside the result that borrows it, so
+// both stay callable while the captured source is
+// frozen, and the source releases at the pair's last
+// use. Mutating before the call, returning the result
+// alone, and destructuring the pair apart stay CAT0202
+// (bad fixtures). Exact debug and release.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn pair(m: fn() -> fn() -> Bool)
+    -> (fn() -> fn() -> Bool, fn() -> Bool) {
+    val f = m()
+    return (m, f)
+}
+
+shape Pair {
+    m: fn() -> fn() -> Bool
+    f: fn() -> Bool
+}
+
+fn pair_shape(m: fn() -> fn() -> Bool) -> Pair {
+    val f = m()
+    return Pair { m: m, f: f }
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+
+    // Returned tuple pair.
+    val p = pair(move || make_show(ref text))
+    println(p.1())
+    println(p.0()())
+    text = "x".to_string()
+    println(text)
+
+    // Local tuple pair.
+    text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    val local = (m, f)
+    println(local.1())
+    println(local.0()())
+    text = "y".to_string()
+    println(text)
+
+    // Returned shape pair.
+    text = "abcd".to_string()
+    val shaped = pair_shape(move || make_show(ref text))
+    println(shaped.f())
+    println(shaped.m()())
+    text = "z".to_string()
+    println(text)
+
+    // Destructuring an ordinary closure tuple adopts the
+    // capture guard on the extracted binding.
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val ordinary = (move || s[0], 7)
+    val (g, n) = ordinary
+    println(g())
+    println(n)
+    a.push(4)
+    println(a[3])
+    return 0
+}

@@ -1,0 +1,8 @@
+share shape Holder { share f: fn() -> USize }
+share fn make_holder(text: ref String) -> Holder {
+    return Holder { f: move || text.len() }
+}
+share fn evil_holder(h: Holder, t: ref mut String) -> USize {
+    t = "x".to_string()
+    return h.f()
+}

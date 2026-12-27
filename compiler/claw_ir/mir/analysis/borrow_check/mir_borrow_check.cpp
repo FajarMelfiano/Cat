@@ -213,20 +213,50 @@ bool provStateEqual(const ProvState& a, const ProvState& b) {
     return true;
 }
 
-bool provStateMapEqual(const ProvStateMap& a, const ProvStateMap& b) {
-    if (a.size() != b.size()) {
+// Whether unioning `source` into `current` would leave
+// `current` unchanged (the unionSlot identity case),
+// checked without copying either state: every root and
+// parent of the source is already present, its
+// mut/unresolved bits are already set, and the env-kind
+// combination is the current kind. Name and root
+// placeRoot are ignored, exactly as provStateEqual
+// ignores them in the unionSlot comparison.
+bool provStateSubset(const ProvState& source,
+                     const ProvState& current) {
+    if (!source.present) {
+        return true;
+    }
+    if (!current.present) {
         return false;
     }
-    for (size_t i = 0; i < a.size(); ++i) {
-        if (a[i] == b[i]) {
-            continue;
+    if ((source.mut && !current.mut) ||
+        (source.unresolved && !current.unresolved) ||
+        combineEnvKind(current.envKind, source.envKind) !=
+            current.envKind) {
+        return false;
+    }
+    for (const Root& root : source.roots) {
+        bool found = false;
+        for (const Root& other : current.roots) {
+            found = found ||
+                (other.key == root.key && other.path == root.path);
         }
-        if (!a[i] || !b[i] || !provStateEqual(*a[i], *b[i])) {
+        if (!found) {
+            return false;
+        }
+    }
+    for (const std::string& parent : source.parents) {
+        bool found = false;
+        for (const std::string& other : current.parents) {
+            found = found || other == parent;
+        }
+        if (!found) {
             return false;
         }
     }
     return true;
 }
+
 
 // One place a borrow value is stored where it can outlive the
 // statement that created it: a fresh binding, a rebind/store
@@ -2300,8 +2330,7 @@ MirBorrowCheckResult checkMirBorrows(
                             continue;
                         }
                         if (!current ||
-                            unionSlot(current, *source) !=
-                                current) {
+                            !provStateSubset(*source, *current)) {
                             return true;
                         }
                     }
@@ -2333,6 +2362,28 @@ MirBorrowCheckResult checkMirBorrows(
                 }
             }
             return result;
+        };
+    // State equality over present slots only: the
+    // present list names exactly the non-null slots, so
+    // equal present lists plus equal values there is
+    // map equality without scanning every key slot.
+    const auto provFlowEqual =
+        [](const ProvFlowPtr& a, const ProvFlowPtr& b) {
+            if (a == b) {
+                return true;
+            }
+            if (a->present != b->present) {
+                return false;
+            }
+            for (const size_t slot : a->present) {
+                const auto& left = a->slots[slot];
+                const auto& right = b->slots[slot];
+                if (left != right &&
+                    !provStateEqual(*left, *right)) {
+                    return false;
+                }
+            }
+            return true;
         };
     while (!provWorklist.empty()) {
         std::pop_heap(provWorklist.begin(), provWorklist.end(),
@@ -2373,9 +2424,7 @@ MirBorrowCheckResult checkMirBorrows(
                     next = transfer.out;
                 }
                 if (!edgeProvSet[edgeIndex] ||
-                    (edgeProv[edgeIndex] != next &&
-                     !provStateMapEqual(edgeProv[edgeIndex]->slots,
-                                        next->slots))) {
+                    !provFlowEqual(edgeProv[edgeIndex], next)) {
                     edgeProv[edgeIndex] = next;
                     edgeProvSet[edgeIndex] = 1;
                     if (edge.to.has_value()) {
@@ -2397,6 +2446,27 @@ MirBorrowCheckResult checkMirBorrows(
     }
 
     // --- Conflict scan ---------------------------------------------
+    // Bindings moved into each owned aggregate destination
+    // (unique construction temp or binding key): a maker
+    // moving into the same aggregate as the derived
+    // closure borrowing its environment transfers the
+    // environment alongside the borrower instead of
+    // destroying it under a live borrow.
+    std::unordered_map<std::string,
+                       std::unordered_set<std::string>>
+        aggregateMembers;
+    for (const auto& events : blockEvents) {
+        for (const EventList& instEvents : events) {
+            for (const MirOperandEvent& event : instEvents) {
+                if (event.kind == MirEventKind::Move &&
+                    !event.aggregateDest.empty() &&
+                    !event.key.empty()) {
+                    aggregateMembers[event.aggregateDest]
+                        .insert(event.key);
+                }
+            }
+        }
+    }
     std::unordered_set<std::string> reported;
     // One destroy conflict per borrower/root/span: replacing an
     // owner lowers to a drop plus a redefine at the same span,
@@ -2594,6 +2664,18 @@ MirBorrowCheckResult checkMirBorrows(
                     if (borrowKey == event.key ||
                         borrowKey == event.createsKey ||
                         (destroys && createdHere.count(borrowKey))) {
+                        continue;
+                    }
+                    // Maker/result aggregate transfer: the
+                    // borrower itself (or the aggregate
+                    // already holding it) is the destination
+                    // this move lands in, so the environment
+                    // travels with the borrower.
+                    if (event.kind == MirEventKind::Move &&
+                        !event.aggregateDest.empty() &&
+                        (borrowKey == event.aggregateDest ||
+                         aggregateMembers[event.aggregateDest]
+                             .count(borrowKey))) {
                         continue;
                     }
                     const Provenance& prov = provenance[borrowKey];

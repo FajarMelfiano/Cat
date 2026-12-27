@@ -384,6 +384,15 @@ std::vector<MirOperandEvent> mirInstEvents(
         out.value(store->value, Context::Consume, MirPlaceKind::Unknown,
                   {}, {},
                   plainCopyOutKind(store->value, store->plainCopyOut));
+        if (!out.events.empty() &&
+            out.events.back().kind == MirEventKind::Move &&
+            store->object.placeKind != MirPlaceKind::Ref &&
+            store->object.placeKind != MirPlaceKind::RefMut) {
+            out.events.back().aggregateDest =
+                store->object.bindingKey.empty()
+                    ? store->object.text
+                    : store->object.bindingKey;
+        }
         // View-shape literal fields (`Parser { input: ref[s]
         // source }`): the aggregate value holds each field
         // borrow, so record provenance into the object temp /
@@ -440,6 +449,15 @@ std::vector<MirOperandEvent> mirInstEvents(
         out.value(store->value, Context::Consume, MirPlaceKind::Unknown,
                   {}, {},
                   plainCopyOutKind(store->value, store->plainCopyOut));
+        if (!out.events.empty() &&
+            out.events.back().kind == MirEventKind::Move &&
+            store->object.placeKind != MirPlaceKind::Ref &&
+            store->object.placeKind != MirPlaceKind::RefMut) {
+            out.events.back().aggregateDest =
+                store->object.bindingKey.empty()
+                    ? store->object.text
+                    : store->object.bindingKey;
+        }
         // Storing a closure/carrier element joins its
         // provenance into the container place, like a field
         // store, so extracting it later chains to its

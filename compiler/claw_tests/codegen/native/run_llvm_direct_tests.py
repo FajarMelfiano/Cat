@@ -1561,6 +1561,28 @@ ADMITTED = {
         FIXTURES / "revise_closure_container_alias_native.cat",
         "1\n4\n2\n5\n3\n6\n4\n7\n5\n8\n6\n9\n7\n10\n8\n11\n"
         "9\n12\n10\n13\n"),
+    # Integrasi35 residual: store through a successor
+    # alias (helper, receiver push, field, alias of
+    # alias, reborrow, branch over two containers,
+    # index/field assignment) releases the source at the
+    # ultimate container's last call, exact both modes.
+    "closure-successor-alias-native": (
+        FIXTURES / "revise_closure_successor_alias_native.cat",
+        "1\n4\n2\n5\n3\n6\n4\n7\n5\n8\n6\n9\n7\n10\n8\n11\n"),
+    # Integrasi35 residual: Anchor[fn() -> ref Pool] is
+    # an owned payload claimed exactly once through
+    # get(); signature parameter views are call-time.
+    "anchor-fn-ref-native": (
+        FIXTURES / "revise_anchor_fn_ref_native.cat",
+        "0\n4\n1\n7\n"),
+    # Integrasi35 residual: maker+result returned/local
+    # in one tuple/shape stays callable with the source
+    # frozen, releases at the pair's last use, and an
+    # ordinary destructured closure adopts its guard.
+    "closure-maker-tuple-native": (
+        FIXTURES / "revise_closure_maker_tuple_native.cat",
+        "true\ntrue\nx\ntrue\ntrue\ny\ntrue\ntrue\nz\n"
+        "1\n7\n4\n"),
     # Audit integrasi33 P3: Vec[fn() -> ref Pool] is a
     # legal declaration and a fn() -> ref mut Pool grabber
     # pushes/binds through the shared signature, exact in

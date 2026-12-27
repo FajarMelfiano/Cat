@@ -202,7 +202,8 @@ bool SemanticAnalyzer::preparePickBindingBranch(
     if (pickedType.isUnknown() || pickedType.isOpaqueExternal()) {
         return false;
     }
-    if (lookupChoiceForType(pickedType) != nullptr) {
+    if (const ChoiceInfo* choice = lookupChoiceForType(pickedType);
+        choice != nullptr && !choice->isTransitiveOnly) {
         // Choice scrutinee: the tag names a variant, handled by the
         // ordinary variant path (including unknown-variant errors).
         return false;

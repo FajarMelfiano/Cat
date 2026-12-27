@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <functional>
 #include <utility>
 
 namespace claw::workspace {
@@ -18,6 +19,109 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
 
     auto importedItemName = [](const ImportItem& item) {
         return item.alias.empty() ? item.name : item.alias;
+    };
+
+    // Attach the shape/choice declarations this
+    // binding's types name transitively, so the
+    // importer knows the fields of a maker-returned
+    // shape it never imported by name. Identity-only
+    // in the importer: the type stays unnameable
+    // there, but a closure inside it is seen exactly
+    // as when the type is imported by name.
+    auto attachTransitiveTypes = [](
+        ImportedBinding& binding,
+        const std::unordered_map<std::string, ImportedBinding>&
+            sharedItems) {
+        std::vector<std::string> queue;
+        std::unordered_set<std::string> seen;
+        if (!binding.nominalIdentity.empty()) {
+            seen.insert(binding.nominalIdentity);
+        }
+        const std::function<void(const ResolvedType&)> scanType =
+            [&](const ResolvedType& type) {
+                if (!type.nominalIdentity.empty() &&
+                    seen.insert(type.nominalIdentity).second) {
+                    queue.push_back(type.nominalIdentity);
+                }
+                for (const ResolvedType& param : type.params) {
+                    scanType(param);
+                }
+            };
+        const auto scanSignature =
+            [&](const FunctionSignature& signature) {
+                if (signature.receiverType.has_value()) {
+                    scanType(*signature.receiverType);
+                }
+                for (const ResolvedType& param :
+                     signature.paramTypes) {
+                    scanType(param);
+                }
+                scanType(signature.returnType);
+            };
+        if (binding.functionSignature.has_value()) {
+            scanSignature(*binding.functionSignature);
+        }
+        for (const auto& [name, signature] :
+             binding.exportedMethods) {
+            (void)name;
+            scanSignature(signature);
+        }
+        if (binding.shapeInfo.has_value()) {
+            for (const auto& [name, field] :
+                 binding.shapeInfo->fields) {
+                (void)name;
+                scanType(field);
+            }
+        }
+        if (binding.choiceInfo.has_value()) {
+            for (const auto& [tag, variant] :
+                 binding.choiceInfo->variants) {
+                (void)tag;
+                for (const ResolvedType& payload :
+                     variant.payloadTypes) {
+                    scanType(payload);
+                }
+            }
+        }
+        if (binding.contractInfo.has_value()) {
+            for (const auto& [name, signature] :
+                 binding.contractInfo->methods) {
+                (void)name;
+                scanSignature(signature);
+            }
+        }
+        while (!queue.empty()) {
+            const std::string identity = queue.back();
+            queue.pop_back();
+            for (const auto& [name, item] : sharedItems) {
+                (void)name;
+                if (item.nominalIdentity != identity) {
+                    continue;
+                }
+                if (item.shapeInfo.has_value()) {
+                    binding.transitiveShapes[identity] =
+                        *item.shapeInfo;
+                    for (const auto& [fieldName, field] :
+                         item.shapeInfo->fields) {
+                        (void)fieldName;
+                        scanType(field);
+                    }
+                }
+                if (item.choiceInfo.has_value()) {
+                    binding.transitiveChoices[identity] =
+                        *item.choiceInfo;
+                    for (const auto& [tag, variant] :
+                         item.choiceInfo->variants) {
+                        (void)tag;
+                        for (const ResolvedType& payload :
+                             variant.payloadTypes) {
+                            scanType(payload);
+                        }
+                    }
+                }
+                break;
+            }
+        }
     };
 
     auto makeModuleBinding = [&](const std::string& name, size_t unitIndex) {
@@ -391,6 +495,8 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
                     const auto it = summary.sharedItems.find(baseSegments.back());
                     if (it != summary.sharedItems.end()) {
                         auto binding = it->second;
+                        attachTransitiveTypes(binding,
+                                              summary.sharedItems);
                         binding.name = imp.alias.empty() ? baseSegments.back() : imp.alias;
                         binding.span = imp.alias.empty()
                             ? lastSegmentSpanOf(imp)
@@ -422,6 +528,7 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
                         spanOr(item.span, lastSegmentSpanOf(imp)));
                 }
                 auto binding = it->second;
+                attachTransitiveTypes(binding, summary.sharedItems);
                 binding.name = importedItemName(item);
                 binding.span = item.alias.empty()
                     ? spanOr(item.span, lastSegmentSpanOf(imp))

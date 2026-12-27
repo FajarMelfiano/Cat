@@ -3882,6 +3882,24 @@ run_check_pass "one claim through plain fn parameter beside different Pool stays
   "$FIXTURE_DIR/revise_static_claim_param_legal.cat"
 run_check_pass "imported fn parameter claim beside different Pool stays accepted" \
   "$FIXTURE_DIR/revise_static_claim_param_share_legal/main.cat"
+run_check_fail "imported container claim beside reader shape holding same Pool rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_reader_shape/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_pass "imported container claim beside reader shape holding different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_imported_reader_shape_legal/main.cat"
+run_check_fail "scalar-returning claimer in shape beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_scalar_claimer_shape.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_scalar_claimer_shape::pool\` while \`revise_bad_static_claim_scalar_claimer_shape::pool\` is still borrowed."
+run_check_pass "scalar-returning claimer beside different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_scalar_claimer_legal.cat"
+run_check_fail "imported scalar-returning claimer in shape beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_scalar_claimer_shape/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "imported holder shape closure owner changed before call rejected at check" \
+  "$FIXTURE_DIR/revise_bad_provenance_imported_holder_shape/main.cat" \
+  "error[CAT0202]: Cannot change \`text\` while a closure that borrows it is still alive."
+run_check_pass "imported holder shape closure borrowing different owner stays accepted" \
+  "$FIXTURE_DIR/revise_provenance_imported_holder_shape_legal/main.cat"
 run_check_fail "write through ref mut capture alias rejected at check" \
   "$FIXTURE_DIR/revise_bad_closure_refmut_alias_write.cat" \
   "error[CAT0114]: Closure assigns through captured 'r'"
@@ -4309,6 +4327,43 @@ run_check_fail "closure apply bag store mutate then call" \
   "error[CAT0202]"
 run_check_fail "closure param store successor mutate" \
   "$FIXTURE_DIR/revise_bad_closure_param_store_successor.cat" \
+  "error[CAT0202]"
+# Integrasi35 residual: store through a successor alias
+# guards the ultimate container (native fixture);
+# mutate-then-call and a parameter-rooted alias stay
+# CAT0202. Anchor[fn() -> ref Pool] is an owned payload
+# (native fixture) with extraction claiming exactly
+# once. Set[fn] stays staged by name with an honest
+# tutor. Maker+result tuple/shape transfers together
+# (native fixture); mutate-then-call, destructuring the
+# pair apart, and mutating before a destructured
+# closure call stay CAT0202.
+run_check_pass "closure successor alias last use" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_successor_alias_native.cat"
+run_check_fail "closure successor alias mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_alias_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure successor alias param root" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_alias_param.cat" \
+  "error[CAT0202]"
+run_check_pass "anchor fn ref payload" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_anchor_fn_ref_native.cat"
+run_check_fail "anchor fn ref claim twice" \
+  "$FIXTURE_DIR/revise_bad_anchor_fn_ref_claim_twice.cat" \
+  "error[CAT0202]"
+run_check_fail "set fn key staged" \
+  "$FIXTURE_DIR/revise_bad_set_fn_key.cat" \
+  "whether two closures are the same key is not decided"
+run_check_pass "closure maker tuple together" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_maker_tuple_native.cat"
+run_check_fail "closure maker tuple mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_tuple_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure maker tuple destructure apart" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_tuple_destructure.cat" \
+  "Cannot destructure a maker and its result apart"
+run_check_fail "tuple destructure mutate then call" \
+  "$FIXTURE_DIR/revise_bad_tuple_destructure_mutate_call.cat" \
   "error[CAT0202]"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \

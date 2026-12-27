@@ -124,6 +124,14 @@ struct ShapeInfo {
     // is defined in another module; field visibility is enforced
     // against `sharedFields` only then.
     bool isForeign = false;
+    // Registered identity-only because an imported
+    // binding's types name this shape transitively,
+    // without the importer importing the type by
+    // name: fields are known to ownership (a closure
+    // inside is seen), but field access in the
+    // importer still reports the declaration as not
+    // imported, exactly as before.
+    bool isTransitiveOnly = false;
     // Contracts derived with `@derive(Show, Default)` (PRD section
     // 22 point 3), in annotation order.
     std::vector<std::string> derivedContracts;
@@ -138,6 +146,11 @@ struct ChoiceInfo {
     std::unordered_map<std::string, ChoiceVariantInfo> variants;
     std::vector<std::string> variantOrder;
     std::vector<std::string> derivedContracts;
+    // Identity-only transitive registration, as
+    // ShapeInfo::isTransitiveOnly: payloads are known
+    // to ownership, variants stay not visible in the
+    // importer until the choice is imported by name.
+    bool isTransitiveOnly = false;
 };
 
 
@@ -885,6 +898,16 @@ struct ImportedBinding {
     std::vector<ExportedContractImpl> exportedContractImpls;
     std::shared_ptr<ModuleInfo> moduleInfo;
     std::string nominalIdentity;
+    // Shape/choice declarations this binding's types
+    // name transitively (a maker returning a shape the
+    // importer never imported by name, a shape field
+    // of another shape), keyed by nominal identity.
+    // Registered identity-only in the importer: the
+    // type stays unnameable there, but its fields are
+    // known, so a closure inside it is seen exactly
+    // as when the type is imported by name.
+    std::unordered_map<std::string, ShapeInfo> transitiveShapes;
+    std::unordered_map<std::string, ChoiceInfo> transitiveChoices;
 };
 
 struct ModuleInfo {

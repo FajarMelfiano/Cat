@@ -1,0 +1,15 @@
+// A scalar-returning claimer of one Pool beside a live
+// handle of a different Pool stays accepted, and one
+// claim with no live handle stays accepted.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static other: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize {
+    var handle = pool.take()
+    return handle.len()
+}
+fn main() -> Int32 {
+    val f = || claim_len()
+    var p = other.take()
+    println(f() + p.len())
+    return 0
+}

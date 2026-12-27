@@ -1,0 +1,16 @@
+// An imported callee claiming through a container
+// parameter while a shape parameter's reader closure
+// still holds the same static Pool taken: the shape
+// ident already holds the claim through its capture
+// guard, so this rejects CAT0202 at check instead of
+// passing check/build and panicking `already taken`.
+import src.lib.{ claim_len, take_handle, evil, make_reader }
+fn main() -> Int32 {
+    var handle = take_handle()
+    val reader = move || handle.len()
+    val r = make_reader(reader)
+    var fs: Vec[fn() -> USize] = vec[]
+    fs.push(|| claim_len())
+    println(evil(fs, r))
+    return 0
+}

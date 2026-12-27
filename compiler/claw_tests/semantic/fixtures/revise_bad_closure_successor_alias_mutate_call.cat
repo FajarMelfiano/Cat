@@ -1,0 +1,18 @@
+// Store through a successor alias, then mutate the
+// captured source before calling through the container:
+// the guard lives on the ultimate container, so this is
+// the same conflict as the direct successor place.
+fn stash(f: fn() -> Int32, fs: ref mut Vec[fn() -> Int32]) {
+    fs.push(f)
+}
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[]
+    val r = ref mut fs
+    stash(f, r)
+    a.push(4)
+    println(fs[0]())
+    return 0
+}

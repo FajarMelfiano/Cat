@@ -321,6 +321,18 @@ bool SemanticAnalyzer::validateAnchorPayloadType(const ResolvedType& type, const
                     " because Anchor[T] cannot hold raw address types.", "CAT0115");
                 return false;
             }
+            if (canonicalTypeName(current.name) == "Fn") {
+                // Owned closure value; do not recurse into
+                // the signature, whose `ref`/`Str`
+                // parameters and result are views at call
+                // time, not stored storage -- the same
+                // payload rule Arena/Pool apply
+                // (`Anchor[fn() -> ref Pool[T, N]]`, a
+                // claiming closure extracted through
+                // `get()`). A view Fn (borrow capture)
+                // was rejected by the isView check above.
+                return true;
+            }
         }
 
         const std::string visitKey = current.nominalIdentity + "|" + current.describeDiagnostic() +

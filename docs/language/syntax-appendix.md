@@ -1,6 +1,6 @@
-# Lampiran kanonik sintaks Cat (26 Des 2026)
+# Lampiran kanonik sintaks Cat (27 Des 2026)
 
-Basis: commit `d3030aff` (batch integrasi 34; residual
+Basis: commit `cde3b8b9` (lane false-reject/staged integrasi 35 di atas batch integrasi 34; residual
 batch integrasi 34 di atasnya memperluas entri carrier closure
 tanpa entri/status baru: provenance parameter `fn` polos —
 closure yang meminjam owner tidak boleh dipasangkan dengan
@@ -356,8 +356,10 @@ keputusan desain teratifikasi 23 Des 2026), bentuk di luar irisan ditolak bernam
 
 Basis hitungan: entri tabel lampiran ini sendiri (satu entri = satu
 batas bentuk yang sumbernya menyebut statusnya), dihitung mekanis
-dari kolom Status di atas pada basis `d3030aff` 26 Des 2026 —
-197 entri 126N/6C/63R/2?; batch integrasi 34 dan
+dari kolom Status di atas pada basis `cde3b8b9` 27 Des 2026 —
+197 entri 126N/6C/63R/2?; lane integrasi 35 memperluas
+cakupan entri yang sudah N/R tanpa entri/status/ledger
+baru; batch integrasi 34 dan
 residualnya memperluas cakupan entri carrier closure
 yang sudah N (parameter `fn` polos, alias kontainer
 closure) tanpa entri/status/ledger baru; slice
@@ -377,7 +379,7 @@ di bagian Delta status. Ini bukan hitungan 110 baris FFI maupun
 112 bentuk SFI seed, dan bukan ledger G2 (509 ID:
 101 `[diterima compiler]` / 284 `[diputuskan]` /
 124 `[diusulkan]`, dihitung ulang mekanis dari kolom Label baris
-tabel ledger pada basis `d3030aff` 26 Des 2026, sama dengan
+tabel ledger pada basis `cde3b8b9` 27 Des 2026, sama dengan
 ringkasan ledger dan tidak berubah sejak Set/Map/Queue) —
 granularitas entri di sini dipilih per batas status, jadi
 persennya tidak boleh dibaca sebagai persen kelengkapan bahasa.
@@ -1435,9 +1437,23 @@ compiler tidak dijalankan lokal (bukti CI).
   `revise_bad_closure_apply_*`,
   `revise_bad_closure_param_store_successor`). Store sah
   lewat successor alias (`stash(f, r)` dengan
-  `r: ref mut Vec[fn]`, lalu call, lalu mutasi) masih
-  false-reject `CAT0202` — sound, belum exact, dicatat
-  apa adanya. Escape closure MIR type-aware: successor
+  `r: ref mut Vec[fn]`, lalu call, lalu mutasi) exact
+  sejak lane false-reject/staged integrasi 35: guard
+  men-tag kontainer ultimat (receiver push, field,
+  alias-of-alias, reborrow, branch dua kontainer,
+  assign index/field lewat alias), mutasi-lalu-call dan
+  alias berakar parameter tetap `CAT0202`
+  (`revise_closure_successor_alias_native.cat` exact
+  debug+release). Lane yang sama: `Anchor[fn() -> ref
+  Pool]` payload owned exact (ekstraksi claim sekali,
+  dua claim hidup `CAT0202`), `Set[fn]` staged bernama
+  `CAT0109` bertutor wrapper identitas eksplisit
+  (identitas closure sebagai kunci belum diputuskan),
+  maker+hasil dalam satu tuple/shape exact bersama,
+  destructure pasangan itu ditolak bernama dan
+  destructure tuple closure biasa mengadopsi guard
+  (`revise_anchor_fn_ref_native.cat`,
+  `revise_closure_maker_tuple_native.cat`). Escape closure MIR type-aware: successor
   scalar (`Vec[Int32]`, field scalar Bag) tidak lagi
   mewarisi identitas closure, result/ekstraksi
   may-contain-fn (termasuk shape berisi `Vec[fn]`) tetap

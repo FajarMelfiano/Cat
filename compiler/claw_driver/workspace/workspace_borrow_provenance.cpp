@@ -778,6 +778,19 @@ private:
     };
     std::vector<EffectTracker> effectStack;
     int suppressEffects = 0;
+    // Claim roots a closure body claims when called,
+    // collected while its summary is derived (effects
+    // suppressed): a scalar-returning claimer claims at
+    // depth 1 exactly as a handle-returning one does,
+    // including a discarded claim statement in a block
+    // body. Each sink records only at its own suppress
+    // level, so a nested closure's claim stays the
+    // nested closure's.
+    struct ClosureClaimSink {
+        int level = 0;
+        std::set<std::string> roots;
+    };
+    std::vector<ClosureClaimSink> closureClaimSinks;
     // Plain-`fn` provenance pair events for the body
     // being walked: a closure value may be called
     // (use), may leave the frame (escape), or its owner
@@ -1501,7 +1514,23 @@ private:
     // already holds live plus this event's multiplicity.
     void recordClaimEvent(const Provenance& prov,
                           const ProvenanceEnv& env) {
-        if (effectStack.empty() || suppressEffects > 0) {
+        if (suppressEffects > 0) {
+            if (!closureClaimSinks.empty() &&
+                closureClaimSinks.back().level ==
+                    suppressEffects) {
+                const auto pathIt = prov.event.claims.find("");
+                if (pathIt != prov.event.claims.end()) {
+                    const auto depthIt = pathIt->second.find(1);
+                    if (depthIt != pathIt->second.end()) {
+                        closureClaimSinks.back().roots.insert(
+                            depthIt->second.begin(),
+                            depthIt->second.end());
+                    }
+                }
+            }
+            return;
+        }
+        if (effectStack.empty()) {
             return;
         }
         EffectTracker& tracker = effectStack.back();
@@ -3637,6 +3666,8 @@ private:
             FnClaimSummary claim;
             ++suppressEffects;
             ++closureReturnDepth;
+            closureClaimSinks.push_back(
+                ClosureClaimSink{suppressEffects, {}});
             if (closure->bodyExpr) {
                 const Provenance body = classify(
                     closure->bodyExpr.get(), bodyEnv, returns,
@@ -3649,10 +3680,12 @@ private:
                         claim,
                         shiftedUpClaimSummary(body.claim));
                 }
-                if (!pattern.has_value() ||
-                    patternCarriesBorrow(*pattern)) {
-                    unionClaimSummary(claim, body.event);
-                }
+                // The claim event the body makes when
+                // called counts whatever it returns: a
+                // scalar-returning claimer claims at
+                // depth 1 exactly as a view-returning
+                // one does.
+                unionClaimSummary(claim, body.event);
             } else if (closure->bodyBlock) {
                 std::vector<Provenance> closureReturns;
                 const auto tail = processBlock(
@@ -3660,15 +3693,24 @@ private:
                     closureReturns, selfType, true);
                 for (const Provenance& part : closureReturns) {
                     unionClaimSummary(claim, part.claim);
+                    unionClaimSummary(claim, part.event);
                 }
                 if (tail.has_value()) {
                     unionClaimSummary(claim, tail->claim);
+                    unionClaimSummary(claim, tail->event);
                 }
                 if (closureReturns.empty() && !tail.has_value()) {
                     claim = unknownClaimSummary();
                 }
             } else {
                 claim = unknownClaimSummary();
+            }
+            const std::set<std::string> bodyClaimRoots =
+                closureClaimSinks.back().roots;
+            closureClaimSinks.pop_back();
+            if (!bodyClaimRoots.empty() && !claim.unknown) {
+                claim.claims[""][1].insert(bodyClaimRoots.begin(),
+                                           bodyClaimRoots.end());
             }
             --closureReturnDepth;
             --suppressEffects;
