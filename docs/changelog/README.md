@@ -2,8 +2,9 @@
 
 Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. Changelog mendokumentasikan implementasi dan validasi yang terjadi; dokumen desain kanonis tetap berada di [`docs/design/`](../design/).
 
-Indeks ini digenerate dari nama berkas (416 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
+Indeks ini digenerate dari nama berkas (417 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
+- [`2026-12-28-integrasi44-perf.md`](./2026-12-28-integrasi44-perf.md) — Integrasi44 perf: carrier-per-level dan regresi closure-bound — 28 Des 2026
 - [`2026-12-28-integrasi43-tiga-lane.md`](./2026-12-28-integrasi43-tiga-lane.md) — Batch integrasi 43: tiga lane di atas integrasi 42 — 28 Des 2026
 - [`2026-12-28-integrasi43-audit.md`](./2026-12-28-integrasi43-audit.md) — Integrasi43 audit: store lewat carrier dan dispatch terforward — 28 Des 2026
 - [`2026-12-28-integrasi43-false-reject.md`](./2026-12-28-integrasi43-false-reject.md) — Integrasi43 lane false-reject — 28 Des 2026

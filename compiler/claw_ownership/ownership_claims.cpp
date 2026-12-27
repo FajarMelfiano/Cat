@@ -3377,9 +3377,8 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                 unionClaimSummary(merged, part);
             }
             Summary& stored = fnClaimSummaries[signature->identity];
-            const Summary before = stored;
-            unionClaimSummary(stored, merged);
-            changed = changed || stored != before;
+            changed = unionClaimSummary(stored, merged) ||
+                      changed;
             // Claim event summary: every call event in
             // the body, symbolic in the inputs. Nested
             // closure bodies are not walked (their claim
@@ -3586,10 +3585,9 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                 collectBlock(fn->body.get());
                 Summary& eventStored =
                     fnClaimEventSummaries[signature->identity];
-                const Summary eventBefore = eventStored;
-                unionClaimSummary(eventStored, events);
-                changed = changed ||
-                    eventStored != eventBefore;
+                changed =
+                    unionClaimSummary(eventStored, events) ||
+                    changed;
             }
             // What the body may have stored into each
             // input place: the parameter's final env
@@ -3641,9 +3639,9 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                         !effect.paramDeps.empty() ||
                         !effect.dispatches.empty()) {
                         Summary& slot = storeStored[paramIndex];
-                        const Summary slotBefore = slot;
-                        unionClaimSummary(slot, effect);
-                        changed = changed || slot != slotBefore;
+                        changed =
+                            unionClaimSummary(slot, effect) ||
+                            changed;
                     }
                 }
                 ++paramIndex;

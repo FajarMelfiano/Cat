@@ -77,10 +77,9 @@ void OwnershipChecker::exitScope() {
         }
         std::optional<size_t> blockEnd;
         if (frame.block) {
-            const auto contextIt =
-                carrierContexts.find(frame.block);
-            if (contextIt != carrierContexts.end()) {
-                blockEnd = contextIt->second.endSequence;
+            if (const auto* context =
+                    carrierContexts.find(frame.block)) {
+                blockEnd = context->endSequence;
             }
         }
         for (const auto& binding : frame.bindings) {

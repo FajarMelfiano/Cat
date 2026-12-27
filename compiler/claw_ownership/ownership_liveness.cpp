@@ -124,10 +124,10 @@ struct LastUseWalker {
     std::unordered_set<std::string>& loopConditionUseNames;
     std::unordered_map<std::string, std::vector<CarrierLivenessEvent>>& eventsByName;
     std::vector<CarrierExitEvent>& exits;
-    std::unordered_map<const void*, CarrierContextInfo>& contexts;
-    std::unordered_map<const void*, CarrierAltGroup>& altGroups;
-    std::unordered_map<const Stmt*, size_t>& stmtSequence;
-    std::unordered_map<const Stmt*, CarrierContextChain>& stmtContext;
+    FlatMemoMap<const void*, CarrierContextInfo>& contexts;
+    FlatMemoMap<const void*, CarrierAltGroup>& altGroups;
+    FlatMemoMap<const Stmt*, size_t>& stmtSequence;
+    FlatMemoMap<const Stmt*, CarrierContextChain>& stmtContext;
     const SemanticAnalyzer* semantic = nullptr;
     // Local declarations whose plain-Span return is
     // proven writable from their body (ownership
@@ -2155,10 +2155,11 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
     if (!stmt || !stmt->span.isValid()) {
         return;
     }
-    const auto stmtSeq = stmtSequence.find(stmt);
-    const auto stmtCtx = stmtContext.find(stmt);
-    const bool haveStmtPos = stmtSeq != stmtSequence.end() &&
-                             stmtCtx != stmtContext.end();
+    const size_t* stmtSeq = stmtSequence.find(stmt);
+    const CarrierContextChain* stmtCtx =
+        stmtContext.find(stmt);
+    const bool haveStmtPos = stmtSeq != nullptr &&
+                             stmtCtx != nullptr;
 
     // Phase 0: self-store guards with a named slot
     // (`h.arm()` stored into `h.fs[]`, guarding `h.xs`)
@@ -2250,7 +2251,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                         filtered, carrierExits,
                         carrierContexts, carrierAltGroups,
                         state.backendBindingKey.str(),
-                        stmtSeq->second, *stmtCtx->second,
+                        *stmtSeq, **stmtCtx,
                         flowSegmentCache[cacheKey],
                         flowSharedSegmentCache,
                         flowPrefixScratch,
@@ -2368,7 +2369,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         // the flow proof, which sees the deferred use.
         const bool useEventAfterStmt =
             haveStmtPos && info && info->hasUseEvent &&
-            info->lastUseSequence > stmtSeq->second;
+            info->lastUseSequence > *stmtSeq;
         const bool textualDead =
             !outerCarrierInLoop && !useEventAfterStmt &&
             (!info || !info->hasLastUse ||
@@ -2401,18 +2402,18 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             const bool proofCacheHit =
                 state.proofValid &&
                 state.proofGeneration == walkerGeneration &&
-                stmtSeq->second < state.proofValidUntil &&
+                *stmtSeq < state.proofValidUntil &&
                 ((state.proofContextSize ==
-                      stmtCtx->second->size() &&
+                      (*stmtCtx)->size() &&
                   state.proofInnermost ==
-                      (stmtCtx->second->empty()
+                      ((*stmtCtx)->empty()
                            ? nullptr
-                           : stmtCtx->second->back())) ||
+                           : (*stmtCtx)->back())) ||
                  (state.proofResult &&
                   state.proofContextSize <=
-                      stmtCtx->second->size() &&
+                      (*stmtCtx)->size() &&
                   (state.proofContextSize == 0 ||
-                   (*stmtCtx->second)
+                   (**stmtCtx)
                            [state.proofContextSize - 1] ==
                        state.proofInnermost)));
             if (proofCacheHit) {
@@ -2431,7 +2432,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                         events->second, carrierExits,
                         carrierContexts, carrierAltGroups,
                         state.backendBindingKey.str(),
-                        stmtSeq->second, *stmtCtx->second,
+                        *stmtSeq, **stmtCtx,
                         flowSegmentCache
                             [state.backendBindingKey.str()],
                         flowSharedSegmentCache,
@@ -2445,7 +2446,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                     std::numeric_limits<size_t>::max();
                 for (const CarrierLivenessEvent& event :
                      events->second) {
-                    if (event.sequence <= stmtSeq->second) {
+                    if (event.sequence <= *stmtSeq) {
                         continue;
                     }
                     if (!noUseBeforeKill ||
@@ -2459,7 +2460,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                 }
                 for (const CarrierExitEvent& exit :
                      carrierExits) {
-                    if (exit.sequence > stmtSeq->second) {
+                    if (exit.sequence > *stmtSeq) {
                         validUntil =
                             std::min(validUntil, exit.sequence);
                         break;
@@ -2468,11 +2469,11 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                 state.proofValid = true;
                 state.proofResult = noUseBeforeKill;
                 state.proofInnermost =
-                    stmtCtx->second->empty()
+                    (*stmtCtx)->empty()
                         ? nullptr
-                        : stmtCtx->second->back();
+                        : (*stmtCtx)->back();
                 state.proofContextSize =
-                    stmtCtx->second->size();
+                    (*stmtCtx)->size();
                 state.proofValidUntil = validUntil;
                 state.proofGeneration = walkerGeneration;
                 dead = noUseBeforeKill;
