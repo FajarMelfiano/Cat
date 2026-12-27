@@ -3934,6 +3934,26 @@ run_check_fail "imported maker returning apply closure beside live handle reject
 run_check_fail "imported bound dispatch scalar claimer beside live handle rejected at check" \
   "$FIXTURE_DIR/revise_bad_static_claim_imported_bound_dispatch_scalar/main.cat" \
   "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "stored dispatch closure called with claimer from closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_stored_dispatch_local.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_stored_dispatch_local::pool\` while \`revise_bad_static_claim_stored_dispatch_local::pool\` is still borrowed."
+run_check_fail "field dispatch closure called with claimer from closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_stored_dispatch_field.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_stored_dispatch_field::pool\` while \`revise_bad_static_claim_stored_dispatch_field::pool\` is still borrowed."
+run_check_fail "Vec dispatch closure called with claimer from closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_stored_dispatch_vec.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_stored_dispatch_vec::pool\` while \`revise_bad_static_claim_stored_dispatch_vec::pool\` is still borrowed."
+run_check_fail "generic invoking helper with claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_apply_closure.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_generic_apply_closure::pool\` while \`revise_bad_static_claim_generic_apply_closure::pool\` is still borrowed."
+run_check_fail "maker capturing dispatch closure handed claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_maker_capture_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_maker_capture_dispatch::pool\` while \`revise_bad_static_claim_maker_capture_dispatch::pool\` is still borrowed."
+run_check_fail "imported maker capturing dispatch closure handed claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_maker_capture_dispatch/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_pass "stored dispatch shapes beside different Pool stay accepted" \
+  "$FIXTURE_DIR/revise_static_claim_stored_dispatch_legal.cat"
 
 run_check_pass "temporary carrier by-value argument stays accepted" \
   "$FIXTURE_DIR/revise_borrow_carrier_temporary_argument.cat"
@@ -4396,9 +4416,9 @@ run_check_pass "closure maker tuple together" \
 run_check_fail "closure maker tuple mutate then call" \
   "$FIXTURE_DIR/revise_bad_closure_maker_tuple_mutate_call.cat" \
   "error[CAT0202]"
-run_check_fail "closure maker tuple destructure apart" \
+run_check_fail "closure maker tuple destructure consume maker" \
   "$FIXTURE_DIR/revise_bad_closure_maker_tuple_destructure.cat" \
-  "Cannot destructure a maker and its result apart"
+  "error[CAT0202]"
 run_check_fail "tuple destructure mutate then call" \
   "$FIXTURE_DIR/revise_bad_tuple_destructure_mutate_call.cat" \
   "error[CAT0202]"
@@ -4413,8 +4433,8 @@ run_check_fail "tuple destructure mutate then call" \
 # CAT0202. Destructuring two proven-independent
 # closures (literal, call, forwarding, closure maker)
 # adopts each guard (native fixture); mutate-then-call
-# stays CAT0202 and an unproven parameter pair stays
-# rejected by name.
+# stays CAT0202. An unproven pair destructures under
+# a sibling guard since integrasi37 (below).
 run_check_pass "closure successor call span" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_successor_call_span_native.cat"
 run_check_fail "closure successor call alias mutate then call" \
@@ -4442,12 +4462,42 @@ run_check_pass "tuple destructure independent" \
 run_check_fail "tuple destructure independent mutate then call" \
   "$FIXTURE_DIR/revise_bad_tuple_destructure_independent_mutate_call.cat" \
   "error[CAT0202]"
-run_check_fail "tuple destructure param pair" \
+run_check_fail "tuple destructure param pair consume sibling" \
   "$FIXTURE_DIR/revise_bad_tuple_destructure_param_pair.cat" \
-  "Cannot destructure a maker and its result apart"
-run_check_fail "tuple destructure branch mixed pair" \
+  "error[CAT0202]"
+run_check_fail "tuple destructure branch mixed consume sibling" \
   "$FIXTURE_DIR/revise_bad_tuple_destructure_branch_mixed.cat" \
-  "Cannot destructure a maker and its result apart"
+  "error[CAT0202]"
+# Integrasi37 false-reject: an unproven closure tuple
+# (parameter pair, contract maker pair, local
+# maker/result pair, branch-mixed pair) destructures
+# under a sibling guard and calls exact (native
+# fixture, plus the imported maker/Span workspace);
+# discarding an element beside an extracted closure
+# stays CAT0202. A plain Span returned from a call is
+# proven writable from the callee body (local, generic,
+# forwarding, closure, method, branch, Maybe forwarder;
+# native fixture); a shared-source Span, a contract
+# dispatch Span, and mutate-then-call through the
+# ultimate container stay CAT0202.
+run_check_pass "tuple destructure unproven pair" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_tuple_destructure_unproven_native.cat"
+run_check_pass "span call writable" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_span_call_writable_native.cat"
+run_check_pass "imported pair span workspace" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_imported_pair_span_workspace/main.cat"
+run_check_fail "tuple destructure discard element" \
+  "$FIXTURE_DIR/revise_bad_tuple_destructure_discard_element.cat" \
+  "error[CAT0202]"
+run_check_fail "span call shared replace" \
+  "$FIXTURE_DIR/revise_bad_span_call_shared_replace.cat" \
+  "error[CAT0202]"
+run_check_fail "span call mutate then call" \
+  "$FIXTURE_DIR/revise_bad_span_call_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "span contract replace" \
+  "$FIXTURE_DIR/revise_bad_span_contract_replace.cat" \
+  "error[CAT0202]"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \
   "error[CAT0114]"

@@ -1,0 +1,87 @@
+// Integrasi37 residual: destructuring a closure tuple
+// whose elements are not proven independent -- a
+// parameter pair, a contract-dispatch maker pair, a
+// local maker/result pair, and a branch-mixed pair --
+// is exact: each extracted closure guards its sibling
+// bindings until its last call, so the pair can be
+// split and called, and the captured source releases
+// afterwards. Consuming a sibling before the other
+// element's call and discarding an element beside an
+// extracted closure stay CAT0202 (bad fixtures). Exact
+// debug and release.
+fn use_pair(p: (fn() -> Int32, fn() -> Int32)) -> Int32 {
+    val (f, g) = p
+    println(f())
+    println(g())
+    return 0
+}
+
+contract PairMaker {
+    fn make_pair(self: ref, a: ref Vec[Int32])
+        -> (fn() -> Int32, fn() -> Int32)
+}
+
+shape Maker {
+    x: Int32
+}
+
+implements Maker with PairMaker {
+    fn make_pair(self: ref, a: ref Vec[Int32])
+        -> (fn() -> Int32, fn() -> Int32) {
+        val s1 = a.span()
+        val s2 = a.span()
+        return (move || s1[0], move || s2[1])
+    }
+}
+
+fn use_maker[T](m: ref T, a: ref Vec[Int32]) -> Int32
+    with T: PairMaker {
+    val (f, g) = m.make_pair(a)
+    println(f())
+    println(g())
+    return 0
+}
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s1 = a.span()
+    val s2 = a.span()
+    println(use_pair((move || s1[0], move || s2[1])))
+    a.push(4)
+    println(a[3])
+
+    val maker = Maker { x: 1 }
+    println(maker.x)
+    println(use_maker(ref maker, ref a))
+    a.push(5)
+    println(a[4])
+
+    // Local maker/result pair split apart: the result
+    // guards the maker binding until its last call.
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    val p = (m, f)
+    val (m2, f2) = p
+    println(f2())
+    println(m2()())
+    text = "x".to_string()
+    println(text)
+
+    // Branch-mixed pair: independent on one branch,
+    // maker/result on the other.
+    var q = (|| || true, || false)
+    if text.as_str() == "x" {
+        val m3 = move || make_show(ref text)
+        val f3 = m3()
+        q = (m3, f3)
+    }
+    val (m4, f4) = q
+    println(f4())
+    println(m4()())
+    return 0
+}

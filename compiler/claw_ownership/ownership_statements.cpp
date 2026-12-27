@@ -287,9 +287,10 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
         [](const BorrowTokenList& guards) {
             GuardSet set;
             set.reserve(guards.size() * 2);
-            for (const BorrowToken& guard : guards) {
-                set.insert(GuardKey{&guard});
-            }
+            guards.forEachToken(
+                [&](const BorrowToken& guard) {
+                    set.insert(GuardKey{&guard});
+                });
             return set;
         };
     // Built lazily on the first guard the baseline list
@@ -318,23 +319,40 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                 entryGuards.sharesWith(baselineGuards)) {
                 return true;
             }
-            // Small lists keep the direct scan; the index
-            // pays off only when both sides are large.
-            if (entryGuards.size() *
+            // Only entry tokens whose treap node the
+            // baseline list does not share can be
+            // uncovered: a shared-subtree token is a
+            // baseline guard itself. At carrier-per-level
+            // nesting that is the one rebind token, so
+            // indexing every baseline/lexical guard into
+            // hash sets per nesting level (the old path
+            // whenever the lists differed) is replaced by
+            // a direct scan per candidate; the indexes
+            // are built only when the candidate set is
+            // large (branch joins sharing little).
+            std::vector<const BorrowToken*> candidates;
+            entryGuards.tokensNotSharedWith(baselineGuards,
+                                            candidates);
+            if (candidates.size() *
                     (baselineGuards.size() +
                      baselineLexicalGuards.size()) <=
-                64) {
-                for (const BorrowToken& token : entryGuards) {
-                    const auto coveredBy =
-                        [&](const BorrowTokenList& by) {
-                            return std::any_of(
-                                by.begin(), by.end(),
-                                [&](const BorrowToken& other) {
-                                    return sameGuard(token, other);
-                                });
-                        };
-                    if (!coveredBy(baselineGuards) &&
-                        !lexicalGuards().count(GuardKey{&token})) {
+                8192) {
+                for (const BorrowToken* candidate :
+                     candidates) {
+                    const BorrowToken& token = *candidate;
+                    const bool covered =
+                        baselineGuards.anyToken(
+                            [&](const BorrowToken& other) {
+                                return sameGuard(token, other);
+                            }) ||
+                        std::any_of(
+                            baselineLexicalGuards.begin(),
+                            baselineLexicalGuards.end(),
+                            [&](const BorrowToken* other) {
+                                return sameGuard(token,
+                                                 *other);
+                            });
+                    if (!covered) {
                         return false;
                     }
                 }
@@ -342,9 +360,11 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
             }
             const GuardSet baselineGuardSet =
                 guardSetOf(baselineGuards);
-            for (const BorrowToken& token : entryGuards) {
-                if (!baselineGuardSet.count(GuardKey{&token}) &&
-                    !lexicalGuards().count(GuardKey{&token})) {
+            for (const BorrowToken* candidate : candidates) {
+                if (!baselineGuardSet.count(
+                        GuardKey{candidate}) &&
+                    !lexicalGuards().count(
+                        GuardKey{candidate})) {
                     return false;
                 }
             }
@@ -624,13 +644,23 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
             // ended at the destructure and mutating the
             // captured owner before calling the extracted
             // closure passed `check` (a use-after-free
-            // through the captured view). A maker/result
-            // aggregate is the one separation that stays
-            // rejected by name: the derived closure
-            // borrows the maker element's environment, so
-            // splitting the pair would let the maker drop
-            // under a live result; keep the pair together
-            // and call through the tuple.
+            // through the captured view). When the
+            // elements are not proven independent (a
+            // parameter tuple, an imported/contract maker
+            // pair, a local maker/result pair), each
+            // extracted closure additionally guards every
+            // sibling binding: one element may borrow
+            // another element's environment, so no sibling
+            // may be consumed, mutated, or dropped before
+            // the extracted closure's last use. That
+            // provenance relation, not a blanket
+            // destructure rejection, is what keeps the
+            // dangerous separation `CAT0202` while the
+            // ordinary destructure-and-call form is exact.
+            // A discarded owned element cannot be guarded
+            // that way (it drops at the destructure), so
+            // discarding one beside an extracted closure
+            // of an unproven tuple stays rejected.
             {
                 struct PatternBinding {
                     std::string name;
@@ -639,6 +669,7 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                     std::string path;
                 };
                 std::vector<PatternBinding> bindings;
+                bool discardedOwner = false;
                 const std::function<void(const PickPattern*,
                                          const ResolvedType&,
                                          const std::string&)>
@@ -654,6 +685,26 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                                 {pattern->name,
                                  pattern->backendBindingKey,
                                  type, path});
+                            return;
+                        }
+                        if (pattern->kind ==
+                            PickPatternKind::Wildcard) {
+                            // A discarded element drops at
+                            // the destructure; only a plain
+                            // scalar owns no environment an
+                            // extracted closure could borrow.
+                            static const std::unordered_set<
+                                std::string>
+                                plainScalars = {
+                                    "Int8", "Int16", "Int32",
+                                    "Int64", "UInt8", "UInt16",
+                                    "UInt32", "UInt64", "USize",
+                                    "ISize", "Float32", "Float64",
+                                    "Bool", "Char", "Unit"};
+                            if (type.isOwned() &&
+                                !plainScalars.count(type.name)) {
+                                discardedOwner = true;
+                            }
                             return;
                         }
                         if (pattern->kind ==
@@ -678,74 +729,87 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                         ++fnDeepBindings;
                     }
                 }
-                bool makerAggregate = false;
-                if (identifierSource &&
-                    !identifierSource->backendBindingKey
-                         .empty()) {
-                    const std::string aggregateRoot =
-                        "aggregate:" +
-                        identifierSource->backendBindingKey;
-                    for (const auto& [ownerName, ownerState] :
-                         varStates) {
-                        (void)ownerName;
-                        for (const BorrowToken& active :
-                             ownerState.activeBorrows) {
-                            if (active.carrierBindingKey ==
-                                    identifierSource
-                                        ->backendBindingKey &&
-                                active.rootBindingIdentity ==
-                                    aggregateRoot) {
-                                makerAggregate = true;
-                            }
-                        }
-                    }
-                }
-                if (bind->value &&
-                    dynamic_cast<const TupleExpr*>(
-                        bind->value.get()) &&
-                    !pendingAggregateTransferTokens.empty()) {
-                    makerAggregate = true;
-                }
-                if (bind->value &&
-                    !dynamic_cast<const TupleExpr*>(
-                        bind->value.get()) &&
-                    fnDeepBindings >= 2) {
-                    // A maker/result pair arriving through a
-                    // call, a parameter, or an aggregate
-                    // binding carries no proof its closure
-                    // elements are independent: one may
-                    // borrow the other's environment, so
-                    // splitting it stays rejected by name
-                    // rather than guessed independent. A
-                    // tuple literal without a pending maker
-                    // transfer is proven independent here.
-                    makerAggregate = true;
-                }
-                if (provenIndependent &&
-                    pendingAggregateTransferTokens.empty()) {
-                    // Proven independent elements (a literal
-                    // pair, a call whose local body returns
-                    // independent closures, a proven tuple
-                    // binding) destructure exactly: each
-                    // extracted binding adopts its own
-                    // capture guard below, and neither
-                    // element's environment is owned by the
-                    // other. A maker/result pair, a
-                    // parameter tuple, and an imported
-                    // tuple stay unproven and rejected.
-                    makerAggregate = false;
-                }
-                if (makerAggregate) {
+                // Proven independent elements (a literal
+                // pair, a call whose body returns
+                // independent closures, a proven tuple
+                // binding) need no sibling guard: neither
+                // element's environment is owned by the
+                // other. Every other tuple -- a parameter
+                // pair, an imported/contract maker pair, a
+                // local maker/result pair -- may hold an
+                // element borrowing a sibling's
+                // environment, so each extracted closure
+                // guards every owned sibling binding until
+                // its last use instead of the destructure
+                // being rejected outright.
+                const bool unprovenPair =
+                    !provenIndependent ||
+                    !pendingAggregateTransferTokens.empty();
+                if (unprovenPair && discardedOwner &&
+                    fnDeepBindings >= 1) {
                     reportError(
                         bind,
-                        "Cannot destructure a maker and its "
-                        "result apart: the result closure "
-                        "borrows the maker element's "
-                        "environment, so the maker could drop "
-                        "while the result is still alive. "
-                        "Hint: keep the pair together in its "
-                        "tuple and call through the tuple "
-                        "elements.");
+                        "Cannot destructure this tuple "
+                        "discarding an element beside an "
+                        "extracted closure: the closure may "
+                        "borrow the discarded element's "
+                        "environment, which drops at the "
+                        "destructure. Hint: bind every "
+                        "element and keep it alive until the "
+                        "closure's last call, or keep the "
+                        "pair together in its tuple.");
+                }
+                if (unprovenPair) {
+                    static const std::unordered_set<
+                        std::string>
+                        plainScalars = {
+                            "Int8", "Int16", "Int32",
+                            "Int64", "UInt8", "UInt16",
+                            "UInt32", "UInt64", "USize",
+                            "ISize", "Float32", "Float64",
+                            "Bool", "Char", "Unit"};
+                    for (const PatternBinding& carrier :
+                         bindings) {
+                        if (carrier.key.empty() ||
+                            !typeContainsFnDeep(
+                                carrier.type)) {
+                            continue;
+                        }
+                        for (const PatternBinding& root :
+                             bindings) {
+                            if (root.key == carrier.key ||
+                                root.type.isView() ||
+                                (!typeContainsFnDeep(
+                                     root.type) &&
+                                 (!root.type.isOwned() ||
+                                  plainScalars.count(
+                                      root.type.name)))) {
+                                continue;
+                            }
+                            auto rootIt =
+                                varStates.find(root.name);
+                            if (rootIt == varStates.end() ||
+                                rootIt->second
+                                    .backendBindingKey !=
+                                    root.key) {
+                                continue;
+                            }
+                            BorrowToken token;
+                            token.rootName = root.name;
+                            token.viewKind = "ref";
+                            token.rootBindingIdentity =
+                                rootIt->second
+                                    .bindingIdentity;
+                            token.borrowId =
+                                nextBorrowId++;
+                            token.carrierBindingKey =
+                                carrier.key;
+                            token.originSpan = bind->span;
+                            rootIt->second.activeBorrows
+                                .push_back(
+                                    std::move(token));
+                        }
+                    }
                 }
                 if (bind->value) {
                     for (const PatternBinding& binding :
@@ -832,10 +896,15 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         if (bind->value) {
             recordClosurePairIndependent(bind->name,
                                          bind->value.get());
+            recordClosureWritableSpan(bind->name,
+                                      bind->value.get());
         }
         TrackedVar state;
         state.provenIndependentTuple =
             provenIndependentTuple;
+        state.provenWritableSpan =
+            bind->value &&
+            exprProvenWritableSpan(bind->value.get());
         state.type = bindingType;
         state.isMutableStorage = bind->isMutable;
         state.declaredUninitialized = !bind->value;
@@ -1219,8 +1288,15 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     !writeThroughCarrier) {
                     state.provenIndependentTuple =
                         provenIndependentTuple;
+                    state.provenWritableSpan =
+                        assign->value &&
+                        exprProvenWritableSpan(
+                            assign->value.get());
                     if (assign->value) {
                         recordClosurePairIndependent(
+                            ident->name,
+                            assign->value.get());
+                        recordClosureWritableSpan(
                             ident->name,
                             assign->value.get());
                     }
@@ -1451,7 +1527,8 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 spanPath = resolveBorrowPath(spanExpr);
                 spanProvenMutable =
                     (spanType.isView() && spanType.viewKind == "ref mut") ||
-                    (spanPath.has_value() && spanPath->viewKind == "ref mut");
+                    (spanPath.has_value() && spanPath->viewKind == "ref mut") ||
+                    exprProvenWritableSpan(spanExpr);
                 if (!spanProvenMutable &&
                     (dynamic_cast<CallExpr*>(spanExpr) ||
                      dynamic_cast<IdentExpr*>(spanExpr) ||
@@ -2116,7 +2193,8 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     !pickUsesDecisionTree,
                     carrierBorrow.has_value() ? &*carrierBorrow : nullptr,
                     scrutineeCarrierKey, pickedType.isView(),
-                    &scrutineeSummary);
+                    &scrutineeSummary, {},
+                    exprProvenWritableSpan(pick->value.get()));
             }
 
             for (auto& stmtInBlock : branch.body->statements) {
@@ -2210,6 +2288,8 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         }
 
         TrackedVar tryState{okType, false, StorageState::Initialized, {}, std::nullopt, tryStmt->backendBindingKey};
+        tryState.provenWritableSpan =
+            exprProvenWritableSpan(tryStmt->expr.get());
         if (typeContainsFnDeep(okType)) {
             adoptClosureValue(tryStmt->expr.get(),
                               tryStmt->backendBindingKey,

@@ -1,0 +1,17 @@
+// A stored dispatch closure (`|f| apply(f)`) bound
+// locally and called with a claiming closure from
+// another closure claims the static Pool when that
+// outer closure is called: beside a live handle of
+// the same Pool it rejects CAT0202 at check instead
+// of passing check/build and panicking
+// `already taken` at runtime.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+fn main() -> Int32 {
+    val g = |f: fn() -> USize| apply(f)
+    val outer = || g(|| claim_len())
+    var p = pool.take()
+    println(outer() + p.len())
+    return 0
+}

@@ -1,13 +1,25 @@
 // A parameter tuple may be a maker/result pair the
-// caller assembled, so destructuring it apart stays
-// rejected by name: independence is not proven.
-fn use_pair(p: (fn() -> Int32, fn() -> Int32)) -> Int32 {
-    val (f, g) = p
+// caller assembled: destructuring it is exact, but
+// consuming one element before calling the other is
+// the dangerous separation and stays CAT0202, because
+// the called closure may borrow the consumed element's
+// environment.
+fn use_pair(p: (fn() -> fn() -> Bool, fn() -> Bool))
+    -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    makers.push(m)
     println(f())
-    println(g())
+    println(makers[0]()())
     return 0
 }
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
 fn main() -> Int32 {
-    println(use_pair((|| 1, || 2)))
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(use_pair((m, f)))
     return 0
 }

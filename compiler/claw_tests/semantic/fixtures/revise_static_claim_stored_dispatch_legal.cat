@@ -1,0 +1,21 @@
+// The same stored-dispatch shapes beside a
+// different Pool, and with a non-claiming argument,
+// stay accepted and run exact.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static other: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+shape Holder { f: fn(fn() -> USize) -> USize }
+fn make(g: fn(fn() -> USize) -> USize) -> fn() -> USize {
+    return move || g(|| claim_len())
+}
+fn main() -> Int32 {
+    val g = |f: fn() -> USize| apply(f)
+    val outer = || g(|| 0)
+    val h = Holder { f: |f: fn() -> USize| apply(f) }
+    val outer2 = || h.f(|| 7)
+    val outer3 = make(|f: fn() -> USize| apply(f))
+    var p = other.take()
+    println(outer() + outer3() + outer2() + p.len())
+    return 0
+}

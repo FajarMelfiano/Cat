@@ -1,0 +1,14 @@
+// A plain Span returned from a call whose body derives
+// it from a shared `ref` source is not proven
+// writable: storing through it stays CAT0202.
+fn view_of(fs: ref Vec[fn() -> Int32])
+    -> Span[fn() -> Int32] {
+    return fs.span()
+}
+fn main() -> Int32 {
+    var fs: Vec[fn() -> Int32] = vec[|| 9]
+    var view = view_of(ref fs)
+    view[0] = || 5
+    println(fs[0]())
+    return 0
+}

@@ -1,0 +1,16 @@
+// Imported maker/Span forwarders: the exported
+// signatures carry the body proof that the tuple
+// elements are independent and that the plain Span is
+// writable, so the importer destructures and stores
+// exactly as with a local declaration.
+share fn make_pair(a: ref Vec[Int32])
+    -> (fn() -> Int32, fn() -> Int32) {
+    val s1 = a.span()
+    val s2 = a.span()
+    return (move || s1[0], move || s2[1])
+}
+
+share fn view_of(fs: ref mut Vec[fn() -> Int32])
+    -> Span[fn() -> Int32] {
+    return fs.span()
+}

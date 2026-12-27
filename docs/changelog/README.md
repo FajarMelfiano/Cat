@@ -2,8 +2,12 @@
 
 Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. Changelog mendokumentasikan implementasi dan validasi yang terjadi; dokumen desain kanonis tetap berada di [`docs/design/`](../design/).
 
-Indeks ini digenerate dari nama berkas (385 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
+Indeks ini digenerate dari nama berkas (389 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
+- [`2026-12-27-integrasi37-tiga-lane.md`](./2026-12-27-integrasi37-tiga-lane.md) — Batch integrasi 37: tiga lane di atas integrasi 36 — 27 Des 2026
+- [`2026-12-27-integrasi37-perf.md`](./2026-12-27-integrasi37-perf.md) — Integrasi37 perf: carrier-per-level — 27 Des 2026
+- [`2026-12-27-integrasi37-false-reject.md`](./2026-12-27-integrasi37-false-reject.md) — Integrasi37 lane false-reject — 27 Des 2026
+- [`2026-12-27-integrasi37-audit-stored-dispatch-claim.md`](./2026-12-27-integrasi37-audit-stored-dispatch-claim.md) — Integrasi37 audit: dispatch closure tersimpan dan helper generik — 27 Des 2026
 - [`2026-12-27-integrasi36-tiga-lane.md`](./2026-12-27-integrasi36-tiga-lane.md) — Batch integrasi 36: tiga lane + keputusan Set[fn] opsi B — 27 Des 2026
 - [`2026-12-27-integrasi36-perf.md`](./2026-12-27-integrasi36-perf.md) — Integrasi36 perf: carrier-per-level — 27 Des 2026
 - [`2026-12-27-integrasi36-false-reject.md`](./2026-12-27-integrasi36-false-reject.md) — Integrasi36 lane false-reject — 27 Des 2026
