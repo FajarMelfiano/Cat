@@ -389,7 +389,7 @@ ResolvedType TypeCatalog::resolveType(
             if (containsOwnedTupleValue(paramType) && diagnostics) {
                 pushDiagnosticOnce(Diagnostic{
                     "semantic",
-                    "Tuples with owned fields are supported only as direct tuple values; embedding them in another type is not supported.",
+                    "Tuples with owned fields are supported only as direct tuple values; embedding them in another type is not supported yet. Hint: keep the tuple as a direct value, parameter, or return, or store its fields separately in a shape or container.",
                     node->params[i] ? node->params[i]->span : node->span, {}, DiagnosticSeverity::Error, {}, {}, "CAT0113"});
             }
             type.params.push_back(std::move(paramType));

@@ -542,6 +542,33 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                     }
                     const TrackedVar& state =
                         *edgeStates[i];
+                    // An edge holding the baseline binding
+                    // itself (every merged field shared or
+                    // equal: the common carrier-per-level
+                    // case, where the body touched one
+                    // binding of O(depth)) contributes no
+                    // difference: the storage/static/tuple
+                    // joins keep the baseline values, the
+                    // lexical borrow is kept, the guard list
+                    // is the baseline list, and joining a
+                    // type's Fn categories into itself
+                    // cannot raise any of them. Testing
+                    // that directly skips the guard-coverage
+                    // and Fn-tree walks per untouched
+                    // binding per nesting level.
+                    if (state.storageState ==
+                            before.storageState &&
+                        state.isStaticBorrow ==
+                            before.isStaticBorrow &&
+                        state.provenIndependentTuple ==
+                            before.provenIndependentTuple &&
+                        state.lexicalBorrow.sharesWith(
+                            before.lexicalBorrow) &&
+                        state.activeBorrows.sharesWith(
+                            before.activeBorrows) &&
+                        state.type.sharesWith(before.type)) {
+                        continue;
+                    }
                     mergedStorage = mergeStorageState(
                         mergedStorage, state.storageState);
                     staticKept =

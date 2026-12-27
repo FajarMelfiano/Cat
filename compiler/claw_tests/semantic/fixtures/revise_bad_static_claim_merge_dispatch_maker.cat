@@ -1,0 +1,25 @@
+// A maker merging a claiming closure (statement-`if`
+// branch return) with a bound-dispatch closure
+// (fallthrough return) may claim the static Pool:
+// calling the result beside a live handle of the
+// same Pool is CAT0202 at check. The unresolved
+// dispatch side must not erase the proven claim
+// root on the other side.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+shape Maker { n: Int32 }
+contract Src { fn make(self: ref) -> fn() -> USize }
+implements Maker with Src {
+    fn make(self: ref) -> fn() -> USize { return || (7 as USize) }
+}
+fn choose[T](flag: Bool, v: ref T) -> fn() -> USize with T: Src {
+    if flag { return || claim_len() }
+    return v.make()
+}
+fn main() -> Int32 {
+    val m = Maker { n: 1 }
+    val f = choose(true, ref m)
+    var p = pool.take()
+    println(f() + p.len() + (m.n as USize))
+    return 0
+}

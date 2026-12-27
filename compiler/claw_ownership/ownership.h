@@ -957,14 +957,23 @@ struct BorrowProvenance {
 
 // One use or carrier-rebind/define kill in a function body,
 // recorded by the last-use walker in ownership_liveness.cpp.
-// Context is the stack of enclosing structured bodies.
+// Context is the stack of enclosing structured bodies,
+// shared as one immutable chain per structured body:
+// copying the chain vector into every event, exit, and
+// statement record cost O(depth) allocation and copying
+// per record at carrier-per-level nesting (records and
+// depth both grow with nesting), where a shared chain
+// is one pointer copy and the chain itself is built
+// once per body entered.
+using CarrierContextChain =
+    std::shared_ptr<const std::vector<const void*>>;
 enum class CarrierEventKind { Use, Kill };
 
 struct CarrierLivenessEvent {
     size_t sequence = 0;
     CarrierEventKind kind = CarrierEventKind::Use;
     std::string bindingKey;
-    std::vector<const void*> context;
+    CarrierContextChain context;
 };
 
 // One return/stop/skip exit in a function body, with the same
@@ -975,7 +984,7 @@ enum class CarrierExitKind { Return, Stop, Skip };
 struct CarrierExitEvent {
     size_t sequence = 0;
     CarrierExitKind kind = CarrierExitKind::Return;
-    std::vector<const void*> context;
+    CarrierContextChain context;
 };
 
 // One structured body the walker entered: a branch of an
@@ -1141,7 +1150,7 @@ private:
     std::unordered_map<const void*, CarrierContextInfo> carrierContexts;
     std::unordered_map<const void*, CarrierAltGroup> carrierAltGroups;
     std::unordered_map<const Stmt*, size_t> stmtSequence;
-    std::unordered_map<const Stmt*, std::vector<const void*>> stmtContext;
+    std::unordered_map<const Stmt*, CarrierContextChain> stmtContext;
     // Memoized structured-segment transforms of the flow
     // proof, keyed by carrier binding key, sequence range,
     // and innermost context. A segment transform depends
@@ -1157,6 +1166,18 @@ private:
         std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                            FlowSegmentKeyHash>>
         flowSegmentCache;
+    // Segment transforms for ranges holding none of the
+    // queried carrier's events: those depend only on the
+    // exit stream and the structured contexts, not on
+    // the carrier, so every carrier shares one cache
+    // (keyed by raw sequence range).
+    // Without sharing, each of depth carriers evaluated
+    // the body segment of each of depth nesting levels
+    // that contain no event of its own. Same
+    // clearing/save-restore as flowSegmentCache.
+    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
+                       FlowSegmentKeyHash>
+        flowSharedSegmentCache;
     // Memoized crossing states of the flow proof, keyed
     // by carrier binding key and FlowCrossingKey. Same
     // clearing/save-restore with the walker data.
@@ -1561,7 +1582,8 @@ private:
     void claimEnvBlock(const BlockStmt* block, ClaimEnv& env,
                        std::vector<FnClaimSummary>& returns,
                        size_t depth,
-                       bool closureReturns = false) const;
+                       bool closureReturns = false,
+                       bool tailIsReturn = true) const;
     // Record builtin container stores (`push`/`insert`/
     // `alloc`/`replace` and their `try_` forms) anywhere
     // inside an expression into the receiver place's env

@@ -47,6 +47,8 @@ bool carrierNoUseBeforeKill(
         std::string,
         std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                            FlowSegmentKeyHash>>& segmentCache,
+    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
+                       FlowSegmentKeyHash>& sharedSegmentCache,
     std::unordered_map<
         std::string,
         std::unordered_map<FlowCrossingKey, bool,

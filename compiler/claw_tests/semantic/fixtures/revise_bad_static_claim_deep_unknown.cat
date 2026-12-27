@@ -1,0 +1,15 @@
+// A 70-deep nested claiming closure called in full
+// beside a live handle of the same Pool claims it a
+// second time: CAT0202 at check, never a runtime
+// `already taken` panic after check passed. Past the
+// summary recursion guard the summary is unknown,
+// and unknown beside a live handle is conservative.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn sink[T](_: T) -> USize { return 1 }
+fn main() -> Int32 {
+    val f = || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || claim_len()
+    var p = pool.take()
+    println(sink(f()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()) + p.len())
+    return 0
+}

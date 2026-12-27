@@ -127,7 +127,7 @@ struct LastUseWalker {
     std::unordered_map<const void*, CarrierContextInfo>& contexts;
     std::unordered_map<const void*, CarrierAltGroup>& altGroups;
     std::unordered_map<const Stmt*, size_t>& stmtSequence;
-    std::unordered_map<const Stmt*, std::vector<const void*>>& stmtContext;
+    std::unordered_map<const Stmt*, CarrierContextChain>& stmtContext;
     const SemanticAnalyzer* semantic = nullptr;
     // Local declarations whose plain-Span return is
     // proven writable from their body (ownership
@@ -219,15 +219,24 @@ struct LastUseWalker {
         return captured.has_value() && *captured;
     }
     size_t nextSequence = 0;
-    // Enclosing conditional/repeating bodies, outermost first.
-    std::vector<const void*> context;
+    // Enclosing conditional/repeating bodies, outermost
+    // first, as a shared immutable chain (see
+    // CarrierContextChain): entering a body builds the
+    // extended chain once, and every record inside it
+    // shares that chain by pointer.
+    CarrierContextChain context =
+        std::make_shared<const std::vector<const void*>>();
 
     template <typename Body>
     void inContext(const void* id, CarrierContextInfo info, Body&& body) {
         info.startSequence = nextSequence;
-        context.push_back(id);
+        const CarrierContextChain outer = context;
+        auto extended =
+            std::make_shared<std::vector<const void*>>(*outer);
+        extended->push_back(id);
+        context = extended;
         body();
-        context.pop_back();
+        context = outer;
         info.endSequence = nextSequence;
         contexts[id] = info;
     }
@@ -2000,6 +2009,7 @@ void OwnershipChecker::collectLastUses(const BlockStmt* body) {
     stmtContext.clear();
     ++walkerGeneration;
     flowSegmentCache.clear();
+    flowSharedSegmentCache.clear();
     flowCrossingCache.clear();
     releasedLexicalGuards.clear();
     LastUseWalker walker{lastUseByName, closureMentionedNames,
@@ -2179,16 +2189,16 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                 state.proofGeneration == walkerGeneration &&
                 stmtSeq->second < state.proofValidUntil &&
                 ((state.proofContextSize ==
-                      stmtCtx->second.size() &&
+                      stmtCtx->second->size() &&
                   state.proofInnermost ==
-                      (stmtCtx->second.empty()
+                      (stmtCtx->second->empty()
                            ? nullptr
-                           : stmtCtx->second.back())) ||
+                           : stmtCtx->second->back())) ||
                  (state.proofResult &&
                   state.proofContextSize <=
-                      stmtCtx->second.size() &&
+                      stmtCtx->second->size() &&
                   (state.proofContextSize == 0 ||
-                   stmtCtx->second
+                   (*stmtCtx->second)
                            [state.proofContextSize - 1] ==
                        state.proofInnermost)));
             if (proofCacheHit) {
@@ -2207,8 +2217,10 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                         events->second, carrierExits,
                         carrierContexts, carrierAltGroups,
                         state.backendBindingKey,
-                        stmtSeq->second, stmtCtx->second,
-                        flowSegmentCache, flowCrossingCache);
+                        stmtSeq->second, *stmtCtx->second,
+                        flowSegmentCache,
+                        flowSharedSegmentCache,
+                        flowCrossingCache);
                 // Valid until the next event that can change
                 // the answer: any event after a false result,
                 // the next kill of this binding after a true
@@ -2240,11 +2252,11 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                 state.proofValid = true;
                 state.proofResult = noUseBeforeKill;
                 state.proofInnermost =
-                    stmtCtx->second.empty()
+                    stmtCtx->second->empty()
                         ? nullptr
-                        : stmtCtx->second.back();
+                        : stmtCtx->second->back();
                 state.proofContextSize =
-                    stmtCtx->second.size();
+                    stmtCtx->second->size();
                 state.proofValidUntil = validUntil;
                 state.proofGeneration = walkerGeneration;
                 dead = noUseBeforeKill;

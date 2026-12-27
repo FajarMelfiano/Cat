@@ -1169,7 +1169,7 @@ void SemanticAnalyzer::validateNamedLayouts(const ModuleDecl* module) {
                     if (containsOwnedTupleValue(fieldIt->second)) {
                         reportError(
                             field.span,
-                            "Shape fields cannot contain tuples with owned fields yet; cleanup of owned tuple fields inside a shape is not implemented.", "CAT0113");
+                            "Shape fields cannot contain tuples with owned fields yet; cleanup of owned tuple fields inside a shape is not implemented. Hint: store the tuple fields as separate shape fields, or keep the tuple as a direct value.", "CAT0113");
                         hadSpecificError = true;
                     }
                     hadSpecificError = validateOwnedLayoutDependency(shape->name, fieldIt->second, field.span, stack) || hadSpecificError;

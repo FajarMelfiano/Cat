@@ -1,0 +1,13 @@
+// A 20-deep nested claiming closure invoked only
+// partially (19 of 20 calls) beside a live handle of
+// the same Pool does not claim yet: exact in both
+// modes.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn sink[T](_: T) -> USize { return 1 }
+fn main() -> Int32 {
+    val f = || || || || || || || || || || || || || || || || || || || || claim_len()
+    var p = pool.take()
+    println(sink(f()()()()()()()()()()()()()()()()()()()) + p.len())
+    return 0
+}

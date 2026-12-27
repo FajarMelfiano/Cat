@@ -1,0 +1,21 @@
+// A claiming closure returned from a statement-`pick`
+// branch, with a plain closure on the fallthrough,
+// claims the static Pool beside a live handle of the
+// same Pool: CAT0202 at check.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+choice Slot { empty, full(Int32) }
+fn make(flag: Bool) -> fn() -> USize {
+    val s: Slot = full(1)
+    pick s {
+        full(n) { return || claim_len() }
+        empty { return || (7 as USize) }
+    }
+    return || (7 as USize)
+}
+fn main() -> Int32 {
+    val f = make(true)
+    var p = pool.take()
+    println(f() + p.len())
+    return 0
+}

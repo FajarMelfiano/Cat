@@ -106,7 +106,23 @@ public:
         return stored ? stored->get() : nullptr;
     }
     void set(const std::string& name, Value value) {
-        const size_t slot = claimEnvNameSlot(name);
+        setSlot(claimEnvNameSlot(name), std::move(value));
+    }
+    void setSlot(size_t slot, Value value) {
+        // Writing the value the entry already holds
+        // changes nothing: a merge that unions a fork
+        // entry into a parent already containing it (the
+        // carrier-per-level case, where every level's
+        // merge re-writes the entries below it) must not
+        // path-copy the trie or mark the slot dirty, or
+        // the unchanged entry propagates up every nesting
+        // level as fresh merge work. An already-dirty
+        // slot stays dirty: its earlier change still has
+        // to merge back.
+        if (const Value* existing = findSlot(slot);
+            existing && *existing == value) {
+            return;
+        }
         map_ = map_.set(
             slot,
             std::make_shared<const Value>(std::move(value)));
@@ -153,24 +169,24 @@ namespace {
 // at every nesting level.
 bool claimEnvBaselineChanged(
     const ClaimEnv& before, const ClaimEnv& after,
-    const std::vector<std::string>& changedValues,
-    const std::vector<std::string>& changedViews) {
-    for (const std::string& name : changedValues) {
-        const auto* beforeValue = before.values.find(name);
+    const std::vector<size_t>& changedValues,
+    const std::vector<size_t>& changedViews) {
+    for (const size_t slot : changedValues) {
+        const auto* beforeValue = before.values.findSlot(slot);
         if (!beforeValue) {
             continue;
         }
-        const auto* afterValue = after.values.find(name);
+        const auto* afterValue = after.values.findSlot(slot);
         if (!afterValue || *afterValue != *beforeValue) {
             return true;
         }
     }
-    for (const std::string& name : changedViews) {
-        const auto* beforeValue = before.views.find(name);
+    for (const size_t slot : changedViews) {
+        const auto* beforeValue = before.views.findSlot(slot);
         if (!beforeValue) {
             continue;
         }
-        const auto* afterValue = after.views.find(name);
+        const auto* afterValue = after.views.findSlot(slot);
         if (!afterValue || *afterValue != *beforeValue) {
             return true;
         }
@@ -179,61 +195,64 @@ bool claimEnvBaselineChanged(
 }
 
 // Merge a fork's changed entries into its parent,
-// returning the names touched in each map.
-std::pair<std::vector<std::string>,
-          std::vector<std::string>>
+// returning the slots touched in each map. Slot-based
+// throughout: resolving each dirty name back through
+// the intern table (a string hash per entry per merge)
+// and writing by name again was quadratic hash traffic
+// at carrier-per-level nesting, where every level's
+// merge touches the entries the levels below changed.
+std::pair<std::vector<size_t>, std::vector<size_t>>
 mergeEnvInto(ClaimEnv& target, const ClaimEnv& source) {
-    std::pair<std::vector<std::string>,
-              std::vector<std::string>>
+    std::pair<std::vector<size_t>, std::vector<size_t>>
         changed;
-    const auto mergeValues = [&](const std::string& name,
-                                 const std::optional<Summary>&
-                                     value) {
-        changed.first.push_back(name);
-        const auto* existing = target.values.find(name);
+    for (const size_t slot : source.values.dirtySlots()) {
+        const auto* value = source.values.findSlot(slot);
+        if (!value) {
+            continue;
+        }
+        changed.first.push_back(slot);
+        const auto* existing = target.values.findSlot(slot);
         if (!existing) {
-            target.values.set(name, value);
+            target.values.setSlot(slot, *value);
         } else if (!existing->has_value() ||
-                   !value.has_value()) {
-            target.values.set(name, std::nullopt);
+                   !value->has_value()) {
+            // One side unknown: keep the other side's
+            // proven claims under the unknown flag
+            // instead of erasing them.
+            Summary kept = existing->has_value()
+                ? **existing
+                : (value->has_value() ? **value : Summary{});
+            kept.unknown = true;
+            target.values.setSlot(
+                slot,
+                std::optional<Summary>(std::move(kept)));
         } else {
             Summary merged = **existing;
-            unionClaimSummary(merged, *value);
-            target.values.set(
-                name,
+            unionClaimSummary(merged, **value);
+            target.values.setSlot(
+                slot,
                 std::optional<Summary>(std::move(merged)));
         }
-    };
-    for (const size_t slot : source.values.dirtySlots()) {
-        if (const auto* value =
-                source.values.findSlot(slot)) {
-            mergeValues(claimEnvSlotName(slot), *value);
-        }
     }
-    const auto mergeViews =
-        [&](const std::string& name,
-            const std::optional<std::set<std::string>>&
-                value) {
-            changed.second.push_back(name);
-            const auto* existing = target.views.find(name);
-            if (!existing) {
-                target.views.set(name, value);
-            } else if (!existing->has_value() ||
-                       !value.has_value()) {
-                target.views.set(name, std::nullopt);
-            } else {
-                std::set<std::string> merged = **existing;
-                merged.insert(value->begin(), value->end());
-                target.views.set(
-                    name,
-                    std::optional<std::set<std::string>>(
-                        std::move(merged)));
-            }
-        };
     for (const size_t slot : source.views.dirtySlots()) {
-        if (const auto* value =
-                source.views.findSlot(slot)) {
-            mergeViews(claimEnvSlotName(slot), *value);
+        const auto* value = source.views.findSlot(slot);
+        if (!value) {
+            continue;
+        }
+        changed.second.push_back(slot);
+        const auto* existing = target.views.findSlot(slot);
+        if (!existing) {
+            target.views.setSlot(slot, *value);
+        } else if (!existing->has_value() ||
+                   !value->has_value()) {
+            target.views.setSlot(slot, std::nullopt);
+        } else {
+            std::set<std::string> merged = **existing;
+            merged.insert((*value)->begin(), (*value)->end());
+            target.views.setSlot(
+                slot,
+                std::optional<std::set<std::string>>(
+                    std::move(merged)));
         }
     }
     return changed;
@@ -522,7 +541,9 @@ Summary OwnershipChecker::resolveClaimDispatches(
         return summary;
     }
     if (depth > 16 || !semantic) {
-        return unknownClaimSummary();
+        Summary preserved = summary;
+        preserved.unknown = true;
+        return preserved;
     }
     Summary result;
     result.unknown = summary.unknown;
@@ -579,7 +600,8 @@ Summary OwnershipChecker::resolveClaimDispatches(
                             std::make_pair(&signature, bound));
         }
         if (matches.size() != 1) {
-            return unknownClaimSummary();
+            result.unknown = true;
+            continue;
         }
         const auto& [signature, bound] = matches.begin()->second;
         if (term.effect) {
@@ -647,7 +669,7 @@ Summary OwnershipChecker::resolveClaimDispatches(
                         signature->identity);
                 found != fnClaimEventSummaries.end()) {
                 if (found->second.unknown) {
-                    return unknownClaimSummary();
+                    applied.unknown = true;
                 }
                 proven = true;
                 unionClaimSummary(
@@ -664,7 +686,8 @@ Summary OwnershipChecker::resolveClaimDispatches(
                     found->second.begin(), found->second.end());
             }
             if (!proven) {
-                return unknownClaimSummary();
+                result.unknown = true;
+                continue;
             }
             applied = resolveClaimDispatches(std::move(applied),
                                              depth + 1);
@@ -708,7 +731,8 @@ Summary OwnershipChecker::resolveClaimDispatches(
             implSummary = signature->nestedClaimSummary;
         }
         if (!implSummary.has_value()) {
-            return unknownClaimSummary();
+            result.unknown = true;
+            continue;
         }
         Summary applied =
             applyClaimSummary(*implSummary, term.inputs, &bound);
@@ -827,7 +851,7 @@ std::optional<Summary> dispatchSummaryForCall(
 // The claim obtaining this value makes, at depth 1.
 Summary OwnershipChecker::claimEventSummaryIn(
     const Expr* expr, const ClaimEnv& env, size_t depth) const {
-    if (!expr || depth > 64) {
+    if (!expr || depth > 512) {
         return unknownClaimSummary();
     }
     if (const auto* ident = dynamic_cast<const IdentExpr*>(expr)) {
@@ -894,11 +918,7 @@ Summary OwnershipChecker::claimEventSummaryIn(
             for (const std::string& name : branch.bindings) {
                 Summary payload =
                     claimSummaryAtPath(scrutinee, "[]");
-                branchEnv.values[name] =
-                    payload.unknown
-                        ? std::optional<Summary>(std::nullopt)
-                        : std::optional<Summary>(
-                              std::move(payload));
+                branchEnv.values[name] = std::move(payload);
             }
             std::vector<Summary> discarded;
             claimEnvBlock(branch.body.get(), branchEnv,
@@ -1244,26 +1264,22 @@ OwnershipChecker::viewClaimsIn(const Expr* expr,
                                const ClaimEnv& env,
                                size_t depth) const {
     const Summary event = claimEventSummaryIn(expr, env, depth);
-    if (event.unknown) {
-        return std::nullopt;
-    }
     const Summary resolved = resolveClaimDispatches(event);
-    if (resolved.unknown || !resolved.dispatches.empty()) {
+    const std::set<std::string> roots =
+        rootsAtClaimDepth(resolved, 1);
+    if (!roots.empty()) {
+        // Proven roots name a claim even when an
+        // unknown or symbolic side merged in.
+        return roots;
+    }
+    if (resolved.unknown || !resolved.dispatches.empty() ||
+        resolved.paramDeps.contains("")) {
         // A dispatch whose receiver is still generic, or
         // a parameter dependency, names no concrete root
         // yet: the claim is symbolic, not proven empty.
-        const bool symbolic =
-            !resolved.dispatches.empty() ||
-            resolved.paramDeps.contains("");
-        if (symbolic &&
-            rootsAtClaimDepth(resolved, 1).empty()) {
-            return std::nullopt;
-        }
-        if (resolved.unknown) {
-            return std::nullopt;
-        }
+        return std::nullopt;
     }
-    return rootsAtClaimDepth(resolved, 1);
+    return roots;
 }
 
 std::vector<BorrowToken>
@@ -1275,13 +1291,7 @@ OwnershipChecker::claimEventStaticTokens(
     }
     ClaimEnv env;
     const Summary event = claimEventSummaryIn(expr, env, 0);
-    if (event.unknown) {
-        return tokens;
-    }
     const Summary resolved = resolveClaimDispatches(event);
-    if (resolved.unknown) {
-        return tokens;
-    }
     for (const std::string& root :
          rootsAtClaimDepth(resolved, 1)) {
         // Only a qualified static root stamps a claim
@@ -1308,7 +1318,7 @@ OwnershipChecker::claimEventStaticTokens(
 Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
                                          const ClaimEnv& env,
                                          size_t depth) const {
-    if (!expr || depth > 64) {
+    if (!expr || depth > 512) {
         return unknownClaimSummary();
     }
     const ResolvedType type = typeOfExpr(expr);
@@ -1319,14 +1329,14 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
                                              : unknownClaimSummary();
         }
         if (!ident->backendBindingKey.empty()) {
-            if (claimSummaryUnknownKeys.contains(
-                    ident->backendBindingKey)) {
-                return unknownClaimSummary();
-            }
             if (const auto found = claimSummaryByKey.find(
                     ident->backendBindingKey);
                 found != claimSummaryByKey.end()) {
                 return found->second;
+            }
+            if (claimSummaryUnknownKeys.contains(
+                    ident->backendBindingKey)) {
+                return unknownClaimSummary();
             }
         }
         if (const auto found = claimSummaryByName.find(ident->name);
@@ -1566,12 +1576,12 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
             rootIdent && !rootIdent->backendBindingKey.empty()) {
             const std::string key =
                 rootIdent->backendBindingKey + "|" + path;
-            if (claimSummaryUnknownKeys.contains(key)) {
-                return unknownClaimSummary();
-            }
             if (const auto found = claimSummaryByKey.find(key);
                 found != claimSummaryByKey.end()) {
                 return found->second;
+            }
+            if (claimSummaryUnknownKeys.contains(key)) {
+                return unknownClaimSummary();
             }
         }
         return claimSummaryAtPath(
@@ -1684,11 +1694,7 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
             for (const std::string& name : branch.bindings) {
                 Summary payload =
                     claimSummaryAtPath(scrutinee, "[]");
-                branchEnv.values[name] =
-                    payload.unknown
-                        ? std::optional<Summary>(std::nullopt)
-                        : std::optional<Summary>(
-                              std::move(payload));
+                branchEnv.values[name] = std::move(payload);
             }
             std::vector<Summary> discarded;
             claimEnvBlock(branch.body.get(), branchEnv,
@@ -2020,7 +2026,7 @@ bool receiverPlace(const Expr* expr, std::string& rootName,
 void OwnershipChecker::claimEnvStoresIn(const Expr* expr,
                                         ClaimEnv& env,
                                         size_t depth) const {
-    if (!expr || depth > 64) {
+    if (!expr || depth > 512) {
         return;
     }
     if (const auto* call = dynamic_cast<const CallExpr*>(expr)) {
@@ -2127,10 +2133,7 @@ void OwnershipChecker::claimEnvStoresIn(const Expr* expr,
             }
             unionClaimSummary(summary, **existing);
         }
-        env.values[rootName] =
-            summary.unknown
-                ? std::optional<Summary>(std::nullopt)
-                : std::optional<Summary>(std::move(summary));
+        env.values[rootName] = std::move(summary);
         return;
     }
     if (const auto* member =
@@ -2380,8 +2383,8 @@ Summary OwnershipChecker::claimSummaryOf(const Expr* expr) const {
 void OwnershipChecker::claimEnvBlock(
     const BlockStmt* block, ClaimEnv& env,
     std::vector<Summary>& returns, size_t depth,
-    bool closureReturns) const {
-    if (!block || depth > 64) {
+    bool closureReturns, bool tailIsReturn) const {
+    if (!block || depth > 512) {
         return;
     }
     const auto recordValue = [&](const std::string& name,
@@ -2395,14 +2398,10 @@ void OwnershipChecker::claimEnvBlock(
         if (typeContainsFnDeep(valueType) || valueType.isGeneric) {
             Summary summary = claimSummaryIn(value, env, depth + 1);
             const auto* existing = env.values.find(name);
-            if (existing &&
-                existing->has_value() && !summary.unknown) {
+            if (existing && existing->has_value()) {
                 unionClaimSummary(summary, **existing);
             }
-            env.values[name] =
-                summary.unknown
-                    ? std::optional<Summary>(std::nullopt)
-                    : std::optional<Summary>(std::move(summary));
+            env.values[name] = std::move(summary);
         }
         if (valueType.isView() || isBorrowCarrierType(valueType)) {
             env.views[name] = viewClaimsIn(value, env, depth + 1);
@@ -2482,11 +2481,7 @@ void OwnershipChecker::claimEnvBlock(
                         existing->has_value()) {
                         unionClaimSummary(stored, **existing);
                     }
-                    env.values[rootIdent->name] =
-                        stored.unknown
-                            ? std::optional<Summary>(std::nullopt)
-                            : std::optional<Summary>(
-                                  std::move(stored));
+                    env.values[rootIdent->name] = std::move(stored);
                 }
             }
         } else if (const auto* ret =
@@ -2495,31 +2490,82 @@ void OwnershipChecker::claimEnvBlock(
             claimEnvStoresIn(ret->value.get(), env, depth + 1);
         } else if (const auto* exprStmt =
                        dynamic_cast<const ExprStmt*>(stmt)) {
-            if (last && exprStmt->expr) {
+            // A statement `if`/`pick` parses as an
+            // expression statement, and an explicit
+            // `return` inside one of its branches is a
+            // function return: walk the branches into
+            // `returns` (their tail values are
+            // discarded, so they are not returns).
+            // Walking them only for stores discarded
+            // those returns, so a maker returning a
+            // claiming closure from a branch and a
+            // plain closure on the fallthrough lost
+            // the claim and panicked at runtime beside
+            // a live handle.
+            if (const auto* ifExpr = dynamic_cast<const IfExpr*>(
+                    exprStmt->expr.get())) {
+                claimEnvStoresIn(ifExpr->condition.get(), env,
+                                 depth + 1);
+                for (const BlockStmt* branch :
+                     {ifExpr->thenBlock.get(),
+                      ifExpr->elseBlock.get()}) {
+                    if (!branch) {
+                        continue;
+                    }
+                    ClaimEnv branchEnv = env;
+                    claimEnvBlock(branch, branchEnv, returns,
+                                  depth + 1, closureReturns,
+                                  false);
+                    mergeEnvInto(env, branchEnv);
+                }
+            } else if (const auto* pick =
+                           dynamic_cast<const PickExpr*>(
+                               exprStmt->expr.get())) {
+                claimEnvStoresIn(pick->value.get(), env,
+                                 depth + 1);
+                const Summary scrutinee = claimSummaryIn(
+                    pick->value.get(), env, depth + 1);
+                for (const PickBranch& branch : pick->branches) {
+                    ClaimEnv branchEnv = env;
+                    for (const std::string& name :
+                         branch.bindings) {
+                        branchEnv.values[name] =
+                            claimSummaryAtPath(scrutinee, "[]");
+                    }
+                    claimEnvBlock(branch.body.get(), branchEnv,
+                                  returns, depth + 1,
+                                  closureReturns, false);
+                    mergeEnvInto(env, branchEnv);
+                }
+            } else {
+                claimEnvStoresIn(exprStmt->expr.get(), env,
+                                 depth + 1);
+            }
+            if (last && tailIsReturn && exprStmt->expr) {
                 recordReturn(exprStmt->expr.get());
             }
-            claimEnvStoresIn(exprStmt->expr.get(), env,
-                             depth + 1);
         } else if (const auto* nested =
                        dynamic_cast<const BlockStmt*>(stmt)) {
             claimEnvBlock(nested, env, returns, depth + 1,
-                          closureReturns);
+                          closureReturns, false);
         } else if (const auto* scope =
                        dynamic_cast<const ScopeStmt*>(stmt)) {
             claimEnvBlock(scope->body.get(), env, returns,
-                          depth + 1, closureReturns);
+                          depth + 1, closureReturns, false);
         } else if (const auto* ifStmt =
                        dynamic_cast<const IfStmt*>(stmt)) {
             claimEnvStoresIn(ifStmt->condition.get(), env,
                              depth + 1);
             ClaimEnv thenEnv = env;
             claimEnvBlock(ifStmt->thenBlock.get(), thenEnv,
-                          returns, depth + 1, closureReturns);
+                          returns, depth + 1, closureReturns,
+                          false);
             mergeEnvInto(env, thenEnv);
             if (ifStmt->elseBlock) {
                 ClaimEnv elseEnv = env;
                 claimEnvBlock(ifStmt->elseBlock.get(), elseEnv,
-                              returns, depth + 1, closureReturns);
+                              returns, depth + 1, closureReturns,
+                              false);
                 mergeEnvInto(env, elseEnv);
             }
         } else if (const auto* pickStmt =
@@ -2532,14 +2578,11 @@ void OwnershipChecker::claimEnvBlock(
                 ClaimEnv branchEnv = env;
                 for (const std::string& name : branch.bindings) {
                     Summary payload = claimSummaryAtPath(scrutinee, "[]");
-                    branchEnv.values[name] =
-                        payload.unknown
-                            ? std::optional<Summary>(std::nullopt)
-                            : std::optional<Summary>(
-                                  std::move(payload));
+                    branchEnv.values[name] = std::move(payload);
                 }
                 claimEnvBlock(branch.body.get(), branchEnv,
-                              returns, depth + 1, closureReturns);
+                              returns, depth + 1, closureReturns,
+                              false);
                 mergeEnvInto(env, branchEnv);
             }
         } else if (const auto* loop =
@@ -2557,7 +2600,7 @@ void OwnershipChecker::claimEnvBlock(
             for (int pass = 0; pass < 2; ++pass) {
                 ClaimEnv bodyEnv = env;
                 claimEnvBlock(loop->body.get(), bodyEnv, returns,
-                              depth + 1, closureReturns);
+                              depth + 1, closureReturns, false);
                 const auto changed =
                     mergeEnvInto(env, bodyEnv);
                 if (!claimEnvBaselineChanged(
@@ -2581,12 +2624,9 @@ void OwnershipChecker::claimEnvBlock(
                 // value claim sits at `.1`, not the root.
                 item = prefixedClaimSummary(item, ".1");
             }
-            bodyEnv.values[scan->itemName] =
-                item.unknown
-                    ? std::optional<Summary>(std::nullopt)
-                    : std::optional<Summary>(std::move(item));
+            bodyEnv.values[scan->itemName] = std::move(item);
             claimEnvBlock(scan->body.get(), bodyEnv, returns,
-                          depth + 1, closureReturns);
+                          depth + 1, closureReturns, false);
             mergeEnvInto(env, bodyEnv);
         } else if (const auto* tryStmt =
                        dynamic_cast<const TryStmt*>(stmt)) {
@@ -2601,22 +2641,17 @@ void OwnershipChecker::claimEnvBlock(
                     "[]");
                 const auto* existing =
                     env.values.find(tryStmt->name);
-                if (existing &&
-                    existing->has_value() &&
-                    !payload.unknown) {
+                if (existing && existing->has_value()) {
                     unionClaimSummary(payload,
                                       **existing);
                 }
-                env.values[tryStmt->name] =
-                    payload.unknown
-                        ? std::optional<Summary>(std::nullopt)
-                        : std::optional<Summary>(
-                              std::move(payload));
+                env.values[tryStmt->name] = std::move(payload);
             }
             if (tryStmt->failBlock) {
                 ClaimEnv failEnv = env;
                 claimEnvBlock(tryStmt->failBlock.get(), failEnv,
-                              returns, depth + 1, closureReturns);
+                              returns, depth + 1, closureReturns,
+                              false);
                 mergeEnvInto(env, failEnv);
             }
         } else if (dynamic_cast<const RawStmt*>(stmt)) {
@@ -3234,23 +3269,22 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
 void OwnershipChecker::recordClaimSummary(
     const std::string& key, const std::string& name,
     const Summary& summary) {
+    // An unknown summary still carries its proven
+    // claims: store and union them (the unknown flag
+    // rides along) instead of erasing the binding's
+    // summary, or a known claim root merging with an
+    // unknown side vanishes before it can stamp.
     if (!name.empty()) {
-        if (summary.unknown) {
-            claimSummaryByName.erase(name);
-        } else {
-            Summary& stored = claimSummaryByName[name];
-            unionClaimSummary(stored, summary);
-        }
+        Summary& stored = claimSummaryByName[name];
+        unionClaimSummary(stored, summary);
     }
     if (key.empty()) {
         return;
     }
     if (summary.unknown) {
         claimSummaryUnknownKeys.insert(key);
-        claimSummaryByKey.erase(key);
-        return;
     }
-    if (!claimSummaryUnknownKeys.contains(key)) {
+    {
         Summary& stored = claimSummaryByKey[key];
         unionClaimSummary(stored, summary);
     }
@@ -3277,10 +3311,11 @@ void OwnershipChecker::recordClaimSummary(
     }
     for (const std::string& path : paths) {
         const std::string placeKey = key + "|" + path;
-        if (!claimSummaryUnknownKeys.contains(placeKey)) {
-            Summary& stored = claimSummaryByKey[placeKey];
-            unionClaimSummary(stored, claimSummaryAtPath(summary, path));
+        if (summary.unknown) {
+            claimSummaryUnknownKeys.insert(placeKey);
         }
+        Summary& stored = claimSummaryByKey[placeKey];
+        unionClaimSummary(stored, claimSummaryAtPath(summary, path));
     }
 }
 
@@ -3679,6 +3714,8 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedStmtSequence = stmtSequence;
     const auto savedStmtContext = stmtContext;
     const auto savedFlowSegmentCache = flowSegmentCache;
+    const auto savedFlowSharedSegmentCache =
+        flowSharedSegmentCache;
     const auto savedFlowCrossingCache = flowCrossingCache;
     const auto savedReleasedGuards = releasedLexicalGuards;
     const auto savedPending = pendingClosureCaptureFrames;
@@ -3719,6 +3756,8 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     stmtSequence = savedStmtSequence;
     stmtContext = savedStmtContext;
     flowSegmentCache = savedFlowSegmentCache;
+    flowSharedSegmentCache =
+        savedFlowSharedSegmentCache;
     flowCrossingCache = savedFlowCrossingCache;
     releasedLexicalGuards = savedReleasedGuards;
     pendingClosureCaptureFrames = savedPending;
@@ -3779,12 +3818,29 @@ void OwnershipChecker::checkClosureClaimCall(CallExpr* call) {
     ClaimEnv env;
     const Summary event =
         resolveClaimDispatches(claimEventSummaryIn(call, env, 0));
-    if (event.unknown) {
-        return;
-    }
-    const std::set<std::string> claimRoots =
+    // An unknown claim event that is not symbolic (no
+    // parameter dependency or dispatch term for an
+    // instantiation recheck to resolve) cannot prove
+    // this call does not claim a static Pool: past the
+    // summary recursion guard a 70-deep nested claiming
+    // closure's summary is unknown, and treating
+    // unknown as proven-empty let its full invocation
+    // beside a live handle pass check and panic
+    // `already taken` at runtime. Unknown is therefore
+    // conservative beside a live claim -- every live
+    // root conflicts -- and stays legal with no live
+    // handle, exactly as a proven claim does. Symbolic
+    // unknowns keep their known roots only; the
+    // instantiation recheck decides the rest.
+    const bool symbolicUnknown = event.unknown &&
+        (!event.paramDeps.empty() ||
+         !event.callDeps.empty() ||
+         !event.dispatches.empty());
+    const bool conservativeUnknown =
+        event.unknown && !symbolicUnknown;
+    std::set<std::string> claimRoots =
         rootsAtClaimDepth(event, 1);
-    if (claimRoots.empty()) {
+    if (claimRoots.empty() && !conservativeUnknown) {
         return;
     }
     std::vector<const Expr*> inputs;
@@ -3797,6 +3853,10 @@ void OwnershipChecker::checkClosureClaimCall(CallExpr* call) {
     for (const std::string& root :
          heldClaimRootsOf(call->callee.get())) {
         liveRoots.erase(root);
+    }
+    if (conservativeUnknown) {
+        claimRoots.insert(liveRoots.begin(),
+                          liveRoots.end());
     }
     for (const std::string& root : claimRoots) {
         if (!liveRoots.contains(root)) {
@@ -3880,9 +3940,6 @@ void OwnershipChecker::checkClaimEffects(
                 }
                 const Summary actual =
                     resolveClaimDispatches(inputs[input]);
-                if (actual.unknown) {
-                    return roots;
-                }
                 const Summary place =
                     claimSummaryAtPath(actual, path);
                 std::set<std::string> roots =
@@ -3948,9 +4005,6 @@ void OwnershipChecker::checkClaimEffects(
             summary.dispatches.push_back(std::move(term));
             const Summary resolved =
                 resolveClaimDispatches(summary);
-            if (resolved.unknown) {
-                return roots;
-            }
             const Summary place = claimSummaryAtPath(
                 resolved, effect.term.path);
             return rootsAtClaimDepth(place, effect.depth);

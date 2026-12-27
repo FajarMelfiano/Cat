@@ -1653,6 +1653,8 @@ bool OwnershipChecker::provParamRecheck(
     const auto savedStmtSequence = stmtSequence;
     const auto savedStmtContext = stmtContext;
     const auto savedFlowSegmentCache = flowSegmentCache;
+    const auto savedFlowSharedSegmentCache =
+        flowSharedSegmentCache;
     const auto savedFlowCrossingCache = flowCrossingCache;
     const auto savedReleasedGuards = releasedLexicalGuards;
     const auto savedPending = pendingClosureCaptureFrames;
@@ -1729,6 +1731,8 @@ bool OwnershipChecker::provParamRecheck(
     stmtSequence = savedStmtSequence;
     stmtContext = savedStmtContext;
     flowSegmentCache = savedFlowSegmentCache;
+    flowSharedSegmentCache =
+        savedFlowSharedSegmentCache;
     flowCrossingCache = savedFlowCrossingCache;
     releasedLexicalGuards = savedReleasedGuards;
     pendingClosureCaptureFrames = savedPending;

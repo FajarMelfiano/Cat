@@ -3977,6 +3977,33 @@ run_check_fail "imported dispatch+claimer helper inside closure beside live hand
   "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
 run_check_pass "dispatch composition shapes beside different Pool stay accepted" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_static_claim_dispatch_composition_legal_native.cat"
+run_check_fail "branch-return maker claim beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_branch_return_maker.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_branch_return_maker::pool\` while \`revise_bad_static_claim_branch_return_maker::pool\` is still borrowed."
+run_check_fail "pick-return maker claim beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_pick_return_maker.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_pick_return_maker::pool\` while \`revise_bad_static_claim_pick_return_maker::pool\` is still borrowed."
+run_check_fail "helper-of-helper dispatch+claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_helper_of_helper.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_helper_of_helper::pool\` while \`revise_bad_static_claim_helper_of_helper::pool\` is still borrowed."
+run_check_fail "merge dispatch maker claim beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_merge_dispatch_maker.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_merge_dispatch_maker::pool\` while \`revise_bad_static_claim_merge_dispatch_maker::pool\` is still borrowed."
+run_check_fail "imported helper-of-helper dispatch+claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_helper_of_helper/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "tuple dispatch closure field stays staged by name" \
+  "$FIXTURE_DIR/revise_bad_tuple_dispatch_closure.cat" \
+  "CAT0111"
+run_check_pass "branch-return and helper-of-helper legal pairs stay accepted" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_static_claim_branch_return_legal_native.cat"
+run_check_fail "70-deep nested closure claim beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_deep_unknown.cat" \
+  "error[CAT0202]"
+run_check_pass "70-deep nested closure claim with no live handle stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_deep_unknown_legal.cat"
+run_check_pass "20-deep partial invocation beside live handle stays accepted" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_claim_depth_partial_legal_native.cat"
 
 run_check_pass "temporary carrier by-value argument stays accepted" \
   "$FIXTURE_DIR/revise_borrow_carrier_temporary_argument.cat"

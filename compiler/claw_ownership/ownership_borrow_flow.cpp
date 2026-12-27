@@ -23,7 +23,19 @@ struct BorrowFlowProof {
     // Entries borrow the walker's event/exit records:
     // copying each entry's context chain (one pointer per
     // nesting level) into every proof query was itself
-    // quadratic in depth per carrier.
+    // quadratic in depth per carrier. The merged entry
+    // stream is not materialized either: events are this
+    // carrier's (a handful) but exits are every
+    // return/stop/skip in the function (one per nesting
+    // level in a loop nest), so merging the two streams
+    // into a fresh vector per proof query cost
+    // O(exits) allocation and copying per carrier per
+    // statement, before the memoized solve below could
+    // answer from its cache. Both streams are recorded
+    // in walker sequence order with unique sequences, so
+    // the proof walks them as a two-pointer merge and
+    // skips a child item's range with binary searches
+    // instead of stepping over every entry inside it.
     struct Entry {
         size_t sequence = 0;
         CarrierEventKind kind = CarrierEventKind::Use;
@@ -34,12 +46,17 @@ struct BorrowFlowProof {
     };
     using Segment = FlowSegmentCacheEntry;
 
-    std::vector<Entry> entries;
+    const std::vector<CarrierLivenessEvent>& events;
+    const std::vector<CarrierExitEvent>& exits;
     const std::unordered_map<const void*, CarrierContextInfo>& contexts;
     const std::unordered_map<const void*, CarrierAltGroup>& altGroups;
     std::string bindingKey;
     std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                        FlowSegmentKeyHash>& segmentCache;
+    // Shared cache for segments holding none of this
+    // carrier's events (see flowSharedSegmentCache).
+    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
+                       FlowSegmentKeyHash>& sharedSegmentCache;
     std::unordered_map<FlowCrossingKey, bool,
                        FlowCrossingKeyHash>& crossingCache;
     // Scratch context-prefix stack for segment(): the
@@ -49,8 +66,8 @@ struct BorrowFlowProof {
     // per child (quadratic in nesting depth per carrier).
     std::vector<const void*> prefix;
 
-    BorrowFlowProof(const std::vector<CarrierLivenessEvent>& events,
-                    const std::vector<CarrierExitEvent>& exits,
+    BorrowFlowProof(const std::vector<CarrierLivenessEvent>& eventStream,
+                    const std::vector<CarrierExitEvent>& exitStream,
                     const std::unordered_map<const void*, CarrierContextInfo>& contextMap,
                     const std::unordered_map<const void*, CarrierAltGroup>& groupMap,
                     std::string key,
@@ -59,52 +76,37 @@ struct BorrowFlowProof {
                         std::unordered_map<FlowSegmentKey,
                                            FlowSegmentCacheEntry,
                                            FlowSegmentKeyHash>>& cache,
+                    std::unordered_map<FlowSegmentKey,
+                                       FlowSegmentCacheEntry,
+                                       FlowSegmentKeyHash>& sharedCache,
                     std::unordered_map<
                         std::string,
                         std::unordered_map<FlowCrossingKey, bool,
                                            FlowCrossingKeyHash>>&
                         crossings)
-        : contexts(contextMap), altGroups(groupMap),
+        : events(eventStream), exits(exitStream),
+          contexts(contextMap), altGroups(groupMap),
           bindingKey(key), segmentCache(cache[bindingKey]),
-          crossingCache(crossings[bindingKey]) {
-        // Events and exits are each recorded in walker
-        // sequence order, and sequences are unique across
-        // both, so merging the two sorted streams gives
-        // the entry order without a sort per query.
-        entries.reserve(events.size() + exits.size());
-        size_t ei = 0;
-        size_t xi = 0;
-        while (ei < events.size() || xi < exits.size()) {
-            if (xi == exits.size() ||
-                (ei < events.size() &&
-                 events[ei].sequence < exits[xi].sequence)) {
-                const auto& event = events[ei++];
-                entries.push_back(Entry{event.sequence, event.kind,
-                                        false,
-                                        CarrierExitKind::Return,
-                                        &event.bindingKey,
-                                        &event.context});
-            } else {
-                const auto& exit = exits[xi++];
-                entries.push_back(Entry{exit.sequence,
-                                        CarrierEventKind::Use, true,
-                                        exit.kind, nullptr,
-                                        &exit.context});
-            }
-        }
-    }
+          sharedSegmentCache(sharedCache),
+          crossingCache(crossings[bindingKey]) {}
 
     // First entry at or after a sequence position. The
     // proof's answers depend on positions only through
     // which entries they select, so memo keys bucket
     // positions by this index.
     size_t entryIndexAt(size_t sequence) const {
-        const auto first = std::lower_bound(
-            entries.begin(), entries.end(), sequence,
-            [](const Entry& entry, size_t value) {
-                return entry.sequence < value;
+        const auto firstEvent = std::lower_bound(
+            events.begin(), events.end(), sequence,
+            [](const CarrierLivenessEvent& event, size_t value) {
+                return event.sequence < value;
             });
-        return static_cast<size_t>(first - entries.begin());
+        const auto firstExit = std::lower_bound(
+            exits.begin(), exits.end(), sequence,
+            [](const CarrierExitEvent& exit, size_t value) {
+                return exit.sequence < value;
+            });
+        return static_cast<size_t>(firstEvent - events.begin()) +
+               static_cast<size_t>(firstExit - exits.begin());
     }
 
     const CarrierContextInfo* contextInfo(const void* id) const {
@@ -122,6 +124,45 @@ struct BorrowFlowProof {
     // ask. The caller keeps prefix[0..prefixLen) naming
     // the segment's context chain.
     Segment segment(size_t prefixLen, size_t lo, size_t hi) {
+        // A range holding none of this carrier's events
+        // transforms by the exit stream and the contexts
+        // alone, identically for every carrier: share
+        // those segments across carriers, keyed by the
+        // exit range they select. At carrier-per-level
+        // nesting most body segments a proof crosses
+        // hold no event of the queried carrier, and
+        // evaluating each once per carrier was quadratic
+        // in depth before any statement ran.
+        const auto eventIndexAt = [&](size_t sequence) {
+            return static_cast<size_t>(
+                std::lower_bound(
+                    events.begin(), events.end(), sequence,
+                    [](const CarrierLivenessEvent& event,
+                       size_t value) {
+                        return event.sequence < value;
+                    }) -
+                events.begin());
+        };
+        if (eventIndexAt(lo) == eventIndexAt(hi)) {
+            // Keyed by the raw sequence range: segment
+            // ranges are context boundaries (or a
+            // statement position to a context boundary),
+            // identical across carriers, so the raw range
+            // selects the same exits without binary
+            // searching the exit stream per segment call.
+            const FlowSegmentKey key{
+                lo, hi, prefixLen,
+                prefixLen == 0 ? nullptr
+                               : prefix[prefixLen - 1]};
+            if (const auto found =
+                    sharedSegmentCache.find(key);
+                found != sharedSegmentCache.end()) {
+                return found->second;
+            }
+            Segment result = segmentImpl(prefixLen, lo, hi);
+            sharedSegmentCache.emplace(key, result);
+            return result;
+        }
         const FlowSegmentKey key{
             entryIndexAt(lo), entryIndexAt(hi), prefixLen,
             prefixLen == 0 ? nullptr : prefix[prefixLen - 1]};
@@ -154,14 +195,56 @@ struct BorrowFlowProof {
     Segment segmentImpl(size_t prefixLen, size_t lo, size_t hi) {
         Segment result;
         result.outgoingLive = true;
-        const auto first = std::lower_bound(
-            entries.begin(), entries.end(), lo,
-            [](const Entry& entry, size_t value) {
-                return entry.sequence < value;
-            });
-        size_t index = static_cast<size_t>(first - entries.begin());
-        while (index < entries.size() && entries[index].sequence < hi) {
-            const Entry& entry = entries[index];
+        // Two-pointer merge of the event and exit streams
+        // (see the struct comment): `nextEntry` peeks the
+        // earlier of the two heads without consuming it.
+        const auto eventAtOrAfter = [&](size_t from, size_t sequence) {
+            const auto first = std::lower_bound(
+                events.begin() + static_cast<std::ptrdiff_t>(from),
+                events.end(), sequence,
+                [](const CarrierLivenessEvent& event, size_t value) {
+                    return event.sequence < value;
+                });
+            return static_cast<size_t>(first - events.begin());
+        };
+        const auto exitAtOrAfter = [&](size_t from, size_t sequence) {
+            const auto first = std::lower_bound(
+                exits.begin() + static_cast<std::ptrdiff_t>(from),
+                exits.end(), sequence,
+                [](const CarrierExitEvent& exit, size_t value) {
+                    return exit.sequence < value;
+                });
+            return static_cast<size_t>(first - exits.begin());
+        };
+        size_t eventIndex = eventAtOrAfter(0, lo);
+        size_t exitIndex = exitAtOrAfter(0, lo);
+        const auto nextEntry = [&]() -> Entry {
+            if (exitIndex == exits.size() ||
+                (eventIndex < events.size() &&
+                 events[eventIndex].sequence <
+                     exits[exitIndex].sequence)) {
+                const auto& event = events[eventIndex];
+                return Entry{event.sequence, event.kind, false,
+                             CarrierExitKind::Return,
+                             &event.bindingKey, event.context.get()};
+            }
+            const auto& exit = exits[exitIndex];
+            return Entry{exit.sequence, CarrierEventKind::Use,
+                         true, exit.kind, nullptr, exit.context.get()};
+        };
+        const auto advanceEntry = [&](const Entry& entry) {
+            if (entry.isExit) {
+                ++exitIndex;
+            } else {
+                ++eventIndex;
+            }
+        };
+        while ((eventIndex < events.size() ||
+                exitIndex < exits.size())) {
+            const Entry entry = nextEntry();
+            if (entry.sequence >= hi) {
+                break;
+            }
             if (entry.context->size() == prefixLen) {
                 // A leaf use/kill/exit with the borrow live.
                 if (entry.isExit) {
@@ -183,7 +266,7 @@ struct BorrowFlowProof {
                 }
                 // A shadowed same-name kill: the outer carrier
                 // is still live, keep evaluating.
-                ++index;
+                advanceEntry(entry);
                 continue;
             }
             if (entry.context->size() < prefixLen) {
@@ -304,13 +387,21 @@ struct BorrowFlowProof {
                 result.mayUse = true;
                 return result;
             }
-            const size_t itemIndex = index;
-            while (index < entries.size() &&
-                   entries[index].sequence < itemEnd) {
-                ++index;
-            }
-            if (index == itemIndex) {
-                ++index;
+            // Skip the item's whole range in both streams
+            // by binary search: stepping entry by entry
+            // over a nested item re-walked every inner
+            // exit at every nesting level of every
+            // carrier's segment.
+            const size_t skippedEvents =
+                eventAtOrAfter(eventIndex, itemEnd);
+            const size_t skippedExits =
+                exitAtOrAfter(exitIndex, itemEnd);
+            if (skippedEvents == eventIndex &&
+                skippedExits == exitIndex) {
+                advanceEntry(entry);
+            } else {
+                eventIndex = skippedEvents;
+                exitIndex = skippedExits;
             }
             if (!itemLive) {
                 result.outgoingLive = false;
@@ -322,9 +413,24 @@ struct BorrowFlowProof {
 
     // No path from just after `stmtSequence`, inside
     // `stmtContext`, reads the carrier before a kill.
+    // True when crossing out of the statement's context
+    // chain can fail closed (a closure context, or a
+    // context the walker never recorded): the zero-bits
+    // shortcut in solve() must not bypass that.
+    bool prefixFailsClosed = false;
+
     bool noUseBeforeKill(size_t stmtSequence,
                          const std::vector<const void*>& stmtContext) {
         prefix = stmtContext;
+        prefixFailsClosed = false;
+        for (const void* id : stmtContext) {
+            const CarrierContextInfo* info = contextInfo(id);
+            if (!info ||
+                info->kind == CarrierContextKind::Closure) {
+                prefixFailsClosed = true;
+                break;
+            }
+        }
         return solve(stmtContext.size(), stmtSequence + 1,
                      true, false, false);
     }
@@ -340,9 +446,26 @@ struct BorrowFlowProof {
     // re-walking all levels per statement per carrier.
     bool solve(size_t contextLen, size_t pos, bool live,
                bool stopLive, bool skipLive) {
+        // No live path remains: crossing further contexts
+        // only transforms the three bits (a repeat's exit
+        // state is a combination of them, a try-fail
+        // clears live), so zero bits stay zero to the top
+        // and no later use can read the old borrow.
+        // Walking every outer level per carrier anyway
+        // was quadratic in nesting depth. A closure or
+        // unrecorded context still fails closed below.
+        if (!live && !stopLive && !skipLive &&
+            !prefixFailsClosed) {
+            return true;
+        }
+        // Keyed by the raw position: crossings converge
+        // on context end sequences exactly, so the raw
+        // position hits the same memo entries the entry
+        // index bucketed, without binary searching both
+        // streams per crossing level per carrier.
         const FlowCrossingKey key{
             contextLen == 0 ? nullptr : prefix[contextLen - 1],
-            entryIndexAt(pos),
+            pos,
             static_cast<uint8_t>((live ? 1 : 0) |
                                  (stopLive ? 2 : 0) |
                                  (skipLive ? 4 : 0))};
@@ -484,12 +607,15 @@ bool carrierNoUseBeforeKill(
         std::string,
         std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                            FlowSegmentKeyHash>>& segmentCache,
+    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
+                       FlowSegmentKeyHash>& sharedSegmentCache,
     std::unordered_map<
         std::string,
         std::unordered_map<FlowCrossingKey, bool,
                            FlowCrossingKeyHash>>& crossingCache) {
     BorrowFlowProof proof(events, exits, contexts, altGroups,
-                          bindingKey, segmentCache, crossingCache);
+                          bindingKey, segmentCache,
+                          sharedSegmentCache, crossingCache);
     return proof.noUseBeforeKill(stmtSequence, stmtContext);
 }
 

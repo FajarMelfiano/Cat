@@ -1,0 +1,16 @@
+// A dispatch closure (`fn(fn() -> USize) -> USize`)
+// in a tuple field stays staged by name: CAT0111.
+// Tuple fields hold plain values, Anchor[T] with
+// plain T, or an owned simple `fn(A) -> R` closure;
+// embedding a tuple of closures in a shape, Vec, or
+// Maybe stays CAT0113. No staged spelling may be
+// used to smuggle a dispatch+claimer pair past the
+// claim summary.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+fn main() -> Int32 {
+    val pair = (move |f: fn() -> USize| apply(f), move || claim_len())
+    println(pair.1())
+    return 0
+}
