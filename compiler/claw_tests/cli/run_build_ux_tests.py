@@ -919,6 +919,42 @@ def strip_ansi(data: bytes) -> bytes:
     return re.sub(rb"\x1b\[[0-9;]*m", b"", data)
 
 
+def plain_pty(data: bytes) -> bytes:
+    """PTY bytes with every escape sequence removed, CR kept."""
+    return re.sub(rb"\x1b\[[0-9;]*[A-Za-z]", b"", data)
+
+
+def progress_counters(data: bytes) -> list[bytes]:
+    return [done + b"/" + total for done, total in
+            re.findall(rb"\[(\d+)/(\d+)\]", plain_pty(data))]
+
+
+def assert_full_progress(label: str, data: bytes,
+                         counters: list[bytes], package: bytes,
+                         version: bytes, total: int) -> bytes:
+    """The progress counter sequence is exact, the one-short
+    render is overwritten (never frozen with a newline), and the
+    full line closes before any continuation line below it."""
+    if progress_counters(data) != counters:
+        raise AssertionError(
+            f"{label}: progress counters {progress_counters(data)} "
+            f"!= exact {counters}: {data!r}")
+    short = b"[%d/%d]\x1b[0m" % (total - 1, total)
+    if short + b"\r\x1b[K" not in data or short + b"\n" in data:
+        raise AssertionError(
+            f"{label}: one-short progress render must be overwritten "
+            f"by the full render, not frozen above Completed: {data!r}")
+    plain = plain_pty(data)
+    full_line = (b"Building " + package + b" v" + version +
+                 b" [====================] Linking [%d/%d]\n"
+                 % (total, total))
+    if plain.count(full_line) != 1:
+        raise AssertionError(
+            f"{label}: exact full progress line {full_line!r} must "
+            f"appear once: {plain!r}")
+    return plain
+
+
 def run_pty_color_tests(root: Path, frontend_only: bool) -> None:
     """TTY help/usage errors are colored in the Claw palette;
     NO_COLOR is byte-exact plain; progress emits no ESC[K unless
@@ -969,9 +1005,15 @@ def run_pty_color_tests(root: Path, frontend_only: bool) -> None:
     rc, progress = run_pty(
         ["build", str(hello), str(root / "pty-out")], {"NO_COLOR": "1"}, root)
     if rc != 0 or b"\x1b" in progress or b"\r" in progress \
-            or b"Completed" not in progress:
+            or b"Building" in progress \
+            or not re.fullmatch(
+                rb"Completed `\[debug \+ unoptimized\]` build in "
+                rb"[0-9.]+s\n     Output " +
+                re.escape(str(root / "pty-out").encode()) + rb"\n",
+                progress):
         raise AssertionError(
-            f"NO_COLOR pty build must emit no escapes at all: {progress!r}")
+            f"NO_COLOR pty build must be the exact plain summary, "
+            f"no progress or escapes at all: {progress!r}")
     if (root / "pty-out.ll").exists():
         raise AssertionError("pty build wrote a sibling .ll")
     rc, progress = run_pty(
@@ -979,6 +1021,151 @@ def run_pty_color_tests(root: Path, frontend_only: bool) -> None:
     if rc != 0 or b"\x1b[K" not in progress or b"Completed" not in progress:
         raise AssertionError(
             f"color pty build must animate with ESC[K: {progress!r}")
+
+    # Progress order (integration batch 40): the counter reaches
+    # full first and that line stays, with Completed and every
+    # continuation below it. It used to stop at 5/6 -- the line
+    # was closed before linking even ran and the final step was
+    # counted in succeed() without ever being rendered -- so
+    # Completed appeared under an unfinished bar. The counted
+    # steps are the real ones: resolving, checking and checking
+    # ownership per unit, lowering, generating code, linking.
+    def write_project(name: str, version: str, main: str,
+                      extra_toml: str = "") -> Path:
+        project = root / name
+        project.mkdir(parents=True, exist_ok=True)
+        (project / "claw.toml").write_text(
+            f'[project]\nname = "{name}"\nversion = "{version}"\n'
+            'edition = "2025"\nentry = "main.cat"\n' + extra_toml +
+            '\n[dependencies]\n', encoding="utf-8")
+        (project / "main.cat").write_text(main, encoding="utf-8")
+        return project
+
+    # One-unit project: exactly six steps, exact byte order at
+    # the tail, for build, build --release, and build-native.
+    prog6 = write_project(
+        "prog6", "0.1.0",
+        'fn main() -> Int32 { println("prog6") return 0 }\n')
+    counters6 = [b"0/6", b"1/6", b"1/6", b"2/6", b"3/6", b"4/6",
+                 b"5/6", b"6/6"]
+    for label, argv, profile, folder in (
+            ("build", ["build", str(prog6)],
+             rb"`\[debug \+ unoptimized\]`", "debug"),
+            ("build --release", ["build", "--release", str(prog6)],
+             rb"`release`", "release"),
+            ("build-native", ["build-native", str(prog6)],
+             rb"`\[debug \+ unoptimized\]`", "debug")):
+        rc, data = run_pty(argv, {}, root)
+        plain = assert_full_progress(
+            label, data, counters6, b"prog6", b"0.1.0", 6)
+        tail = (rb"Building prog6 v0\.1\.0 \[====================\] "
+                rb"Linking \[6/6\]\nCompleted prog6 v0\.1\.0\n"
+                rb"Completed " + profile + rb" build in [0-9.]+s\n"
+                rb"     Output " + re.escape(
+                    str(prog6 / "target" / folder / "prog6").encode()) +
+                rb"\n\Z")
+        if rc != 0 or not re.search(tail, plain):
+            raise AssertionError(
+                f"{label}: full progress, then Completed, then "
+                f"Output, in that exact order: {plain!r}")
+        if b"[6/6]\x1b[0m\n\x1b[32mCompleted\x1b[0m" not in data:
+            raise AssertionError(
+                f"{label}: Completed must start on the line directly "
+                f"below the full progress line: {data!r}")
+
+    # Non-TTY pipe: no progress bytes at all, exact summary only.
+    piped = run("build", prog6)
+    if piped.returncode != 0 or piped.stdout or not re.fullmatch(
+            r"Completed `\[debug \+ unoptimized\]` build in [0-9.]+s\n"
+            r"     Output " + re.escape(
+                str(prog6 / "target" / "debug" / "prog6")) + r"\n",
+            piped.stderr):
+        fail("non-TTY build must print only the exact plain summary",
+             piped)
+
+    # Two-unit project: eight steps (2 per unit + 4), and claw
+    # run keeps the same order through Running and program output.
+    multi = write_project(
+        "progmulti", "0.2.0",
+        "import src.lib.{ add }\n"
+        "fn main() -> Int32 { println(add(20, 22)) return 0 }\n")
+    (multi / "src").mkdir(exist_ok=True)
+    (multi / "src" / "lib.cat").write_text(
+        "share fn add(left: Int32, right: Int32) -> Int32 "
+        "{ return left + right }\n", encoding="utf-8")
+    counters8 = [b"0/6", b"1/8", b"1/8", b"2/8", b"3/8", b"4/8",
+                 b"5/8", b"6/8", b"7/8", b"8/8"]
+    rc, data = run_pty(["build", str(multi)], {}, root)
+    plain = assert_full_progress(
+        "multi build", data, counters8, b"progmulti", b"0.2.0", 8)
+    if rc != 0 or not re.search(
+            rb"Linking \[8/8\]\nCompleted progmulti v0\.2\.0\n"
+            rb"Completed `\[debug \+ unoptimized\]` build in "
+            rb"[0-9.]+s\n     Output " + re.escape(
+                str(multi / "target" / "debug" / "progmulti").encode()) +
+            rb"\n\Z", plain):
+        raise AssertionError(
+            f"multi build: 8/8, then Completed, then Output: {plain!r}")
+    rc, data = run_pty(["run", str(multi)], {}, multi)
+    plain = assert_full_progress(
+        "multi run", data, counters8, b"progmulti", b"0.2.0", 8)
+    if rc != 0 or not re.search(
+            rb"Linking \[8/8\]\nCompleted progmulti v0\.2\.0\n"
+            rb"Completed `\[debug \+ unoptimized\]` build in "
+            rb"[0-9.]+s\n     Running target/debug/progmulti\n42\n\Z",
+            plain):
+        raise AssertionError(
+            f"multi run: 8/8, Completed, Running, program output, "
+            f"in that exact order: {plain!r}")
+
+    # Debug warnings are a continuation line too: full progress
+    # first, then the warning, then Completed and Output.
+    warn = write_project(
+        "progwarn", "0.1.0",
+        "fn unused_helper() -> Int32 { return 41 }\n"
+        'fn main() -> Int32 { println("warn") return 0 }\n')
+    rc, data = run_pty(["build", str(warn)], {}, root)
+    plain = assert_full_progress(
+        "warnings build", data, counters6, b"progwarn", b"0.1.0", 6)
+    order = [plain.find(token) for token in (
+        b"Linking [6/6]\nwarning[CAT0301]: unused private function "
+        b"'unused_helper'",
+        b"Completed progwarn v0.1.0",
+        b"Completed `[debug + unoptimized]` build in ",
+        b"     Output ")]
+    if rc != 0 or -1 in order or order != sorted(order):
+        raise AssertionError(
+            f"warnings build: 6/6, warning, Completed, Output, in "
+            f"that exact order: {plain!r}")
+
+    # Failure never claims the full counter or Completed: a link
+    # failure stops at 5/6 with the error below the frozen line,
+    # and the release warning gate stops before the native steps.
+    bad = write_project(
+        "progbad", "0.1.0",
+        'fn main() -> Int32 { println("bad") return 0 }\n',
+        extra_toml='\n[link]\nlibraries = ["claw_missing_lib_xyz"]\n')
+    rc, data = run_pty(["build", str(bad)], {}, root)
+    plain = plain_pty(data)
+    if rc != 1 or progress_counters(data) != counters6[:-1] \
+            or b"[6/6]" in plain or b"Completed" in plain \
+            or b"[5/6]\x1b[0m\n" not in data \
+            or not (plain.find(b"Linking [5/6]\nerror: Cat LLD link "
+                                b"failed")
+                    < plain.find(b"error: build failed for `progbad`")) \
+            or (bad / "target" / "debug" / "progbad").exists():
+        raise AssertionError(
+            f"link failure must stop at 5/6 with no full counter "
+            f"and no Completed: {plain!r}")
+    rc, data = run_pty(["build", "--release", str(warn)], {}, root)
+    plain = plain_pty(data)
+    if rc != 1 or progress_counters(data) != counters6[:4] \
+            or b"[6/6]" in plain or b"Completed" in plain \
+            or b"error[CAT0301]" not in plain \
+            or b"error[CAT0008]" not in plain:
+        raise AssertionError(
+            f"release warning gate must fail before the native "
+            f"steps with no full counter and no Completed: {plain!r}")
 
 
 def run_artifact_guard_tests(root: Path) -> None:

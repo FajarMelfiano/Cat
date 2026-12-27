@@ -4,6 +4,7 @@ Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. C
 
 Indeks ini digenerate dari nama berkas (398 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
+- [`2026-12-27-integrasi40-cli-progress.md`](./2026-12-27-integrasi40-cli-progress.md) — Integrasi40 CLI progress: counter penuh sebelum Completed — 27 Des 2026
 - [`2026-12-27-integrasi40-false-reject.md`](./2026-12-27-integrasi40-false-reject.md) — Integrasi40 lane false-reject — 27 Des 2026
 - [`2026-12-27-integrasi40-audit-maker-method-dispatch.md`](./2026-12-27-integrasi40-audit-maker-method-dispatch.md) — Integrasi40 audit: maker closure dispatch, method helper-of-helper — 27 Des 2026
 - [`2026-12-27-integrasi40-perf.md`](./2026-12-27-integrasi40-perf.md) — Integrasi40 perf: carrier-per-level — 27 Des 2026

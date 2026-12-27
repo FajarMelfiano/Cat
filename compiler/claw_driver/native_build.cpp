@@ -658,8 +658,7 @@ NativeBuildResult buildNativeExecutable(
     const std::filesystem::path& outputPath,
     bool explicitOutput,
     claw::driver::NativeBuildProfile profile,
-    const std::function<void(claw::driver::NativeBuildStage)>& onStage,
-    const std::function<void()>& beforeLinkOutput) {
+    const std::function<void(claw::driver::NativeBuildStage)>& onStage) {
 #if !defined(CLAW_ENABLE_LLVM_OBJECT)
     // Frontend-only variant (CLAW_WITHOUT_LLVM=ON): no native backend
     // is included. The driver rejects build/run early after parsing,
@@ -897,6 +896,12 @@ NativeBuildResult buildNativeExecutable(
         if (onStage) {
             onStage(claw::driver::NativeBuildStage::Linking);
         }
+        // The progress line stays open across the link: closing
+        // it here froze the counter one step short of full with
+        // Completed below it. Nothing prints over the open line
+        // during the link -- LLD output is captured into strings
+        // and reported through the exception path, where the
+        // driver closes the line before printing the failure.
         // LLD in-process. Release links the single whole-program
         // .cat.o (program+runtime already merged, internalized and
         // globaldce'd in codegen); debug links the program object
@@ -941,7 +946,6 @@ NativeBuildResult buildNativeExecutable(
                     runtimeStaging->fd(),
                     claw::codegen::nativeTargetTriple(), false);
             }
-            beforeLinkOutput();
             PrivateLinkDirectory linkDir =
                 PrivateLinkDirectory::create();
 #if defined(__linux__)
@@ -978,7 +982,6 @@ NativeBuildResult buildNativeExecutable(
                     runtimeStaging->path(),
                     claw::codegen::nativeTargetTriple(), false);
             }
-            beforeLinkOutput();
             claw::native::link::linkElfExecutable(
                 nativeInputPath,
                 runtimeStaging.has_value()
