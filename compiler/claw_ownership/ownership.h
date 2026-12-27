@@ -3,7 +3,9 @@
 #include "claw_semantic/type_checking/types.h"
 
 #include <functional>
+#include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -111,6 +113,346 @@ struct BorrowToken {
     }
 };
 
+// Persistent list of an owner's active borrow tokens, in
+// acquisition order. Branch/loop joins snapshot the
+// whole varStates map per nesting level, and an owner
+// borrowed by one carrier per level holds O(depth)
+// tokens: deep-copying the list at every level was
+// quadratic in depth, and even copy-on-write detaches
+// (one O(depth) token copy) on the first push or erase
+// through a snapshot-shared list at every level. This
+// treap keyed by acquisition sequence shares structure
+// instead: copying the list is one root pointer, push
+// and single erase path-copy O(log n) nodes, iteration
+// is acquisition order exactly as the vector's was, and
+// identity (sharesWith) lets joins skip a token union /
+// guard-coverage test whose two sides are literally the
+// same list. Priorities are a hash of the sequence key,
+// so the shape is a function of the key set alone.
+class BorrowTokenList {
+    struct Node {
+        size_t key = 0;
+        BorrowToken token;
+        uint64_t priority = 0;
+        std::shared_ptr<const Node> left;
+        std::shared_ptr<const Node> right;
+        size_t size = 1;
+    };
+    using NodePtr = std::shared_ptr<const Node>;
+
+    NodePtr root_;
+    size_t nextKey_ = 0;
+
+    static uint64_t priorityOf(size_t key) {
+        uint64_t x = key + 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        return x ^ (x >> 31);
+    }
+    static size_t sizeOf(const NodePtr& node) {
+        return node ? node->size : 0;
+    }
+    static NodePtr makeNode(size_t key, BorrowToken token,
+                            NodePtr left, NodePtr right) {
+        auto node = std::make_shared<Node>();
+        node->key = key;
+        node->token = std::move(token);
+        node->priority = priorityOf(key);
+        node->size = 1 + sizeOf(left) + sizeOf(right);
+        node->left = std::move(left);
+        node->right = std::move(right);
+        return node;
+    }
+    static NodePtr rotateRight(const NodePtr& node) {
+        const NodePtr& left = node->left;
+        return makeNode(
+            left->key, left->token, left->left,
+            makeNode(node->key, node->token, left->right,
+                     node->right));
+    }
+    static NodePtr rotateLeft(const NodePtr& node) {
+        const NodePtr& right = node->right;
+        return makeNode(
+            right->key, right->token,
+            makeNode(node->key, node->token, node->left,
+                     right->left),
+            right->right);
+    }
+    static NodePtr insertRec(const NodePtr& node, size_t key,
+                             const BorrowToken& token) {
+        if (!node) {
+            return makeNode(key, token, nullptr, nullptr);
+        }
+        if (key < node->key) {
+            NodePtr left = insertRec(node->left, key, token);
+            NodePtr joined = makeNode(node->key, node->token,
+                                      left, node->right);
+            return left->priority > node->priority
+                       ? rotateRight(joined)
+                       : joined;
+        }
+        NodePtr right = insertRec(node->right, key, token);
+        NodePtr joined = makeNode(node->key, node->token,
+                                  node->left, right);
+        return right->priority > node->priority
+                   ? rotateLeft(joined)
+                   : joined;
+    }
+    static NodePtr mergeRec(const NodePtr& a,
+                            const NodePtr& b) {
+        if (!a) {
+            return b;
+        }
+        if (!b) {
+            return a;
+        }
+        if (a->priority > b->priority) {
+            return makeNode(a->key, a->token, a->left,
+                            mergeRec(a->right, b));
+        }
+        return makeNode(b->key, b->token,
+                        mergeRec(a, b->left), b->right);
+    }
+    static NodePtr eraseRec(const NodePtr& node, size_t key) {
+        if (!node) {
+            return nullptr;
+        }
+        if (node->key == key) {
+            return mergeRec(node->left, node->right);
+        }
+        if (key < node->key) {
+            NodePtr left = eraseRec(node->left, key);
+            if (left == node->left) {
+                return node;
+            }
+            return makeNode(node->key, node->token, left,
+                            node->right);
+        }
+        NodePtr right = eraseRec(node->right, key);
+        if (right == node->right) {
+            return node;
+        }
+        return makeNode(node->key, node->token, node->left,
+                        right);
+    }
+    template <typename Pred, typename Update>
+    static NodePtr updateRec(const NodePtr& node,
+                             const Pred& pred,
+                             const Update& update) {
+        if (!node) {
+            return nullptr;
+        }
+        NodePtr left = updateRec(node->left, pred, update);
+        NodePtr right = updateRec(node->right, pred, update);
+        if (!pred(node->token)) {
+            if (left == node->left && right == node->right) {
+                return node;
+            }
+            return makeNode(node->key, node->token, left,
+                            right);
+        }
+        BorrowToken token = node->token;
+        update(token);
+        return makeNode(node->key, std::move(token), left,
+                        right);
+    }
+    template <typename Fn>
+    static void forEachRec(const NodePtr& node, const Fn& fn) {
+        if (!node) {
+            return;
+        }
+        forEachRec(node->left, fn);
+        fn(node->key, node->token);
+        forEachRec(node->right, fn);
+    }
+
+public:
+    BorrowTokenList() = default;
+
+    bool empty() const { return !root_; }
+    size_t size() const { return sizeOf(root_); }
+    bool sharesWith(const BorrowTokenList& other) const {
+        return root_ == other.root_;
+    }
+
+    const BorrowToken& front() const {
+        const Node* node = root_.get();
+        while (node->left) {
+            node = node->left.get();
+        }
+        return node->token;
+    }
+    const BorrowToken& back() const {
+        const Node* node = root_.get();
+        while (node->right) {
+            node = node->right.get();
+        }
+        return node->token;
+    }
+
+    // In-order (acquisition order) forward iterator. The
+    // stack holds shared nodes, so an iterator stays
+    // valid across a mutation of the list it came from
+    // (it keeps walking the old list).
+    class const_iterator {
+    public:
+        using iterator_category =
+            std::forward_iterator_tag;
+        using value_type = BorrowToken;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const BorrowToken*;
+        using reference = const BorrowToken&;
+
+    private:
+        std::vector<NodePtr> stack_;
+        void descendLeft(NodePtr node) {
+            while (node) {
+                stack_.push_back(node);
+                node = node->left;
+            }
+        }
+
+    public:
+        const_iterator() = default;
+        explicit const_iterator(NodePtr root) {
+            descendLeft(std::move(root));
+        }
+        const BorrowToken& operator*() const {
+            return stack_.back()->token;
+        }
+        const BorrowToken* operator->() const {
+            return &stack_.back()->token;
+        }
+        const_iterator& operator++() {
+            NodePtr node = stack_.back();
+            stack_.pop_back();
+            descendLeft(node->right);
+            return *this;
+        }
+        bool operator==(const const_iterator& other) const {
+            if (stack_.empty() || other.stack_.empty()) {
+                return stack_.empty() == other.stack_.empty();
+            }
+            return stack_.back() == other.stack_.back();
+        }
+        bool operator!=(const const_iterator& other) const {
+            return !(*this == other);
+        }
+    };
+    const_iterator begin() const {
+        return const_iterator(root_);
+    }
+    const_iterator end() const { return const_iterator{}; }
+
+    void push_back(const BorrowToken& token) {
+        root_ = insertRec(root_, nextKey_++, token);
+    }
+    void push_back(BorrowToken&& token) {
+        root_ = insertRec(root_, nextKey_++, token);
+    }
+    void clear() {
+        root_.reset();
+        nextKey_ = 0;
+    }
+    // No capacity to reserve in a persistent list; kept
+    // so join code can state its intent uniformly.
+    void reserve(size_t) {}
+
+    template <typename Pred>
+    void eraseIf(const Pred& pred) {
+        std::vector<size_t> doomed;
+        forEachRec(root_, [&](size_t key,
+                              const BorrowToken& token) {
+            if (pred(token)) {
+                doomed.push_back(key);
+            }
+        });
+        for (const size_t key : doomed) {
+            root_ = eraseRec(root_, key);
+        }
+    }
+
+    // Erase the last token equal to `token` (token
+    // equality ignores borrowId; a release ends exactly
+    // the most recent matching guard).
+    void eraseLastEqual(const BorrowToken& token) {
+        eraseLastIf([&](const BorrowToken& active) {
+            return active == token;
+        });
+    }
+
+    // Rewrite every token matching pred in place
+    // (tagging a capture clone with its carrier key,
+    // retargeting an aggregate guard): matching nodes
+    // are path-copied with the update applied, shared
+    // subtrees without a match are kept as-is.
+    template <typename Pred, typename Update>
+    void updateIf(const Pred& pred, const Update& update) {
+        root_ = updateRec(root_, pred, update);
+    }
+
+    template <typename Pred>
+    void eraseLastIf(const Pred& pred) {
+        std::optional<size_t> doomed;
+        forEachRec(root_, [&](size_t key,
+                              const BorrowToken& token) {
+            if (pred(token)) {
+                doomed = key;
+            }
+        });
+        if (doomed.has_value()) {
+            root_ = eraseRec(root_, *doomed);
+        }
+    }
+};
+
+// A carrier binding's lexical borrow token, shared for
+// the same reason as BorrowTokenList: snapshots copy
+// every binding per nesting level, and the token's
+// strings were part of that quadratic copy traffic. The
+// token itself is never mutated in place (rebind/release
+// replace or reset it), so sharing is exact; equality
+// is by token value, identity by sharesWith.
+class SharedLexicalBorrow {
+    std::shared_ptr<const BorrowToken> token_;
+
+public:
+    SharedLexicalBorrow() = default;
+    SharedLexicalBorrow(std::nullopt_t) {}
+    SharedLexicalBorrow(const BorrowToken& token)
+        : token_(std::make_shared<const BorrowToken>(token)) {}
+    SharedLexicalBorrow(BorrowToken&& token)
+        : token_(std::make_shared<const BorrowToken>(
+              std::move(token))) {}
+    SharedLexicalBorrow(
+        const std::optional<BorrowToken>& token)
+        : token_(token.has_value()
+                     ? std::make_shared<const BorrowToken>(
+                           *token)
+                     : nullptr) {}
+
+    bool has_value() const { return token_ != nullptr; }
+    const BorrowToken& operator*() const { return *token_; }
+    const BorrowToken* operator->() const {
+        return token_.get();
+    }
+    void reset() { token_.reset(); }
+
+    bool sharesWith(const SharedLexicalBorrow& other) const {
+        return token_ == other.token_;
+    }
+    bool operator==(const SharedLexicalBorrow& other) const {
+        if (token_ == other.token_) {
+            return true;
+        }
+        return token_ && other.token_ &&
+               *token_ == *other.token_;
+    }
+    bool operator!=(const SharedLexicalBorrow& other) const {
+        return !(*this == other);
+    }
+};
+
 // The varStates entry a token's active borrows live on.
 // A static Pool root is seeded under both its local name
 // (`pool`, how a direct `pool.take()` spells it) and its
@@ -176,12 +518,88 @@ struct OwnershipResult {
     std::unordered_map<const Expr*, std::vector<DropFlagClear>> dropFlagClears;
 };
 
+
+// A tracked binding's type, shared copy-on-write:
+// snapshots copy every binding per nesting level, and
+// a ResolvedType copy allocates its parameter vector,
+// so per-level map copies were quadratic allocation
+// traffic in depth. Copying this shares the type;
+// mut() detaches only when a caller actually rewrites
+// it (the Fn-category join, a static root seed).
+class SharedResolvedType {
+    std::shared_ptr<ResolvedType> type_;
+    // Memoized nominal Fn-deep walk (typeContainsFnDeep
+    // expands user shapes through a hash map per call,
+    // and release asks it per non-carrier binding per
+    // statement). Shared by copies of this wrapper;
+    // mut() resets it.
+    mutable std::optional<bool> fnDeepCache_;
+
+    static std::shared_ptr<ResolvedType> defaultType() {
+        static const auto shared =
+            std::make_shared<ResolvedType>();
+        return shared;
+    }
+
+public:
+    SharedResolvedType() : type_(defaultType()) {}
+    SharedResolvedType(const ResolvedType& type)
+        : type_(std::make_shared<ResolvedType>(type)) {}
+    SharedResolvedType(ResolvedType&& type)
+        : type_(std::make_shared<ResolvedType>(
+              std::move(type))) {}
+
+    operator const ResolvedType&() const { return *type_; }
+    const ResolvedType* operator->() const {
+        return type_.get();
+    }
+    ResolvedType& mut() {
+        if (type_.use_count() > 1) {
+            type_ = std::make_shared<ResolvedType>(*type_);
+        }
+        fnDeepCache_.reset();
+        return *type_;
+    }
+    std::optional<bool> cachedFnDeep() const {
+        return fnDeepCache_;
+    }
+    void setCachedFnDeep(bool value) const {
+        fnDeepCache_ = value;
+    }
+    bool sharesWith(const SharedResolvedType& other) const {
+        return type_ == other.type_;
+    }
+};
+
+// Per-name walker facts releaseDeadLexicalBorrows
+// consults for every carrier at every statement: the
+// separate last-use / events / mentioned / escaping /
+// loop-condition hash lookups per carrier per statement
+// were a quadratic term of their own at
+// carrier-per-level nesting. Built in collectLastUses
+// from the walker records; each TrackedVar caches its
+// name's facts by value (below) so the per-statement
+// scan needs no hash lookup at all.
+struct CarrierNameInfo {
+    bool hasLastUse = false;
+    SourceSpan lastUse;
+    bool closureMentioned = false;
+    bool escaping = false;
+    bool loopCondition = false;
+    bool hasEvents = false;
+    // Greatest sequence of a Use event for the name:
+    // a use sits after a statement exactly when this
+    // exceeds the statement's sequence.
+    bool hasUseEvent = false;
+    size_t lastUseSequence = 0;
+};
+
 struct TrackedVar {
-    ResolvedType type;
+    SharedResolvedType type;
     bool isMutableStorage = false;
     StorageState storageState = StorageState::Initialized;
-    std::vector<BorrowToken> activeBorrows;
-    std::optional<BorrowToken> lexicalBorrow;
+    BorrowTokenList activeBorrows;
+    SharedLexicalBorrow lexicalBorrow;
     std::string backendBindingKey;
     std::string bindingIdentity;
     bool isStaticBorrow = false;
@@ -210,6 +628,32 @@ struct TrackedVar {
     // release point the shortcut cannot see (dataflow borrow,
     // PRD section 22 point 5).
     size_t definedLoopDepth = 0;
+    // Release-scan caches, filled lazily by
+    // releaseDeadLexicalBorrows and carried by snapshot
+    // copies: the name's walker facts (name-based, so a
+    // shadowed same-name binding shares them exactly as
+    // the map lookup did) and the memoized flow-proof
+    // result for this binding. The proof is re-asked at
+    // every statement for every live carrier; an entry
+    // is only reused at the exact structured context it
+    // was proved in (innermost node + depth: the chain
+    // is the unique structured path to that node),
+    // within its validity window (a true result until
+    // the carrier's next kill event, a false one until
+    // its next event of any kind, either way stopping
+    // at the next exit), and under the same walker
+    // generation. Keying this cache by binding key in a
+    // hash map cost a string hash per carrier per
+    // statement on top of the scan itself.
+    bool carrierInfoResolved = false;
+    bool hasCarrierInfo = false;
+    CarrierNameInfo carrierInfo;
+    bool proofValid = false;
+    bool proofResult = false;
+    const void* proofInnermost = nullptr;
+    size_t proofContextSize = 0;
+    size_t proofValidUntil = 0;
+    size_t proofGeneration = 0;
 };
 
 struct ScopeBinding {
@@ -432,65 +876,17 @@ private:
     // recorded for a name are name-based, so a shadowed use
     // after the statement only ever blocks the release.
     std::unordered_map<std::string, std::vector<CarrierLivenessEvent>> carrierEventsByName;
-    // Per-name walker facts releaseDeadLexicalBorrows
-    // consults for every carrier at every statement,
-    // folded into one lookup: the separate last-use /
-    // events / mentioned / escaping / loop-condition
-    // hash lookups per carrier per statement were a
-    // quadratic term of their own at carrier-per-level
-    // nesting. Built in collectLastUses from the walker
-    // records above; saved/restored with them.
-    struct CarrierNameInfo {
-        bool hasLastUse = false;
-        SourceSpan lastUse;
-        bool closureMentioned = false;
-        bool escaping = false;
-        bool loopCondition = false;
-        bool hasEvents = false;
-        // Greatest sequence of a Use event for the name:
-        // a use sits after a statement exactly when this
-        // exceeds the statement's sequence.
-        bool hasUseEvent = false;
-        size_t lastUseSequence = 0;
-    };
     std::unordered_map<std::string, CarrierNameInfo>
         carrierNameInfo;
+    // Bumped by every collectLastUses: TrackedVar-cached
+    // flow-proof results (below) are only reused under
+    // the walker data they were proved with.
+    size_t walkerGeneration = 0;
     std::vector<CarrierExitEvent> carrierExits;
     std::unordered_map<const void*, CarrierContextInfo> carrierContexts;
     std::unordered_map<const void*, CarrierAltGroup> carrierAltGroups;
     std::unordered_map<const Stmt*, size_t> stmtSequence;
     std::unordered_map<const Stmt*, std::vector<const void*>> stmtContext;
-    // Memoized flow-proof results by carrier binding key.
-    // The proof is re-asked at every statement for every
-    // live carrier, and each evaluation walks the
-    // structured contexts, so nested scans/loops with a
-    // carrier per level were quartic in depth. An entry is
-    // only reused at the exact structured context it was
-    // proved in: entering a branch changes the answer
-    // with no carrier event in between (`if flag { mutate }
-    // else { f() }` releases in the branch that never
-    // calls, while the proof before the `if` is false).
-    // Within that context a true result stays true until
-    // the carrier's next kill event (the rebind that
-    // creates the next borrow, whose later uses the proof
-    // must judge afresh) and a false result stays false
-    // until the carrier's next event of any kind; either
-    // way reuse stops at the next exit. Cleared with the
-    // walker data in collectLastUses, and saved/restored
-    // around callee-body rechecks like the walker data.
-    struct FlowProofCacheEntry {
-        bool noUseBeforeKill = false;
-        size_t validUntil = 0;
-        // The exact structured context, named by its
-        // innermost node and depth: the context chain is
-        // the unique structured path to that node, and
-        // comparing the whole chain per carrier per
-        // statement was itself quadratic in nesting depth.
-        const void* innermost = nullptr;
-        size_t contextSize = 0;
-    };
-    std::unordered_map<std::string, FlowProofCacheEntry>
-        flowProofCache;
     // Memoized structured-segment transforms of the flow
     // proof, keyed by carrier binding key, sequence range,
     // and innermost context. A segment transform depends
@@ -500,7 +896,7 @@ private:
     // this, crossing every repeat level re-evaluated its
     // body segment per statement per carrier (quartic in
     // nesting depth). Same clearing/save-restore as
-    // flowProofCache.
+    // the walker data.
     std::unordered_map<
         std::string,
         std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
@@ -508,7 +904,7 @@ private:
         flowSegmentCache;
     // Memoized crossing states of the flow proof, keyed
     // by carrier binding key and FlowCrossingKey. Same
-    // clearing/save-restore as flowProofCache.
+    // clearing/save-restore with the walker data.
     std::unordered_map<
         std::string,
         std::unordered_map<FlowCrossingKey, bool,
@@ -904,7 +1300,7 @@ private:
     bool provParamDeferMove(
         const std::string& rootName,
         const std::string& rootIdentity,
-        const std::vector<BorrowToken>& activeBorrows) const;
+        const BorrowTokenList& activeBorrows) const;
     // Candidate owners of a closure literal: its carrier
     // captures plus the owners its returned value may
     // borrow (a maker literal `move || make_len(ref
@@ -1061,6 +1457,8 @@ private:
     // well as type parameters (`Holder`, `Maybe[fn(..)]`,
     // `Array[fn(..), 1]`, a user choice with an `fn` payload).
     bool typeContainsFnDeep(const ResolvedType& type) const;
+    bool typeContainsFnDeep(
+        const SharedResolvedType& type) const;
     // Check/build parity for closure escape (audit 2026-12-23):
     // a borrow-capture closure adopted by a binding declared in
     // an outer scope than a captured owner may be called after

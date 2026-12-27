@@ -542,8 +542,8 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                     token.heldClaimGuard = true;
                     if (!varStates.contains(claim)) {
                         TrackedVar rootState;
-                        rootState.type.name = "Pool";
-                        rootState.type.category =
+                        rootState.type.mut().name = "Pool";
+                        rootState.type.mut().category =
                             TypeCategory::Owned;
                         rootState.storageState =
                             StorageState::Initialized;

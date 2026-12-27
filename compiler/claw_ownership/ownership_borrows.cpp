@@ -158,13 +158,9 @@ void OwnershipChecker::releaseBorrowTokenById(
         return;
     }
     auto& borrows = it->second.activeBorrows;
-    borrows.erase(
-        std::remove_if(
-            borrows.begin(), borrows.end(),
-            [&](const BorrowToken& active) {
+    borrows.eraseIf([&](const BorrowToken& active) {
                 return active.borrowId == token.borrowId;
-            }),
-        borrows.end());
+            });
 }
 
 std::optional<std::string> OwnershipChecker::borrowCarrierVariant(
@@ -691,7 +687,7 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
                 }
                 return candidates;
             }
-            if (it->second.type.name == "Fn" &&
+            if (it->second.type->name == "Fn" &&
                 (knowledge == ClosureEnvKnowledge::ProvenEnvMay ||
                  !candidates.empty())) {
                 BorrowToken slot;
@@ -1447,7 +1443,7 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowPath(Expr* expr) const
             return std::nullopt;
         }
         if (it->second.lexicalBorrow.has_value()) {
-            return it->second.lexicalBorrow;
+            return *it->second.lexicalBorrow;
         }
         if (isBorrowRootType(it->second.type)) {
             // A static Pool root keys on its identity, so a
@@ -1692,7 +1688,7 @@ std::optional<OwnershipChecker::ReborrowSource> OwnershipChecker::resolveSpanReb
         // Parameter carriers have no lexical token on the root; the kind
         // comes from the declared type and there is no ancestor to exempt.
         ReborrowSource source;
-        source.viewKind = it->second.type.isView() ? it->second.type.viewKind : "ref";
+        source.viewKind = it->second.type->isView() ? it->second.type->viewKind : "ref";
         return source;
     }
     return std::nullopt;
@@ -1903,15 +1899,12 @@ void OwnershipChecker::releaseBorrowToken(const BorrowToken& token) {
     // closure unguarded while its owner changed. A transient
     // token (id 0) has no identity of its own and still
     // releases by equality, newest first.
-    const auto match = token.borrowId != 0
-        ? std::find_if(
-              borrows.rbegin(), borrows.rend(),
-              [&](const BorrowToken& active) {
-                  return active.borrowId == token.borrowId;
-              })
-        : std::find(borrows.rbegin(), borrows.rend(), token);
-    if (match != borrows.rend()) {
-        borrows.erase(std::prev(match.base()));
+    if (token.borrowId != 0) {
+        borrows.eraseLastIf([&](const BorrowToken& active) {
+            return active.borrowId == token.borrowId;
+        });
+    } else {
+        borrows.eraseLastEqual(token);
     }
 }
 
@@ -1983,11 +1976,13 @@ void OwnershipChecker::tagPendingClosureCaptures(
     }
     for (auto& [ownerName, ownerState] : varStates) {
         (void)ownerName;
-        for (BorrowToken& active : ownerState.activeBorrows) {
-            if (borrowIds.count(active.borrowId)) {
+        ownerState.activeBorrows.updateIf(
+            [&](const BorrowToken& active) {
+                return borrowIds.count(active.borrowId) != 0;
+            },
+            [&](BorrowToken& active) {
                 active.carrierBindingKey = carrierKey;
-            }
-        }
+            });
     }
     for (auto& [orphan, ownerDepth] : orphanedCaptureTokens) {
         (void)ownerDepth;
@@ -2154,7 +2149,7 @@ void OwnershipChecker::rejectFnExtractionTransfer(
     const bool borrowedRoot =
         rootIt != varStates.end() &&
         (rootIt->second.isParameter ||
-         rootIt->second.type.isView());
+         rootIt->second.type->isView());
     if (borrowedRoot && fnElements < 2) {
         return;
     }
@@ -2225,7 +2220,7 @@ OwnershipChecker::successorUltimateRoots(
         return {};
     }
     const TrackedVar& rootState = rootIt->second;
-    if (!rootState.type.isView() &&
+    if (!rootState.type->isView() &&
         !isBorrowCarrierType(rootState.type)) {
         // An owned place root adopts the guard itself; a
         // parameter root has no local key to release on.
@@ -2319,14 +2314,14 @@ OwnershipChecker::successorUltimateRoots(
                 poisoned = true;
                 break;
             }
-            if (targetState->type.isView() ||
+            if (targetState->type->isView() ||
                 isBorrowCarrierType(targetState->type)) {
                 worklist.push_back(
                     targetState->backendBindingKey);
                 continue;
             }
             if (!typeContainsFnDeep(targetState->type) &&
-                !targetState->type.isGeneric) {
+                !targetState->type->isGeneric) {
                 // A guard clone on an owner that cannot
                 // hold the stored closure, not the
                 // successor place.
@@ -2477,7 +2472,7 @@ void OwnershipChecker::duplicateClosureCaptureTokens(
             state.lexicalBorrow.has_value() &&
             state.lexicalBorrow->borrowId != 0) {
             lexicalTokenIds.insert(state.lexicalBorrow->borrowId);
-            if (state.type.isView()) {
+            if (state.type->isView()) {
                 std::string place =
                     state.lexicalBorrow->rootBindingIdentity + "|" +
                     state.lexicalBorrow->viewKind;
@@ -2709,14 +2704,10 @@ void OwnershipChecker::adoptClosureValue(
         for (auto& [ownerName, ownerState] : varStates) {
             (void)ownerName;
             auto& borrows = ownerState.activeBorrows;
-            borrows.erase(
-                std::remove_if(
-                    borrows.begin(), borrows.end(),
-                    [&](const BorrowToken& active) {
+            borrows.eraseIf([&](const BorrowToken& active) {
                         return active.carrierBindingKey == carrierKey &&
                                before.count(active.borrowId);
-                    }),
-                borrows.end());
+                    });
         }
         orphanedCaptureTokens.erase(
             std::remove_if(
@@ -2769,18 +2760,20 @@ void OwnershipChecker::adoptClosureValue(
         bool retargeted = false;
         for (auto& [ownerName, ownerState] : varStates) {
             (void)ownerName;
-            for (BorrowToken& active :
-                 ownerState.activeBorrows) {
-                if (active.carrierBindingKey == carrierKey &&
-                    transferredRoots.count(
-                        active.rootBindingIdentity)) {
+            ownerState.activeBorrows.updateIf(
+                [&](const BorrowToken& active) {
+                    return active.carrierBindingKey ==
+                               carrierKey &&
+                           transferredRoots.count(
+                               active.rootBindingIdentity) != 0;
+                },
+                [&](BorrowToken& active) {
                     active.rootName = carrierName;
                     active.rootBindingIdentity =
                         "aggregate:" + carrierKey;
                     active.accessPath.clear();
                     retargeted = true;
-                }
-            }
+                });
         }
         if (retargeted) {
             pendingAggregateTransferTokens.erase(
@@ -2855,13 +2848,9 @@ void OwnershipChecker::releaseTransientBorrowCaptures(
     for (auto& [ownerName, ownerState] : varStates) {
         (void)ownerName;
         auto& borrows = ownerState.activeBorrows;
-        borrows.erase(
-            std::remove_if(
-                borrows.begin(), borrows.end(),
-                [&](const BorrowToken& active) {
+        borrows.eraseIf([&](const BorrowToken& active) {
                     return endingIds.count(active.borrowId) != 0;
-                }),
-            borrows.end());
+                });
     }
     orphanedCaptureTokens.erase(
         std::remove_if(
@@ -2899,12 +2888,9 @@ void OwnershipChecker::releaseClosureCaptureTokens(
     for (auto& [ownerName, ownerState] : varStates) {
         (void)ownerName;
         auto& borrows = ownerState.activeBorrows;
-        borrows.erase(
-            std::remove_if(borrows.begin(), borrows.end(),
-                           [&](const BorrowToken& active) {
+        borrows.eraseIf([&](const BorrowToken& active) {
                                return active.carrierBindingKey == carrierKey;
-                           }),
-            borrows.end());
+                           });
     }
     orphanedCaptureTokens.erase(
         std::remove_if(
@@ -2913,6 +2899,18 @@ void OwnershipChecker::releaseClosureCaptureTokens(
                 return orphan.first.carrierBindingKey == carrierKey;
             }),
         orphanedCaptureTokens.end());
+}
+
+bool OwnershipChecker::typeContainsFnDeep(
+    const SharedResolvedType& type) const {
+    if (const auto cached = type.cachedFnDeep()) {
+        return *cached;
+    }
+    const bool result =
+        typeContainsFnDeep(static_cast<const ResolvedType&>(
+            type));
+    type.setCachedFnDeep(result);
+    return result;
 }
 
 bool OwnershipChecker::typeContainsFnDeep(const ResolvedType& type) const {
@@ -3037,9 +3035,9 @@ std::string OwnershipChecker::ownerConflictMessage(
             if (state.backendBindingKey ==
                     t.carrierBindingKey &&
                 typeContainsFnDeep(state.type) &&
-                state.type.name != "Span" &&
-                state.type.name != "Str" &&
-                state.type.viewKind.empty()) {
+                state.type->name != "Span" &&
+                state.type->name != "Str" &&
+                state.type->viewKind.empty()) {
                 return true;
             }
         }
@@ -3078,9 +3076,9 @@ std::string OwnershipChecker::pathConflictMessage(
             if (state.backendBindingKey ==
                     token.carrierBindingKey &&
                 typeContainsFnDeep(state.type) &&
-                state.type.name != "Span" &&
-                state.type.name != "Str" &&
-                state.type.viewKind.empty()) {
+                state.type->name != "Span" &&
+                state.type->name != "Str" &&
+                state.type->viewKind.empty()) {
                 return "Cannot change `" +
                     std::string(target) +
                     "` while a closure that borrows it is "
@@ -3824,8 +3822,8 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             candidate.viewKind = "ref mut";
             if (!varStates.contains(candidate.rootName)) {
                 TrackedVar root;
-                root.type.name = "Pool";
-                root.type.category = TypeCategory::Owned;
+                root.type.mut().name = "Pool";
+                root.type.mut().category = TypeCategory::Owned;
                 root.storageState = StorageState::Initialized;
                 root.bindingIdentity =
                     candidate.rootBindingIdentity;

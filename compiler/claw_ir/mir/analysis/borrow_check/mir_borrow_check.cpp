@@ -1,5 +1,7 @@
 #include "claw_ir/mir/analysis/borrow_check/mir_borrow_check.h"
 
+#include "claw_ir/mir/analysis/persistent_state_map.h"
+
 #include <algorithm>
 #include <functional>
 #include <memory>
@@ -119,14 +121,17 @@ struct ProvState {
 
 // One slot per tracked key (the key universe is fixed
 // per function; see provKeyIndex in the analysis), with
-// shared immutable values. The dataflow copies whole
-// states per block transfer, edge, and instruction, and
-// a hash map of deep ProvState copies made nested
-// must-enter scans cubic; a slot vector copy is a memcpy
-// plus refcount bumps. A join that actually grows an
-// entry replaces it with a fresh merged value.
+// shared immutable values in a persistent trie: a
+// transfer or join path-copies O(depth) nodes and
+// shares every unchanged subtree with its predecessor,
+// where a slot vector copy was O(slots) refcount bumps
+// plus a present-list rebuild per changed instruction
+// -- blocks and slots both grow with nesting depth, so
+// carrier-per-level nesting stayed quadratic in this
+// gate. A join that actually grows an entry replaces it
+// with a fresh merged value.
 using ProvStateMap =
-    std::vector<std::shared_ptr<const ProvState>>;
+    PersistentStateMap<std::shared_ptr<const ProvState>>;
 
 std::string tempStateKey(const std::string& temp) {
     return "$temp:" + temp;
@@ -1219,10 +1224,7 @@ MirBorrowCheckResult checkMirBorrows(
             }
         }
     }
-    const size_t provKeyCount = provKeyIndex.size();
-    const auto emptyProvMap = [&] {
-        return ProvStateMap(provKeyCount);
-    };
+    const auto emptyProvMap = [] { return ProvStateMap{}; };
     const auto provSlot = [&](const std::string& key)
         -> std::optional<size_t> {
         const auto found = provKeyIndex.find(key);
@@ -1235,10 +1237,11 @@ MirBorrowCheckResult checkMirBorrows(
                             const std::string& key)
         -> std::shared_ptr<const ProvState> {
         const auto slot = provSlot(key);
-        if (!slot.has_value() || *slot >= map.size()) {
+        if (!slot.has_value()) {
             return nullptr;
         }
-        return map[*slot];
+        const auto* value = map.find(*slot);
+        return value ? *value : nullptr;
     };
 
     // Roots an event acts on: the borrow's roots at this
@@ -1620,8 +1623,9 @@ MirBorrowCheckResult checkMirBorrows(
         state.mut = provenance[key].mut;
         state.unresolved = provenance[key].unresolved;
         state.name = provenance[key].name;
-        initialProv[*provSlot(key)] =
-            std::make_shared<const ProvState>(std::move(state));
+        initialProv = initialProv.set(
+            *provSlot(key),
+            std::make_shared<const ProvState>(std::move(state)));
     }
 
     // Snapshot of the value a creation/adoption event reads,
@@ -1811,7 +1815,7 @@ MirBorrowCheckResult checkMirBorrows(
     // Slot-level form of applying a snapshot: returns the
     // slot's new shared value, or the current one when
     // nothing semantic changes. The forward state is a
-    // shared copy-on-write map (ProvFlowState below), so
+    // persistent slot map (below), so
     // a transfer that changes no slot -- the common case
     // when a nested scan header is revisited with the
     // same carrier provenance -- reuses the predecessor
@@ -1930,34 +1934,18 @@ MirBorrowCheckResult checkMirBorrows(
         bool keepSelf = false;
         std::string keepSelfName;
     };
-    // Shared copy-on-write forward state: the slot map
-    // plus the sorted list of present slots, so joins
-    // iterate present slots only and a transfer/join that
-    // changes no slot reuses the predecessor object.
-    struct ProvFlowState {
-        ProvStateMap slots;
-        std::vector<size_t> present;
-    };
-    using ProvFlowPtr = std::shared_ptr<const ProvFlowState>;
-    const auto makeFlowState =
-        [&](ProvStateMap slots) -> ProvFlowPtr {
-        auto state = std::make_shared<ProvFlowState>();
-        state->present.reserve(slots.size());
-        for (size_t slot = 0; slot < slots.size(); ++slot) {
-            if (slots[slot]) {
-                state->present.push_back(slot);
-            }
-        }
-        state->slots = std::move(slots);
-        return state;
-    };
-    const ProvFlowPtr emptyFlow = makeFlowState(emptyProvMap());
-    const ProvFlowPtr initialFlow = makeFlowState(initialProv);
+    // The forward state is the persistent slot map
+    // itself (copying it is one root pointer): joins
+    // prune at shared subtrees, and a transfer/join that
+    // changes no slot returns the predecessor map, so
+    // identity detects the no-op.
+    const ProvStateMap emptyFlow = emptyProvMap();
+    const ProvStateMap initialFlow = initialProv;
 
     const auto transferInst = [&](const EventList& events,
-                                  const ProvFlowPtr& in)
-        -> ProvFlowPtr {
-        const ProvStateMap& pre = in->slots;
+                                  const ProvStateMap& in)
+        -> ProvStateMap {
+        const ProvStateMap& pre = in;
         std::vector<TransferAction> actions;
         std::unordered_set<std::string> created;
         for (size_t ei = 0; ei < events.size(); ++ei) {
@@ -2169,7 +2157,8 @@ MirBorrowCheckResult checkMirBorrows(
                     return value;
                 }
             }
-            return in->slots[slot];
+            const auto* value = in.find(slot);
+            return value ? *value : nullptr;
         };
         for (const TransferAction& action : actions) {
             const auto slot = provSlot(action.target);
@@ -2202,30 +2191,17 @@ MirBorrowCheckResult checkMirBorrows(
                 touched.emplace_back(*slot, next);
             }
         }
-        bool changed = false;
+        ProvStateMap result = in;
         for (const auto& [slot, value] : touched) {
-            changed = changed || value != in->slots[slot];
-        }
-        if (!changed) {
-            return in;
-        }
-        auto result = std::make_shared<ProvFlowState>(*in);
-        for (const auto& [slot, value] : touched) {
-            result->slots[slot] = value;
-        }
-        result->present.clear();
-        for (size_t slot = 0; slot < result->slots.size();
-             ++slot) {
-            if (result->slots[slot]) {
-                result->present.push_back(slot);
-            }
+            result = value ? result.set(slot, value)
+                           : result.erase(slot);
         }
         return result;
     };
 
     struct BlockTransfer {
-        ProvFlowPtr out;
-        std::vector<ProvFlowPtr> afterInst;
+        ProvStateMap out;
+        std::vector<ProvStateMap> afterInst;
     };
     std::vector<char> blockHasTryFail(count, 0);
     for (const MirEdge& edge : cfg.edges) {
@@ -2233,10 +2209,28 @@ MirBorrowCheckResult checkMirBorrows(
             blockHasTryFail[edge.from] = 1;
         }
     }
+    // A revisit whose entry state is the identical map
+    // object as last time (a predecessor grew only in
+    // slots the join already covered) reuses the cached
+    // exit state instead of re-walking every event.
+    struct TransferCache {
+        ProvStateMap in;
+        ProvStateMap out;
+        bool valid = false;
+    };
+    std::vector<TransferCache> transferCaches(count);
     const auto transferBlock = [&](size_t b,
-                                   const ProvFlowPtr& in) {
+                                   const ProvStateMap& in) {
+        TransferCache& cache = transferCaches[b];
+        if (cache.valid && !blockHasTryFail[b]) {
+            if (in.sharesRootWith(cache.in)) {
+                BlockTransfer result;
+                result.out = cache.out;
+                return result;
+            }
+        }
         BlockTransfer result;
-        ProvFlowPtr state = in;
+        ProvStateMap state = in;
         for (const EventList& events : blockEvents[b]) {
             state = transferInst(events, state);
             // Mid-block states are read only by try-fail
@@ -2247,16 +2241,21 @@ MirBorrowCheckResult checkMirBorrows(
                 result.afterInst.push_back(state);
             }
         }
-        result.out = std::move(state);
+        result.out = state;
+        if (!blockHasTryFail[b]) {
+            cache.in = in;
+            cache.out = state;
+            cache.valid = true;
+        }
         return result;
     };
 
     const size_t entryBlock = cfg.reversePostOrder.empty()
         ? 0
         : cfg.reversePostOrder.front();
-    std::vector<ProvFlowPtr> edgeProv(cfg.edges.size());
+    std::vector<ProvStateMap> edgeProv(cfg.edges.size());
     std::vector<char> edgeProvSet(cfg.edges.size(), 0);
-    std::vector<ProvFlowPtr> blockProvIn(count, emptyFlow);
+    std::vector<ProvStateMap> blockProvIn(count, emptyFlow);
     // Worklist form of the same fixpoint equations (see
     // the liveness worklist above), in reverse-postorder
     // order for this forward analysis: a block is
@@ -2288,10 +2287,39 @@ MirBorrowCheckResult checkMirBorrows(
     // object is reused as-is. `onlyRegion` restricts to
     // must-enter back edges; `seedInitial` unions the
     // entry parameter state.
+    const auto slotSubset =
+        [&](const ProvStateMap& smaller,
+            const ProvStateMap& larger) {
+            return smaller.isSubsetOf(
+                larger,
+                [&](const std::shared_ptr<const ProvState>&
+                        source,
+                    const std::shared_ptr<const ProvState>*
+                        current) {
+                    return current && *current &&
+                           (source == *current ||
+                            provStateSubset(*source,
+                                            **current));
+                });
+        };
+    const auto unionInto =
+        [&](const ProvStateMap& into,
+            const ProvStateMap& candidate) {
+            return into.unionWith(
+                candidate,
+                [&](const std::shared_ptr<const ProvState>&
+                        current,
+                    const std::shared_ptr<const ProvState>&
+                        source) {
+                    return current == source
+                               ? current
+                               : unionSlot(current, *source);
+                });
+        };
     const auto joinPredecessors =
         [&](size_t b, const MustEnterScan* onlyRegion,
-            bool seedInitial) -> ProvFlowPtr {
-            std::vector<ProvFlowPtr> candidates;
+            bool seedInitial) -> ProvStateMap {
+            std::vector<ProvStateMap> candidates;
             if (seedInitial) {
                 candidates.push_back(initialFlow);
             }
@@ -2308,82 +2336,47 @@ MirBorrowCheckResult checkMirBorrows(
             if (candidates.empty()) {
                 return emptyFlow;
             }
-            ProvFlowPtr largest = candidates.front();
-            for (const ProvFlowPtr& candidate : candidates) {
-                if (candidate->present.size() >
-                    largest->present.size()) {
+            ProvStateMap largest = candidates.front();
+            for (const ProvStateMap& candidate : candidates) {
+                if (candidate.size() > largest.size()) {
                     largest = candidate;
                 }
             }
             // Would unioning `other` into `largest` change
-            // any slot? Checked slot by slot over present
-            // slots only, without copying the map.
-            const auto unionChanges =
-                [&](const ProvFlowPtr& other) {
-                    if (other == largest) {
-                        return false;
-                    }
-                    for (const size_t slot : other->present) {
-                        const auto& source = other->slots[slot];
-                        const auto& current = largest->slots[slot];
-                        if (source == current) {
-                            continue;
-                        }
-                        if (!current ||
-                            !provStateSubset(*source, *current)) {
-                            return true;
-                        }
-                    }
-                    return false;
-                };
+            // any slot? The subset test prunes at shared
+            // subtrees, so the nested-scan header case
+            // (entry edge a subset of the back edge) costs
+            // the changed slots, not every present slot.
             bool changes = false;
-            for (const ProvFlowPtr& candidate : candidates) {
-                changes = changes || unionChanges(candidate);
+            for (const ProvStateMap& candidate : candidates) {
+                changes = changes ||
+                          !slotSubset(candidate, largest);
             }
-            if (!changes) {
-                return largest;
-            }
-            auto result = std::make_shared<ProvFlowState>(*largest);
-            for (const ProvFlowPtr& candidate : candidates) {
-                if (candidate == largest) {
-                    continue;
-                }
-                for (const size_t slot : candidate->present) {
-                    result->slots[slot] = unionSlot(
-                        result->slots[slot],
-                        *candidate->slots[slot]);
-                }
-            }
-            result->present.clear();
-            for (size_t slot = 0; slot < result->slots.size();
-                 ++slot) {
-                if (result->slots[slot]) {
-                    result->present.push_back(slot);
+            ProvStateMap result = largest;
+            if (changes) {
+                for (const ProvStateMap& candidate :
+                     candidates) {
+                    if (candidate.sharesRootWith(largest)) {
+                        continue;
+                    }
+                    result = unionInto(result, candidate);
                 }
             }
             return result;
         };
-    // State equality over present slots only: the
-    // present list names exactly the non-null slots, so
-    // equal present lists plus equal values there is
-    // map equality without scanning every key slot.
+    // State equality over present slots, pruning at
+    // shared subtrees: equal slot sets with equal values
+    // is map equality without scanning every key slot.
     const auto provFlowEqual =
-        [](const ProvFlowPtr& a, const ProvFlowPtr& b) {
-            if (a == b) {
-                return true;
-            }
-            if (a->present != b->present) {
-                return false;
-            }
-            for (const size_t slot : a->present) {
-                const auto& left = a->slots[slot];
-                const auto& right = b->slots[slot];
-                if (left != right &&
-                    !provStateEqual(*left, *right)) {
-                    return false;
-                }
-            }
-            return true;
+        [](const ProvStateMap& a, const ProvStateMap& b) {
+            return a.equals(
+                b,
+                [](const std::shared_ptr<const ProvState>& left,
+                   const std::shared_ptr<const ProvState>&
+                       right) {
+                    return left == right ||
+                           provStateEqual(*left, *right);
+                });
         };
     while (!provWorklist.empty()) {
         std::pop_heap(provWorklist.begin(), provWorklist.end(),
@@ -2392,7 +2385,7 @@ MirBorrowCheckResult checkMirBorrows(
         provWorklist.pop_back();
         provQueued[b] = 0;
         {
-            ProvFlowPtr in =
+            ProvStateMap in =
                 joinPredecessors(b, nullptr, b == entryBlock);
             blockProvIn[b] = in;
             const BlockTransfer transfer = transferBlock(b, in);
@@ -2403,16 +2396,16 @@ MirBorrowCheckResult checkMirBorrows(
             // A carrier rebound to `None` in the body is then
             // payload-less after the scan, while a maybe-empty
             // scan keeps the pre-scan state on its exit edge.
-            std::optional<ProvFlowPtr> mustEnterExit;
+            std::optional<ProvStateMap> mustEnterExit;
             const auto scanIt = mustEnterScans.find(b);
             if (scanIt != mustEnterScans.end()) {
-                ProvFlowPtr backIn = joinPredecessors(
+                ProvStateMap backIn = joinPredecessors(
                     b, &scanIt->second, false);
                 mustEnterExit = transferBlock(b, backIn).out;
             }
             for (const size_t edgeIndex : cfg.successors[b]) {
                 const MirEdge& edge = cfg.edges[edgeIndex];
-                ProvFlowPtr next;
+                ProvStateMap next;
                 if (edge.kind == MirEdgeKind::TryFail &&
                     edge.instIndex < transfer.afterInst.size()) {
                     // Mid-block edge: state right after the try.
@@ -2436,9 +2429,9 @@ MirBorrowCheckResult checkMirBorrows(
     }
     // State before each instruction, from the fixpoint block
     // inputs, for the conflict scan.
-    std::vector<std::vector<ProvFlowPtr>> instProv(count);
+    std::vector<std::vector<ProvStateMap>> instProv(count);
     for (const size_t b : cfg.reversePostOrder) {
-        ProvFlowPtr state = blockProvIn[b];
+        ProvStateMap state = blockProvIn[b];
         for (const EventList& events : blockEvents[b]) {
             instProv[b].push_back(state);
             state = transferInst(events, state);
@@ -2510,7 +2503,7 @@ MirBorrowCheckResult checkMirBorrows(
             // every path here holds the static root and does
             // not conflict, while a join/back edge that may
             // still hold `Some(view)` keeps the owner root.
-            const ProvStateMap& provState = instProv[b][ii]->slots;
+            const ProvStateMap& provState = instProv[b][ii];
 
             // Intra-instruction conflicts (one call borrowing the
             // same owner twice, or borrowing and moving it).

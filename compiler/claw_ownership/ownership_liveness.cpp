@@ -1375,7 +1375,7 @@ void OwnershipChecker::collectLastUses(const BlockStmt* body) {
     carrierAltGroups.clear();
     stmtSequence.clear();
     stmtContext.clear();
-    flowProofCache.clear();
+    ++walkerGeneration;
     flowSegmentCache.clear();
     flowCrossingCache.clear();
     releasedLexicalGuards.clear();
@@ -1488,10 +1488,10 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
     struct DeadCarrier {
         std::string name;
         std::vector<size_t> borrowIds;
-        std::optional<BorrowToken> lexicalToken;
+        SharedLexicalBorrow lexicalToken;
     };
     std::vector<DeadCarrier> dead;
-    for (const auto& [name, state] : varStates) {
+    for (auto& [name, state] : varStates) {
         // A borrow carrier, a closure binding, or a container
         // holding a closure (`Holder`, `Vec[fn]`, `Maybe[fn]`)
         // is a carrier: its tagged capture tokens end at its
@@ -1514,9 +1514,18 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             (!carrierType && !fnDeep())) {
             continue;
         }
-        const auto infoIt = carrierNameInfo.find(name);
+        if (!state.carrierInfoResolved) {
+            const auto infoIt = carrierNameInfo.find(name);
+            state.carrierInfoResolved = true;
+            state.hasCarrierInfo =
+                infoIt != carrierNameInfo.end();
+            if (state.hasCarrierInfo) {
+                state.carrierInfo = infoIt->second;
+            }
+        }
         const CarrierNameInfo* info =
-            infoIt == carrierNameInfo.end() ? nullptr : &infoIt->second;
+            state.hasCarrierInfo ? &state.carrierInfo
+                                 : nullptr;
         // A carrier defined outside this repeating body: the
         // next iteration may read it again, so only the flow
         // proof below (which re-evaluates the body for the
@@ -1558,17 +1567,16 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             if (!haveStmtPos || !info || !info->hasEvents) {
                 continue;
             }
-            const auto cached =
-                flowProofCache.find(state.backendBindingKey);
-            if (cached != flowProofCache.end() &&
-                cached->second.contextSize ==
+            if (state.proofValid &&
+                state.proofGeneration == walkerGeneration &&
+                state.proofContextSize ==
                     stmtCtx->second.size() &&
-                cached->second.innermost ==
+                state.proofInnermost ==
                     (stmtCtx->second.empty()
                          ? nullptr
                          : stmtCtx->second.back()) &&
-                stmtSeq->second < cached->second.validUntil) {
-                if (!cached->second.noUseBeforeKill) {
+                stmtSeq->second < state.proofValidUntil) {
+                if (!state.proofResult) {
                     continue;
                 }
                 proofDead = true;
@@ -1662,7 +1670,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         // Valid until the next event that can change
         // the answer: any event after a false result,
         // the next kill of this binding after a true
-        // one (see flowProofCache in ownership.h).
+        // one (see the proof cache on TrackedVar).
         size_t validUntil =
             std::numeric_limits<size_t>::max();
         for (const CarrierLivenessEvent& event :
@@ -1685,13 +1693,14 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                 break;
             }
         }
-        flowProofCache[state.backendBindingKey] =
-            FlowProofCacheEntry{
-                noUseBeforeKill, validUntil,
-                stmtCtx->second.empty()
-                    ? nullptr
-                    : stmtCtx->second.back(),
-                stmtCtx->second.size()};
+        state.proofValid = true;
+        state.proofResult = noUseBeforeKill;
+        state.proofInnermost = stmtCtx->second.empty()
+                                   ? nullptr
+                                   : stmtCtx->second.back();
+        state.proofContextSize = stmtCtx->second.size();
+        state.proofValidUntil = validUntil;
+        state.proofGeneration = walkerGeneration;
         if (noUseBeforeKill) {
             dead.push_back(DeadCarrier{name, borrowIds, state.lexicalBorrow});
         }
@@ -1744,15 +1753,12 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         for (auto& [ownerName, ownerState] : varStates) {
             (void)ownerName;
             auto& borrows = ownerState.activeBorrows;
-            borrows.erase(
-                std::remove_if(borrows.begin(), borrows.end(),
-                               [&](const BorrowToken& active) {
+            borrows.eraseIf([&](const BorrowToken& active) {
                                    return std::find(carrier.borrowIds.begin(),
                                                     carrier.borrowIds.end(),
                                                     active.borrowId) !=
                                           carrier.borrowIds.end();
-                               }),
-                borrows.end());
+                               });
         }
         // A lexical token without an id (transient acquisition)
         // releases by equality on its root, as before.
@@ -1762,12 +1768,8 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             const auto rootIt = varStates.find(borrowTokenRootEntryKey(token));
             if (rootIt != varStates.end() &&
                 rootIt->second.bindingIdentity == token.rootBindingIdentity) {
-                auto& borrows = rootIt->second.activeBorrows;
-                const auto match =
-                    std::find(borrows.rbegin(), borrows.rend(), token);
-                if (match != borrows.rend()) {
-                    borrows.erase(std::prev(match.base()));
-                }
+                rootIt->second.activeBorrows.eraseLastEqual(
+                    token);
             }
         }
     }
