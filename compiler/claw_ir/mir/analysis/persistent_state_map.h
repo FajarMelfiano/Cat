@@ -110,13 +110,13 @@ class PersistentStateMap {
 #if defined(__SANITIZE_ADDRESS__)
         // Sanitizer builds keep the general allocator so
         // a stale node pointer still traps.
-        ::operator delete(owned, nodeBytes(children));
+        ::operator delete(owned);
 #else
         std::vector<void*>& list = freeList(children);
         if (list.size() < 4096) {
             list.push_back(owned);
         } else {
-            ::operator delete(owned, nodeBytes(children));
+            ::operator delete(owned);
         }
 #endif
     }
