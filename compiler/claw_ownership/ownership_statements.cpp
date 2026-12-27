@@ -86,7 +86,7 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     // shared, so the snapshot is a vector of pointers,
     // not a copy of the map and every guard's strings
     // per nesting level.
-    std::vector<std::shared_ptr<const BorrowToken>>
+    std::vector<SharedBorrowToken>
         baselineReleasedGuards;
     baselineReleasedGuards.reserve(
         releasedLexicalGuards.size());
@@ -276,11 +276,11 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     // bindings still consult this list, so a raw
     // pointer into an entry could dangle.
     std::optional<std::vector<
-        std::shared_ptr<const BorrowToken>>>
+        SharedBorrowToken>>
         baselineLexicalGuardsCache;
     const auto baselineLexicalGuards =
         [&]() -> const std::vector<
-            std::shared_ptr<const BorrowToken>>& {
+            SharedBorrowToken>& {
         if (!baselineLexicalGuardsCache.has_value()) {
             baselineLexicalGuardsCache.emplace();
             auto& guards = *baselineLexicalGuardsCache;
@@ -300,8 +300,7 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                         guard.carrierBindingKey =
                             state.backendBindingKey;
                         guards.push_back(
-                            std::make_shared<
-                                const BorrowToken>(
+                            SharedBorrowToken::make(
                                 std::move(guard)));
                     } else {
                         guards.push_back(
@@ -610,28 +609,73 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                 // for this binding. The result rewrites
                 // the baseline entry in place; the map
                 // itself becomes the after state below.
-                std::optional<TrackedVar> afterValue;
-                if (afterSeedBaseline) {
-                    afterValue = before;
-                }
+                // The untouched binding (the body changed
+                // one of O(depth) bindings) reaches here
+                // with every exit edge holding its entry
+                // value field-for-field: materializing
+                // that after value and assigning it back
+                // copied the TrackedVar twice per binding
+                // per nesting level for no state change,
+                // so those shapes keep the entry as-is.
+                // A seeded join of identical edges is
+                // the identity merge except for its
+                // lexical reset on a maybe-unavailable
+                // slot, applied directly below.
+                size_t afterCount = 0;
+                const TrackedVar* onlyAfter = nullptr;
+                bool allAfterSame = true;
                 for (size_t i = 0; i < edgeRoles.size();
                      ++i) {
                     if (!edgeRoles[i].after) {
                         continue;
                     }
-                    if (!afterValue.has_value()) {
-                        afterValue = *edgeStates[i];
-                    } else {
-                        mergeTrackedState(*afterValue,
-                                          *edgeStates[i]);
+                    ++afterCount;
+                    onlyAfter = edgeStates[i];
+                    allAfterSame = allAfterSame &&
+                        sameTrackedVar(*edgeStates[i],
+                                       before);
+                }
+                if (allAfterSame && afterSeedBaseline) {
+                    if (afterCount > 0 &&
+                        before.storageState !=
+                            StorageState::Initialized &&
+                        before.lexicalBorrow.has_value()) {
+                        if (needEntryDiffers) {
+                            savedOriginals.emplace_back(
+                                name, before);
+                        }
+                        before.lexicalBorrow.reset();
                     }
+                } else if (allAfterSame &&
+                           afterCount == 1) {
+                    // After value is the entry itself.
+                    (void)onlyAfter;
+                } else {
+                    std::optional<TrackedVar> afterValue;
+                    if (afterSeedBaseline) {
+                        afterValue = before;
+                    }
+                    for (size_t i = 0;
+                         i < edgeRoles.size(); ++i) {
+                        if (!edgeRoles[i].after) {
+                            continue;
+                        }
+                        if (!afterValue.has_value()) {
+                            afterValue = *edgeStates[i];
+                        } else {
+                            mergeTrackedState(
+                                *afterValue,
+                                *edgeStates[i]);
+                        }
+                    }
+                    if (needEntryDiffers &&
+                        !sameTrackedVar(*afterValue,
+                                        before)) {
+                        savedOriginals.emplace_back(
+                            name, before);
+                    }
+                    before = std::move(*afterValue);
                 }
-                if (needEntryDiffers &&
-                    !sameTrackedVar(*afterValue, before)) {
-                    savedOriginals.emplace_back(name,
-                                                before);
-                }
-                before = std::move(*afterValue);
             }
         }
         if (hasAfterState) {

@@ -2010,7 +2010,7 @@ void OwnershipChecker::collectLastUses(const BlockStmt* body) {
     ++walkerGeneration;
     flowSegmentCache.clear();
     flowSharedSegmentCache.clear();
-    flowCrossingCache.clear();
+    flowChainFailsClosed.clear();
     releasedLexicalGuards.clear();
     LastUseWalker walker{lastUseByName, closureMentionedNames,
                          escapingUseNames, loopConditionUseNames,
@@ -2216,11 +2216,13 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                     ownership_detail::carrierNoUseBeforeKill(
                         events->second, carrierExits,
                         carrierContexts, carrierAltGroups,
-                        state.backendBindingKey,
+                        state.backendBindingKey.str(),
                         stmtSeq->second, *stmtCtx->second,
-                        flowSegmentCache,
+                        flowSegmentCache
+                            [state.backendBindingKey.str()],
                         flowSharedSegmentCache,
-                        flowCrossingCache);
+                        flowPrefixScratch,
+                        flowChainFailsClosed);
                 // Valid until the next event that can change
                 // the answer: any event after a false result,
                 // the next kill of this binding after a true
@@ -2576,7 +2578,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             if (!released.carrierBindingKey.empty()) {
                 releasedLexicalGuards
                     [released.carrierBindingKey] =
-                    std::make_shared<const BorrowToken>(
+                    SharedBorrowToken::make(
                         released);
             }
             it->second.lexicalBorrow.reset();

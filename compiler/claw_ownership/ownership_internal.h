@@ -41,18 +41,13 @@ bool carrierNoUseBeforeKill(
     const std::vector<CarrierExitEvent>& exits,
     const std::unordered_map<const void*, CarrierContextInfo>& contexts,
     const std::unordered_map<const void*, CarrierAltGroup>& altGroups,
-    const std::string& bindingKey, size_t stmtSequence,
+    std::string_view bindingKey, size_t stmtSequence,
     const std::vector<const void*>& stmtContext,
-    std::unordered_map<
-        std::string,
-        std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
-                           FlowSegmentKeyHash>>& segmentCache,
+    FlowCarrierCache& carrierCache,
     std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                        FlowSegmentKeyHash>& sharedSegmentCache,
-    std::unordered_map<
-        std::string,
-        std::unordered_map<FlowCrossingKey, bool,
-                           FlowCrossingKeyHash>>& crossingCache);
+    std::vector<const void*>& prefixScratch,
+    std::unordered_map<const void*, bool>& chainFailsClosed);
 
 bool isBorrowRootType(const ResolvedType& type);
 
