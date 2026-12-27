@@ -1,0 +1,28 @@
+// Integrasi41: an element popped from a method's
+// own field carries its capture guard back to the
+// caller; changing the captured owner before the
+// call stays CAT0202.
+shape FnHolder {
+    fs: Vec[fn() -> Int32]
+}
+
+implements FnHolder {
+    fn take(self: ref mut) -> Maybe[fn() -> Int32] {
+        return self.fs.pop()
+    }
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var h = FnHolder { fs: vec[|| 9] }
+    h.fs.push(f)
+    var popped = h.take()
+    a.push(4)
+    pick popped {
+        Some(p) { println(p()) }
+        None { println(0) }
+    }
+    return 0
+}

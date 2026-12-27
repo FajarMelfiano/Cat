@@ -600,7 +600,16 @@ OwnershipChecker::provParamScanCall(
             }
         }
     }
-    const bool storingBuiltin =
+    // Builtin container methods that never call the
+    // closures already stored in the receiver and never
+    // drop them: storing (push/alloc/insert/replace),
+    // view derivation (span/try_span/get/get_mut and
+    // their try_ forms), extraction that hands the
+    // element back (pop/remove), and plain reads
+    // (len/is_empty/capacity/contains). `reset` is
+    // deliberately absent: it drops every stored
+    // closure, so its receiver pair stays conservative.
+    const bool receiverBuiltin =
         methodSignature.has_value() &&
         methodSignature->isBuiltin &&
         (methodSignature->name == "push" ||
@@ -608,7 +617,19 @@ OwnershipChecker::provParamScanCall(
          methodSignature->name == "alloc" ||
          methodSignature->name == "try_alloc" ||
          methodSignature->name == "insert" ||
-         methodSignature->name == "replace");
+         methodSignature->name == "replace" ||
+         methodSignature->name == "span" ||
+         methodSignature->name == "try_span" ||
+         methodSignature->name == "get" ||
+         methodSignature->name == "get_mut" ||
+         methodSignature->name == "try_get" ||
+         methodSignature->name == "try_get_mut" ||
+         methodSignature->name == "pop" ||
+         methodSignature->name == "remove" ||
+         methodSignature->name == "len" ||
+         methodSignature->name == "is_empty" ||
+         methodSignature->name == "capacity" ||
+         methodSignature->name == "contains");
     for (size_t s = 0; s < inputs.size(); ++s) {
         if (!inputs[s].mayHoldFn) {
             continue;
@@ -618,15 +639,21 @@ OwnershipChecker::provParamScanCall(
                 !inputs[m].place.has_value()) {
                 continue;
             }
-            if (storingBuiltin && s == 0 && m == 0) {
-                // Storing into a container does not call
-                // the closures already in it: the receiver
-                // container's own over-approximate root
-                // candidate is not a pair against the
-                // store itself (`self.fs.push(f)` in a
-                // storing method definition). The stored
-                // argument's candidates still pair against
-                // the receiver place below.
+            if (receiverBuiltin && s == 0 && m == 0) {
+                // The builtin does not call or drop the
+                // closures already in the receiver, so the
+                // receiver container's own
+                // over-approximate root candidate is not a
+                // pair against the operation itself
+                // (`self.fs.push(f)`, `self.fs.span()`, and
+                // `self.fs.len()` in a method definition
+                // over its own field). A view or element
+                // handed back carries the receiver's
+                // provenance to the caller, whose guard
+                // tokens still reject changing the captured
+                // owner before the last call. Argument
+                // candidates still pair against the
+                // receiver place below.
                 continue;
             }
             for (const BorrowToken& candidate :

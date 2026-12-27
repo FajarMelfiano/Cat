@@ -1,0 +1,25 @@
+// Integrasi41: storing a closure that captures the
+// holder's other field through an own-field
+// Span[fn], then changing that field before the
+// call, stays CAT0202.
+shape FnHolder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+implements FnHolder {
+    fn view(self: ref mut) -> Span[fn() -> Int32] {
+        return self.fs.span()
+    }
+}
+
+fn main() -> Int32 {
+    var h = FnHolder { fs: vec[|| 9], xs: vec[1, 2, 3] }
+    var v = h.view()
+    val s = h.xs.span()
+    val f = move || s[0]
+    v[0] = f
+    h.xs.push(4)
+    println(v[0]())
+    return 0
+}

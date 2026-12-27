@@ -61,24 +61,22 @@ implements Wrap with Viewer[Int32] {
     }
 }
 
-// A method returning a Span[fn] of its own field is
-// still rejected by the closure-provenance walk
-// (pre-existing, also for a plain Span return), so
-// the closure-store proof derives from a `ref mut`
-// parameter instead.
+// Integrasi41: the closure-store proof derives the
+// Span[fn] from the implementation's own field; the
+// provenance walk no longer rejects a builtin view
+// derivation over a closure-carrying field.
 contract FnViewer {
-    fn view(self: ref mut, fs: ref mut Vec[fn() -> Int32])
-        -> ref mut Span[fn() -> Int32]
+    fn view(self: ref mut) -> ref mut Span[fn() -> Int32]
 }
 
 shape FnHolder {
+    fs: Vec[fn() -> Int32]
     n: Int32
 }
 
 implements FnHolder with FnViewer {
-    fn view(self: ref mut, fs: ref mut Vec[fn() -> Int32])
-        -> ref mut Span[fn() -> Int32] {
-        return fs.span()
+    fn view(self: ref mut) -> ref mut Span[fn() -> Int32] {
+        return self.fs.span()
     }
 }
 
@@ -133,12 +131,11 @@ fn main() -> Int32 {
     var a = vec[1, 2, 3]
     val s = a.span()
     val f = move || s[0]
-    var fs: Vec[fn() -> Int32] = vec[|| 9]
-    var fn_holder = FnHolder { n: 0 }
+    var fn_holder = FnHolder { fs: vec[|| 9], n: 0 }
     println(fn_holder.n)
-    var fn_view = fn_holder.view(ref mut fs)
+    var fn_view = fn_holder.view()
     fn_view[0] = f
-    println(fs[0]())
+    println(fn_holder.fs[0]())
     a.push(4)
     println(a[3])
     return 0

@@ -1,0 +1,22 @@
+// Integrasi41 audit: a proven binding declared
+// inside a scope shadows the outer shared binding
+// only inside that scope; returning the outer
+// binding after the scope does not prove the
+// contract promise, CAT0109.
+contract Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool)
+        -> ref mut Span[Int32]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool)
+        -> ref mut Span[Int32] {
+        var v = other.span()
+        scope s {
+            var v = self.xs.span()
+            println(v[0])
+        }
+        return v
+    }
+}
+fn main() -> Int32 { return 0 }

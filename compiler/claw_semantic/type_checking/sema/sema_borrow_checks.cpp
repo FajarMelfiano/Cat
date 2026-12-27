@@ -1632,9 +1632,20 @@ void SemanticAnalyzer::recordProvenanceStore(
     // Write through a carrier binding (`cell = closure`
     // where `cell: ref mut fn` came from `pool.get_mut(id)`
     // or `table.get_mut(ref key)`): the place written is
-    // the parameter storage the carrier borrows.
+    // the parameter storage the carrier borrows. A local
+    // Span binding derived from a parameter container
+    // (`var view = fs.span()` then `view[0] = f`, an alias
+    // or branch-merged view included) is the same write
+    // through a carrier: its element slot is the source
+    // container's storage. (Integrasi41 audit: recording
+    // only the local Span binding lost the caller's
+    // provenance/claim guard, so mutating the captured
+    // owner after the helper returned and calling through
+    // the container read freed memory, and a stored
+    // claimer panicked `already taken` beside a handle.)
     if (symbol->origin != BindingOrigin::Parameter &&
-        symbol->type.viewKind == "ref mut" &&
+        (symbol->type.viewKind == "ref mut" ||
+         symbol->type.name == "Span") &&
         symbol->viewSources.has_value() &&
         !symbol->viewSources->params.empty() &&
         !symbol->viewSources->unknown) {
@@ -1660,11 +1671,98 @@ void SemanticAnalyzer::recordProvenanceStore(
             }
             equation.sources = unionViewSources(
                 std::move(equation.sources), joined);
+            if (const auto* valueIdent =
+                    dynamic_cast<const IdentExpr*>(value)) {
+                if (const auto valueSymbol =
+                        lookupSymbol(valueIdent->name);
+                    valueSymbol &&
+                    !valueSymbol->backendBindingKey.empty()) {
+                    equation.sourceLocalKeys.push_back(
+                        valueSymbol->backendBindingKey);
+                }
+            }
             if (!equation.node) {
                 equation.node = node;
             }
         }
         return;
+    }
+    // A carrier whose source is a call equation (a
+    // contract dispatch returning `ref mut Span[fn]`
+    // over a parameter container, a forwarding helper)
+    // names no direct parameter place here: the store
+    // may land in any `ref mut` fn-container input, so
+    // record the effect conservatively on each such
+    // input instead of dropping it into the local
+    // binding. A purely local derivation (no params, no
+    // calls, not unknown) stays a local place below.
+    if (symbol->origin != BindingOrigin::Parameter &&
+        (symbol->type.viewKind == "ref mut" ||
+         symbol->type.name == "Span") &&
+        symbol->viewSources.has_value() &&
+        (symbol->viewSources->unknown ||
+         !symbol->viewSources->calls.empty()) &&
+        currentSignature) {
+        std::vector<size_t> places;
+        size_t index = 0;
+        if (currentSignature->receiverType.has_value()) {
+            if (currentSignature->receiverType->viewKind ==
+                    "ref mut" &&
+                typeMayCarryFnProvenance(
+                    *currentSignature->receiverType)) {
+                places.push_back(index);
+            }
+            ++index;
+        }
+        for (const ResolvedType& param :
+             currentSignature->paramTypes) {
+            if (param.viewKind == "ref mut" &&
+                typeMayCarryFnProvenance(param)) {
+                places.push_back(index);
+            }
+            ++index;
+        }
+        if (!places.empty()) {
+            if (unknown) {
+                reportError(
+                    node,
+                    "This closure cannot be stored through a "
+                    "parameter: the compiler cannot prove "
+                    "which parameter it borrows from, so its "
+                    "owner could be gone when it is called. "
+                    "Hint: capture the owning value with "
+                    "`move` instead of a view of it, or "
+                    "derive the closure from one of this "
+                    "function's parameters.",
+                    "CAT0202");
+            }
+            for (const size_t place : places) {
+                auto& equation =
+                    currentStoreEffectEquations[place];
+                ViewSourceExpr joined =
+                    sources.value_or(ViewSourceExpr{});
+                if (!sources.has_value()) {
+                    joined.unknown = true;
+                }
+                equation.sources = unionViewSources(
+                    std::move(equation.sources), joined);
+                if (const auto* valueIdent =
+                        dynamic_cast<const IdentExpr*>(value)) {
+                    if (const auto valueSymbol =
+                            lookupSymbol(valueIdent->name);
+                        valueSymbol &&
+                        !valueSymbol->backendBindingKey
+                             .empty()) {
+                        equation.sourceLocalKeys.push_back(
+                            valueSymbol->backendBindingKey);
+                    }
+                }
+                if (!equation.node) {
+                    equation.node = node;
+                }
+            }
+            return;
+        }
     }
     if (symbol->origin == BindingOrigin::Parameter) {
         // Which parameter place is this? The symbol's own

@@ -1,6 +1,7 @@
 #include "claw_ir/mir/analysis/borrow_check/mir_borrow_check.h"
 
 #include "claw_ir/mir/analysis/persistent_state_map.h"
+#include "claw_ir/mir/analysis/rpo_worklist.h"
 
 #include <algorithm>
 #include <array>
@@ -1532,13 +1533,11 @@ MirBorrowCheckResult checkMirBorrows(
                     .push_back(header);
         }
     }
-    std::vector<std::pair<size_t, size_t>> worklist;
-    std::vector<char> queued(count, 0);
+    RpoWorklist worklist(rpoPosition, cfg.reversePostOrder,
+                         /*maxFirst=*/true);
     const auto enqueue = [&](size_t block) {
-        if (block < count && cfg.reachable[block] && !queued[block]) {
-            queued[block] = 1;
-            worklist.emplace_back(rpoPosition[block], block);
-            std::push_heap(worklist.begin(), worklist.end());
+        if (block < count && cfg.reachable[block]) {
+            worklist.enqueue(block);
         }
     };
     for (const size_t block : cfg.reversePostOrder) {
@@ -1553,10 +1552,7 @@ MirBorrowCheckResult checkMirBorrows(
     LiveSet live(liveWords, 0);
     LiveSet firstLive(liveWords, 0);
     while (!worklist.empty()) {
-        std::pop_heap(worklist.begin(), worklist.end());
-        const size_t b = worklist.back().second;
-        worklist.pop_back();
-        queued[b] = 0;
+        const size_t b = worklist.pop();
         std::fill(out.begin(), out.end(), 0);
         for (const size_t edgeIndex : cfg.successors[b]) {
             const MirEdge& edge = cfg.edges[edgeIndex];
@@ -2562,16 +2558,12 @@ MirBorrowCheckResult checkMirBorrows(
     std::vector<SlotSet> slotLiveOut(count,
                                      SlotSet(slotWords, 0));
     {
-        std::vector<std::pair<size_t, size_t>> slotWorklist;
-        std::vector<char> slotQueued(count, 0);
+        RpoWorklist slotWorklist(rpoPosition,
+                                 cfg.reversePostOrder,
+                                 /*maxFirst=*/true);
         const auto slotEnqueue = [&](size_t block) {
-            if (block < count && cfg.reachable[block] &&
-                !slotQueued[block]) {
-                slotQueued[block] = 1;
-                slotWorklist.emplace_back(rpoPosition[block],
-                                          block);
-                std::push_heap(slotWorklist.begin(),
-                               slotWorklist.end());
+            if (block < count && cfg.reachable[block]) {
+                slotWorklist.enqueue(block);
             }
         };
         for (const size_t block : cfg.reversePostOrder) {
@@ -2580,11 +2572,7 @@ MirBorrowCheckResult checkMirBorrows(
         SlotSet out(slotWords, 0);
         SlotSet in(slotWords, 0);
         while (!slotWorklist.empty()) {
-            std::pop_heap(slotWorklist.begin(),
-                          slotWorklist.end());
-            const size_t b = slotWorklist.back().second;
-            slotWorklist.pop_back();
-            slotQueued[b] = 0;
+            const size_t b = slotWorklist.pop();
             std::fill(out.begin(), out.end(), 0);
             for (const size_t edgeIndex : cfg.successors[b]) {
                 const MirEdge& edge = cfg.edges[edgeIndex];
@@ -2657,19 +2645,21 @@ MirBorrowCheckResult checkMirBorrows(
                 }
                 return result;
             }
-            std::vector<size_t> dead;
-            state.forEach(
-                [&](size_t slot,
-                    const std::shared_ptr<const ProvState>&) {
-                    if (!((live[slot / 64] >> (slot % 64)) &
-                          uint64_t{1})) {
-                        dead.push_back(slot);
-                    }
-                });
-            for (const size_t slot : dead) {
-                result = result.erase(slot);
-            }
-            return result;
+            // One bulk traversal instead of collecting
+            // the dead slots and erasing them one at a
+            // time: each single erase path-copied the
+            // root-to-leaf path, and a carrier-per-level
+            // back-edge state holds O(depth) slots of
+            // which most are dead at an outer header, so
+            // the per-slot erases were the prune's
+            // dominant cost per worklist pop. The kept
+            // set, the canonical trie shape, and the
+            // identity of an unchanged state are exactly
+            // the erase sequence's.
+            return state.retainKeys([&](size_t slot) {
+                return ((live[slot / 64] >> (slot % 64)) &
+                        uint64_t{1}) != 0;
+            });
         };
     // Exact slot-content equality, name and root
     // identity included: provStateEqual ignores those,
@@ -2802,6 +2792,24 @@ MirBorrowCheckResult checkMirBorrows(
         : cfg.reversePostOrder.front();
     std::vector<ProvStateMap> edgeProv(cfg.edges.size());
     std::vector<char> edgeProvSet(cfg.edges.size(), 0);
+    // Per-edge prune cache: the last unpruned state sent
+    // over the edge and its pruned form. An edge state
+    // grows one carrier slot at a time as the nest's
+    // live set propagates out (tens of thousands of
+    // worklist pops at depth 200), and pruning each
+    // successive state from scratch walked every present
+    // slot per pop. The delta between successive states
+    // is a handful of slots (diffSlots prunes at shared
+    // subtrees), so the pruned form is the previous one
+    // with the live part of the delta applied: exactly
+    // the slot set a fresh prune of the new state keeps,
+    // in the same canonical trie shape set/erase build.
+    struct PruneCache {
+        ProvStateMap unpruned;
+        ProvStateMap pruned;
+        bool valid = false;
+    };
+    std::vector<PruneCache> pruneCaches(cfg.edges.size());
     std::vector<ProvStateMap> blockProvIn(count, emptyFlow);
     // Worklist form of the same fixpoint equations (see
     // the liveness worklist above), in reverse-postorder
@@ -2809,15 +2817,12 @@ MirBorrowCheckResult checkMirBorrows(
     // revisited only when a predecessor edge state
     // actually changed, instead of re-transferring every
     // block per round.
-    std::vector<std::pair<size_t, size_t>> provWorklist;
-    std::vector<char> provQueued(count, 0);
+    RpoWorklist provWorklist(rpoPosition,
+                             cfg.reversePostOrder,
+                             /*maxFirst=*/false);
     const auto provEnqueue = [&](size_t block) {
-        if (block < count && cfg.reachable[block] &&
-            !provQueued[block]) {
-            provQueued[block] = 1;
-            provWorklist.emplace_back(rpoPosition[block], block);
-            std::push_heap(provWorklist.begin(), provWorklist.end(),
-                           std::greater<>());
+        if (block < count && cfg.reachable[block]) {
+            provWorklist.enqueue(block);
         }
     };
     for (const size_t block : cfg.reversePostOrder) {
@@ -2863,6 +2868,18 @@ MirBorrowCheckResult checkMirBorrows(
                                : unionSlot(current, *source);
                 });
         };
+    // Per-block join cache for the delta path below:
+    // the candidate states of the last join and its
+    // result. Separate caches for the ordinary join and
+    // the must-enter back-edge join of the same block.
+    struct JoinCache {
+        std::vector<ProvStateMap> candidates;
+        ProvStateMap joined;
+        size_t largestIdx = 0;
+        bool valid = false;
+    };
+    std::vector<JoinCache> joinCaches(count);
+    std::vector<JoinCache> backJoinCaches(count);
     const auto joinPredecessors =
         [&](size_t b, const MustEnterScan* onlyRegion,
             bool seedInitial) -> ProvStateMap {
@@ -2914,11 +2931,96 @@ MirBorrowCheckResult checkMirBorrows(
             if (candidateCount == 1) {
                 return candidates[0];
             }
-            ProvStateMap largest = candidates[0];
+            size_t largestIdx = 0;
             for (size_t i = 1; i < candidateCount; ++i) {
-                if (candidates[i].size() > largest.size()) {
-                    largest = candidates[i];
+                if (candidates[i].size() >
+                    candidates[largestIdx].size()) {
+                    largestIdx = i;
                 }
+            }
+            ProvStateMap largest = candidates[largestIdx];
+            // Delta join: a predecessor edge state grows
+            // one carrier slot at a time as the nest's
+            // live set propagates out, so a header is
+            // revisited O(depth) times with a one-slot
+            // change, and the full join below (subset
+            // test plus union walk over every present
+            // slot, the two candidates sharing few
+            // subtrees because they were built along
+            // different paths) made each revisit
+            // O(depth). Successive versions of one
+            // candidate are path-copy related, so their
+            // diff is the changed slots alone; only
+            // those slots are re-folded over the current
+            // candidates, in the full join's fold order
+            // (largest first, then the rest in order),
+            // which reproduces its slot set and values
+            // exactly for the changed slots; an unchanged
+            // slot keeps the previous joined value, which
+            // the full join would reproduce up to the
+            // name/root-order fields provStateEqual
+            // ignores (the largest candidate flips between
+            // the entry and back edges as their sizes
+            // alternate growing, so requiring the same
+            // fold base would miss on nearly every pop,
+            // measured). A changed candidate count falls
+            // back to the full join.
+            JoinCache& cache = onlyRegion
+                                   ? backJoinCaches[b]
+                                   : joinCaches[b];
+            if (cache.valid &&
+                cache.candidates.size() == candidateCount) {
+                std::vector<size_t> changed;
+                for (size_t i = 0; i < candidateCount; ++i) {
+                    cache.candidates[i].diffSlots(
+                        candidates[i],
+                        [&](size_t slot,
+                            const std::shared_ptr<
+                                const ProvState>*) {
+                            if (std::find(changed.begin(),
+                                          changed.end(),
+                                          slot) ==
+                                changed.end()) {
+                                changed.push_back(slot);
+                            }
+                        });
+                }
+                if (changed.empty()) {
+                    return cache.joined;
+                }
+                ProvStateMap result = cache.joined;
+                for (const size_t slot : changed) {
+                    std::shared_ptr<const ProvState> value;
+                    bool have = false;
+                    const auto foldCandidate =
+                        [&](size_t i) {
+                            const auto* entry =
+                                candidates[i].find(slot);
+                            if (!entry) {
+                                return;
+                            }
+                            if (!have) {
+                                value = *entry;
+                                have = true;
+                            } else if (value != *entry) {
+                                value = unionSlot(value,
+                                                  **entry);
+                            }
+                        };
+                    foldCandidate(largestIdx);
+                    for (size_t i = 0; i < candidateCount;
+                         ++i) {
+                        if (i != largestIdx) {
+                            foldCandidate(i);
+                        }
+                    }
+                    result = have ? result.set(slot, value)
+                                  : result.erase(slot);
+                }
+                cache.candidates.assign(
+                    candidates, candidates + candidateCount);
+                cache.joined = result;
+                return result;
             }
             // Would unioning `other` into `largest` change
             // any slot? The subset test prunes at shared
@@ -2948,6 +3050,11 @@ MirBorrowCheckResult checkMirBorrows(
                     result = unionInto(result, candidate);
                 }
             }
+            cache.candidates.assign(
+                candidates, candidates + candidateCount);
+            cache.joined = result;
+            cache.largestIdx = largestIdx;
+            cache.valid = true;
             return result;
         };
     // State equality over present slots, pruning at
@@ -2965,11 +3072,7 @@ MirBorrowCheckResult checkMirBorrows(
                 });
         };
     while (!provWorklist.empty()) {
-        std::pop_heap(provWorklist.begin(), provWorklist.end(),
-                      std::greater<>());
-        const size_t b = provWorklist.back().second;
-        provWorklist.pop_back();
-        provQueued[b] = 0;
+        const size_t b = provWorklist.pop();
         {
             ProvStateMap in =
                 joinPredecessors(b, nullptr, b == entryBlock);
@@ -3012,7 +3115,41 @@ MirBorrowCheckResult checkMirBorrows(
                     !(edgeProvSet[edgeIndex] &&
                       next.sharesRootWith(
                           edgeProv[edgeIndex]))) {
-                    next = pruneToLiveIn(next, *edge.to);
+                    PruneCache& cache =
+                        pruneCaches[edgeIndex];
+                    if (cache.valid &&
+                        cache.unpruned.sharesRootWith(next)) {
+                        next = cache.pruned;
+                    } else if (cache.valid) {
+                        const SlotSet& live =
+                            slotLiveIn[*edge.to];
+                        ProvStateMap result = cache.pruned;
+                        cache.unpruned.diffSlots(
+                            next,
+                            [&](size_t slot,
+                                const std::shared_ptr<
+                                    const ProvState>* value) {
+                                if (value &&
+                                    ((live[slot / 64] >>
+                                      (slot % 64)) &
+                                     uint64_t{1}) != 0) {
+                                    result =
+                                        result.set(slot, *value);
+                                } else {
+                                    result = result.erase(slot);
+                                }
+                            });
+                        cache.unpruned = next;
+                        cache.pruned = result;
+                        next = result;
+                    } else {
+                        ProvStateMap pruned =
+                            pruneToLiveIn(next, *edge.to);
+                        cache.unpruned = next;
+                        cache.pruned = pruned;
+                        cache.valid = true;
+                        next = pruned;
+                    }
                 }
                 if (!edgeProvSet[edgeIndex] ||
                     !provFlowEqual(edgeProv[edgeIndex], next)) {
