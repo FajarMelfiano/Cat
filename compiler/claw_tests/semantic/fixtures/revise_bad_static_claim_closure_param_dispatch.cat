@@ -1,0 +1,13 @@
+// A closure that calls its own parameter stays symbolic
+// in its summary: handing it a claiming closure and
+// calling the result beside a live handle of the same
+// Pool rejects CAT0202 at check.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn main() -> Int32 {
+    val apply = |f: fn() -> USize| f()
+    val outer = || apply(|| claim_len())
+    var p = pool.take()
+    println(outer() + p.len())
+    return 0
+}

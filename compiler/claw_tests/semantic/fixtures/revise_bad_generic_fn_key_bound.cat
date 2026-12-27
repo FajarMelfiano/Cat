@@ -1,0 +1,14 @@
+// A generic key bound instantiated at a closure is
+// rejected by design (ratified 2026-12-27): fn never
+// implements Hash/Equal, so the bound cannot be met
+// and Set[T] never becomes Set[fn(...)]. The tutor
+// names the explicit-identity wrapper / id key.
+fn make_set[T](value: T) -> Set[T]
+    with T: Hash, T: Equal {
+    return set(value)
+}
+fn main() -> Int32 {
+    var s = make_set(|| 1)
+    println(s.len())
+    return 0
+}

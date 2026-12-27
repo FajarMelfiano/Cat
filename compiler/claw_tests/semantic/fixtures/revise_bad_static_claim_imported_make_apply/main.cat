@@ -1,0 +1,8 @@
+import src.lib.{ claim_len, take_handle, make_apply }
+fn main() -> Int32 {
+    val apply = make_apply()
+    val outer = || apply(|| claim_len())
+    var p = take_handle()
+    println(outer() + p.len())
+    return 0
+}

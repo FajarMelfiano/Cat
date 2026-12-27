@@ -1396,16 +1396,48 @@ bool direct_ref_inline_is_address(
     if (!is_direct_ref_type(normalized)) {
         return false;
     }
-    const auto inner = resolve_direct_type(program, strip_direct_ref(normalized));
-    // Array and Pool are inline storage: a `ref`/`ref mut`
-    // return of either carries the owner's address, never an
-    // aggregate copy detached from the owner (a static
-    // Pool `take()` handle returned from a closure is the
-    // Pool form; returning the struct value there was an
-    // LLVM verification failure, not a staged rejection).
-    return inner.has_value() &&
-        (inner->kind == DirectTypeKind::Array ||
-         inner->kind == DirectTypeKind::Pool);
+    // A `ref mut` return carries the owner's address,
+    // never a copy detached from the owner: a closure
+    // returning its `ref mut Vec[...]` parameter must
+    // hand back the caller's slot so a push through the
+    // result grows the caller's vector (the pointee copy
+    // this replaced silently lost that mutation). A
+    // shared `ref` return does the same exactly when
+    // the pointee kind already travels by address as a
+    // parameter (direct_param_is_address: containers,
+    // inline Array/Pool storage, shapes, choices), so
+    // the returned address names the real owner slot.
+    // Every other shared view (scalar, String, Span,
+    // Str, closure, tuple) keeps the pointee-copy ABI:
+    // its parameter arrives by value, so an address
+    // return would name the callee's parameter copy.
+    const auto inner =
+        resolve_direct_type(program, strip_direct_ref(normalized));
+    if (!inner.has_value()) {
+        return false;
+    }
+    if ((normalized.rfind("ref mut ", 0) == 0 ||
+         normalized.find("] mut ") != std::string::npos) &&
+        inner->kind != DirectTypeKind::Span &&
+        inner->kind != DirectTypeKind::Str) {
+        // Span/Str pointees keep the slice-copy ABI: the
+        // parameter arrives as a fat pointer by value and
+        // element stores reach the owner through it.
+        return true;
+    }
+    switch (inner->kind) {
+    case DirectTypeKind::Vec:
+    case DirectTypeKind::Set:
+    case DirectTypeKind::Map:
+    case DirectTypeKind::Queue:
+    case DirectTypeKind::Array:
+    case DirectTypeKind::Pool:
+    case DirectTypeKind::Shape:
+    case DirectTypeKind::Choice:
+        return true;
+    default:
+        return false;
+    }
 }
 
 frontend::AbiPassKind direct_type_pass_kind(

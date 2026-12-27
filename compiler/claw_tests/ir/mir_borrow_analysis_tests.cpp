@@ -2466,10 +2466,26 @@ void testStampedProvenanceSources() {
         slotMove, useCarrier("part", carrierKey),
         useCarrier("h", transferKey), ret(),
     })});
-    expect(hasCode(allFindings(transferMoveBad),
-                   "move-while-borrowed",
+    // A plain move of the transferred closure slot while
+    // its derived result is live transfers the
+    // environment to the new binding (integrasi36): the
+    // move itself is not a conflict, but dropping the
+    // new binding before the result's last use is.
+    expect(!hasCode(allFindings(transferMoveBad),
+                    "move-while-borrowed",
+                    MirFindingSeverity::Definite),
+           "plain move transferred closure slot under live result passes");
+    const MirFunction transferMoveDropBad = fn({block("entry", {
+        bindOwned("f", otherKey), bareTransfer,
+        envClosureCall("%t2", "g", outKey),
+        carrierBind("part", carrierKey, "%t2", "Str"),
+        slotMove, drop("h", transferKey),
+        useCarrier("part", carrierKey), ret(),
+    })});
+    expect(hasCode(allFindings(transferMoveDropBad),
+                   "drop-while-borrowed",
                    MirFindingSeverity::Definite),
-           "move transferred closure slot under live result conflicts");
+           "drop plain-moved closure slot under live result conflicts");
 
     // Carrier-capture roots transfer with the closure: the
     // transfer move does not destroy the captured owner, but

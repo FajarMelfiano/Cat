@@ -1,0 +1,7 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+share fn take_handle() -> ref Pool[Int32, 4] { var h = pool.take() return ref h }
+share shape Claimer { share n: Int32 }
+share contract Measure { fn measure(self: ref) -> USize }
+implements Claimer with Measure { fn measure(self: ref) -> USize { var h = pool.take() return h.len() } }
+share fn run_it[T](value: ref T) -> USize with T: Measure { return value.measure() }
+share fn make_claimer() -> Claimer { return Claimer { n: 1 } }

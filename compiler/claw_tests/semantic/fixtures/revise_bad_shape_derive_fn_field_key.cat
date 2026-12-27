@@ -1,0 +1,19 @@
+// Deriving Hash/Equal over a shape with a closure
+// field is rejected by design (ratified 2026-12-27):
+// the fn field has no Hash/Equal and never becomes
+// key identity. The wrapper form implements both by
+// hand on the id field only (native fixture).
+@derive(Hash, Equal)
+shape Handler {
+    id: Int32
+    run: fn() -> Int32
+}
+fn main() -> Int32 {
+    var s = set(Handler { id: 1, run: || 10 })
+    println(s.len())
+    scan handler over s {
+        println(handler.id)
+        println(handler.run())
+    }
+    return 0
+}

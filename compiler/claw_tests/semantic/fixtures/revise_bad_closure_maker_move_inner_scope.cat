@@ -1,0 +1,17 @@
+// Maker moved into a narrower scope than its derived
+// result: the environment would drop at the block end
+// under the live result, so the move stays CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    if true {
+        val m2 = m
+        println(m2()())
+    }
+    println(f())
+    return 0
+}

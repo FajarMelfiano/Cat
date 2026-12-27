@@ -333,11 +333,7 @@ void releaseBorrowTokenInStateMap(
         return;
     }
 
-    auto& borrows = it->second.activeBorrows;
-    const auto match = std::find(borrows.rbegin(), borrows.rend(), token);
-    if (match != borrows.rend()) {
-        borrows.erase(std::prev(match.base()));
-    }
+    it->second.activeBorrows.eraseLastEqual(token);
 }
 
 } // namespace ownership_detail

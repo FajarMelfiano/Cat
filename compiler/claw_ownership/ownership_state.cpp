@@ -87,13 +87,40 @@ bool OwnershipChecker::shouldScheduleConditionalDrop(const TrackedVar& state) co
 }
 
 void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& source) const {
+    // Identity join: every merged field already equals
+    // the target's (the common case at carrier-per-level
+    // nesting, where a join merges hundreds of bindings
+    // the body never touched). The lexical reset rule
+    // below is the one non-identity case with equal
+    // fields: a maybe-unavailable slot loses its lexical
+    // borrow at the join.
+    if (target.storageState == source.storageState &&
+        target.isStaticBorrow == source.isStaticBorrow &&
+        (!target.provenIndependentTuple ||
+         source.provenIndependentTuple) &&
+        (!source.isClosureCapture || target.isClosureCapture) &&
+        (!source.declaredUninitialized ||
+         target.declaredUninitialized) &&
+        target.activeBorrows.sharesWith(source.activeBorrows) &&
+        target.lexicalBorrow == source.lexicalBorrow &&
+        (target.type.sharesWith(source.type) ||
+         !ownership_detail::typeContainsFn(target.type)) &&
+        (target.storageState == StorageState::Initialized ||
+         !target.lexicalBorrow.has_value())) {
+        return;
+    }
     // The merged slot may hold either branch's literal: join
     // the Fn category tree so a borrow literal on one path
     // keeps the slot View (not consumed by a call argument)
     // and a move literal on one path keeps it Owned.
-    joinFnCategoryTree(target.type, source.type);
+    if (ownership_detail::typeContainsFn(target.type)) {
+        joinFnCategoryTree(target.type.mut(), source.type);
+    }
     target.storageState = mergeStorageState(target.storageState, source.storageState);
     target.isStaticBorrow = target.isStaticBorrow && source.isStaticBorrow;
+    target.provenIndependentTuple =
+        target.provenIndependentTuple &&
+        source.provenIndependentTuple;
     // If either branch still holds the closure capture, a later move
     // may move the capture, so the merged binding stays a capture.
     target.isClosureCapture = target.isClosureCapture || source.isClosureCapture;
@@ -149,47 +176,79 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
             return hash;
         }
     };
-    const bool indexed =
-        target.activeBorrows.size() * source.activeBorrows.size() > 64;
-    std::unordered_set<TokenKey, TokenKeyHash> presentById;
-    std::unordered_set<TokenKey, TokenKeyHash> presentByIdentity;
-    if (indexed) {
-        target.activeBorrows.reserve(
-            target.activeBorrows.size() + source.activeBorrows.size());
-        presentById.reserve(target.activeBorrows.size() * 2);
-        presentByIdentity.reserve(target.activeBorrows.size() * 2);
-        for (const BorrowToken& existing : target.activeBorrows) {
-            presentById.insert(TokenKey{&existing, true});
-            presentByIdentity.insert(TokenKey{&existing, false});
-        }
-    }
-    for (const auto& borrow : source.activeBorrows) {
-        bool present = false;
+    // The same list object on both sides (a snapshot the
+    // body never touched, the common carrier-per-level
+    // case) unions to itself: skip the index build and
+    // the per-token presence tests entirely.
+    if (!target.activeBorrows.sharesWith(
+            source.activeBorrows)) {
+        const bool indexed =
+            target.activeBorrows.size() *
+                    source.activeBorrows.size() >
+                64;
+        std::unordered_set<TokenKey, TokenKeyHash> presentById;
+        std::unordered_set<TokenKey, TokenKeyHash>
+            presentByIdentity;
         if (indexed) {
-            present = borrow.borrowId == 0
-                ? presentByIdentity.count(TokenKey{&borrow, false}) != 0
-                : presentById.count(TokenKey{&borrow, true}) != 0;
-        } else {
-            present = std::any_of(
-                target.activeBorrows.begin(), target.activeBorrows.end(),
-                [&](const BorrowToken& existing) {
-                    return existing == borrow &&
-                        (borrow.borrowId == 0 ||
-                         existing.borrowId == borrow.borrowId);
-                });
-        }
-        if (!present) {
-            target.activeBorrows.push_back(borrow);
-            if (indexed) {
-                // The pushed copy lives in the target vector;
-                // reallocation would invalidate the indexed
-                // pointers, so index by the new element's
-                // address only after reserving room below.
-                const BorrowToken& pushed =
-                    target.activeBorrows.back();
-                presentById.insert(TokenKey{&pushed, true});
-                presentByIdentity.insert(TokenKey{&pushed, false});
+            presentById.reserve(
+                target.activeBorrows.size() * 2);
+            presentByIdentity.reserve(
+                target.activeBorrows.size() * 2);
+            for (const BorrowToken& existing :
+                 target.activeBorrows) {
+                presentById.insert(TokenKey{&existing, true});
+                presentByIdentity.insert(
+                    TokenKey{&existing, false});
             }
+        }
+        // Collect the missing tokens first, then append:
+        // the index holds pointers into both lists, and
+        // appending to the persistent target list
+        // path-copies its nodes, so no indexed pointer may
+        // be read across an append. Pointers into the
+        // source stay valid (it is not mutated), and
+        // inserting each missing token into the index
+        // deduplicates repeats within the source exactly
+        // as appending-as-you-go did.
+        std::vector<const BorrowToken*> missing;
+        for (const auto& borrow : source.activeBorrows) {
+            bool present = false;
+            if (indexed) {
+                present = borrow.borrowId == 0
+                    ? presentByIdentity.count(
+                          TokenKey{&borrow, false}) != 0
+                    : presentById.count(
+                          TokenKey{&borrow, true}) != 0;
+            } else {
+                const auto matches =
+                    [&](const BorrowToken& existing) {
+                        return existing == borrow &&
+                            (borrow.borrowId == 0 ||
+                             existing.borrowId ==
+                                 borrow.borrowId);
+                    };
+                present =
+                    std::any_of(
+                        target.activeBorrows.begin(),
+                        target.activeBorrows.end(), matches) ||
+                    std::any_of(
+                        missing.begin(), missing.end(),
+                        [&](const BorrowToken* existing) {
+                            return matches(*existing);
+                        });
+            }
+            if (!present) {
+                missing.push_back(&borrow);
+                if (indexed) {
+                    presentById.insert(
+                        TokenKey{&borrow, true});
+                    presentByIdentity.insert(
+                        TokenKey{&borrow, false});
+                }
+            }
+        }
+        for (const BorrowToken* borrow : missing) {
+            target.activeBorrows.push_back(*borrow);
         }
     }
     if (target.storageState != StorageState::Initialized || target.lexicalBorrow != source.lexicalBorrow) {

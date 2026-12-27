@@ -1,0 +1,18 @@
+// Maker moved plainly, then the moved maker is
+// consumed (dropping its environment) while the
+// derived result is still alive: CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+fn consume(m: fn() -> fn() -> Bool) -> Bool {
+    return m()()
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    val m2 = m
+    println(consume(m2))
+    println(f())
+    return 0
+}

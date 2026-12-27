@@ -779,7 +779,7 @@ bool OwnershipChecker::provParamDeferConflict(
 bool OwnershipChecker::provParamDeferMove(
     const std::string& rootName,
     const std::string& rootIdentity,
-    const std::vector<BorrowToken>& activeBorrows) const {
+    const BorrowTokenList& activeBorrows) const {
     if (activeBorrows.empty()) {
         return false;
     }
@@ -1628,7 +1628,6 @@ bool OwnershipChecker::provParamRecheck(
     const auto savedAltGroups = carrierAltGroups;
     const auto savedStmtSequence = stmtSequence;
     const auto savedStmtContext = stmtContext;
-    const auto savedFlowProofCache = flowProofCache;
     const auto savedFlowSegmentCache = flowSegmentCache;
     const auto savedFlowCrossingCache = flowCrossingCache;
     const auto savedReleasedGuards = releasedLexicalGuards;
@@ -1705,7 +1704,6 @@ bool OwnershipChecker::provParamRecheck(
     carrierAltGroups = savedAltGroups;
     stmtSequence = savedStmtSequence;
     stmtContext = savedStmtContext;
-    flowProofCache = savedFlowProofCache;
     flowSegmentCache = savedFlowSegmentCache;
     flowCrossingCache = savedFlowCrossingCache;
     releasedLexicalGuards = savedReleasedGuards;

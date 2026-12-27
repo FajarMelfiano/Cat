@@ -1,0 +1,7 @@
+import src.lib.{ take_handle, run_it, make_claimer, Claimer, Measure }
+fn main() -> Int32 {
+    val c = make_claimer()
+    var p = take_handle()
+    println(run_it(ref c) + p.len())
+    return 0
+}

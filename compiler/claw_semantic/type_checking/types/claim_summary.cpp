@@ -26,6 +26,7 @@ std::string typeKey(const ResolvedType& type) {
 }
 
 std::string summaryKey(const Summary& summary, int depth);
+std::string depKey(const Summary::ClaimDep& dep, int depth);
 
 std::string dispatchKey(const DispatchTerm& term, int depth) {
     std::string key = term.path + "\x1f" + term.resultPath +
@@ -63,9 +64,17 @@ std::string summaryKey(const Summary& summary, int depth) {
         for (const auto& [claimDepth, deps] : byDepth) {
             key += "\x1f@" + path + ":" +
                 std::to_string(claimDepth) + ":";
-            for (const auto& [inputPath, input, delta] : deps) {
-                key += inputPath + ":" + std::to_string(input) +
-                    "+" + std::to_string(delta) + ",";
+            for (const auto& dep : deps) {
+                key += depKey(dep, depth) + ",";
+            }
+        }
+    }
+    for (const auto& [path, byDepth] : summary.callDeps) {
+        for (const auto& [claimDepth, deps] : byDepth) {
+            key += "\x1f#" + path + ":" +
+                std::to_string(claimDepth) + ":";
+            for (const auto& dep : deps) {
+                key += depKey(dep, depth) + ",";
             }
         }
     }
@@ -143,6 +152,27 @@ void addDispatch(Summary& target, DispatchTerm term) {
 
 } // namespace
 
+namespace {
+
+std::string depKey(const Summary::ClaimDep& dep, int depth) {
+    std::string key = dep.path + "\x1f" +
+        std::to_string(dep.input) + "+" +
+        std::to_string(dep.delta) + "\x1f" +
+        dep.placeholderId +
+        (dep.identityPlaceholder ? "!" : "");
+    for (const Summary& arg : dep.args) {
+        key += "\x1e" + summaryKey(arg, depth + 1);
+    }
+    return key;
+}
+
+} // namespace
+
+bool FnClaimSummary::ClaimDep::operator<(
+    const ClaimDep& other) const {
+    return depKey(*this, 0) < depKey(other, 0);
+}
+
 bool FnClaimSummary::operator==(const FnClaimSummary& other) const {
     return summaryKey(*this, 0) == summaryKey(other, 0);
 }
@@ -218,6 +248,12 @@ void unionClaimSummary(Summary& target, const Summary& source) {
                 deps.begin(), deps.end());
         }
     }
+    for (const auto& [path, byDepth] : source.callDeps) {
+        for (const auto& [depth, deps] : byDepth) {
+            target.callDeps[path][depth].insert(
+                deps.begin(), deps.end());
+        }
+    }
     for (const DispatchTerm& term : source.dispatches) {
         addDispatch(target, term);
     }
@@ -232,6 +268,9 @@ Summary prefixedClaimSummary(const Summary& source,
     }
     for (const auto& [path, byDepth] : source.paramDeps) {
         result.paramDeps[prefix + path] = byDepth;
+    }
+    for (const auto& [path, byDepth] : source.callDeps) {
+        result.callDeps[prefix + path] = byDepth;
     }
     for (DispatchTerm term : source.dispatches) {
         term.path = prefix + term.path;
@@ -272,12 +311,20 @@ Summary claimSummaryAtPath(const Summary& source,
             const std::string remainder =
                 path.substr(candidate.size());
             for (const auto& [depth, deps] : byDepth) {
-                for (const auto& [inputPath, input, delta] :
-                     deps) {
+                for (auto dep : deps) {
+                    dep.path += remainder;
                     result.paramDeps[""][depth].insert(
-                        {inputPath + remainder, input, delta});
+                        std::move(dep));
                 }
             }
+        }
+    }
+    for (const auto& [candidate, byDepth] : source.callDeps) {
+        if (candidate == path) {
+            result.callDeps[""] = byDepth;
+        } else if (pathHasPrefix(candidate, path)) {
+            result.callDeps[suffixAfter(candidate, path)] =
+                byDepth;
         }
     }
     for (DispatchTerm term : source.dispatches) {
@@ -322,6 +369,12 @@ Summary claimSummaryAtElement(
             ? unknownElement.paramDeps.erase(it)
             : std::next(it);
     }
+    for (auto it = unknownElement.callDeps.begin();
+         it != unknownElement.callDeps.end();) {
+        it = isLiteralElementPath(it->first)
+            ? unknownElement.callDeps.erase(it)
+            : std::next(it);
+    }
     std::erase_if(unknownElement.dispatches,
                   [&](const DispatchTerm& term) {
                       return isLiteralElementPath(term.path);
@@ -352,14 +405,23 @@ Summary shiftedDownClaimSummary(const Summary& source) {
     }
     for (const auto& [path, byDepth] : source.paramDeps) {
         for (const auto& [depth, deps] : byDepth) {
-            for (const auto& [inputPath, input, delta] : deps) {
+            for (auto dep : deps) {
+                dep.delta += 1;
                 if (depth == 0) {
                     result.paramDeps[path][0].insert(
-                        {inputPath, input, delta + 1});
+                        std::move(dep));
                 } else if (depth >= 2) {
                     result.paramDeps[path][depth - 1].insert(
-                        {inputPath, input, delta + 1});
+                        std::move(dep));
                 }
+            }
+        }
+    }
+    for (const auto& [path, byDepth] : source.callDeps) {
+        for (const auto& [depth, deps] : byDepth) {
+            if (depth >= 2) {
+                result.callDeps[path][depth - 1].insert(
+                    deps.begin(), deps.end());
             }
         }
     }
@@ -391,14 +453,23 @@ Summary shiftedUpClaimSummary(const Summary& inner) {
     }
     for (const auto& [path, byDepth] : inner.paramDeps) {
         for (const auto& [depth, deps] : byDepth) {
-            for (const auto& [inputPath, input, delta] : deps) {
+            for (auto dep : deps) {
+                dep.delta -= 1;
                 if (depth == 0) {
                     result.paramDeps[path][0].insert(
-                        {inputPath, input, delta - 1});
+                        std::move(dep));
                 } else if (depth < kMaxClaimDepth) {
                     result.paramDeps[path][depth + 1].insert(
-                        {inputPath, input, delta - 1});
+                        std::move(dep));
                 }
+            }
+        }
+    }
+    for (const auto& [path, byDepth] : inner.callDeps) {
+        for (const auto& [depth, deps] : byDepth) {
+            if (depth >= 1 && depth < kMaxClaimDepth) {
+                result.callDeps[path][depth + 1].insert(
+                    deps.begin(), deps.end());
             }
         }
     }
@@ -443,9 +514,13 @@ Summary applyClaimSummary(
     Summary result;
     result.unknown = callee.unknown;
     result.claims = callee.claims;
+    // How the returned value claims through its own
+    // call arguments does not depend on the maker's
+    // inputs; it rides through unchanged.
+    result.callDeps = callee.callDeps;
     for (const auto& [path, byDepth] : callee.paramDeps) {
         for (size_t depth = 1; depth <= kMaxClaimDepth; ++depth) {
-            std::map<std::tuple<std::string, size_t, int>, bool> deps;
+            std::map<Summary::ClaimDep, bool> deps;
             if (const auto at = byDepth.find(depth);
                 at != byDepth.end()) {
                 for (const auto& dep : at->second) {
@@ -459,7 +534,9 @@ Summary applyClaimSummary(
                 }
             }
             for (const auto& [dep, wildcard] : deps) {
-                const auto& [inputPath, input, delta] = dep;
+                const std::string& inputPath = dep.path;
+                const size_t input = dep.input;
+                const int delta = dep.delta;
                 if (input >= inputs.size()) {
                     result.unknown = true;
                     continue;
@@ -512,8 +589,7 @@ Summary applyClaimSummary(
                     } else {
                         continue;
                     }
-                    std::set<std::tuple<std::string, size_t, int>>
-                        actualDeps;
+                    std::set<Summary::ClaimDep> actualDeps;
                     if (const auto at = actualByDepth.find(
                             static_cast<size_t>(shifted));
                         at != actualByDepth.end()) {
@@ -525,11 +601,143 @@ Summary applyClaimSummary(
                         actualDeps.insert(all->second.begin(),
                                           all->second.end());
                     }
-                    for (const auto& [innerPath, inner,
-                                      innerDelta] : actualDeps) {
+                    for (auto innerDep : actualDeps) {
+                        innerDep.delta += delta;
                         result.paramDeps[path + suffix][depth]
-                            .insert({innerPath, inner,
-                                     delta + innerDelta});
+                            .insert(std::move(innerDep));
+                    }
+                }
+                // When the dependency records the
+                // invocation arguments, the actual's
+                // call dependencies are consumed by
+                // that invocation (composed below), not
+                // carried as the result's own: carrying
+                // them would demand arguments the result
+                // is never called with and poison its
+                // summary unknown.
+                static const std::map<
+                    std::string,
+                    std::map<size_t,
+                             std::set<Summary::ClaimDep>>>
+                    noCallDeps;
+                for (const auto& [actualPath, actualByDepth] :
+                     dep.args.empty() ? actual.callDeps
+                                      : noCallDeps) {
+                    std::string suffix;
+                    if (actualPath == inputPath) {
+                        suffix.clear();
+                    } else if (pathHasPrefix(actualPath,
+                                             inputPath)) {
+                        suffix =
+                            suffixAfter(actualPath, inputPath);
+                    } else {
+                        continue;
+                    }
+                    const auto depthIt = actualByDepth.find(
+                        static_cast<size_t>(shifted));
+                    if (depthIt != actualByDepth.end()) {
+                        result.callDeps[path + suffix][depth]
+                            .insert(depthIt->second.begin(),
+                                    depthIt->second.end());
+                    }
+                    if (wildcard) {
+                        if (const auto all =
+                                actualByDepth.find(0);
+                            all != actualByDepth.end()) {
+                            result.callDeps[path + suffix][depth]
+                                .insert(all->second.begin(),
+                                        all->second.end());
+                        }
+                    }
+                }
+                if (!dep.args.empty()) {
+                    std::set<Summary::ClaimDep> actualCallDeps;
+                    for (const auto& [actualPath,
+                                      actualByDepth] :
+                         actual.callDeps) {
+                        std::string suffix;
+                        if (actualPath == inputPath) {
+                            suffix.clear();
+                        } else if (pathHasPrefix(actualPath,
+                                                 inputPath)) {
+                            suffix = suffixAfter(actualPath,
+                                                 inputPath);
+                        } else {
+                            continue;
+                        }
+                        if (!suffix.empty()) {
+                            continue;
+                        }
+                        if (const auto depthIt =
+                                actualByDepth.find(
+                                    static_cast<size_t>(shifted));
+                            depthIt != actualByDepth.end()) {
+                            actualCallDeps.insert(
+                                depthIt->second.begin(),
+                                depthIt->second.end());
+                        }
+                        if (wildcard) {
+                            if (const auto all =
+                                    actualByDepth.find(0);
+                                all != actualByDepth.end()) {
+                                actualCallDeps.insert(
+                                    all->second.begin(),
+                                    all->second.end());
+                            }
+                        }
+                    }
+                    if (!actualCallDeps.empty()) {
+                        const Summary composed =
+                            applyClaimCallDeps(actualCallDeps,
+                                               dep.args);
+                        if (composed.unknown) {
+                            result.unknown = true;
+                        }
+                        for (const auto& [composedPath,
+                                          byDepth] :
+                             composed.claims) {
+                            if (const auto depthIt =
+                                    byDepth.find(1);
+                                depthIt != byDepth.end()) {
+                                result.claims[path +
+                                              composedPath][depth]
+                                    .insert(depthIt->second.begin(),
+                                            depthIt->second.end());
+                            }
+                        }
+                        for (const auto& [composedPath,
+                                          byDepth] :
+                             composed.paramDeps) {
+                            if (const auto depthIt =
+                                    byDepth.find(1);
+                                depthIt != byDepth.end()) {
+                                result.paramDeps[path +
+                                                 composedPath]
+                                                [depth]
+                                    .insert(depthIt->second.begin(),
+                                            depthIt->second.end());
+                            }
+                        }
+                        for (const auto& [composedPath,
+                                          byDepth] :
+                             composed.callDeps) {
+                            if (const auto depthIt =
+                                    byDepth.find(1);
+                                depthIt != byDepth.end()) {
+                                result.callDeps[path +
+                                                composedPath][depth]
+                                    .insert(depthIt->second.begin(),
+                                            depthIt->second.end());
+                            }
+                        }
+                        for (DispatchTerm term :
+                             composed.dispatches) {
+                            term.path = path + term.path;
+                            if (term.onlyDepth == 1) {
+                                term.onlyDepth = depth;
+                            }
+                            addDispatch(result, std::move(term));
+                        }
                     }
                 }
                 for (DispatchTerm term : actual.dispatches) {
@@ -587,6 +795,102 @@ Summary applyClaimSummary(
             }
         }
         addDispatch(result, std::move(term));
+    }
+    return result;
+}
+
+
+Summary applyClaimCallDeps(
+    const std::set<Summary::ClaimDep>& deps,
+    const std::vector<Summary>& inputs) {
+    Summary result;
+    for (const Summary::ClaimDep& dep : deps) {
+        if (dep.identityPlaceholder) {
+            // The callee is a parameter whose actual
+            // summary is not known in this namespace:
+            // record the invocation arguments on the
+            // dependency so the owning namespace
+            // composes it with the actual closure.
+            Summary::ClaimDep recorded = dep;
+            recorded.identityPlaceholder = false;
+            recorded.args = inputs;
+            result.callDeps[""][1].insert(
+                std::move(recorded));
+            continue;
+        }
+        if (dep.input >= inputs.size()) {
+            result.unknown = true;
+            continue;
+        }
+        const Summary& actual = inputs[dep.input];
+        if (actual.unknown) {
+            result.unknown = true;
+            continue;
+        }
+        const Summary place =
+            claimSummaryAtPath(actual, dep.path);
+        const long targetDepth = 1L + dep.delta;
+        if (targetDepth < 1 ||
+            targetDepth >
+                static_cast<long>(kMaxClaimDepth)) {
+            continue;
+        }
+        const size_t depth =
+            static_cast<size_t>(targetDepth);
+        if (const auto pathIt = place.claims.find("");
+            pathIt != place.claims.end()) {
+            if (const auto depthIt =
+                    pathIt->second.find(depth);
+                depthIt != pathIt->second.end()) {
+                result.claims[""][1].insert(
+                    depthIt->second.begin(),
+                    depthIt->second.end());
+            }
+        }
+        if (const auto pathIt = place.paramDeps.find("");
+            pathIt != place.paramDeps.end()) {
+            for (const size_t depDepth : {size_t{0}, depth}) {
+                if (const auto found =
+                        pathIt->second.find(depDepth);
+                    found != pathIt->second.end()) {
+                    for (auto innerDep : found->second) {
+                        innerDep.delta += dep.delta;
+                        result.paramDeps[""][1].insert(
+                            std::move(innerDep));
+                    }
+                }
+            }
+        }
+        if (const auto pathIt = place.callDeps.find("");
+            pathIt != place.callDeps.end()) {
+            std::set<Summary::ClaimDep> innerDeps;
+            for (const size_t depDepth : {size_t{0}, depth}) {
+                if (const auto found =
+                        pathIt->second.find(depDepth);
+                    found != pathIt->second.end()) {
+                    innerDeps.insert(found->second.begin(),
+                                     found->second.end());
+                }
+            }
+            if (!innerDeps.empty()) {
+                unionClaimSummary(
+                    result,
+                    applyClaimCallDeps(innerDeps, dep.args));
+            }
+        }
+        for (DispatchTerm term : place.dispatches) {
+            if (!term.path.empty() ||
+                !term.resultPath.empty()) {
+                continue;
+            }
+            if (term.onlyDepth == 0 ||
+                term.onlyDepth == depth) {
+                term.onlyDepth = 1;
+                term.depthDelta +=
+                    1 - static_cast<int>(depth);
+                addDispatch(result, std::move(term));
+            }
+        }
     }
     return result;
 }

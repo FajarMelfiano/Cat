@@ -1,0 +1,22 @@
+// Stored through a call alias of a parameter
+// container the caller calls after the source
+// changes: the alias's last use must not release the
+// guard, CAT0202.
+fn stash(f: fn() -> Int32, fs: ref mut Vec[fn() -> Int32]) {
+    fs.push(f)
+}
+fn fill(a: ref mut Vec[Int32], fs: ref mut Vec[fn() -> Int32]) {
+    val s = a.span()
+    val f = move || s[0]
+    val id = |x: ref mut Vec[fn() -> Int32]| x
+    val r = id(fs)
+    stash(f, r)
+    a.push(4)
+}
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    var fs: Vec[fn() -> Int32] = vec[]
+    fill(ref mut a, ref mut fs)
+    println(fs[0]())
+    return 0
+}
