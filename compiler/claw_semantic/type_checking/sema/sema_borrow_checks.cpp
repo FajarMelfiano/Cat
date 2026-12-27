@@ -752,11 +752,16 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
         // `None` carries no borrow payload: like a string
         // literal it borrows no owner, so a function returning
         // `None` on one path and `Some(view)` on another has
-        // exactly the view's sources.
+        // exactly the view's sources. The same holds for a
+        // fn-carrying `Maybe[fn]`: the absent closure borrows
+        // no owner, so `return None` beside `return Some(f)`
+        // is proven, not an escape.
         if (ident->name == "None") {
             const auto ctor = analysisResult.choiceConstructors.find(expr);
             if (ctor != analysisResult.choiceConstructors.end() &&
-                typeMayCarryBorrow(ctor->second.resultType)) {
+                (typeMayCarryBorrow(ctor->second.resultType) ||
+                 typeMayCarryFnProvenance(
+                     ctor->second.resultType))) {
                 return ViewSourceExpr{};
             }
         }

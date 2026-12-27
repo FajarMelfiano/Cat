@@ -98,13 +98,27 @@ void SemanticAnalyzer::analyzeStmt(Stmt* stmt) {
                     return;
                 }
                 if (pattern->kind == PickPatternKind::Binding) {
+                    // An extracted element carries the tuple
+                    // value's whole provenance may-set, exactly
+                    // as a pick/try payload carries its
+                    // scrutinee's: returning the reassembled
+                    // pair (or the element beside its sibling
+                    // in a shape/Vec) forwards the parameter
+                    // source instead of reading as an unproven
+                    // escape. Returning one element alone while
+                    // its sibling drops here stays rejected by
+                    // the ownership sibling guard, whose root
+                    // is the sibling binding, not this may-set.
                     defineVariable(
                         pattern->name,
                         patternType,
                         false,
                         "Duplicate variable declaration: " + pattern->name,
                         pattern->span,
-                        std::nullopt,
+                        typeMayCarryFnProvenance(patternType)
+                            ? resolveViewSources(
+                                  bind->value.get())
+                            : std::nullopt,
                         bind,
                         &pattern->backendBindingKey,
                         BindingOrigin::Pattern);

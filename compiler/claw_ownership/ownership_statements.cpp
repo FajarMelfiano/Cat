@@ -73,12 +73,27 @@ bool fnCategoryJoinDiffers(const ResolvedType& base,
 
 void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIteration,
                                          LoopEntry entry) {
-    const auto baseline = varStates;
+    // Non-const: the fused pass below rewrites each
+    // entry to its after-loop value and moves the map
+    // into the after state, instead of building a
+    // second map with a node allocation and a key copy
+    // per binding per nesting level.
+    auto baseline = varStates;
     // Released-guard record as of entry: a guard released
     // inside the body must not cover an entry guard, only
     // one release had already proved dead before the loop
-    // (the must-enter scan entry release).
-    const auto baselineReleasedGuards = releasedLexicalGuards;
+    // (the must-enter scan entry release). The guards are
+    // shared, so the snapshot is a vector of pointers,
+    // not a copy of the map and every guard's strings
+    // per nesting level.
+    std::vector<std::shared_ptr<const BorrowToken>>
+        baselineReleasedGuards;
+    baselineReleasedGuards.reserve(
+        releasedLexicalGuards.size());
+    for (const auto& [key, guard] : releasedLexicalGuards) {
+        (void)key;
+        baselineReleasedGuards.push_back(guard);
+    }
     const bool baselineReachable = pathReachable;
     const size_t diagnosticsBefore = diagnostics.size();
 
@@ -113,10 +128,14 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
         // copied every TrackedVar per edge per level.
         for (auto& [name, state] : target) {
             const auto found = edge.find(name);
+            // An edge that does not carry the binding
+            // merges the baseline state, which is the
+            // target's own entry value here: the target
+            // is seeded from the baseline (restored
+            // where the fused pass rewrote it).
             mergeTrackedState(
                 state,
-                found != edge.end() ? found->second
-                                    : baseline.at(name));
+                found != edge.end() ? found->second : state);
         }
     };
     // State after the loop, by how control can actually leave.
@@ -126,44 +145,78 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     // element) or a provably non-empty range/vec/string literal leaves
     // through its body edges. `loop false`
     // keeps the entry state and its body's edges are dead.
-    std::optional<std::unordered_map<std::string, TrackedVar>> afterState;
-    const auto mergeAfter = [&](const std::unordered_map<std::string, TrackedVar>& edge) {
-        if (!afterState.has_value()) {
-            afterState = retainExistingStates(baseline, edge);
-        } else {
-            mergeEdge(*afterState, edge);
-        }
+    // The after state and the entry-difference test
+    // below both read every baseline binding's state on
+    // the same edges (the body/skip back edges, plus
+    // `stop` for the after state), so they are computed
+    // in one fused pass over the baseline further down:
+    // separate retain/merge/entry passes each re-hashed
+    // every binding name into every edge map and copied
+    // the baseline map again, per nesting level. The
+    // edge roles here are exactly the old construction:
+    // a may-skip loop seeds the after state from the
+    // baseline and merges every exit edge, a must-enter
+    // or stop-only loop retains the first exit edge and
+    // merges the rest, and `loop false` keeps the entry
+    // state. No exit edge at all (an unconditional loop
+    // without `stop`) leaves no after state.
+    using StateMap =
+        std::unordered_map<std::string, TrackedVar>;
+    struct EdgeRole {
+        const StateMap* edge;
+        bool back;
+        bool after;
     };
+    std::vector<EdgeRole> edgeRoles;
+    bool afterSeedBaseline = false;
     if (entry == LoopEntry::NeverEnter) {
-        afterState = baseline;
+        afterSeedBaseline = true;
     } else if (entry == LoopEntry::StopOnlyExit) {
-        for (const auto& stopState : edges.stopStates) {
-            mergeAfter(stopState);
+        if (bodyReachable) {
+            edgeRoles.push_back({&bodyState, true, false});
         }
-        // No `stop` at all: the loop never falls through, so
-        // what follows is unreachable (the dead-code pass warns).
+        for (const auto& skipState : edges.skipStates) {
+            edgeRoles.push_back({&skipState, true, false});
+        }
+        for (const auto& stopState : edges.stopStates) {
+            edgeRoles.push_back({&stopState, false, true});
+        }
     } else if (entry == LoopEntry::BodyEdgesExit) {
         if (bodyReachable) {
-            mergeAfter(bodyState);
+            edgeRoles.push_back({&bodyState, true, true});
         }
         for (const auto& skipState : edges.skipStates) {
-            mergeAfter(skipState);
+            edgeRoles.push_back({&skipState, true, true});
         }
         for (const auto& stopState : edges.stopStates) {
-            mergeAfter(stopState);
+            edgeRoles.push_back({&stopState, false, true});
         }
     } else {
-        afterState = baseline;
+        afterSeedBaseline = true;
         if (bodyReachable) {
-            mergeEdge(*afterState, bodyState);
+            edgeRoles.push_back({&bodyState, true, true});
         }
         for (const auto& skipState : edges.skipStates) {
-            mergeEdge(*afterState, skipState);
+            edgeRoles.push_back({&skipState, true, true});
         }
         for (const auto& stopState : edges.stopStates) {
-            mergeEdge(*afterState, stopState);
+            edgeRoles.push_back({&stopState, false, true});
         }
     }
+    const bool hasAfterEdge = std::any_of(
+        edgeRoles.begin(), edgeRoles.end(),
+        [](const EdgeRole& role) { return role.after; });
+    std::optional<StateMap> afterState;
+    // The entry-difference test only gates the second
+    // pass below; when that pass cannot run (never
+    // enters, unreachable entry, or the first pass
+    // already reported), computing it is wasted work
+    // per nesting level.
+    const bool needEntryDiffers =
+        entry != LoopEntry::NeverEnter &&
+        baselineReachable &&
+        diagnostics.size() == diagnosticsBefore;
+    bool entryDiffers = false;
 
     // Active borrows compare as guard identities, not as
     // a token list: rebinding a carrier in the body
@@ -212,31 +265,53 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     // key must be filled from its binding is copied.
     // Copying every carrier's token per nesting level
     // (strings and access paths included) was quadratic
-    // allocation traffic on its own.
-    std::vector<BorrowToken> filledLexicalGuards;
-    std::vector<const BorrowToken*> baselineLexicalGuards;
-    baselineLexicalGuards.reserve(baselineReleasedGuards.size() +
-                                  baseline.size());
-    for (const auto& [key, guard] : baselineReleasedGuards) {
-        (void)key;
-        baselineLexicalGuards.push_back(&guard);
-    }
-    for (const auto& [name, state] : baseline) {
-        (void)name;
-        if (state.lexicalBorrow.has_value()) {
-            if (state.lexicalBorrow->carrierBindingKey.empty()) {
-                BorrowToken guard = *state.lexicalBorrow;
-                guard.carrierBindingKey = state.backendBindingKey;
-                filledLexicalGuards.push_back(std::move(guard));
-            } else {
-                baselineLexicalGuards.push_back(
-                    &*state.lexicalBorrow);
+    // allocation traffic on its own. The list itself is
+    // built lazily on the first candidate the baseline
+    // active list does not cover: when every entry list
+    // is the baseline list object unchanged (carrier
+    // live through the body), building it at every
+    // nesting level was the same quadratic term.
+    // Owning handles: the fused pass below rewrites
+    // baseline entries to after values while later
+    // bindings still consult this list, so a raw
+    // pointer into an entry could dangle.
+    std::optional<std::vector<
+        std::shared_ptr<const BorrowToken>>>
+        baselineLexicalGuardsCache;
+    const auto baselineLexicalGuards =
+        [&]() -> const std::vector<
+            std::shared_ptr<const BorrowToken>>& {
+        if (!baselineLexicalGuardsCache.has_value()) {
+            baselineLexicalGuardsCache.emplace();
+            auto& guards = *baselineLexicalGuardsCache;
+            guards.reserve(baselineReleasedGuards.size() +
+                           baseline.size());
+            for (const auto& guard :
+                 baselineReleasedGuards) {
+                guards.push_back(guard);
+            }
+            for (const auto& [name, state] : baseline) {
+                (void)name;
+                if (state.lexicalBorrow.has_value()) {
+                    if (state.lexicalBorrow
+                            ->carrierBindingKey.empty()) {
+                        BorrowToken guard =
+                            *state.lexicalBorrow;
+                        guard.carrierBindingKey =
+                            state.backendBindingKey;
+                        guards.push_back(
+                            std::make_shared<
+                                const BorrowToken>(
+                                std::move(guard)));
+                    } else {
+                        guards.push_back(
+                            state.lexicalBorrow.shared());
+                    }
+                }
             }
         }
-    }
-    for (const BorrowToken& guard : filledLexicalGuards) {
-        baselineLexicalGuards.push_back(&guard);
-    }
+        return *baselineLexicalGuardsCache;
+    };
     // Coverage is a set-membership test over guard
     // identities. Scanning both lists per entry guard is
     // quadratic in the guards one owner holds (one per
@@ -304,10 +379,11 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
         if (!lexicalGuardSet.has_value()) {
             lexicalGuardSet.emplace();
             lexicalGuardSet->reserve(
-                baselineLexicalGuards.size() * 2);
-            for (const BorrowToken* guard :
-                 baselineLexicalGuards) {
-                lexicalGuardSet->insert(GuardKey{guard});
+                baselineLexicalGuards().size() * 2);
+            for (const auto& guard :
+                 baselineLexicalGuards()) {
+                lexicalGuardSet->insert(
+                    GuardKey{guard.get()});
             }
         }
         return *lexicalGuardSet;
@@ -333,9 +409,15 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
             std::vector<const BorrowToken*> candidates;
             entryGuards.tokensNotSharedWith(baselineGuards,
                                             candidates);
+            // The lexical list size is bounded by the
+            // released record plus the baseline bindings;
+            // using the bound keeps the threshold test
+            // from building the list it is deciding
+            // whether to scan.
             if (candidates.size() *
                     (baselineGuards.size() +
-                     baselineLexicalGuards.size()) <=
+                     baselineReleasedGuards.size() +
+                     baseline.size()) <=
                 8192) {
                 for (const BorrowToken* candidate :
                      candidates) {
@@ -346,9 +428,9 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                                 return sameGuard(token, other);
                             }) ||
                         std::any_of(
-                            baselineLexicalGuards.begin(),
-                            baselineLexicalGuards.end(),
-                            [&](const BorrowToken* other) {
+                            baselineLexicalGuards().begin(),
+                            baselineLexicalGuards().end(),
+                            [&](const auto& other) {
                                 return sameGuard(token,
                                                  *other);
                             });
@@ -380,57 +462,153 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     // when every edge's list is. Reading those off the
     // edges avoids materializing the entry map (and
     // merging every binding) at every nesting level.
-    bool entryDiffers = false;
+    // Original entry values the fused pass rewrites,
+    // kept only while the second pass may still run:
+    // it seeds from the baseline, which the pass
+    // rewrites in place into the after state. A binding
+    // whose after value is field-for-field its entry
+    // value needs no record.
+    std::vector<std::pair<std::string, TrackedVar>>
+        savedOriginals;
+    const auto sameTrackedVar =
+        [](const TrackedVar& a, const TrackedVar& b) {
+            return a.type.sharesWith(b.type) &&
+                a.isMutableStorage == b.isMutableStorage &&
+                a.storageState == b.storageState &&
+                a.activeBorrows.sharesWith(b.activeBorrows) &&
+                a.lexicalBorrow.sharesWith(b.lexicalBorrow) &&
+                a.backendBindingKey == b.backendBindingKey &&
+                a.bindingIdentity == b.bindingIdentity &&
+                a.isStaticBorrow == b.isStaticBorrow &&
+                a.isClosureCapture == b.isClosureCapture &&
+                a.isParameter == b.isParameter &&
+                a.declaredUninitialized ==
+                    b.declaredUninitialized &&
+                a.definedLoopDepth == b.definedLoopDepth &&
+                a.carrierInfoResolved ==
+                    b.carrierInfoResolved &&
+                a.hasCarrierInfo == b.hasCarrierInfo &&
+                a.proofValid == b.proofValid &&
+                a.proofResult == b.proofResult &&
+                a.proofInnermost == b.proofInnermost &&
+                a.proofContextSize == b.proofContextSize &&
+                a.proofValidUntil == b.proofValidUntil &&
+                a.proofGeneration == b.proofGeneration &&
+                a.provenIndependentTuple ==
+                    b.provenIndependentTuple &&
+                a.provenWritableSpan == b.provenWritableSpan;
+        };
     {
-        std::vector<const std::unordered_map<
-            std::string, TrackedVar>*>
-            backEdges;
-        if (bodyReachable) {
-            backEdges.push_back(&bodyState);
+        const bool hasAfterState =
+            afterSeedBaseline || hasAfterEdge;
+        if (hasAfterState && needEntryDiffers) {
+            // The lexical guard list reads baseline
+            // lexical borrows; build it before the pass
+            // rewrites entries to after values.
+            (void)baselineLexicalGuards();
         }
-        for (const auto& skipState : edges.skipStates) {
-            backEdges.push_back(&skipState);
-        }
-        for (const auto& [name, before] : baseline) {
-            StorageState mergedStorage = before.storageState;
-            bool staticKept = before.isStaticBorrow;
-            bool tupleKept = before.provenIndependentTuple;
-            bool lexicalKept = true;
-            bool differs = false;
-            for (const auto* edge : backEdges) {
-                const auto found = edge->find(name);
-                const TrackedVar& state =
-                    found != edge->end() ? found->second
-                                         : before;
-                mergedStorage = mergeStorageState(
-                    mergedStorage, state.storageState);
-                staticKept =
-                    staticKept && state.isStaticBorrow;
-                tupleKept =
-                    tupleKept && state.provenIndependentTuple;
-                lexicalKept = lexicalKept &&
-                    state.lexicalBorrow ==
-                        before.lexicalBorrow;
-                if (!guardsCovered(state.activeBorrows,
-                                   before.activeBorrows) ||
-                    fnCategoryJoinDiffers(before.type,
-                                          state.type)) {
-                    differs = true;
-                    break;
+        // Edge states for one binding, on the stack in
+        // the common case (body plus a skip/stop or
+        // two); a body with many exits spills.
+        std::array<const TrackedVar*, 8> stackStates;
+        std::vector<const TrackedVar*> heapStates;
+        for (auto& [name, before] : baseline) {
+            const TrackedVar** edgeStates =
+                stackStates.data();
+            if (edgeRoles.size() > stackStates.size()) {
+                heapStates.assign(edgeRoles.size(),
+                                  nullptr);
+                edgeStates = heapStates.data();
+            }
+            for (size_t i = 0; i < edgeRoles.size(); ++i) {
+                const StateMap& edge = *edgeRoles[i].edge;
+                const auto found = edge.find(name);
+                edgeStates[i] = found != edge.end()
+                                    ? &found->second
+                                    : &before;
+            }
+            if (needEntryDiffers && !entryDiffers) {
+                StorageState mergedStorage =
+                    before.storageState;
+                bool staticKept = before.isStaticBorrow;
+                bool tupleKept =
+                    before.provenIndependentTuple;
+                bool lexicalKept = true;
+                bool differs = false;
+                for (size_t i = 0; i < edgeRoles.size();
+                     ++i) {
+                    if (!edgeRoles[i].back) {
+                        continue;
+                    }
+                    const TrackedVar& state =
+                        *edgeStates[i];
+                    mergedStorage = mergeStorageState(
+                        mergedStorage, state.storageState);
+                    staticKept =
+                        staticKept && state.isStaticBorrow;
+                    tupleKept = tupleKept &&
+                        state.provenIndependentTuple;
+                    lexicalKept = lexicalKept &&
+                        state.lexicalBorrow ==
+                            before.lexicalBorrow;
+                    if (!guardsCovered(
+                            state.activeBorrows,
+                            before.activeBorrows) ||
+                        fnCategoryJoinDiffers(before.type,
+                                              state.type)) {
+                        differs = true;
+                        break;
+                    }
+                }
+                const bool lexicalDiffers =
+                    before.lexicalBorrow.has_value() &&
+                    (!lexicalKept ||
+                     mergedStorage !=
+                         StorageState::Initialized);
+                if (differs ||
+                    mergedStorage != before.storageState ||
+                    staticKept != before.isStaticBorrow ||
+                    tupleKept !=
+                        before.provenIndependentTuple ||
+                    lexicalDiffers) {
+                    entryDiffers = true;
                 }
             }
-            const bool lexicalDiffers =
-                before.lexicalBorrow.has_value() &&
-                (!lexicalKept ||
-                 mergedStorage != StorageState::Initialized);
-            if (differs ||
-                mergedStorage != before.storageState ||
-                staticKept != before.isStaticBorrow ||
-                tupleKept != before.provenIndependentTuple ||
-                lexicalDiffers) {
-                entryDiffers = true;
-                break;
+            if (hasAfterState) {
+                // Seed from the baseline or the first
+                // exit edge, then merge the remaining
+                // exit edges in order: exactly the old
+                // retain-then-mergeEdge construction,
+                // read off the edge states already found
+                // for this binding. The result rewrites
+                // the baseline entry in place; the map
+                // itself becomes the after state below.
+                std::optional<TrackedVar> afterValue;
+                if (afterSeedBaseline) {
+                    afterValue = before;
+                }
+                for (size_t i = 0; i < edgeRoles.size();
+                     ++i) {
+                    if (!edgeRoles[i].after) {
+                        continue;
+                    }
+                    if (!afterValue.has_value()) {
+                        afterValue = *edgeStates[i];
+                    } else {
+                        mergeTrackedState(*afterValue,
+                                          *edgeStates[i]);
+                    }
+                }
+                if (needEntryDiffers &&
+                    !sameTrackedVar(*afterValue, before)) {
+                    savedOriginals.emplace_back(name,
+                                                before);
+                }
+                before = std::move(*afterValue);
             }
+        }
+        if (hasAfterState) {
+            afterState = std::move(baseline);
         }
     }
 
@@ -455,8 +633,15 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
         // varStates: bodyState aliases varStates, so
         // seeding varStates from the baseline first would
         // merge the baseline with itself and lose the
-        // body back edge.
-        auto entryState = baseline;
+        // body back edge. When the fused pass rewrote
+        // the baseline into the after state, restore the
+        // saved entry values over it first.
+        auto entryState =
+            afterState.has_value() ? *afterState : baseline;
+        for (const auto& [name, original] :
+             savedOriginals) {
+            entryState[name] = original;
+        }
         if (bodyReachable) {
             mergeEdge(entryState, bodyState);
         }
@@ -1696,7 +1881,12 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
 
         const auto literalCondition =
             literalBoolCondition(ifStmt->condition.get());
-        const auto baseline = varStates;
+        // Non-const: the fused pass below rewrites each
+    // entry to its after-loop value and moves the map
+    // into the after state, instead of building a
+    // second map with a node allocation and a key copy
+    // per binding per nesting level.
+    auto baseline = varStates;
         const bool baselineReachable = pathReachable;
         pathReachable = baselineReachable;
         if (literalCondition == std::optional<bool>(false)) {
@@ -2136,7 +2326,12 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                                           pickClosureFrameDepth);
             }
         }
-        const auto baseline = varStates;
+        // Non-const: the fused pass below rewrites each
+    // entry to its after-loop value and moves the map
+    // into the after state, instead of building a
+    // second map with a node allocation and a key copy
+    // per binding per nesting level.
+    auto baseline = varStates;
         const bool baselineReachable = pathReachable;
 
         const std::function<bool(const PickPattern*, bool)> hasNestedPattern =
@@ -2263,7 +2458,12 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         }
 
         if (tryStmt->failBlock) {
-            const auto baseline = varStates;
+            // Non-const: the fused pass below rewrites each
+    // entry to its after-loop value and moves the map
+    // into the after state, instead of building a
+    // second map with a node allocation and a key copy
+    // per binding per nesting level.
+    auto baseline = varStates;
             const bool baselineReachable = pathReachable;
             pathReachable = baselineReachable;
             enterScope(tryStmt->failBlock.get(), ScopeKind::Normal);

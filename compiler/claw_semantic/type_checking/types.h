@@ -379,6 +379,18 @@ struct FnClaimSummary {
         // One input summary per callee input, receiver
         // first when the method has `self`.
         std::vector<FnClaimSummary> inputs;
+        // When set, this term names the claim event of
+        // calling the dispatch result (its subvalue at
+        // `resultPath`) once with these argument
+        // summaries, not the returned value's summary:
+        // a bound dispatch returning a dispatch closure
+        // (`get_dispatch(ref m)` returning
+        // `|f| apply(f)`) called with a claiming
+        // closure claims through that argument, and
+        // recording only the dispatch term lost the
+        // invocation argument entirely.
+        std::optional<std::vector<FnClaimSummary>>
+            callArgs;
     };
     // One symbolic claim dependency: the value claims
     // what the subvalue at `path` of input `input`
@@ -516,6 +528,19 @@ struct ClaimEffectSummary {
     // 0 is the held claim of the input value itself.
     std::map<std::tuple<std::string, size_t, int>, size_t>
         paramLiveMax;
+    // Invocation argument summaries recorded on a
+    // parameter dependency, per dependency key: an
+    // imported `call_with(g, f)` invokes input 0 with
+    // input 1, and without the recorded arguments the
+    // importer composed the dispatch input's call
+    // dependencies with nothing and the claim through
+    // the claiming argument vanished. Summaries are in
+    // the callee's input namespace; the importer
+    // substitutes its actual inputs. One entry per
+    // distinct invocation of the dependency.
+    std::map<std::tuple<std::string, size_t, int>,
+             std::vector<std::vector<FnClaimSummary>>>
+        paramArgs;
     // A bound dispatch whose result is claimed through
     // inside the body: `depth` calls of the dispatch
     // result claim, at most `liveMax` of them live.
@@ -532,6 +557,11 @@ struct ClaimEffectSummary {
         Kind kind = Kind::Root;
         std::string root;
         std::tuple<std::string, size_t, int> dep{"", 0, 0};
+        std::vector<FnClaimSummary> args;
+        // True when `args` is a recorded invocation
+        // (possibly with no arguments, `f()`), as
+        // opposed to no invocation recorded at all.
+        bool argsRecorded = false;
         DispatchEffect dispatch;
         bool operator==(const Key& other) const;
         bool operator<(const Key& other) const;

@@ -1,0 +1,13 @@
+// A claim nested 17 closure calls deep is still a
+// claim: calling the nested closure beside a live
+// handle of the same Pool rejects CAT0202 at check
+// instead of the depth cap dropping the claim and
+// the program panicking `already taken` at runtime.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn main() -> Int32 {
+    val f = || || || || || || || || || || || || || || || || || claim_len()
+    var p = pool.take()
+    println(f()()()()()()()()()()()()()()()()() + p.len())
+    return 0
+}

@@ -43,6 +43,12 @@ std::string dispatchKey(const DispatchTerm& term, int depth) {
     for (const Summary& input : term.inputs) {
         key += summaryKey(input, depth + 1) + "\x1e";
     }
+    if (term.callArgs.has_value()) {
+        key += "\x1f" "C";
+        for (const Summary& arg : *term.callArgs) {
+            key += summaryKey(arg, depth + 1) + "\x1e";
+        }
+    }
     return key;
 }
 
@@ -207,9 +213,29 @@ bool ClaimEffectSummary::operator==(
     if (unknown != other.unknown ||
         rootLiveMax != other.rootLiveMax ||
         paramLiveMax != other.paramLiveMax ||
+        paramArgs.size() != other.paramArgs.size() ||
         livePairs != other.livePairs ||
         dispatches.size() != other.dispatches.size()) {
         return false;
+    }
+    for (const auto& [dep, argLists] : paramArgs) {
+        const auto found = other.paramArgs.find(dep);
+        if (found == other.paramArgs.end() ||
+            found->second.size() != argLists.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < argLists.size(); ++i) {
+            if (argLists[i].size() !=
+                found->second[i].size()) {
+                return false;
+            }
+            for (size_t j = 0; j < argLists[i].size(); ++j) {
+                if (!(argLists[i][j] ==
+                      found->second[i][j])) {
+                    return false;
+                }
+            }
+        }
     }
     std::vector<std::string> left;
     std::vector<std::string> right;
@@ -443,11 +469,20 @@ Summary shiftedDownClaimSummary(const Summary& source) {
 Summary shiftedUpClaimSummary(const Summary& inner) {
     Summary result;
     result.unknown = inner.unknown;
+    // Depths saturate at kMaxClaimDepth instead of
+    // dropping: a claim deeper than the cap is still a
+    // claim, recorded at the cap. Dropping it made a
+    // 17-deep nested closure/maker claim invisible, so
+    // calling it beside a live handle passed check and
+    // panicked `already taken` at runtime. Saturation
+    // is conservative only for a partial invocation
+    // beside a live handle at exactly the cap.
     for (const auto& [path, byDepth] : inner.claims) {
         for (const auto& [depth, roots] : byDepth) {
-            if (depth >= 1 && depth < kMaxClaimDepth) {
-                result.claims[path][depth + 1].insert(
-                    roots.begin(), roots.end());
+            if (depth >= 1) {
+                result.claims[path][std::min(
+                    depth + 1, kMaxClaimDepth)]
+                    .insert(roots.begin(), roots.end());
             }
         }
     }
@@ -458,30 +493,32 @@ Summary shiftedUpClaimSummary(const Summary& inner) {
                 if (depth == 0) {
                     result.paramDeps[path][0].insert(
                         std::move(dep));
-                } else if (depth < kMaxClaimDepth) {
-                    result.paramDeps[path][depth + 1].insert(
-                        std::move(dep));
+                } else {
+                    result.paramDeps[path][std::min(
+                        depth + 1, kMaxClaimDepth)]
+                        .insert(std::move(dep));
                 }
             }
         }
     }
     for (const auto& [path, byDepth] : inner.callDeps) {
         for (const auto& [depth, deps] : byDepth) {
-            if (depth >= 1 && depth < kMaxClaimDepth) {
-                result.callDeps[path][depth + 1].insert(
-                    deps.begin(), deps.end());
+            if (depth >= 1) {
+                result.callDeps[path][std::min(
+                    depth + 1, kMaxClaimDepth)]
+                    .insert(deps.begin(), deps.end());
             }
         }
     }
     for (DispatchTerm term : inner.dispatches) {
-        term.depthDelta += 1;
+        term.depthDelta = std::min(
+            term.depthDelta + 1,
+            static_cast<int>(kMaxClaimDepth));
         if (term.onlyDepth > 0) {
-            term.onlyDepth += 1;
+            term.onlyDepth = std::min(
+                term.onlyDepth + 1, kMaxClaimDepth);
         }
-        if (term.depthDelta <=
-            static_cast<int>(kMaxClaimDepth)) {
-            addDispatch(result, std::move(term));
-        }
+        addDispatch(result, std::move(term));
     }
     return result;
 }
@@ -497,6 +534,16 @@ Summary substituteClaimSummaryTypes(
             substituteType(term.receiverType, bindings);
         for (ResolvedType& arg : term.contractArgs) {
             arg = substituteType(arg, bindings);
+        }
+        for (Summary& input : term.inputs) {
+            input = substituteClaimSummaryTypes(
+                std::move(input), bindings);
+        }
+        if (term.callArgs.has_value()) {
+            for (Summary& arg : *term.callArgs) {
+                arg = substituteClaimSummaryTypes(
+                    std::move(arg), bindings);
+            }
         }
         for (Summary& input : term.inputs) {
             input = substituteClaimSummaryTypes(
@@ -542,12 +589,16 @@ Summary applyClaimSummary(
                     continue;
                 }
                 const Summary& actual = inputs[input];
-                const long shifted =
+                long shifted =
                     static_cast<long>(depth) + delta;
-                if (shifted < 1 ||
-                    shifted > static_cast<long>(kMaxClaimDepth)) {
+                if (shifted < 1) {
                     continue;
                 }
+                // Saturate, never drop (see
+                // shiftedUpClaimSummary).
+                shifted = std::min(
+                    shifted,
+                    static_cast<long>(kMaxClaimDepth));
                 if (actual.unknown) {
                     result.unknown = true;
                     continue;
@@ -687,9 +738,28 @@ Summary applyClaimSummary(
                         }
                     }
                     if (!actualCallDeps.empty()) {
+                        // The recorded invocation
+                        // arguments are summaries in the
+                        // callee's input namespace
+                        // (`call_with(g, f)` records `f`
+                        // as input 1): substitute the
+                        // actual inputs before composing,
+                        // or the composed dependency
+                        // names a callee input index in
+                        // the caller's namespace and the
+                        // claim vanishes inside a closure
+                        // summary.
+                        std::vector<Summary> invocationArgs;
+                        for (const Summary& arg : dep.args) {
+                            invocationArgs.push_back(
+                                applyClaimSummary(
+                                    arg, inputs,
+                                    typeBindings));
+                        }
                         const Summary composed =
-                            applyClaimCallDeps(actualCallDeps,
-                                               dep.args);
+                            applyClaimCallDeps(
+                                actualCallDeps,
+                                invocationArgs);
                         if (composed.unknown) {
                             result.unknown = true;
                         }
@@ -787,6 +857,12 @@ Summary applyClaimSummary(
         for (Summary& input : term.inputs) {
             input = applyClaimSummary(input, inputs, typeBindings);
         }
+        if (term.callArgs.has_value()) {
+            for (Summary& arg : *term.callArgs) {
+                arg = applyClaimSummary(
+                    arg, inputs, typeBindings);
+            }
+        }
         if (typeBindings) {
             term.receiverType =
                 substituteType(term.receiverType, *typeBindings);
@@ -852,6 +928,208 @@ void routeClosureClaimDeps(
     }
 }
 
+namespace {
+
+// Substitute parameter seed dependencies inside an
+// invocation-argument summary with the actual call
+// arguments of the closure that owns the seeds. A
+// stored dispatch forwarder (`|g, f| call_with(g, f)`)
+// records `f` itself as the invocation argument of
+// `g`: that summary is the seed dependency on call
+// argument 1, and composing it without substitution
+// recorded an invocation of an unknown parameter
+// instead of the claiming closure actually handed
+// over, so the claim vanished.
+Summary substituteSeedDeps(const Summary& arg,
+                           const std::vector<Summary>& inputs,
+                           int depth) {
+    if (depth > 32) {
+        return unknownClaimSummary();
+    }
+    Summary result;
+    result.unknown = arg.unknown;
+    result.claims = arg.claims;
+    result.dispatches = arg.dispatches;
+    const auto placeValue = [&](Summary& into,
+                                const std::string& path,
+                                size_t atDepth,
+                                const Summary& value) {
+        if (value.unknown) {
+            into.unknown = true;
+        }
+        for (const auto& [valuePath, byDepth] :
+             value.claims) {
+            for (const auto& [claimDepth, roots] :
+                 byDepth) {
+                const size_t placed =
+                    claimDepth == 0
+                        ? atDepth
+                        : std::min(atDepth + claimDepth - 1,
+                                   kMaxClaimDepth);
+                into.claims[path + valuePath][placed]
+                    .insert(roots.begin(), roots.end());
+            }
+        }
+        for (const auto& [valuePath, byDepth] :
+             value.paramDeps) {
+            for (const auto& [depDepth, deps] : byDepth) {
+                const size_t placed =
+                    depDepth == 0
+                        ? size_t{0}
+                        : std::min(atDepth + depDepth - 1,
+                                   kMaxClaimDepth);
+                into.paramDeps[path + valuePath][placed]
+                    .insert(deps.begin(), deps.end());
+            }
+        }
+        for (const auto& [valuePath, byDepth] :
+             value.callDeps) {
+            for (const auto& [depDepth, deps] : byDepth) {
+                const size_t placed =
+                    depDepth == 0
+                        ? size_t{0}
+                        : std::min(atDepth + depDepth - 1,
+                                   kMaxClaimDepth);
+                into.callDeps[path + valuePath][placed]
+                    .insert(deps.begin(), deps.end());
+            }
+        }
+        for (DispatchTerm term : value.dispatches) {
+            term.path = path + term.path;
+            if (term.onlyDepth > 0) {
+                term.onlyDepth = std::min(
+                    atDepth + term.onlyDepth - 1,
+                    kMaxClaimDepth);
+            }
+            term.depthDelta +=
+                static_cast<int>(atDepth) - 1;
+            addDispatch(into, std::move(term));
+        }
+    };
+    const auto substituteDeps =
+        [&](const std::map<std::string,
+                           std::map<size_t,
+                                    std::set<Summary::ClaimDep>>>&
+                source,
+            std::map<std::string,
+                     std::map<size_t,
+                              std::set<Summary::ClaimDep>>>&
+                target) {
+            for (const auto& [path, byDepth] : source) {
+                for (const auto& [depDepth, deps] :
+                     byDepth) {
+                    for (const auto& dep : deps) {
+                        if (dep.placeholderId.empty()) {
+                            Summary::ClaimDep kept = dep;
+                            for (Summary& nested : kept.args) {
+                                nested = substituteSeedDeps(
+                                    nested, inputs,
+                                    depth + 1);
+                            }
+                            target[path][depDepth].insert(
+                                std::move(kept));
+                            continue;
+                        }
+                        if (dep.input >= inputs.size()) {
+                            result.unknown = true;
+                            continue;
+                        }
+                        Summary value = claimSummaryAtPath(
+                            inputs[dep.input], dep.path);
+                        if (!dep.args.empty()) {
+                            // The seed value is invoked
+                            // with recorded arguments:
+                            // compose its call
+                            // dependencies with them
+                            // (substituted first), keeping
+                            // its own depth-1 claims.
+                            std::vector<Summary> nestedArgs;
+                            for (const Summary& nested :
+                                 dep.args) {
+                                nestedArgs.push_back(
+                                    substituteSeedDeps(
+                                        nested, inputs,
+                                        depth + 1));
+                            }
+                            Summary event;
+                            event.unknown = value.unknown;
+                            if (const auto it =
+                                    value.claims.find("");
+                                it != value.claims.end()) {
+                                if (const auto found =
+                                        it->second.find(1);
+                                    found !=
+                                    it->second.end()) {
+                                    event.claims[""][1] =
+                                        found->second;
+                                }
+                            }
+                            if (const auto it =
+                                    value.callDeps.find("");
+                                it !=
+                                value.callDeps.end()) {
+                                std::set<Summary::ClaimDep>
+                                    inner;
+                                for (const size_t d :
+                                     {size_t{0}, size_t{1}}) {
+                                    if (const auto found =
+                                            it->second.find(d);
+                                        found !=
+                                        it->second.end()) {
+                                        inner.insert(
+                                            found->second
+                                                .begin(),
+                                            found->second
+                                                .end());
+                                    }
+                                }
+                                if (!inner.empty()) {
+                                    unionClaimSummary(
+                                        event,
+                                        applyClaimCallDeps(
+                                            inner,
+                                            nestedArgs));
+                                }
+                            }
+                            value = std::move(event);
+                        }
+                        const long base =
+                            static_cast<long>(
+                                depDepth == 0 ? 1
+                                              : depDepth) +
+                            dep.delta;
+                        if (base < 1) {
+                            continue;
+                        }
+                        placeValue(
+                            result, path,
+                            std::min(
+                                static_cast<size_t>(base),
+                                kMaxClaimDepth),
+                            value);
+                    }
+                }
+            }
+        };
+    substituteDeps(arg.paramDeps, result.paramDeps);
+    substituteDeps(arg.callDeps, result.callDeps);
+    for (DispatchTerm& term : result.dispatches) {
+        for (Summary& input : term.inputs) {
+            input = substituteSeedDeps(input, inputs,
+                                       depth + 1);
+        }
+        if (term.callArgs.has_value()) {
+            for (Summary& nested : *term.callArgs) {
+                nested = substituteSeedDeps(
+                    nested, inputs, depth + 1);
+            }
+        }
+    }
+    return result;
+}
+
+} // namespace
+
 Summary applyClaimCallDeps(
     const std::set<Summary::ClaimDep>& deps,
     const std::vector<Summary>& inputs) {
@@ -881,12 +1159,13 @@ Summary applyClaimCallDeps(
         }
         const Summary place =
             claimSummaryAtPath(actual, dep.path);
-        const long targetDepth = 1L + dep.delta;
-        if (targetDepth < 1 ||
-            targetDepth >
-                static_cast<long>(kMaxClaimDepth)) {
+        long targetDepth = 1L + dep.delta;
+        if (targetDepth < 1) {
             continue;
         }
+        targetDepth = std::min(
+            targetDepth,
+            static_cast<long>(kMaxClaimDepth));
         const size_t depth =
             static_cast<size_t>(targetDepth);
         if (const auto pathIt = place.claims.find("");
@@ -925,14 +1204,19 @@ Summary applyClaimCallDeps(
                 }
             }
             if (!innerDeps.empty()) {
+                std::vector<Summary> invocationArgs;
+                for (const Summary& arg : dep.args) {
+                    invocationArgs.push_back(
+                        substituteSeedDeps(arg, inputs, 0));
+                }
                 unionClaimSummary(
                     result,
-                    applyClaimCallDeps(innerDeps, dep.args));
+                    applyClaimCallDeps(innerDeps,
+                                       invocationArgs));
             }
         }
         for (DispatchTerm term : place.dispatches) {
-            if (!term.path.empty() ||
-                !term.resultPath.empty()) {
+            if (!term.path.empty()) {
                 continue;
             }
             if (term.onlyDepth == 0 ||
@@ -940,6 +1224,15 @@ Summary applyClaimCallDeps(
                 term.onlyDepth = 1;
                 term.depthDelta +=
                     1 - static_cast<int>(depth);
+                // The place itself is being called with
+                // `dep.args`: if the place is a dispatch
+                // result (or its subvalue at
+                // `resultPath`), that invocation is the
+                // dispatch result's invocation, and its
+                // arguments compose at resolution.
+                if (!term.callArgs.has_value()) {
+                    term.callArgs = dep.args;
+                }
                 addDispatch(result, std::move(term));
             }
         }
