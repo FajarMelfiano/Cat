@@ -276,7 +276,10 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
                     if (tailType.isOwned()) {
                         const size_t closureFrameDepth =
                             pendingClosureCaptureFrames.size();
+                        markSelfGuardedTransfer(tail->expr.get());
+                        ++fnExtractionTransferDepth;
                         checkExpr(tail->expr.get(), true);
+                        --fnExtractionTransferDepth;
                         // An implicit tail return escapes exactly
                         // like `return`: a borrow-capture closure
                         // inside the returned value (a container
@@ -332,8 +335,28 @@ void OwnershipChecker::consumePatternSource(const Expr* expr) {
         sourceState.activeBorrows.clear();
         return;
     }
-    if (hasActiveBorrow(sourceState)) {
-        if (const auto* borrow = firstActiveBorrow(sourceState)) {
+    // The aggregate's own envguard stamp travels with a
+    // whole-value consume (pick/destructure scrutinee).
+    const BorrowToken* patternBorrow = nullptr;
+    for (const BorrowToken& active :
+         sourceState.activeBorrows) {
+        const std::string& root =
+            active.rootBindingIdentity;
+        if (active.carrierBindingKey ==
+                sourceState.backendBindingKey &&
+            (root ==
+                 "envguard:" +
+                     sourceState.backendBindingKey ||
+             root ==
+                 "aggregate:" +
+                     sourceState.backendBindingKey)) {
+            continue;
+        }
+        patternBorrow = &active;
+        break;
+    }
+    if (patternBorrow) {
+        if (const auto* borrow = patternBorrow) {
             const auto origin = borrowOrigin(*borrow);
             if (origin.has_value() && origin->isValid()) {
                 reportError(source->span, ownerConflictMessage(source->name, *borrow, "move"),

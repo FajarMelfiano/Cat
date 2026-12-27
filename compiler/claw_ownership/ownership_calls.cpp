@@ -127,7 +127,9 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             for (auto& arg : call->args) {
                 if (arg) {
                     const ResolvedType argType = typeOfExpr(arg.get());
+                    ++fnExtractionTransferDepth;
                     checkExpr(arg.get(), argType.isOwned());
+                    --fnExtractionTransferDepth;
                 }
             }
             finishTransient();
@@ -138,7 +140,9 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
 
     if (isAnchorStaticConstructorCall(call->callee.get())) {
         for (auto& arg : call->args) {
+            ++fnExtractionTransferDepth;
             checkExpr(arg.get(), true);
+            --fnExtractionTransferDepth;
         }
         finishTransient();
         finishProvParam();
@@ -180,7 +184,9 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 acquireView(arg, guardType);
                 heldArgs.push_back({arg, guardType});
             } else {
+                ++fnExtractionTransferDepth;
                 checkExpr(arg, paramType.isOwned());
+                --fnExtractionTransferDepth;
             }
         }
         for (auto it = heldArgs.rbegin(); it != heldArgs.rend(); ++it) {
@@ -320,7 +326,9 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             acquireView(arg, guardType);
             borrowedArgs.push_back({arg, guardType});
         } else {
+            ++fnExtractionTransferDepth;
             checkExpr(arg, paramType.isOwned());
+            --fnExtractionTransferDepth;
         }
         if (storingBuiltinMethod &&
             typeContainsFnDeep(typeOfExpr(arg))) {
@@ -346,23 +354,44 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                     const auto rootIt = varStates.find(rootIdent->name);
                     if (rootIt != varStates.end() &&
                         !rootIt->second.backendBindingKey.empty()) {
-                        duplicateClosureCaptureTokens(
-                            arg, rootIt->second.backendBindingKey);
-                        if (!dynamic_cast<IdentExpr*>(arg)) {
-                            acquireCarrierCandidateTokens(
-                                arg, typeOfExpr(arg),
-                                rootIt->second.backendBindingKey,
-                                call, 0, false);
+                        // A store through a `ref mut` alias
+                        // (`r.push(f)`) guards the ultimate
+                        // owned root(s), not the alias: the
+                        // closure lives in the container
+                        // after the alias's last use.
+                        auto targets =
+                            successorUltimateRoots(rootIdent);
+                        if (targets.empty()) {
+                            targets.push_back(
+                                {rootIt->second.backendBindingKey,
+                                 rootIdent->name});
                         }
-                        tagPendingClosureCaptures(
-                            rootIt->second.backendBindingKey,
-                            closureFrameDepth);
-                        if (const auto rootPosition = findBindingPosition(
-                                rootIt->second.bindingIdentity)) {
-                            checkClosureCarrierScope(
-                                call, rootIt->second.backendBindingKey,
-                                rootPosition->first, rootIdent->name,
-                                rootIt->second.isParameter);
+                        for (const auto& [targetKey, targetName] :
+                             targets) {
+                            duplicateClosureCaptureTokens(
+                                arg, targetKey);
+                            if (!dynamic_cast<IdentExpr*>(arg)) {
+                                acquireCarrierCandidateTokens(
+                                    arg, typeOfExpr(arg), targetKey,
+                                    call, 0, false);
+                            }
+                            tagPendingClosureCaptures(
+                                targetKey, closureFrameDepth);
+                            const auto targetIt =
+                                varStates.find(targetName);
+                            if (targetIt != varStates.end()) {
+                                if (const auto rootPosition =
+                                        findBindingPosition(
+                                            targetIt->second
+                                                .bindingIdentity)) {
+                                    checkClosureCarrierScope(
+                                        call, targetKey,
+                                        rootPosition->first,
+                                        targetName,
+                                        targetIt->second
+                                            .isParameter);
+                                }
+                            }
                         }
                     }
                 }
@@ -427,24 +456,41 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 rootIt->second.backendBindingKey.empty()) {
                 return;
             }
-            const std::string targetKey =
-                rootIt->second.backendBindingKey;
-            duplicateClosureCaptureTokens(source, targetKey);
-            if (!dynamic_cast<IdentExpr*>(source) &&
-                (typeContainsFnDeep(typeOfExpr(source)) ||
-                 isBorrowCarrierType(typeOfExpr(source)))) {
-                acquireCarrierCandidateTokens(
-                    source, typeOfExpr(source), targetKey, call,
-                    0, false);
+            // A successor through a `ref mut` alias
+            // (`stash(f, r)`) guards the ultimate owned
+            // root(s) the alias may point at, exactly as
+            // the direct `stash(f, ref mut fs)` guards
+            // `fs`; an untracked alias keeps the old
+            // alias tagging and the escaping
+            // classification that freezes the source.
+            auto targets = successorUltimateRoots(rootIdent);
+            if (targets.empty()) {
+                targets.push_back(
+                    {rootIt->second.backendBindingKey,
+                     rootIdent->name});
             }
-            tagPendingClosureCaptures(targetKey,
-                                      closureFrameDepth);
-            if (const auto rootPosition = findBindingPosition(
-                    rootIt->second.bindingIdentity)) {
-                checkClosureCarrierScope(
-                    call, targetKey, rootPosition->first,
-                    rootIdent->name,
-                    rootIt->second.isParameter);
+            for (const auto& [targetKey, targetName] : targets) {
+                duplicateClosureCaptureTokens(source, targetKey);
+                if (!dynamic_cast<IdentExpr*>(source) &&
+                    (typeContainsFnDeep(typeOfExpr(source)) ||
+                     isBorrowCarrierType(typeOfExpr(source)))) {
+                    acquireCarrierCandidateTokens(
+                        source, typeOfExpr(source), targetKey,
+                        call, 0, false);
+                }
+                tagPendingClosureCaptures(targetKey,
+                                          closureFrameDepth);
+                const auto targetIt = varStates.find(targetName);
+                if (targetIt != varStates.end()) {
+                    if (const auto rootPosition =
+                            findBindingPosition(
+                                targetIt->second.bindingIdentity)) {
+                        checkClosureCarrierScope(
+                            call, targetKey, rootPosition->first,
+                            targetName,
+                            targetIt->second.isParameter);
+                    }
+                }
             }
         };
         if (signature && signature->storeEffectsProven &&
@@ -530,10 +576,29 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                         const auto rootIt =
                             varStates.find(rootIdent->name);
                         if (rootIt != varStates.end()) {
-                            token.carrierBindingKey =
-                                rootIt->second.backendBindingKey;
-                            token.borrowId = nextBorrowId++;
-                            acquireBorrowToken(token, call);
+                            // Through a `ref mut` alias the
+                            // claim lives in the ultimate
+                            // container, not the alias.
+                            auto targets =
+                                successorUltimateRoots(rootIdent);
+                            if (targets.empty()) {
+                                targets.push_back(
+                                    {rootIt->second
+                                         .backendBindingKey,
+                                     rootIdent->name});
+                            }
+                            for (const auto& [targetKey,
+                                              targetName] :
+                                 targets) {
+                                (void)targetName;
+                                BorrowToken claimToken = token;
+                                claimToken.carrierBindingKey =
+                                    targetKey;
+                                claimToken.borrowId =
+                                    nextBorrowId++;
+                                acquireBorrowToken(claimToken,
+                                                   call);
+                            }
                         }
                     }
                 }

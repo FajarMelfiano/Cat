@@ -1,0 +1,42 @@
+// Integrasi35 residual: an owned closure payload whose
+// signature returns a view (`Anchor[fn() -> ref
+// Pool[T, N]]`, a claiming closure) is an owned payload
+// exactly as in Arena/Pool: the signature's parameters
+// and result are call-time views, not stored storage.
+// Extraction through `get()` claims the static exactly
+// once; a second live claim stays CAT0202 (bad fixture).
+// Exact debug and release.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+
+share shape Holder {
+    f: fn() -> ref Pool[Int32, 4]
+}
+
+fn main() -> Int32 {
+    // Annotated Anchor payload, claimed once.
+    val a: Anchor[fn() -> ref Pool[Int32, 4]] =
+        Anchor.new(|| claim())
+    val claimed = a.get()()
+    println(claimed.len())
+
+    // A signature parameter view is call-time too.
+    val b = Anchor.new(|t: ref String| t.len())
+    var text = "abcd".to_string()
+    println(b.get()(ref text))
+
+    // A Vec of claiming closures inside an Anchor, and a
+    // shape field with the same signature: the type form
+    // is legal in every owned position. Neither is called
+    // here, so the static stays claimed exactly once.
+    val c = Anchor.new(vec[|| claim()])
+    println(c.get().len())
+    var holder = Holder { f: || claim() }
+    holder.f = || claim()
+    println(7)
+    return 0
+}

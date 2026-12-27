@@ -2397,6 +2397,27 @@ MirBorrowCheckResult checkMirBorrows(
     }
 
     // --- Conflict scan ---------------------------------------------
+    // Bindings moved into each owned aggregate destination
+    // (unique construction temp or binding key): a maker
+    // moving into the same aggregate as the derived
+    // closure borrowing its environment transfers the
+    // environment alongside the borrower instead of
+    // destroying it under a live borrow.
+    std::unordered_map<std::string,
+                       std::unordered_set<std::string>>
+        aggregateMembers;
+    for (const auto& events : blockEvents) {
+        for (const EventList& instEvents : events) {
+            for (const MirOperandEvent& event : instEvents) {
+                if (event.kind == MirEventKind::Move &&
+                    !event.aggregateDest.empty() &&
+                    !event.key.empty()) {
+                    aggregateMembers[event.aggregateDest]
+                        .insert(event.key);
+                }
+            }
+        }
+    }
     std::unordered_set<std::string> reported;
     // One destroy conflict per borrower/root/span: replacing an
     // owner lowers to a drop plus a redefine at the same span,
@@ -2594,6 +2615,18 @@ MirBorrowCheckResult checkMirBorrows(
                     if (borrowKey == event.key ||
                         borrowKey == event.createsKey ||
                         (destroys && createdHere.count(borrowKey))) {
+                        continue;
+                    }
+                    // Maker/result aggregate transfer: the
+                    // borrower itself (or the aggregate
+                    // already holding it) is the destination
+                    // this move lands in, so the environment
+                    // travels with the borrower.
+                    if (event.kind == MirEventKind::Move &&
+                        !event.aggregateDest.empty() &&
+                        (borrowKey == event.aggregateDest ||
+                         aggregateMembers[event.aggregateDest]
+                             .count(borrowKey))) {
                         continue;
                     }
                     const Provenance& prov = provenance[borrowKey];

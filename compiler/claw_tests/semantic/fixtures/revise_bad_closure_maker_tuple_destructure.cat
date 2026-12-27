@@ -1,0 +1,17 @@
+// Destructuring a maker/result pair apart is rejected
+// by name: the result borrows the maker element's
+// environment, so the maker could drop under a live
+// result. Keep the pair together in its tuple.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    val p = (m, f)
+    val (m2, f2) = p
+    println(f2())
+    println(m2()())
+    return 0
+}

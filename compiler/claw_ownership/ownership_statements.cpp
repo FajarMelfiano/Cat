@@ -344,7 +344,33 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                             sourceState.storageState = StorageState::Moved;
                             sourceState.activeBorrows.clear();
                         } else if (hasActiveBorrow(sourceState)) {
-                            if (const auto* borrow = firstActiveBorrow(sourceState)) {
+                            // The aggregate's own envguard /
+                            // maker-pair stamp is not a view
+                            // blocking the destructure; the
+                            // named maker-pair rejection below
+                            // decides that separation.
+                            const BorrowToken* borrow = nullptr;
+                            for (const BorrowToken& active :
+                                 sourceState.activeBorrows) {
+                                const std::string& root =
+                                    active.rootBindingIdentity;
+                                if (active.carrierBindingKey ==
+                                        sourceState
+                                            .backendBindingKey &&
+                                    (root ==
+                                         "envguard:" +
+                                             sourceState
+                                                 .backendBindingKey ||
+                                     root ==
+                                         "aggregate:" +
+                                             sourceState
+                                                 .backendBindingKey)) {
+                                    continue;
+                                }
+                                borrow = &active;
+                                break;
+                            }
+                            if (borrow) {
                                 const auto origin = borrowOrigin(*borrow);
                                 if (origin.has_value() && origin->isValid()) {
                                     reportError(source->span, ownerConflictMessage(source->name, *borrow, "move"),
@@ -353,7 +379,8 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                                     reportError(source, ownerConflictMessage(source->name, *borrow, "move"));
                                 }
                             } else {
-                                reportError(source, "Cannot move `" + source->name + "` while a view of it is still in use. Hint: finish using the view first, move a `clone()` instead, or restructure so the move happens after the view's scope ends.");
+                                sourceState.storageState = StorageState::Moved;
+                                sourceState.activeBorrows.clear();
                             }
 
                         } else {
@@ -365,6 +392,144 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
             }
 
             registerTuplePatternBindings(bind->tuplePattern.get(), tupleType);
+            // Destructured closure elements adopt the
+            // tuple's capture guards exactly as a plain
+            // binding copy does: without this the guard
+            // ended at the destructure and mutating the
+            // captured owner before calling the extracted
+            // closure passed `check` (a use-after-free
+            // through the captured view). A maker/result
+            // aggregate is the one separation that stays
+            // rejected by name: the derived closure
+            // borrows the maker element's environment, so
+            // splitting the pair would let the maker drop
+            // under a live result; keep the pair together
+            // and call through the tuple.
+            {
+                struct PatternBinding {
+                    std::string name;
+                    std::string key;
+                    ResolvedType type;
+                    std::string path;
+                };
+                std::vector<PatternBinding> bindings;
+                const std::function<void(const PickPattern*,
+                                         const ResolvedType&,
+                                         const std::string&)>
+                    collect = [&](const PickPattern* pattern,
+                                  const ResolvedType& type,
+                                  const std::string& path) {
+                        if (!pattern) {
+                            return;
+                        }
+                        if (pattern->kind ==
+                            PickPatternKind::Binding) {
+                            bindings.push_back(
+                                {pattern->name,
+                                 pattern->backendBindingKey,
+                                 type, path});
+                            return;
+                        }
+                        if (pattern->kind ==
+                                PickPatternKind::Tuple &&
+                            type.name == "Tuple") {
+                            for (size_t i = 0;
+                                 i < pattern->elements.size() &&
+                                 i < type.params.size();
+                                 ++i) {
+                                collect(
+                                    pattern->elements[i].get(),
+                                    type.params[i],
+                                    path + "." +
+                                        std::to_string(i));
+                            }
+                        }
+                    };
+                collect(bind->tuplePattern.get(), tupleType, "");
+                size_t fnDeepBindings = 0;
+                for (const PatternBinding& binding : bindings) {
+                    if (typeContainsFnDeep(binding.type)) {
+                        ++fnDeepBindings;
+                    }
+                }
+                bool makerAggregate = false;
+                if (identifierSource &&
+                    !identifierSource->backendBindingKey
+                         .empty()) {
+                    const std::string aggregateRoot =
+                        "aggregate:" +
+                        identifierSource->backendBindingKey;
+                    for (const auto& [ownerName, ownerState] :
+                         varStates) {
+                        (void)ownerName;
+                        for (const BorrowToken& active :
+                             ownerState.activeBorrows) {
+                            if (active.carrierBindingKey ==
+                                    identifierSource
+                                        ->backendBindingKey &&
+                                active.rootBindingIdentity ==
+                                    aggregateRoot) {
+                                makerAggregate = true;
+                            }
+                        }
+                    }
+                }
+                if (bind->value &&
+                    dynamic_cast<const TupleExpr*>(
+                        bind->value.get()) &&
+                    !pendingAggregateTransferTokens.empty()) {
+                    makerAggregate = true;
+                }
+                if (bind->value &&
+                    !dynamic_cast<const TupleExpr*>(
+                        bind->value.get()) &&
+                    fnDeepBindings >= 2) {
+                    // A maker/result pair arriving through a
+                    // call, a parameter, or an aggregate
+                    // binding carries no proof its closure
+                    // elements are independent: one may
+                    // borrow the other's environment, so
+                    // splitting it stays rejected by name
+                    // rather than guessed independent. A
+                    // tuple literal without a pending maker
+                    // transfer is proven independent here.
+                    makerAggregate = true;
+                }
+                if (makerAggregate) {
+                    reportError(
+                        bind,
+                        "Cannot destructure a maker and its "
+                        "result apart: the result closure "
+                        "borrows the maker element's "
+                        "environment, so the maker could drop "
+                        "while the result is still alive. "
+                        "Hint: keep the pair together in its "
+                        "tuple and call through the tuple "
+                        "elements.");
+                }
+                if (bind->value) {
+                    for (const PatternBinding& binding :
+                         bindings) {
+                        if (binding.key.empty() ||
+                            !typeContainsFnDeep(binding.type)) {
+                            continue;
+                        }
+                        duplicateClosureCaptureTokens(
+                            bind->value.get(), binding.key);
+                        if (!identifierSource) {
+                            acquireCarrierCandidateTokens(
+                                bind->value.get(), tupleType,
+                                binding.key, bind, 0, false);
+                        }
+                        recordClaimSummary(
+                            binding.key, binding.name,
+                            claimSummaryAtPath(
+                                claimSummaryOf(
+                                    bind->value.get()),
+                                binding.path));
+                    }
+                }
+            }
             return;
         }
 
@@ -376,6 +541,9 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         const size_t closureFrameDepth = pendingClosureCaptureFrames.size();
         if (bind->value) {
             const bool consumeInitializer = !bindingType.isView() && typeOfExpr(bind->value.get()).isOwned();
+            if (consumeInitializer) {
+                markSelfGuardedTransfer(bind->value.get());
+            }
             checkExpr(bind->value.get(), consumeInitializer);
             if (!pathReachable) {
                 return;
@@ -469,6 +637,9 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         }
 
         defineTrackedVar(bind->name, state);
+        stampAggregateEnvGuard(bind->name,
+                               bind->backendBindingKey,
+                               bindingType);
         return;
     }
 
@@ -894,42 +1065,62 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 const auto rootIt = varStates.find(rootIdent->name);
                 if (rootIt != varStates.end() &&
                     !rootIt->second.backendBindingKey.empty()) {
-                    // The stored closure's claim summary
-                    // travels to the place, so calling
-                    // `holder.f()` stamps the root exactly
-                    // as calling the maker result did.
-                    recordClaimSummary(
-                        rootIt->second.backendBindingKey + "|" +
-                            placePath,
-                        {}, claimSummaryOf(assign->value.get()));
-                    // The root binding's own summary carries
-                    // the place claim too, so copying the
-                    // holder onward keeps it.
-                    recordClaimSummary(
-                        rootIt->second.backendBindingKey,
-                        rootIdent->name,
-                        prefixedClaimSummary(
-                            claimSummaryOf(assign->value.get()),
-                            placePath));
-                    duplicateClosureCaptureTokens(
-                        assign->value.get(),
-                        rootIt->second.backendBindingKey);
-                    if (!dynamic_cast<IdentExpr*>(
-                            assign->value.get())) {
-                        acquireCarrierCandidateTokens(
-                            assign->value.get(),
-                            typeOfExpr(assign->value.get()),
-                            rootIt->second.backendBindingKey,
-                            assign, 0, false);
+                    // A store through a `ref mut` alias
+                    // (`r[0] = f`, `r.f = f`) guards the
+                    // ultimate owned root(s), not the
+                    // alias, exactly as the direct place
+                    // store guards its root.
+                    auto targets =
+                        successorUltimateRoots(rootIdent);
+                    if (targets.empty()) {
+                        targets.push_back(
+                            {rootIt->second.backendBindingKey,
+                             rootIdent->name});
                     }
-                    tagPendingClosureCaptures(
-                        rootIt->second.backendBindingKey, closureFrameDepth);
-                    if (const auto rootPosition = findBindingPosition(
-                            rootIt->second.bindingIdentity)) {
-                        checkClosureCarrierScope(
-                            assign, rootIt->second.backendBindingKey,
-                            rootPosition->first, rootIdent->name,
-                            rootIt->second.isParameter);
+                    for (const auto& [targetKey, targetName] :
+                         targets) {
+                        // The stored closure's claim summary
+                        // travels to the place, so calling
+                        // `holder.f()` stamps the root exactly
+                        // as calling the maker result did.
+                        recordClaimSummary(
+                            targetKey + "|" + placePath, {},
+                            claimSummaryOf(assign->value.get()));
+                        // The root binding's own summary
+                        // carries the place claim too, so
+                        // copying the holder onward keeps it.
+                        recordClaimSummary(
+                            targetKey, targetName,
+                            prefixedClaimSummary(
+                                claimSummaryOf(
+                                    assign->value.get()),
+                                placePath));
+                        duplicateClosureCaptureTokens(
+                            assign->value.get(), targetKey);
+                        if (!dynamic_cast<IdentExpr*>(
+                                assign->value.get())) {
+                            acquireCarrierCandidateTokens(
+                                assign->value.get(),
+                                typeOfExpr(assign->value.get()),
+                                targetKey, assign, 0, false);
+                        }
+                        tagPendingClosureCaptures(
+                            targetKey, closureFrameDepth);
+                        const auto targetIt =
+                            varStates.find(targetName);
+                        if (targetIt != varStates.end()) {
+                            if (const auto rootPosition =
+                                    findBindingPosition(
+                                        targetIt->second
+                                            .bindingIdentity)) {
+                                checkClosureCarrierScope(
+                                    assign, targetKey,
+                                    rootPosition->first,
+                                    targetName,
+                                    targetIt->second
+                                        .isParameter);
+                            }
+                        }
                     }
                 }
             }
@@ -1118,7 +1309,10 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         if (returnStmt->value) {
             const size_t closureFrameDepth =
                 pendingClosureCaptureFrames.size();
+            markSelfGuardedTransfer(returnStmt->value.get());
+            ++fnExtractionTransferDepth;
             checkExpr(returnStmt->value.get(), typeOfExpr(returnStmt->value.get()).isOwned());
+            --fnExtractionTransferDepth;
             if (!pathReachable) {
                 return;
             }

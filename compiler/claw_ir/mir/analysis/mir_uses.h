@@ -159,6 +159,16 @@ struct MirOperandEvent {
     // Borrow conflicts only fire on overlapping paths, so
     // mutating a disjoint field of a borrowed owner is legal.
     std::string path;
+    // Move only: destination aggregate (binding key, or
+    // the unique construction temp name) this value moves
+    // into through a field/index store into an owned
+    // aggregate. A maker moving into the same aggregate
+    // as the derived closure borrowing its environment
+    // transfers the environment alongside the borrower,
+    // so the borrow gate exempts that move for that
+    // borrower; storing through a `ref`/`ref mut` place
+    // sets no destination and stays escaping.
+    std::string aggregateDest;
 };
 
 // Coverage counters for the shapes classification could not

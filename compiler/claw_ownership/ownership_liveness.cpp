@@ -156,6 +156,22 @@ struct LastUseWalker {
     // innermost last: a parameter shadows any outer capture
     // of the same name for the whole body.
     std::vector<std::string> closureShadowNames;
+    // Successor alias targets by binding name: the tracked
+    // local owned roots a `ref mut` alias may point at
+    // (`val r = ref mut fs`, an alias of an alias, a branch
+    // alias naming two containers), recorded in walk order
+    // and unioned across rebinds/shadows so a name that may
+    // point at a parameter or unknown place on any path is
+    // `unknown` and its successor store stays escaping.
+    // The checker tags the stored closure's guard on the
+    // same ultimate roots (successorUltimateRoots), so the
+    // source freezes exactly until the container's last
+    // use, as with the direct successor place.
+    struct AliasInfo {
+        std::unordered_set<std::string> rootKeys;
+        bool unknown = false;
+    };
+    std::unordered_map<std::string, AliasInfo> aliasByName;
 
     std::optional<bool> capturedHere(const std::string& name) const {
         for (auto it = closureCaptures.rbegin();
@@ -530,13 +546,17 @@ struct LastUseWalker {
     // call (integrasi33 residual). A parameter/static
     // root has no local binding key and adopts no such
     // guard. A view/carrier root or projection
-    // (`r.push(...)` over `r: ref mut Vec[fn]`,
-    // `view[0] = ...` over a writable `Span[fn]`) stores
+    // (`view[0] = ...` over a writable `Span[fn]`) stores
     // through an alias into storage that may outlive the
     // alias -- a parameter container the caller calls
     // after the source changes -- so it stays an ordinary
     // escaping use, as does any place whose root type is
-    // unknown.
+    // unknown. The one exception is a known `ref mut`
+    // alias of a tracked owned place (`val r = ref mut
+    // fs; r.push(f)` / `stash(f, r)`): isTrackedSuccessor-
+    // Place admits it and the checker tags the ultimate
+    // root, so the guard ends at the container's last
+    // use exactly as the direct place does.
     bool isOwnedPlace(const Expr* node) const {
         const IdentExpr* root = placeRootIdent(node);
         bool ownedPlace = root && !root->backendBindingKey.empty() &&
@@ -595,8 +615,149 @@ struct LastUseWalker {
         return ownedPlace;
     }
 
-    void placeRootAllowed(const Expr* node) {
+    // The alias targets a binding value may point at.
+    // Only a borrow of a tracked owned place, a copy or
+    // reborrow of a known alias, and an `if`/`pick` merge
+    // of those are known; a call result, a parameter
+    // place, a Span/carrier derivation, or any other
+    // shape is unknown and stays escaping.
+    AliasInfo aliasInfoOfValue(const Expr* node) const {
+        AliasInfo info;
+        if (!node) {
+            info.unknown = true;
+            return info;
+        }
+        if (dynamic_cast<const BorrowExpr*>(node)) {
+            if (isOwnedPlace(node)) {
+                const IdentExpr* root = placeRootIdent(node);
+                info.rootKeys.insert(root->backendBindingKey);
+                return info;
+            }
+            const IdentExpr* root = placeRootIdent(node);
+            if (root) {
+                const auto found = aliasByName.find(root->name);
+                if (found != aliasByName.end()) {
+                    return found->second;
+                }
+            }
+            info.unknown = true;
+            return info;
+        }
+        if (const auto* ident =
+                dynamic_cast<const IdentExpr*>(node)) {
+            const ResolvedType* type =
+                semantic ? semantic->lookupExprType(node)
+                         : nullptr;
+            if (type && (type->isView() ||
+                         ownership_detail::
+                             isBorrowCarrierType(*type))) {
+                const auto found = aliasByName.find(ident->name);
+                if (found != aliasByName.end()) {
+                    return found->second;
+                }
+            }
+            info.unknown = true;
+            return info;
+        }
+        const auto tailOf = [](const BlockStmt* block)
+            -> const Expr* {
+            if (!block || block->statements.empty()) {
+                return nullptr;
+            }
+            const auto* tail = dynamic_cast<const ExprStmt*>(
+                block->statements.back().get());
+            return tail ? tail->expr.get() : nullptr;
+        };
+        const auto merge = [&](const Expr* tail) {
+            const AliasInfo branch = aliasInfoOfValue(tail);
+            info.rootKeys.insert(branch.rootKeys.begin(),
+                                 branch.rootKeys.end());
+            info.unknown = info.unknown || branch.unknown;
+        };
+        if (const auto* ifExpr =
+                dynamic_cast<const IfExpr*>(node)) {
+            merge(tailOf(ifExpr->thenBlock.get()));
+            merge(tailOf(ifExpr->elseBlock.get()));
+            return info;
+        }
+        if (const auto* pick =
+                dynamic_cast<const PickExpr*>(node)) {
+            if (pick->branches.empty()) {
+                info.unknown = true;
+                return info;
+            }
+            for (const PickBranch& branch : pick->branches) {
+                merge(tailOf(branch.body.get()));
+            }
+            return info;
+        }
+        info.unknown = true;
+        return info;
+    }
+
+    void recordAlias(const std::string& name,
+                     const AliasInfo& info) {
+        AliasInfo& slot = aliasByName[name];
+        slot.rootKeys.insert(info.rootKeys.begin(),
+                             info.rootKeys.end());
+        slot.unknown = slot.unknown || info.unknown;
+    }
+
+    void recordUnknownAlias(const std::string& name) {
+        if (!name.empty() && name != "_") {
+            aliasByName[name].unknown = true;
+        }
+    }
+
+    // Run `body` with `names` shadowed by unknown aliases
+    // (closure parameters, pick pattern bindings, scan
+    // items), restoring the outer entries afterwards so a
+    // shadow inside one body does not poison the outer
+    // alias of the same name.
+    template <typename Body>
+    void withUnknownAliases(
+        const std::vector<std::string>& names, Body&& body) {
+        std::vector<std::pair<std::string,
+                              std::optional<AliasInfo>>>
+            saved;
+        for (const std::string& name : names) {
+            const auto found = aliasByName.find(name);
+            saved.push_back(
+                {name, found == aliasByName.end()
+                           ? std::nullopt
+                           : std::optional<AliasInfo>(
+                                 found->second)});
+            aliasByName[name] = AliasInfo{{}, true};
+        }
+        body();
+        for (const auto& [name, previous] : saved) {
+            if (previous.has_value()) {
+                aliasByName[name] = *previous;
+            } else {
+                aliasByName.erase(name);
+            }
+        }
+    }
+
+    // A store successor place whose ultimate container is
+    // tracked in this frame: an owned place, or a place
+    // through a known `ref mut` alias of one.
+    bool isTrackedSuccessorPlace(const Expr* node) const {
         if (isOwnedPlace(node)) {
+            return true;
+        }
+        const IdentExpr* root = placeRootIdent(node);
+        if (!root) {
+            return false;
+        }
+        const auto found = aliasByName.find(root->name);
+        return found != aliasByName.end() &&
+               !found->second.unknown &&
+               !found->second.rootKeys.empty();
+    }
+
+    void placeRootAllowed(const Expr* node) {
+        if (isTrackedSuccessorPlace(node)) {
             exprRootAllowed(node);
         } else {
             expr(node);
@@ -707,8 +868,12 @@ struct LastUseWalker {
                      [&] {
                          for (const PickBranch& branch :
                               pick->branches) {
-                             altBranchAdopted(pick,
-                                              branch.body.get());
+                             withUnknownAliases(
+                                 branch.bindings, [&] {
+                                     altBranchAdopted(
+                                         pick,
+                                         branch.body.get());
+                                 });
                          }
                      });
         } else {
@@ -837,7 +1002,7 @@ struct LastUseWalker {
             // callee. The argument's own guard therefore
             // ends at this last use while a clone guards
             // any successor. A successor rooted at a
-            // parameter or through an alias
+            // parameter or through an untracked alias
             // (`box.push(f)` over a parameter `box`,
             // `stash(f, box)` forwarding a parameter place)
             // adopts no clone this frame can release, so
@@ -858,7 +1023,7 @@ struct LastUseWalker {
                                  : nullptr;
                     if (!receiverType ||
                         (mayContainFnDeep(*receiverType) &&
-                         !isOwnedPlace(member->object.get()))) {
+                         !isTrackedSuccessorPlace(member->object.get()))) {
                         successorsTracked = false;
                     }
                 }
@@ -869,7 +1034,7 @@ struct LastUseWalker {
                              : nullptr;
                 if (argType && argType->viewKind == "ref mut" &&
                     mayContainFnDeep(*argType) &&
-                    !isOwnedPlace(arg.get())) {
+                    !isTrackedSuccessorPlace(arg.get())) {
                     successorsTracked = false;
                 }
             }
@@ -950,9 +1115,15 @@ struct LastUseWalker {
             inClosure = true;
             CarrierContextInfo info;
             info.kind = CarrierContextKind::Closure;
-            inContext(closure, info, [&] {
-                expr(closure->bodyExpr.get());
-                block(closure->bodyBlock.get());
+            std::vector<std::string> paramNames;
+            for (const ClosureParam& param : closure->params) {
+                paramNames.push_back(param.name);
+            }
+            withUnknownAliases(paramNames, [&] {
+                inContext(closure, info, [&] {
+                    expr(closure->bodyExpr.get());
+                    block(closure->bodyBlock.get());
+                });
             });
             inClosure = outer;
             closureCaptures.resize(captureDepth);
@@ -978,7 +1149,9 @@ struct LastUseWalker {
             }
             altGroup(pick, std::nullopt, std::move(branchIds), [&] {
                 for (const PickBranch& branch : pick->branches) {
-                    altBranch(pick, branch.body.get());
+                    withUnknownAliases(branch.bindings, [&] {
+                        altBranch(pick, branch.body.get());
+                    });
                 }
             });
         }
@@ -1015,9 +1188,12 @@ struct LastUseWalker {
                 // rebind kills the old borrow, so its uses are
                 // recorded first: `view = view` reads the old
                 // view and must keep it live until the kill.
+                const AliasInfo aliasInfo =
+                    aliasInfoOfValue(assign->value.get());
                 adoptedValue(assign->value.get());
                 const auto* target =
                     dynamic_cast<const IdentExpr*>(assign->target.get());
+                recordAlias(target->name, aliasInfo);
                 noteKill(target->name, target->backendBindingKey);
             } else {
                 // The target is a use too: writing through a
@@ -1049,7 +1225,28 @@ struct LastUseWalker {
                 }
             }
         } else if (const auto* binding = dynamic_cast<const BindingStmt*>(node)) {
+            const AliasInfo aliasInfo =
+                aliasInfoOfValue(binding->value.get());
             adoptedValue(binding->value.get());
+            if (binding->tuplePattern) {
+                const std::function<void(const PickPattern*)>
+                    markUnknown = [&](const PickPattern* pattern) {
+                        if (!pattern) {
+                            return;
+                        }
+                        if (pattern->kind ==
+                            PickPatternKind::Binding) {
+                            recordUnknownAlias(pattern->name);
+                        }
+                        for (const auto& element :
+                             pattern->elements) {
+                            markUnknown(element.get());
+                        }
+                    };
+                markUnknown(binding->tuplePattern.get());
+            } else {
+                recordAlias(binding->name, aliasInfo);
+            }
             if (semantic && !binding->tuplePattern) {
                 const auto typeIt =
                     semantic->result().bindingTypes.find(binding);
@@ -1060,11 +1257,16 @@ struct LastUseWalker {
             }
         } else if (const auto* tryStmt = dynamic_cast<const TryStmt*>(node)) {
             scrutineeValue(tryStmt->expr.get());
+            recordUnknownAlias(tryStmt->name);
             if (tryStmt->failBlock) {
                 CarrierContextInfo info;
                 info.kind = CarrierContextKind::TryFail;
-                inContext(tryStmt->failBlock.get(), info,
-                          [&] { block(tryStmt->failBlock.get()); });
+                withUnknownAliases({tryStmt->failName}, [&] {
+                    inContext(tryStmt->failBlock.get(), info,
+                              [&] {
+                                  block(tryStmt->failBlock.get());
+                              });
+                });
             }
             if (semantic) {
                 const auto typeIt =
@@ -1115,17 +1317,25 @@ struct LastUseWalker {
                             iterableType->name != "Array") &&
                            !scanIterableLiteralMustEnter(scan->iterable.get());
             info.fallthroughExits = true;
-            inContext(scan->body.get(), info, [&] {
-                if (semantic) {
-                    const auto typeIt =
-                        semantic->result().scanItemTypes.find(scan);
-                    if (typeIt != semantic->result().scanItemTypes.end()) {
-                        noteDefine(scan->itemName, scan->itemBindingKey,
-                                   &typeIt->second);
-                    }
-                }
-                block(scan->body.get());
-            });
+            withUnknownAliases(
+                {scan->itemName, scan->indexName}, [&] {
+                    inContext(scan->body.get(), info, [&] {
+                        if (semantic) {
+                            const auto typeIt = semantic->result()
+                                                    .scanItemTypes
+                                                    .find(scan);
+                            if (typeIt !=
+                                semantic->result()
+                                    .scanItemTypes.end()) {
+                                noteDefine(
+                                    scan->itemName,
+                                    scan->itemBindingKey,
+                                    &typeIt->second);
+                            }
+                        }
+                        block(scan->body.get());
+                    });
+                });
         } else if (const auto* scoped = dynamic_cast<const ScopeStmt*>(node)) {
             block(scoped->body.get());
         } else if (const auto* pick = dynamic_cast<const PickStmt*>(node)) {
@@ -1136,7 +1346,9 @@ struct LastUseWalker {
             }
             altGroup(pick, std::nullopt, std::move(branchIds), [&] {
                 for (const PickBranch& branch : pick->branches) {
-                    altBranch(pick, branch.body.get());
+                    withUnknownAliases(branch.bindings, [&] {
+                        altBranch(pick, branch.body.get());
+                    });
                 }
             });
         } else if (const auto* raw = dynamic_cast<const RawStmt*>(node)) {

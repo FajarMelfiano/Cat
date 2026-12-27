@@ -1028,6 +1028,15 @@ void OwnershipChecker::provParamCheckFrameExit(FnDecl* fn) {
     // uses the source after the call.
     bool returnDerivedEscapes = false;
     bool returnTransfersOwner = false;
+    // Carrier keys returned in the same aggregate as the
+    // owner (`return (m, f)`, `val p = (m, f); return p`):
+    // a descended guard clone on one of those carriers
+    // travels with the environment instead of escaping
+    // it, exactly as returning the owner alone does.
+    std::unordered_set<std::string> excusedCarrierKeys;
+    std::unordered_map<std::string,
+                       std::unordered_set<std::string>>
+        aggregateBindings;
     if (fn->body) {
         // A maker result returned from this frame
         // (`return m()`) escapes even though the maker
@@ -1139,6 +1148,74 @@ void OwnershipChecker::provParamCheckFrameExit(FnDecl* fn) {
             }
             return false;
         };
+        const std::function<void(
+            const Expr*, std::unordered_set<std::string>&)>
+            collectIdentKeys =
+                [&](const Expr* expr,
+                    std::unordered_set<std::string>& keys) {
+                    if (!expr) {
+                        return;
+                    }
+                    if (const auto* ident =
+                            dynamic_cast<const IdentExpr*>(
+                                expr)) {
+                        if (!ident->backendBindingKey.empty()) {
+                            keys.insert(
+                                ident->backendBindingKey);
+                        }
+                        return;
+                    }
+                    if (const auto* tuple =
+                            dynamic_cast<const TupleExpr*>(
+                                expr)) {
+                        for (const auto& element :
+                             tuple->elements) {
+                            collectIdentKeys(element.get(),
+                                             keys);
+                        }
+                    } else if (const auto* array =
+                                   dynamic_cast<
+                                       const ArrayExpr*>(
+                                       expr)) {
+                        for (const auto& element :
+                             array->elements) {
+                            collectIdentKeys(element.get(),
+                                             keys);
+                        }
+                    } else if (const auto* shape =
+                                   dynamic_cast<
+                                       const ShapeInitExpr*>(
+                                       expr)) {
+                        for (const auto& field :
+                             shape->fields) {
+                            collectIdentKeys(field.value.get(),
+                                             keys);
+                        }
+                    }
+                };
+        const auto processReturn = [&](const Expr* value) {
+            bool together = transfers(value);
+            std::unordered_set<std::string> keys;
+            collectIdentKeys(value, keys);
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(value)) {
+                const auto found =
+                    aggregateBindings.find(ident->name);
+                if (found != aggregateBindings.end()) {
+                    together = true;
+                    keys.insert(found->second.begin(),
+                                found->second.end());
+                }
+            }
+            if (mentions(value, false) && !together) {
+                returnDerivedEscapes = true;
+            }
+            if (together) {
+                returnTransfersOwner = true;
+                excusedCarrierKeys.insert(keys.begin(),
+                                          keys.end());
+            }
+        };
         const std::function<void(const BlockStmt*)> walk =
             [&](const BlockStmt* block) {
                 if (!block) {
@@ -1150,26 +1227,34 @@ void OwnershipChecker::provParamCheckFrameExit(FnDecl* fn) {
                         block->statements[i].get();
                     const bool last =
                         i + 1 == block->statements.size();
-                    if (const auto* ret =
-                            dynamic_cast<const ReturnStmt*>(
+                    if (const auto* binding =
+                            dynamic_cast<const BindingStmt*>(
                                 stmt)) {
-                        returnDerivedEscapes =
-                            returnDerivedEscapes ||
-                            mentions(ret->value.get(), false);
-                        returnTransfersOwner =
-                            returnTransfersOwner ||
-                            transfers(ret->value.get());
+                        if (binding->value &&
+                            transfers(binding->value.get())) {
+                            std::unordered_set<std::string>
+                                keys;
+                            collectIdentKeys(
+                                binding->value.get(), keys);
+                            if (!binding->backendBindingKey
+                                     .empty()) {
+                                keys.insert(
+                                    binding
+                                        ->backendBindingKey);
+                            }
+                            aggregateBindings[binding->name] =
+                                keys;
+                        }
+                    } else if (const auto* ret =
+                                   dynamic_cast<
+                                       const ReturnStmt*>(
+                                       stmt)) {
+                        processReturn(ret->value.get());
                     } else if (const auto* exprStmt =
                                    dynamic_cast<const ExprStmt*>(
                                        stmt)) {
                         if (last) {
-                            returnDerivedEscapes =
-                                returnDerivedEscapes ||
-                                mentions(exprStmt->expr.get(),
-                                         false);
-                            returnTransfersOwner =
-                                returnTransfersOwner ||
-                                transfers(exprStmt->expr.get());
+                            processReturn(exprStmt->expr.get());
                         }
                     } else if (const auto* ifStmt =
                                    dynamic_cast<const IfStmt*>(
@@ -1203,7 +1288,9 @@ void OwnershipChecker::provParamCheckFrameExit(FnDecl* fn) {
              active.borrowId == activeProvParamSeedBorrowId) ||
             (descended &&
              active.carrierBindingKey !=
-                 activeProvParamCarrierKey)) {
+                 activeProvParamCarrierKey &&
+             !excusedCarrierKeys.count(
+                 active.carrierBindingKey))) {
             reportError(
                 fn->body.get(),
                 "Cannot change `" + seed.mutatedParam +

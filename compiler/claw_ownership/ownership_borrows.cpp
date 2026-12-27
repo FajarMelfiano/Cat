@@ -624,7 +624,16 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
                 (void)ownerName;
                 for (const BorrowToken& active :
                      ownerState.activeBorrows) {
-                    if (active.carrierBindingKey == key) {
+                    if (active.carrierBindingKey == key &&
+                        active.rootBindingIdentity.rfind(
+                            "envguard:", 0) != 0 &&
+                        active.rootBindingIdentity.rfind(
+                            "aggregate:", 0) != 0) {
+                        // The aggregate envguard stamp is
+                        // not a provenance candidate: naming
+                        // its synthetic root made the whole
+                        // candidate set unusable and dropped
+                        // the real owner guard beside it.
                         addBorrowCandidate(candidates, active);
                     }
                 }
@@ -1988,6 +1997,355 @@ void OwnershipChecker::tagPendingClosureCaptures(
     }
 }
 
+void OwnershipChecker::markAggregateTransfers(
+    const std::vector<Expr*>& elements) {
+    // A parameter element's ident carries no backend key
+    // in the main pass; its tracked state does.
+    const auto elementKeyOf =
+        [&](const IdentExpr* ident) -> std::string {
+        if (!ident->backendBindingKey.empty()) {
+            return ident->backendBindingKey;
+        }
+        const auto stateIt = varStates.find(ident->name);
+        return stateIt == varStates.end()
+            ? std::string{}
+            : stateIt->second.backendBindingKey;
+    };
+    std::unordered_set<std::string> elementKeys;
+    for (Expr* element : elements) {
+        if (const auto* ident =
+                dynamic_cast<const IdentExpr*>(element)) {
+            const std::string key = elementKeyOf(ident);
+            if (!key.empty()) {
+                elementKeys.insert(key);
+            }
+        }
+    }
+    if (elements.size() < 2 || elementKeys.empty()) {
+        return;
+    }
+    for (Expr* element : elements) {
+        const auto* ident =
+            dynamic_cast<const IdentExpr*>(element);
+        if (!ident) {
+            continue;
+        }
+        const std::string makerKey = elementKeyOf(ident);
+        const auto stateIt = varStates.find(ident->name);
+        if (stateIt == varStates.end() ||
+            stateIt->second.activeBorrows.empty()) {
+            continue;
+        }
+        // Every live borrow of the maker must be a derived
+        // closure guard whose carrier is another element
+        // of this same aggregate; any other borrow (a
+        // view, a closure staying outside) still conflicts
+        // with the move exactly as before.
+        bool transferable = true;
+        bool derivedTogether = false;
+        for (const BorrowToken& token :
+             stateIt->second.activeBorrows) {
+            // The maker's own provenance seed token is
+            // carried by the maker itself and travels with
+            // it; every other live borrow must be a derived
+            // guard whose carrier is another element.
+            if (!makerKey.empty() &&
+                token.carrierBindingKey == makerKey &&
+                token.rootBindingIdentity ==
+                    stateIt->second.bindingIdentity) {
+                continue;
+            }
+            if (!elementKeys.count(token.carrierBindingKey) ||
+                (!makerKey.empty() &&
+                 token.carrierBindingKey == makerKey)) {
+                transferable = false;
+                break;
+            }
+            derivedTogether = true;
+        }
+        transferable = transferable && derivedTogether;
+        if (!transferable) {
+            continue;
+        }
+        aggregateTransferIdents.insert(element);
+        for (const BorrowToken& token :
+             stateIt->second.activeBorrows) {
+            pendingAggregateTransferTokens.push_back(token);
+        }
+    }
+}
+
+void OwnershipChecker::markSelfGuardedTransfer(Expr* value) {
+    const auto* ident = dynamic_cast<const IdentExpr*>(value);
+    if (!ident || ident->backendBindingKey.empty()) {
+        return;
+    }
+    const auto stateIt = varStates.find(ident->name);
+    if (stateIt == varStates.end() ||
+        stateIt->second.activeBorrows.empty()) {
+        return;
+    }
+    // Moving a self-guarded maker/result aggregate whole
+    // (`val q = p`, `return p`) transfers the pair
+    // together; the guard root already names the
+    // aggregate, so only the move conflict is exempted.
+    for (const BorrowToken& token :
+         stateIt->second.activeBorrows) {
+        if (token.carrierBindingKey !=
+            ident->backendBindingKey) {
+            return;
+        }
+    }
+    aggregateTransferIdents.insert(value);
+}
+
+bool OwnershipChecker::consumeAggregateTransfer(
+    const Expr* ident) {
+    return aggregateTransferIdents.erase(ident) != 0;
+}
+
+void OwnershipChecker::rejectFnExtractionTransfer(
+    const Expr* expr, const Expr* object) {
+    if (fnExtractionTransferDepth <= 0 || !expr || !object) {
+        return;
+    }
+    const ResolvedType objectType = typeOfExpr(object);
+    if (objectType.name == "Fn" ||
+        !typeContainsFnDeep(objectType)) {
+        return;
+    }
+    // Only a named aggregate place owns the environment
+    // beside the extracted copy; a temporary aggregate
+    // transferred whole with the extraction is the
+    // caller's value, not a separation.
+    const Expr* root = object;
+    while (root) {
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(root)) {
+            root = member->object.get();
+        } else if (const auto* index =
+                       dynamic_cast<const IndexExpr*>(root)) {
+            root = index->object.get();
+        } else {
+            break;
+        }
+    }
+    const auto* rootIdent =
+        dynamic_cast<const IdentExpr*>(root);
+    if (!rootIdent) {
+        return;
+    }
+    // Extracting through a borrowed receiver/parameter
+    // (`return self.f`) is the ratified copy-out form:
+    // the aggregate owner is the caller, whose guard
+    // tracks the copy. A local owned aggregate is the
+    // separation that drops the environment here, as is
+    // a maker/result tuple parameter whose elements may
+    // borrow each other's environment.
+    size_t fnElements = 0;
+    if (objectType.name == "Tuple") {
+        for (const ResolvedType& param : objectType.params) {
+            if (typeContainsFnDeep(param)) {
+                ++fnElements;
+            }
+        }
+    }
+    const auto rootIt = varStates.find(rootIdent->name);
+    const bool borrowedRoot =
+        rootIt != varStates.end() &&
+        (rootIt->second.isParameter ||
+         rootIt->second.type.isView());
+    if (borrowedRoot && fnElements < 2) {
+        return;
+    }
+    reportError(
+        expr,
+        "Cannot transfer a closure extracted from its "
+        "aggregate: the copy shares the environment the "
+        "aggregate owns, so consuming the copy could drop "
+        "that environment while the aggregate is still "
+        "alive. Hint: call the closure through the "
+        "aggregate, or move the whole aggregate.");
+}
+
+void OwnershipChecker::stampAggregateEnvGuard(
+    const std::string& name, const std::string& key,
+    const ResolvedType& type) {
+    if (key.empty() || type.name == "Fn" || type.isView() ||
+        isBorrowCarrierType(type) ||
+        !typeContainsFnDeep(type)) {
+        // A view/carrier binding (Span[fn], ref Vec[fn])
+        // owns no environment beside the extracted copy;
+        // its authorizing token already guards the owner.
+        return;
+    }
+    auto stateIt = varStates.find(name);
+    if (stateIt == varStates.end()) {
+        return;
+    }
+    size_t fnElements = 0;
+    if (type.name == "Tuple") {
+        for (const ResolvedType& param : type.params) {
+            if (typeContainsFnDeep(param)) {
+                ++fnElements;
+            }
+        }
+    }
+    const auto stamp = [&](const std::string& root) {
+        for (const BorrowToken& active :
+             stateIt->second.activeBorrows) {
+            if (active.carrierBindingKey == key &&
+                active.rootBindingIdentity == root) {
+                return;
+            }
+        }
+        BorrowToken token;
+        token.rootName = name;
+        token.viewKind = "ref";
+        token.rootBindingIdentity = root;
+        token.borrowId = nextBorrowId++;
+        token.carrierBindingKey = key;
+        stateIt->second.activeBorrows.push_back(
+            std::move(token));
+    };
+    stamp("envguard:" + key);
+    if (fnElements >= 2) {
+        stamp("aggregate:" + key);
+    }
+}
+
+std::vector<std::pair<std::string, std::string>>
+OwnershipChecker::successorUltimateRoots(
+    const IdentExpr* rootIdent) const {
+    if (!rootIdent) {
+        return {};
+    }
+    const auto rootIt = varStates.find(rootIdent->name);
+    if (rootIt == varStates.end()) {
+        return {};
+    }
+    const TrackedVar& rootState = rootIt->second;
+    if (!rootState.type.isView() &&
+        !isBorrowCarrierType(rootState.type)) {
+        // An owned place root adopts the guard itself; a
+        // parameter root has no local key to release on.
+        if (rootState.isParameter ||
+            rootState.backendBindingKey.empty()) {
+            return {};
+        }
+        return {{rootState.backendBindingKey, rootIdent->name}};
+    }
+    if (rootState.backendBindingKey.empty()) {
+        return {};
+    }
+    // A `ref mut` alias successor (`val r = ref mut fs;
+    // stash(f, r)`, `r.push(f)`, `r[0] = f`): the stored
+    // closure lives in the aliased container, not in the
+    // alias, so the guard must tag the ultimate owned
+    // root(s) and end at their last use -- tagging the
+    // alias released the guard at the store while the
+    // container could still call the closure after the
+    // source changed, which is why the alias successor
+    // stayed escaping (sound, not exact). Resolve through
+    // the alias's active `ref mut` tokens: a direct
+    // borrow names its root, a branch alias names both
+    // containers, an alias of an alias recurses through
+    // the intermediate view. Capture-guard clones tagged
+    // with the alias are shared `ref` tokens on ultimate
+    // owners and never name the successor place; a
+    // `ref mut` guard clone on a closure container is
+    // indistinguishable from an authorizing token and
+    // only adds a conservative extra root. Any possible
+    // target that is a parameter, a static, or unknown
+    // poisons the whole successor: the caller may call
+    // the stored closure after this frame changes the
+    // source.
+    std::vector<std::pair<std::string, std::string>> roots;
+    std::unordered_set<std::string> visitedKeys;
+    std::vector<std::string> worklist{
+        rootState.backendBindingKey};
+    bool poisoned = false;
+    bool sawTarget = false;
+    while (!worklist.empty() && !poisoned) {
+        const std::string carrierKey = worklist.back();
+        worklist.pop_back();
+        if (!visitedKeys.insert(carrierKey).second) {
+            continue;
+        }
+        // The alias binding's own lexical token plus every
+        // active token tagged with its key (branch joins
+        // keep both branch tokens active).
+        std::vector<BorrowToken> candidates;
+        for (const auto& [name, state] : varStates) {
+            (void)name;
+            if (state.backendBindingKey == carrierKey &&
+                state.lexicalBorrow.has_value()) {
+                candidates.push_back(*state.lexicalBorrow);
+            }
+            for (const BorrowToken& active :
+                 state.activeBorrows) {
+                if (active.carrierBindingKey == carrierKey &&
+                    active.viewKind == "ref mut") {
+                    candidates.push_back(active);
+                }
+            }
+        }
+        for (const BorrowToken& token : candidates) {
+            if (token.viewKind != "ref mut") {
+                continue;
+            }
+            if (token.rootBindingIdentity.rfind(
+                    "static:", 0) == 0) {
+                poisoned = true;
+                break;
+            }
+            const TrackedVar* targetState = nullptr;
+            std::string targetName;
+            for (const auto& [name, state] : varStates) {
+                if (state.bindingIdentity ==
+                    token.rootBindingIdentity) {
+                    targetState = &state;
+                    targetName = name;
+                    break;
+                }
+            }
+            if (!targetState) {
+                poisoned = true;
+                break;
+            }
+            sawTarget = true;
+            if (targetState->isParameter ||
+                targetState->backendBindingKey.empty()) {
+                poisoned = true;
+                break;
+            }
+            if (targetState->type.isView() ||
+                isBorrowCarrierType(targetState->type)) {
+                worklist.push_back(
+                    targetState->backendBindingKey);
+                continue;
+            }
+            if (!typeContainsFnDeep(targetState->type) &&
+                !targetState->type.isGeneric) {
+                // A guard clone on an owner that cannot
+                // hold the stored closure, not the
+                // successor place.
+                continue;
+            }
+            const std::pair<std::string, std::string> root{
+                targetState->backendBindingKey, targetName};
+            if (std::find(roots.begin(), roots.end(), root) ==
+                roots.end()) {
+                roots.push_back(root);
+            }
+        }
+    }
+    if (poisoned || !sawTarget) {
+        return {};
+    }
+    return roots;
+}
+
 void OwnershipChecker::duplicateClosureCaptureTokens(
     const Expr* source, const std::string& carrierKey) {
     if (!source || carrierKey.empty()) {
@@ -2145,7 +2503,19 @@ void OwnershipChecker::duplicateClosureCaptureTokens(
         for (const BorrowToken& active : ownerState.activeBorrows) {
             if (sourceKeys.count(active.carrierBindingKey) &&
                 !lexicalTokenIds.count(active.borrowId) &&
-                !isViewAuthorizingToken(active)) {
+                !isViewAuthorizingToken(active) &&
+                !(dynamic_cast<const CallExpr*>(source) &&
+                  (active.rootBindingIdentity.rfind(
+                       "envguard:", 0) == 0 ||
+                   active.rootBindingIdentity.rfind(
+                       "aggregate:", 0) == 0))) {
+                // A call result derived from an aggregate
+                // (`handlers.span()`) does not extract a
+                // closure copy from it; cloning the
+                // envguard stamp onto the result kept the
+                // owner's span guard alive past its last
+                // use. Extraction/destructure sources
+                // (member/index/ident) still clone it.
                 BorrowToken clone = active;
                 clone.borrowId = nextBorrowId++;
                 clone.carrierBindingKey = carrierKey;
@@ -2384,6 +2754,48 @@ void OwnershipChecker::adoptClosureValue(
             const_cast<Expr*>(source), typeOfExpr(source),
             carrierKey, source, 0, false);
     }
+    // Maker/result aggregate transfer: the derived guard
+    // cloned onto this aggregate rooted at the maker
+    // element now roots at the aggregate itself, so the
+    // pair cannot be separated afterwards and the guard
+    // ends at the aggregate's last use.
+    if (!pendingAggregateTransferTokens.empty() &&
+        !carrierKey.empty()) {
+        std::unordered_set<std::string> transferredRoots;
+        for (const BorrowToken& token :
+             pendingAggregateTransferTokens) {
+            transferredRoots.insert(token.rootBindingIdentity);
+        }
+        bool retargeted = false;
+        for (auto& [ownerName, ownerState] : varStates) {
+            (void)ownerName;
+            for (BorrowToken& active :
+                 ownerState.activeBorrows) {
+                if (active.carrierBindingKey == carrierKey &&
+                    transferredRoots.count(
+                        active.rootBindingIdentity)) {
+                    active.rootName = carrierName;
+                    active.rootBindingIdentity =
+                        "aggregate:" + carrierKey;
+                    active.accessPath.clear();
+                    retargeted = true;
+                }
+            }
+        }
+        if (retargeted) {
+            pendingAggregateTransferTokens.erase(
+                std::remove_if(
+                    pendingAggregateTransferTokens.begin(),
+                    pendingAggregateTransferTokens.end(),
+                    [&](const BorrowToken& token) {
+                        return transferredRoots.count(
+                                   token.rootBindingIdentity) &&
+                               token.carrierBindingKey !=
+                                   carrierKey;
+                    }),
+                pendingAggregateTransferTokens.end());
+        }
+    }
 }
 
 void OwnershipChecker::noteCaptureTokensEnded(
@@ -2615,7 +3027,9 @@ std::string OwnershipChecker::ownerConflictMessage(
     std::string_view ownerName, const BorrowToken& token,
     std::string_view action) const {
     const auto guardsClosure = [&](const BorrowToken& t) {
-        if (t.carrierBindingKey.empty()) {
+        if (t.carrierBindingKey.empty() ||
+            t.rootBindingIdentity.rfind("envguard:", 0) == 0 ||
+            t.rootBindingIdentity.rfind("aggregate:", 0) == 0) {
             return false;
         }
         for (const auto& [name, state] : varStates) {
@@ -2656,7 +3070,9 @@ std::string OwnershipChecker::ownerConflictMessage(
 
 std::string OwnershipChecker::pathConflictMessage(
     std::string_view target, const BorrowToken& token) const {
-    if (!token.carrierBindingKey.empty()) {
+    if (!token.carrierBindingKey.empty() &&
+        token.rootBindingIdentity.rfind("envguard:", 0) != 0 &&
+        token.rootBindingIdentity.rfind("aggregate:", 0) != 0) {
         for (const auto& [name, state] : varStates) {
             (void)name;
             if (state.backendBindingKey ==
@@ -2863,11 +3279,38 @@ void OwnershipChecker::checkReturnClosureEscape(
             }
         };
     collect(value);
+    // A maker/result aggregate returned together: the
+    // derived guard roots at the maker element (or at
+    // the aggregate binding itself), and that owner
+    // travels with the returned value, so it does not
+    // escape its owner. A guard rooting at any other
+    // local (the captured text the maker views) still
+    // escapes exactly as before.
+    std::unordered_set<std::string> returnedRootIdentities;
+    for (const std::string& key : carrierKeys) {
+        returnedRootIdentities.insert("aggregate:" + key);
+        for (const auto& [name, state] : varStates) {
+            (void)name;
+            if (state.backendBindingKey == key) {
+                returnedRootIdentities.insert(
+                    state.bindingIdentity);
+            }
+        }
+    }
+    for (const BorrowToken& token :
+         pendingAggregateTransferTokens) {
+        returnedRootIdentities.insert(
+            token.rootBindingIdentity);
+    }
     for (const auto& [ownerName, ownerState] : varStates) {
         (void)ownerName;
         for (const BorrowToken& active : ownerState.activeBorrows) {
             if (!pendingIds.count(active.borrowId) &&
                 !carrierKeys.count(active.carrierBindingKey)) {
+                continue;
+            }
+            if (returnedRootIdentities.count(
+                    active.rootBindingIdentity)) {
                 continue;
             }
             if (tokenRootIsParameterOrStatic(active)) {
@@ -2905,6 +3348,10 @@ void OwnershipChecker::checkReturnClosureEscape(
         (void)ownerDepth;
         if (!pendingIds.count(orphan.borrowId) &&
             !carrierKeys.count(orphan.carrierBindingKey)) {
+            continue;
+        }
+        if (returnedRootIdentities.count(
+                orphan.rootBindingIdentity)) {
             continue;
         }
         if (tokenRootIsParameterOrStatic(orphan)) {

@@ -1,0 +1,16 @@
+// A claiming closure extracted from an Anchor claims the
+// static exactly once: two live claims conflict at
+// check, exactly as extraction from a Vec/Maybe does.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+fn main() -> Int32 {
+    val a = Anchor.new(|| claim())
+    val p1 = a.get()()
+    val p2 = a.get()()
+    println(p1.len())
+    println(p2.len())
+    return 0
+}

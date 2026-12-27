@@ -27,6 +27,7 @@ struct BinaryExpr;
 struct IfExpr;
 struct PickExpr;
 struct ClosureExpr;
+struct IdentExpr;
 struct BlockStmt;
 struct PickPattern;
 struct PickBranch;
@@ -494,6 +495,42 @@ private:
     };
     std::vector<PendingClosureCaptureFrame>
         pendingClosureCaptureFrames;
+    // Maker/result aggregate transfer: moving a maker
+    // binding into the same tuple/shape literal as a
+    // derived closure that borrows its environment
+    // (`val p = (m, f)`, `return Pair { m: m, f: f }`) is
+    // a transfer of the environment alongside its
+    // borrower, not a change or drop, so the move does
+    // not conflict with the derived guard. The guard
+    // tokens are saved here and adoptClosureValue
+    // retargets their root to the adopting aggregate
+    // (`aggregate:<carrier key>`), so separating the
+    // pair afterwards (destructure, field extraction)
+    // stays rejected by name and the source freezes
+    // until the aggregate's last use.
+    std::unordered_set<const Expr*> aggregateTransferIdents;
+    std::vector<BorrowToken> pendingAggregateTransferTokens;
+    void markAggregateTransfers(
+        const std::vector<Expr*>& elements);
+    void markSelfGuardedTransfer(Expr* value);
+    bool consumeAggregateTransfer(const Expr* ident);
+    // Stamp a fn-deep aggregate binding with a self guard
+    // (`envguard:<key>`, plus `aggregate:<key>` for a
+    // tuple with two closure elements): extracting a
+    // closure element copies its handle while the
+    // environment stays owned by the aggregate, so
+    // transferring the copy out (consume/return/store)
+    // would drop the environment under the aggregate.
+    void stampAggregateEnvGuard(const std::string& name,
+                                const std::string& key,
+                                const ResolvedType& type);
+    // >0 while checking a value transferred directly to a
+    // call argument / return / assignment target, where a
+    // closure field/index extraction copy must not escape
+    // its aggregate.
+    int fnExtractionTransferDepth = 0;
+    void rejectFnExtractionTransfer(const Expr* expr,
+                                    const Expr* object);
     // Source borrow ids whose closure-capture clone guard has
     // ended (transient call consumption, carrier rebind kill,
     // scope-exit release). A carrier captured by a closure
@@ -902,6 +939,17 @@ private:
                                    size_t frameDepth);
     void duplicateClosureCaptureTokens(const Expr* source,
                                        const std::string& carrierKey);
+    // The tracked local owned roots a store successor place
+    // ultimately writes into, as (binding key, name) pairs:
+    // the root itself for an owned place, or every owned
+    // root a `ref mut` alias binding may point at (a direct
+    // borrow, an alias of an alias, a branch alias naming
+    // two containers), resolved through the alias's active
+    // `ref mut` tokens. Empty when any possible target is a
+    // parameter/static/unknown place this frame cannot
+    // release a guard on, so the store stays escaping.
+    std::vector<std::pair<std::string, std::string>>
+    successorUltimateRoots(const IdentExpr* rootIdent) const;
     void releaseClosureCaptureTokens(const std::string& carrierKey);
     // Record the source ids a set of ending capture tokens
     // was cloned from, so last-use release can tell the

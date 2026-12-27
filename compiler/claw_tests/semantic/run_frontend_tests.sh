@@ -4328,6 +4328,43 @@ run_check_fail "closure apply bag store mutate then call" \
 run_check_fail "closure param store successor mutate" \
   "$FIXTURE_DIR/revise_bad_closure_param_store_successor.cat" \
   "error[CAT0202]"
+# Integrasi35 residual: store through a successor alias
+# guards the ultimate container (native fixture);
+# mutate-then-call and a parameter-rooted alias stay
+# CAT0202. Anchor[fn() -> ref Pool] is an owned payload
+# (native fixture) with extraction claiming exactly
+# once. Set[fn] stays staged by name with an honest
+# tutor. Maker+result tuple/shape transfers together
+# (native fixture); mutate-then-call, destructuring the
+# pair apart, and mutating before a destructured
+# closure call stay CAT0202.
+run_check_pass "closure successor alias last use" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_successor_alias_native.cat"
+run_check_fail "closure successor alias mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_alias_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure successor alias param root" \
+  "$FIXTURE_DIR/revise_bad_closure_successor_alias_param.cat" \
+  "error[CAT0202]"
+run_check_pass "anchor fn ref payload" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_anchor_fn_ref_native.cat"
+run_check_fail "anchor fn ref claim twice" \
+  "$FIXTURE_DIR/revise_bad_anchor_fn_ref_claim_twice.cat" \
+  "error[CAT0202]"
+run_check_fail "set fn key staged" \
+  "$FIXTURE_DIR/revise_bad_set_fn_key.cat" \
+  "whether two closures are the same key is not decided"
+run_check_pass "closure maker tuple together" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_maker_tuple_native.cat"
+run_check_fail "closure maker tuple mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_tuple_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure maker tuple destructure apart" \
+  "$FIXTURE_DIR/revise_bad_closure_maker_tuple_destructure.cat" \
+  "Cannot destructure a maker and its result apart"
+run_check_fail "tuple destructure mutate then call" \
+  "$FIXTURE_DIR/revise_bad_tuple_destructure_mutate_call.cat" \
+  "error[CAT0202]"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \
   "error[CAT0114]"
