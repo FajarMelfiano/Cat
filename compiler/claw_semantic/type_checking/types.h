@@ -585,7 +585,15 @@ struct ClaimEffectSummary {
 // module boundary. All operations are deterministic:
 // maps/sets order the roots and dependencies, and
 // dispatch terms deduplicate by their canonical key.
-inline constexpr size_t kMaxClaimDepth = 16;
+// Claim depths saturate at this cap instead of
+// dropping: a claim deeper than the cap is recorded
+// at the cap, so a full invocation beside a live
+// handle still rejects. Saturation is conservative
+// only for a partial invocation that stops exactly
+// at the cap while the claim sits deeper; the cap
+// is far past ordinary nesting so that shape stays
+// exact for realistic programs.
+inline constexpr size_t kMaxClaimDepth = 64;
 FnClaimSummary unknownClaimSummary();
 void unionClaimSummary(FnClaimSummary& target,
                        const FnClaimSummary& source);

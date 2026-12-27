@@ -1,0 +1,20 @@
+// A claiming closure returned from a statement-`if`
+// branch, with a plain closure on the fallthrough,
+// still claims the static Pool when called beside a
+// live handle of the same Pool: CAT0202 at check
+// instead of passing check/build/validate/llvm and
+// panicking `already taken` at runtime. The branch
+// return is a function return, not a discarded
+// branch tail value.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn make(flag: Bool) -> fn() -> USize {
+    if flag { return || claim_len() }
+    return || (7 as USize)
+}
+fn main() -> Int32 {
+    val f = make(true)
+    var p = pool.take()
+    println(f() + p.len())
+    return 0
+}

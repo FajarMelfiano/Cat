@@ -1,0 +1,12 @@
+// The same 70-deep nested claiming closure with no
+// live handle claims the Pool exactly once and stays
+// accepted: unknown summary is conservative only
+// beside a live claim, never a blanket rejection.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn sink[T](_: T) -> USize { return 1 }
+fn main() -> Int32 {
+    val f = || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || claim_len()
+    println(sink(f()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()))
+    return 0
+}

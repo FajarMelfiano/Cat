@@ -47,7 +47,7 @@ struct EffectKey {
 };
 
 std::string summaryEncode(const FnClaimSummary& summary, int depth) {
-    if (depth > 32) {
+    if (depth > 512) {
         return "<deep>";
     }
     std::string key = summary.unknown ? "U" : "K";
@@ -1415,7 +1415,6 @@ private:
                 claimSummaryAtPath(inputs[input].claim, path);
             if (place.unknown) {
                 prov.event.unknown = true;
-                continue;
             }
             bool resolvedAny = false;
             if (const auto pathIt = place.claims.find("");
@@ -1449,12 +1448,48 @@ private:
                         const int innerDelta = innerDep.delta;
                         innerDep.delta =
                             delta + innerDelta - 1;
-                        prov.event.paramDeps[""][1].insert(
-                            std::move(innerDep));
                         EffectKey key;
                         key.kind = EffectKey::Kind::Param;
                         key.dep = {innerPath, inner,
                                    delta + innerDelta};
+                        if (innerDep.args.empty() &&
+                            innerDep.identityPlaceholder &&
+                            inner == input) {
+                            // The input is this parameter
+                            // itself (`call_with2(g, f)`
+                            // forwarding to
+                            // `call_with(g, f)`): invoking
+                            // it with the recorded
+                            // arguments is invoking the
+                            // seed with them, substituted
+                            // into this namespace. Dropping
+                            // them exported a dispatch
+                            // invoked with nothing.
+                            const auto argsIt =
+                                effects.paramArgs.find(dep);
+                            if (argsIt !=
+                                    effects.paramArgs.end() &&
+                                !argsIt->second.empty()) {
+                                std::vector<FnClaimSummary>
+                                    inputSummaries;
+                                for (const Provenance& inputProv :
+                                     inputs) {
+                                    inputSummaries.push_back(
+                                        inputProv.claim);
+                                }
+                                for (const FnClaimSummary& arg :
+                                     argsIt->second.front()) {
+                                    innerDep.args.push_back(
+                                        applyClaimSummary(
+                                            arg, inputSummaries,
+                                            &bindings));
+                                }
+                                key.args = innerDep.args;
+                                key.argsRecorded = true;
+                            }
+                        }
+                        prov.event.paramDeps[""][1].insert(
+                            std::move(innerDep));
                         addEventCount(prov, key, liveMax);
                     }
                 }
@@ -1501,7 +1536,6 @@ private:
                                 deps, invocationArgs);
                         if (composed.unknown) {
                             prov.event.unknown = true;
-                            continue;
                         }
                         resolvedAny = true;
                         unionClaimSummary(prov.event, composed);
