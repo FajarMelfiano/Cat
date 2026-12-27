@@ -1422,17 +1422,24 @@ private:
     std::vector<BorrowToken> pendingAggregateTransferTokens;
     void markAggregateTransfers(
         const std::vector<Expr*>& elements);
-    // Plain maker move (`val m2 = m` / `m2 = m`) while a
-    // derived result closure still borrows the maker
-    // environment: the move transfers the environment to
-    // the new binding exactly as the aggregate transfer
-    // does, and the derived guard retargets to that
-    // binding, so consuming/assigning/returning it while
-    // the result lives still conflicts and the source
-    // releases at the result's last use. Marked before
-    // the value is checked (the consume conflict is
-    // exempted through aggregateTransferIdents), applied
-    // once the target binding state exists.
+    // Plain maker move (`val m2 = m` / `m2 = m`) or wrap
+    // of a guarded heap-stable element into an aggregate
+    // literal binding (`val holder = Some(m)`,
+    // `Holder { m: m }`, `Anchor.new(m)`, `(m, 1)`,
+    // `[m]`) while a derived result closure still
+    // borrows the element: the move transfers the
+    // element to the new binding exactly as the
+    // aggregate transfer does, and the derived guard
+    // retargets to that binding, so
+    // consuming/assigning/returning it while the result
+    // lives still conflicts and the source releases at
+    // the result's last use. A target in a narrower
+    // scope than the carrier qualifies only outside a
+    // loop, with exitScope rejecting a carrier used
+    // after the target drops. Marked before the value
+    // is checked (the consume conflict is exempted
+    // through aggregateTransferIdents), applied once
+    // the target binding state exists.
     struct PlainMakerTransfer {
         BorrowToken token;
         std::string targetName;
@@ -1448,21 +1455,44 @@ private:
     // Sequential container store of a guarded element
     // (`makers.push(m)` before `f`'s last call, then
     // `results.push(f)`): the element is not dropped or
-    // changed, it moves into a local container that
-    // outlives the carrier, so each shared guard token
-    // on the element retargets its root to the container
-    // binding (see BorrowToken::storedElementGuard) and
-    // the move itself is exempted through
+    // changed, it moves into a container, so each shared
+    // guard token on the element retargets its root to
+    // the container binding (see
+    // BorrowToken::storedElementGuard) and the move
+    // itself is exempted through
     // aggregateTransferIdents. Only a heap-stable element
     // type (Fn/Anchor/String/Vec/Queue/Map/Set/Arena)
-    // whose move cannot stale a captured view, a growth
-    // store (`push`/`alloc`, never `try_push`/`insert`/
-    // `replace`, which can hand the element back or drop
-    // an old one), and a container proven local at or
-    // outside the carrier's scope qualify; anything else
-    // keeps the ordinary move conflict.
+    // whose move cannot stale a captured view and a
+    // growth store qualify: `push`/`alloc` keep the
+    // element in the container, and `try_push` keeps it
+    // in the container or hands it back in the bound
+    // result binding, so the guard retargets to both
+    // (pendingTryPushTransfers, applied when the result
+    // binding is defined). `insert`/`replace` can drop
+    // or hand out an old element and keep the ordinary
+    // move conflict. The container is a proven local
+    // place (an inner-scope container only outside a
+    // loop, with exitScope rejecting a carrier used
+    // after the container drops) or a direct parameter
+    // container whose carrier provably does not escape
+    // this frame; anything else keeps the conflict.
     void markStoredSiblingTransfer(CallExpr* call,
                                    Expr* arg);
+    struct TryPushTransfer {
+        const Expr* call = nullptr;
+        std::vector<BorrowToken> guards;
+    };
+    std::vector<TryPushTransfer> pendingTryPushTransfers;
+    void applyTryPushTransfers(const Expr* value,
+                               const std::string& targetName);
+    // The `try_push` call whose result the enclosing
+    // bind/assign directly binds, set only while that
+    // value is checked: a sibling `try_push` qualifies
+    // only there, where the handed-back element lands
+    // in a named binding the guard can retarget to. A
+    // pick scrutinee, return, or nested temporary keeps
+    // the ordinary move conflict.
+    const Expr* expectedTryPushCall = nullptr;
     // >0 while acquiring the deferred receiver borrow of
     // a growth store (`push`/`alloc`): that borrow is
     // exempt from stored-element guards on the receiver
@@ -2136,6 +2166,20 @@ private:
                          bool isConsume);
     void checkCallExpr(CallExpr* call);
     void consumePatternSource(const Expr* expr);
+    // Stored-element guards rooted at a pick/destructure
+    // scrutinee (`pick holder { Some(m2) ... }` where
+    // `holder` adopted a guarded sibling): consuming
+    // the scrutinee transfers the element to the
+    // payload binding, so the guard is saved here at
+    // the consume and adopted (root retargeted) by
+    // every payload binding the pattern registers;
+    // consuming a payload before the carrier's last
+    // use then conflicts exactly as consuming the
+    // scrutinee would. Cleared when the pick/bind
+    // statement finishes registering its branches.
+    std::vector<BorrowToken> pendingPickStoredGuards;
+    void adoptPendingPickStoredGuards(
+        const std::string& targetName);
     // True when this pick branch actually moves/drops an
     // owned payload out of the scrutinee: a variant whose
     // payload contains owned storage, or a catch-all

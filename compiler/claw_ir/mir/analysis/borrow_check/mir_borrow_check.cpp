@@ -3275,6 +3275,35 @@ MirBorrowCheckResult checkMirBorrows(
                              .count(borrowKey))) {
                         continue;
                     }
+                    // Growth of the adopter container
+                    // (`makers.push(other)` after
+                    // `makers.push(m)`): no element
+                    // drops, so the stored maker's
+                    // environment slot a sibling borrows
+                    // survives; a Span/view root is not a
+                    // placeRoot and still conflicts with
+                    // the reallocation.
+                    if ((event.kind == MirEventKind::Mutate ||
+                         event.kind ==
+                             MirEventKind::BorrowMut) &&
+                        event.growthMutate) {
+                        bool envSlotRoot = false;
+                        for (const Root& root : borrowRoots) {
+                            if (!root.placeRoot) {
+                                continue;
+                            }
+                            envSlotRoot = envSlotRoot ||
+                                root.key == event.key;
+                            for (const Root& eventRoot :
+                                 eventRoots) {
+                                envSlotRoot = envSlotRoot ||
+                                    eventRoot.key == root.key;
+                            }
+                        }
+                        if (envSlotRoot) {
+                            continue;
+                        }
+                    }
                     // Plain maker move (`val m2 = m`): the
                     // environment slot transfers to the new
                     // plain binding and the borrower's root
@@ -3283,6 +3312,26 @@ MirBorrowCheckResult checkMirBorrows(
                     // derived result. A move rooted at a
                     // storage owner (a Span over a Vec) has
                     // no placeRoot and still conflicts.
+                    // Stored-element move: a heap-stable
+                    // element moving into aggregate or
+                    // container storage keeps its buffer
+                    // address, so a sibling borrowing it
+                    // is not separated from its
+                    // environment; the frontend guard on
+                    // the adopter decides drop/consume
+                    // before the carrier's last use.
+                    if (event.kind == MirEventKind::Move &&
+                        event.storedElementMove &&
+                        !event.aggregateDest.empty()) {
+                        bool elementRoot = false;
+                        for (const Root& root : borrowRoots) {
+                            elementRoot = elementRoot ||
+                                root.key == event.key;
+                        }
+                        if (elementRoot) {
+                            continue;
+                        }
+                    }
                     if (event.kind == MirEventKind::Move &&
                         !event.plainDest.empty() &&
                         event.plainDestFnValue) {

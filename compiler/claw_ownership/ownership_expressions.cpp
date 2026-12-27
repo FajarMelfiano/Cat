@@ -201,6 +201,9 @@ void OwnershipChecker::checkPickExpr(
     PickExpr* pickExpr, Expr* expr, bool isConsume) {
     const size_t pickClosureFrameDepth =
         pendingClosureCaptureFrames.size();
+    const auto savedPickStoredGuards =
+        pendingPickStoredGuards;
+    pendingPickStoredGuards.clear();
     checkExpr(pickExpr->value.get(), false);
     const ResolvedType pickedType = typeOfExpr(pickExpr->value.get());
     if (pickedType.name == "Tuple" && std::any_of(pickExpr->branches.begin(), pickExpr->branches.end(), [](const PickBranch& branch) {
@@ -581,6 +584,7 @@ void OwnershipChecker::checkPickExpr(
         scrutineeCarrierKey.rfind("$pick-scrutinee-", 0) == 0) {
         releaseClosureCaptureTokens(scrutineeCarrierKey);
     }
+    pendingPickStoredGuards = savedPickStoredGuards;
     return;
 }
 

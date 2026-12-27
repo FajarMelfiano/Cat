@@ -856,6 +856,11 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                                  sourceState.activeBorrows) {
                                 const std::string& root =
                                     active.rootBindingIdentity;
+                                if (active.storedElementGuard) {
+                                    pendingPickStoredGuards
+                                        .push_back(active);
+                                    continue;
+                                }
                                 if (active.carrierBindingKey ==
                                         sourceState
                                             .backendBindingKey &&
@@ -1067,6 +1072,12 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
                         }
                     }
                 }
+                for (const PatternBinding& binding :
+                     bindings) {
+                    adoptPendingPickStoredGuards(
+                        binding.name);
+                }
+                pendingPickStoredGuards.clear();
                 if (bind->value) {
                     for (const PatternBinding& binding :
                          bindings) {
@@ -1113,7 +1124,14 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                         : scopeStack.size() - 1,
                     false);
             }
-            checkExpr(bind->value.get(), consumeInitializer);
+            {
+                const Expr* savedTryPush =
+                    expectedTryPushCall;
+                expectedTryPushCall = bind->value.get();
+                checkExpr(bind->value.get(),
+                          consumeInitializer);
+                expectedTryPushCall = savedTryPush;
+            }
             if (!pathReachable) {
                 return;
             }
@@ -1221,6 +1239,8 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                                bind->backendBindingKey,
                                bindingType);
         applyPlainMakerTransfers(bind->name);
+        applyTryPushTransfers(bind->value.get(),
+                              bind->name);
         return;
     }
 
@@ -1270,7 +1290,11 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 const bool consumeValue = assignedValueType.isOwned() &&
                     (!isBorrowCarrierType(it->second.type) ||
                      writeThroughValue);
+                const Expr* savedTryPush =
+                    expectedTryPushCall;
+                expectedTryPushCall = assign->value.get();
                 checkExpr(assign->value.get(), consumeValue);
+                expectedTryPushCall = savedTryPush;
             } else if (assign->value) {
                 checkExpr(assign->value.get(), assignedValueType.isOwned());
             }
@@ -1558,6 +1582,8 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     }
                 }
                 applyPlainMakerTransfers(ident->name);
+                applyTryPushTransfers(assign->value.get(),
+                                      ident->name);
                 state.storageState = StorageState::Initialized;
                 if (!writeThroughCarrier) {
                     state.isStaticBorrow = isStaticBorrowExpr(assign->value.get());
@@ -2211,6 +2237,9 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
     if (auto* pick = dynamic_cast<PickStmt*>(stmt)) {
         const size_t pickClosureFrameDepth =
             pendingClosureCaptureFrames.size();
+        const auto savedPickStoredGuards =
+            pendingPickStoredGuards;
+        pendingPickStoredGuards.clear();
         checkExpr(pick->value.get(), false);
 
         const ResolvedType pickedType = typeOfExpr(pick->value.get());
@@ -2491,6 +2520,7 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             scrutineeCarrierKey.rfind("$pick-scrutinee-", 0) == 0) {
             releaseClosureCaptureTokens(scrutineeCarrierKey);
         }
+        pendingPickStoredGuards = savedPickStoredGuards;
         return;
     }
 

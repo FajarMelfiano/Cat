@@ -1690,6 +1690,17 @@ ADMITTED = {
         FIXTURES
         / "revise_claim_depth_partial_legal_native.cat",
         "1\n"),
+    # Integrasi40 false-reject: guarded sibling wrap
+    # into aggregate bindings, parameter/inner-scope
+    # container store, bound `try_push`, view-capture
+    # owner store, and tuple carrier last-use release;
+    # exact in both modes.
+    "pair-wrap-store-native": (
+        FIXTURES / "revise_pair_wrap_store_native.cat",
+        "true\ntrue\n0\ntrue\ntrue\ntrue\ntrue\n"
+        "true\ntrue\n7\ntrue\ntrue\ntrue\n0\ntrue\n"
+        "true\ntrue\n0\ntrue\ntrue\n0\ntrue\nabcd\n"
+        "1\n3\n2\n4\ntrue\nabcd\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

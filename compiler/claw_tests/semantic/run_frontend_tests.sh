@@ -4579,6 +4579,47 @@ run_check_fail "pair store inner scope" \
 run_check_fail "pair reassemble return single" \
   "$FIXTURE_DIR/revise_bad_pair_reassemble_return_single.cat" \
   "error[CAT0202]"
+# Integrasi40 false-reject: a guarded sibling wraps
+# into an aggregate binding, stores into a parameter
+# or inner-scope container or a bound `try_push`
+# result, a view-capture owner stores into a
+# container, and a tuple carrier's guard ends at its
+# last projection call (native fixture); consuming
+# the adopting aggregate/element, popping the
+# parameter container, returning/storing out the
+# sibling, calling it after the inner drop, dropping
+# the view owner's container, consuming the
+# handed-back element, and mutating before the tuple
+# call stay CAT0202.
+run_check_pass "pair wrap store" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_pair_wrap_store_native.cat"
+run_check_fail "pair wrap consume holder" \
+  "$FIXTURE_DIR/revise_bad_pair_wrap_consume_holder.cat" \
+  "error[CAT0202]"
+run_check_fail "pair wrap pick consume" \
+  "$FIXTURE_DIR/revise_bad_pair_wrap_pick_consume.cat" \
+  "error[CAT0202]"
+run_check_fail "pair param pop" \
+  "$FIXTURE_DIR/revise_bad_pair_param_pop.cat" \
+  "error[CAT0202]"
+run_check_fail "pair param return sibling" \
+  "$FIXTURE_DIR/revise_bad_pair_param_return_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "pair inner store out" \
+  "$FIXTURE_DIR/revise_bad_pair_inner_store_out.cat" \
+  "error[CAT0202]"
+run_check_fail "view capture drop container" \
+  "$FIXTURE_DIR/revise_bad_view_capture_drop_container.cat" \
+  "error[CAT0202]"
+run_check_fail "pair try push consume back" \
+  "$FIXTURE_DIR/revise_bad_pair_try_push_consume_back.cat" \
+  "error[CAT0202]"
+run_check_fail "tuple carrier mutate call" \
+  "$FIXTURE_DIR/revise_bad_tuple_carrier_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "pair wrap inner after" \
+  "$FIXTURE_DIR/revise_bad_pair_wrap_inner_after.cat" \
+  "error[CAT0202]"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \
   "error[CAT0114]"

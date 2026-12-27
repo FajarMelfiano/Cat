@@ -1,0 +1,23 @@
+// Returning the sibling closure while its element
+// lives in a parameter container would let the
+// caller drop the element and then call it: CAT0202.
+fn use_pair(p: (fn() -> fn() -> Bool, fn() -> Bool), makers: ref mut Vec[fn() -> fn() -> Bool]) -> fn() -> Bool {
+    val (m, f) = p
+    makers.push(m)
+    return f
+}
+fn make_show(text: ref String) -> fn() -> Bool { return move || text.as_str() == "abcd" }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    val g = use_pair((m, f), ref mut makers)
+    val dropped = makers.pop()
+    pick dropped {
+        Some(h) { println(h()()) }
+        None { println(false) }
+    }
+    println(g())
+    return 0
+}

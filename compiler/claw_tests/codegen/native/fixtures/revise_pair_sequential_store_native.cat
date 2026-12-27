@@ -6,9 +6,11 @@
 // other element may still borrow its environment.
 // Two Vecs, one shared Vec, an Arena alloc, and an
 // Anchor sibling are exact; dropping or mutating the
-// container before the sibling's last call, storing
-// into an inner-scope or parameter container, and
-// `try_push` stay CAT0202 (bad fixtures). Reassembling
+// container before the sibling's last call stays
+// CAT0202 (bad fixtures). Inner-scope and parameter
+// containers and a bound `try_push` result are exact
+// under their guard conditions since integrasi40
+// (`revise_pair_wrap_store_native.cat`). Reassembling
 // the pair into a returned tuple/shape forwards the
 // parameter provenance, and `return None` beside
 // `return Some(f)` is proven. Exact debug and release.

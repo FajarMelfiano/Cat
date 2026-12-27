@@ -304,6 +304,19 @@ std::optional<MirEventKind> plainCopyOutKind(
     return std::nullopt;
 }
 
+bool heapStableElementType(const std::string& type) {
+    static const char* const prefixes[] = {
+        "fn(", "Anchor[", "String", "Vec[", "Queue[",
+        "Map[", "Set[", "Arena[",
+    };
+    for (const char* prefix : prefixes) {
+        if (type.rfind(prefix, 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 std::vector<MirOperandEvent> mirInstEvents(
@@ -406,6 +419,8 @@ std::vector<MirOperandEvent> mirInstEvents(
                 store->object.bindingKey.empty()
                     ? store->object.text
                     : store->object.bindingKey;
+            out.events.back().storedElementMove =
+                heapStableElementType(store->value.type);
         }
         // View-shape literal fields (`Parser { input: ref[s]
         // source }`): the aggregate value holds each field
@@ -471,6 +486,8 @@ std::vector<MirOperandEvent> mirInstEvents(
                 store->object.bindingKey.empty()
                     ? store->object.text
                     : store->object.bindingKey;
+            out.events.back().storedElementMove =
+                heapStableElementType(store->value.type);
         }
         // Storing a closure/carrier element joins its
         // provenance into the container place, like a field
@@ -630,6 +647,15 @@ std::vector<MirOperandEvent> mirInstEvents(
             out.value(choice->payloads[i], Context::Consume,
                       MirPlaceKind::Unknown, {}, {},
                       plainCopyOutKind(choice->payloads[i], plainPayload));
+            if (!out.events.empty() &&
+                out.events.back().kind ==
+                    MirEventKind::Move) {
+                out.events.back().aggregateDest =
+                    choice->result;
+                out.events.back().storedElementMove =
+                    heapStableElementType(
+                        choice->payloads[i].type);
+            }
         }
         // Some(view) / Ok(ref x): the carrier result holds the
         // payload's borrow. Several borrow payloads would need
@@ -687,6 +713,11 @@ std::vector<MirOperandEvent> mirInstEvents(
                 out.value(receiver, Context::Read);
                 out.simple(MirEventKind::Mutate, receiver.bindingKey,
                            receiver.text, receiver.placeKind);
+                out.events.back().growthMutate =
+                    tag == "Vec.push" ||
+                    tag == "Vec.try_push" ||
+                    tag == "Queue.push" ||
+                    tag == "Queue.try_push";
             } else {
                 if (stats &&
                     call->receiverParamKind == MirPlaceKind::Unknown &&
@@ -697,6 +728,13 @@ std::vector<MirOperandEvent> mirInstEvents(
                 }
                 out.value(receiver, Context::CallArg,
                           call->receiverParamKind);
+                if (!out.events.empty()) {
+                    out.events.back().growthMutate =
+                        tag == "Arena.alloc" ||
+                        tag == "Arena.try_alloc" ||
+                        tag == "Pool.alloc" ||
+                        tag == "Pool.try_alloc";
+                }
             }
         }
         const MirFunction* callee = nullptr;
@@ -724,6 +762,38 @@ std::vector<MirOperandEvent> mirInstEvents(
                 ++stats->untrackedCallArgs;
             }
             out.value(arg, Context::CallArg, paramKind);
+            const std::string tag =
+                call->builtinTag.value_or("");
+            const bool storingBuiltin =
+                tag == "Vec.push" ||
+                tag == "Vec.try_push" ||
+                tag == "Queue.push" ||
+                tag == "Queue.try_push" ||
+                tag == "Arena.alloc" ||
+                tag == "Arena.try_alloc" ||
+                tag == "Pool.alloc" ||
+                tag == "Pool.try_alloc" ||
+                tag == "Anchor.new" ||
+                tag == "Vec.literal";
+            if (storingBuiltin && !out.events.empty() &&
+                out.events.back().kind ==
+                    MirEventKind::Move &&
+                heapStableElementType(arg.type)) {
+                out.events.back().storedElementMove = true;
+                if (call->builtinReceiver.has_value() &&
+                    tag != "Anchor.new" &&
+                    tag != "Vec.literal") {
+                    out.events.back().aggregateDest =
+                        call->builtinReceiver
+                                ->bindingKey.empty()
+                            ? call->builtinReceiver->text
+                            : call->builtinReceiver
+                                  ->bindingKey;
+                } else if (call->result.has_value()) {
+                    out.events.back().aggregateDest =
+                        *call->result;
+                }
+            }
         }
         if (call->result.has_value() &&
             (call->borrowSourceArg.has_value() || call->borrowFromReceiver)) {

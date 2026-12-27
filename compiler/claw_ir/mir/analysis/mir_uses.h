@@ -184,6 +184,29 @@ struct MirOperandEvent {
     // (not a container holding one), so a plain-destination
     // move transfers its environment slot.
     bool plainDestFnValue = false;
+    // Move only: a heap-stable element (Fn, Anchor,
+    // String, Vec, Queue, Map, Set, Arena) moving into
+    // aggregate/container storage named by aggregateDest
+    // (field/index store, choice payload, Vec/Queue
+    // push/try_push, Arena/Pool alloc/try_alloc,
+    // Anchor.new, Vec literal). The element's heap
+    // buffer/environment does not move, so a sibling
+    // closure borrowing it stays valid; the frontend
+    // stored-element guard freezes the adopter until
+    // the carrier's last use, exactly as the plain
+    // maker move relies on its retargeted guard. A
+    // user-call argument, return, or replace/insert
+    // (which may drop a previous element) sets no such
+    // move and stays a separation.
+    bool storedElementMove = false;
+    // Mutate only: growth of the receiver container
+    // (Vec/Queue push/try_push) copies headers and
+    // drops no element, so it does not destroy a
+    // stored element's environment slot a sibling
+    // closure borrows (placeRoot root). It still
+    // reallocates the buffer a Span/view borrows, so
+    // only the placeRoot exemption applies.
+    bool growthMutate = false;
 };
 
 // Coverage counters for the shapes classification could not

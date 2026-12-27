@@ -469,34 +469,24 @@ void appendDropForValue(
     const std::string& bindingKey,
     bool conditional,
     bool afterConsume) {
-    if (type.name == "Tuple" && conditional) {
-        // One conditional drop of the whole tuple: splitting into
-        // field drops would read fields out of storage that may
-        // never have been initialized. The backend drop glue
-        // recurses into the fields inside the flag branch.
+    if (type.name == "Tuple") {
+        // One drop of the whole tuple: the backend drop
+        // glue recurses into the fields (inside the flag
+        // branch when conditional, where splitting would
+        // read fields out of storage that may never have
+        // been initialized). Splitting the unconditional
+        // drop into field extraction drops made the
+        // tuple binding look used at scope exit in the
+        // MIR borrow gate, so a tuple carrier's last use
+        // never released its capture guard and mutating
+        // the captured owner after the last call was a
+        // false CAT0202; a shape carrier drops whole and
+        // was exact.
         if (type.isOwned()) {
             appendInst(
                 context, blockIndex,
-                MirDropInst{name, type.describeQualified(), bindingKey, true});
-        }
-        return;
-    }
-    if (type.name == "Tuple") {
-        for (size_t i = 0; i < type.params.size(); ++i) {
-            const ResolvedType& fieldType = type.params[i];
-            if (!hasOwnedTupleField(fieldType)) {
-                continue;
-            }
-            const std::string fieldName = context.tempName();
-            appendInst(
-                context,
-                blockIndex,
-                MirFieldInst{
-                    fieldName,
-                    MirValue{name, type.describeQualified(), false, false, bindingKey, {}, mirPlaceKind(&type)},
-                    std::to_string(i),
-                    fieldType.describeQualified()});
-            appendDropForValue(context, blockIndex, fieldName, fieldType);
+                MirDropInst{name, type.describeQualified(), bindingKey, conditional,
+                            afterConsume});
         }
         return;
     }

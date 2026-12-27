@@ -56,6 +56,108 @@ void OwnershipChecker::exitScope() {
         }
     }
 
+    // A stored-element guard rooted at a binding of
+    // this frame (`makers.push(m)` / `val holder =
+    // Some(m)` in an inner scope while `f` may borrow
+    // `m`) drops its element at this scope exit. That
+    // is exact only when the carrier binding drops
+    // with this frame or is provably not used again
+    // after the block: a later use of the same carrier
+    // binding (before any rebind kill of it), or a
+    // carrier this frame cannot name (stored out
+    // through a parameter place), would call the
+    // carrier after its element dropped. The mark
+    // sites admit the narrower-scope form only outside
+    // a loop, so no back edge can re-enter a use the
+    // event order places before this exit.
+    {
+        std::unordered_set<std::string> frameIdentities;
+        for (const auto& binding : frame.bindings) {
+            frameIdentities.insert(binding.bindingIdentity);
+        }
+        std::optional<size_t> blockEnd;
+        if (frame.block) {
+            const auto contextIt =
+                carrierContexts.find(frame.block);
+            if (contextIt != carrierContexts.end()) {
+                blockEnd = contextIt->second.endSequence;
+            }
+        }
+        for (const auto& binding : frame.bindings) {
+            const auto current = varStates.find(binding.name);
+            if (current == varStates.end() ||
+                current->second.bindingIdentity !=
+                    binding.bindingIdentity) {
+                continue;
+            }
+            for (const BorrowToken& active :
+                 current->second.activeBorrows) {
+                if (!active.storedElementGuard ||
+                    active.carrierBindingKey.empty() ||
+                    active.carrierBindingKey ==
+                        current->second.backendBindingKey) {
+                    continue;
+                }
+                const TrackedVar* carrier = nullptr;
+                std::string carrierName;
+                for (const auto& [name, state] : varStates) {
+                    if (state.backendBindingKey ==
+                        active.carrierBindingKey) {
+                        carrier = &state;
+                        carrierName = name;
+                        break;
+                    }
+                }
+                bool carrierDropsHere =
+                    carrier != nullptr &&
+                    frameIdentities.count(
+                        carrier->bindingIdentity) != 0;
+                if (carrierDropsHere) {
+                    continue;
+                }
+                bool usedAfter = carrier == nullptr;
+                if (carrier != nullptr && blockEnd.has_value()) {
+                    const auto eventsIt =
+                        carrierEventsByName.find(carrierName);
+                    if (eventsIt !=
+                        carrierEventsByName.end()) {
+                        bool killed = false;
+                        for (const auto& event :
+                             eventsIt->second) {
+                            if (event.sequence <
+                                    *blockEnd ||
+                                event.bindingKey !=
+                                    active
+                                        .carrierBindingKey) {
+                                continue;
+                            }
+                            if (event.kind ==
+                                CarrierEventKind::Kill) {
+                                killed = true;
+                            } else if (!killed) {
+                                usedAfter = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (usedAfter) {
+                    reportError(
+                        frame.block,
+                        "Cannot drop `" + binding.name +
+                            "` here while a closure that "
+                            "borrows the value stored in it "
+                            "is still used afterwards. "
+                            "Hint: finish using the closure "
+                            "inside this scope, or declare `" +
+                            binding.name +
+                            "` outside it so the stored "
+                            "value outlives the closure.");
+                }
+            }
+        }
+    }
+
     std::vector<DropAction> drops;
     for (auto it = frame.bindings.rbegin(); it != frame.bindings.rend(); ++it) {
         auto current = varStates.find(it->name);
