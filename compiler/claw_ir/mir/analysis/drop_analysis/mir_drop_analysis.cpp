@@ -1,6 +1,8 @@
 #include "claw_ir/mir/analysis/drop_analysis/mir_drop_analysis.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -448,41 +450,71 @@ MirDropAnalysisResult analyzeMirDrops(
     sink.bindings = &bindings;
     sink.findings = &result.findings;
 
-    // Forward fixpoint in reverse postorder; unreachable blocks are
-    // skipped (validation already notes them) so dead code cannot
-    // manufacture definite findings.
-    bool changed = true;
-    while (changed) {
-        changed = false;
-        for (const size_t blockIndex : cfg.reversePostOrder) {
-            if (!hasInState[blockIndex]) {
+    // Forward fixpoint as a worklist in reverse-postorder
+    // order; unreachable blocks are skipped (validation
+    // already notes them) so dead code cannot manufacture
+    // definite findings. Re-transferring every block per
+    // round propagated state one nesting level per round
+    // through nested scans (blocks and bindings both grow
+    // with depth, so rounds made it cubic); a block is
+    // revisited only when a predecessor edge actually
+    // changed its entry state. The transfer is monotone
+    // (each binding's output is a constant define/drop or
+    // its input bits) and joins only add bits, so chaotic
+    // iteration reaches the same fixpoint as the rounds.
+    std::vector<size_t> rpoPosition(count, count);
+    for (size_t i = 0; i < cfg.reversePostOrder.size(); ++i) {
+        rpoPosition[cfg.reversePostOrder[i]] = i;
+    }
+    std::vector<std::pair<size_t, size_t>> worklist;
+    std::vector<char> queued(count, 0);
+    const auto enqueue = [&](size_t block) {
+        if (block < count && cfg.reachable[block] &&
+            !queued[block]) {
+            queued[block] = 1;
+            worklist.emplace_back(rpoPosition[block], block);
+            std::push_heap(worklist.begin(), worklist.end(),
+                           std::greater<>());
+        }
+    };
+    enqueue(0);
+    while (!worklist.empty()) {
+        std::pop_heap(worklist.begin(), worklist.end(),
+                      std::greater<>());
+        const size_t blockIndex = worklist.back().second;
+        worklist.pop_back();
+        queued[blockIndex] = 0;
+        if (!hasInState[blockIndex]) {
+            continue;
+        }
+        sink.block = &fn.blocks[blockIndex];
+        std::unordered_map<size_t, StateMap> trySnapshots;
+        const StateMap endState = transferBlock(
+            sink, fn.blocks[blockIndex], inState[blockIndex], index, trySnapshots);
+        for (const size_t edgeIndex : cfg.successors[blockIndex]) {
+            const MirEdge& edge = cfg.edges[edgeIndex];
+            if (!edge.to.has_value() || !cfg.reachable[*edge.to]) {
                 continue;
             }
-            sink.block = &fn.blocks[blockIndex];
-            std::unordered_map<size_t, StateMap> trySnapshots;
-            const StateMap endState = transferBlock(
-                sink, fn.blocks[blockIndex], inState[blockIndex], index, trySnapshots);
-            for (const size_t edgeIndex : cfg.successors[blockIndex]) {
-                const MirEdge& edge = cfg.edges[edgeIndex];
-                if (!edge.to.has_value() || !cfg.reachable[*edge.to]) {
-                    continue;
-                }
-                const StateMap flowing =
-                    edgeState(fn, edge, endState, index, trySnapshots);
-                StateMap& target = inState[*edge.to];
-                if (!hasInState[*edge.to]) {
-                    target = flowing;
-                    hasInState[*edge.to] = true;
+            const StateMap flowing =
+                edgeState(fn, edge, endState, index, trySnapshots);
+            StateMap& target = inState[*edge.to];
+            if (!hasInState[*edge.to]) {
+                target = flowing;
+                hasInState[*edge.to] = true;
+                enqueue(*edge.to);
+                continue;
+            }
+            bool changed = false;
+            for (size_t id = 0; id < flowing.size(); ++id) {
+                const uint8_t joined = target[id] | flowing[id];
+                if (joined != target[id]) {
+                    target[id] = joined;
                     changed = true;
-                    continue;
                 }
-                for (size_t id = 0; id < flowing.size(); ++id) {
-                    const uint8_t joined = target[id] | flowing[id];
-                    if (joined != target[id]) {
-                        target[id] = joined;
-                        changed = true;
-                    }
-                }
+            }
+            if (changed) {
+                enqueue(*edge.to);
             }
         }
     }

@@ -1,0 +1,22 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+share shape Claimer { share f: fn() -> USize }
+
+share fn claim_len() -> USize {
+    var handle = pool.take()
+    return handle.len()
+}
+
+share fn take_handle() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+
+share fn make_claimer() -> Claimer {
+    return Claimer { f: || claim_len() }
+}
+
+share fn evil(c: Claimer, p: ref Pool[Int32, 4]) -> USize {
+    val a = c.f()
+    return a + p.len()
+}

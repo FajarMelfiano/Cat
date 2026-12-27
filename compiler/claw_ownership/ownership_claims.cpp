@@ -717,12 +717,27 @@ Summary OwnershipChecker::claimEventSummaryIn(
                 sig->hasViewReturnSourceSummary()) {
                 return Summary{};
             }
-            // A local callee's claim effect is proven by
-            // rechecking its body at the call site, not
-            // by this summary; its return value claims
-            // only what its equation names, handled above.
+            // A local callee's claim effect names the
+            // concrete roots its body may claim when
+            // called (fnClaimRoots fixpoint), whatever
+            // its return type: a scalar-returning
+            // claimer claims exactly as a
+            // handle-returning one does. Rechecking the
+            // body at the call site still proves the
+            // symbolic remainder (parameter/dispatch
+            // dependencies this root set cannot name).
             if (fnDeclsByIdentity.contains(sig->identity)) {
-                return Summary{};
+                Summary event;
+                if (const auto found =
+                        fnClaimRoots.find(sig->identity);
+                    found != fnClaimRoots.end() &&
+                    !found->second.empty()) {
+                    event.claims[""][1] = found->second;
+                } else if (fnClaimRootsUnknown.contains(
+                               sig->identity)) {
+                    return unknownClaimSummary();
+                }
+                return event;
             }
             return unknownClaimSummary();
         }
@@ -890,24 +905,180 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
             bodyEnv.values[param.name] = std::nullopt;
             bodyEnv.views[param.name] = std::nullopt;
         }
+        // Claim events the body itself makes when this
+        // closure is called, whatever it returns: a
+        // scalar-returning claimer (`|| claim_len()`,
+        // a block that takes and returns a length)
+        // claims at depth 1 exactly as a
+        // handle-returning one does. Nested closure
+        // bodies are not walked -- their claim happens
+        // when they are called, named by their own
+        // summary -- except an immediately called
+        // literal, whose call event names it.
+        std::function<void(const BlockStmt*, Summary&)> collectBlock;
+        const std::function<void(const Expr*, Summary&)> collectExpr =
+            [&](const Expr* expr, Summary& out) {
+            if (!expr || out.unknown) {
+                return;
+            }
+            if (const auto* call =
+                    dynamic_cast<const CallExpr*>(expr)) {
+                const Summary event = claimEventSummaryIn(
+                    call, bodyEnv, depth + 1);
+                // A builtin method (`len`, `push`) makes
+                // no static claim of its own; its
+                // unproven summary must not poison the
+                // closure summary, or every scalar
+                // claimer ending in `.len()` stays
+                // unknown and unseeded. The claim routes
+                // a builtin does have (`take`, extraction)
+                // name their root in the event above.
+                const auto method =
+                    resolveMethodSignature(call->callee.get());
+                if (!event.unknown ||
+                    !(method.has_value() && method->isBuiltin)) {
+                    unionClaimSummary(out, event);
+                }
+                if (!dynamic_cast<const ClosureExpr*>(
+                        call->callee.get())) {
+                    collectExpr(call->callee.get(), out);
+                }
+                for (const auto& arg : call->args) {
+                    collectExpr(arg.get(), out);
+                }
+                return;
+            }
+            if (dynamic_cast<const ClosureExpr*>(expr)) {
+                return;
+            }
+            if (const auto* binary =
+                    dynamic_cast<const BinaryExpr*>(expr)) {
+                collectExpr(binary->left.get(), out);
+                collectExpr(binary->right.get(), out);
+            } else if (const auto* unary =
+                           dynamic_cast<const UnaryExpr*>(expr)) {
+                collectExpr(unary->operand.get(), out);
+            } else if (const auto* member =
+                           dynamic_cast<const MemberExpr*>(expr)) {
+                collectExpr(member->object.get(), out);
+            } else if (const auto* index =
+                           dynamic_cast<const IndexExpr*>(expr)) {
+                collectExpr(index->object.get(), out);
+                collectExpr(index->index.get(), out);
+            } else if (const auto* borrow =
+                           dynamic_cast<const BorrowExpr*>(expr)) {
+                collectExpr(borrow->target.get(), out);
+            } else if (const auto* tuple =
+                           dynamic_cast<const TupleExpr*>(expr)) {
+                for (const auto& element : tuple->elements) {
+                    collectExpr(element.get(), out);
+                }
+            } else if (const auto* array =
+                           dynamic_cast<const ArrayExpr*>(expr)) {
+                for (const auto& element : array->elements) {
+                    collectExpr(element.get(), out);
+                }
+            } else if (const auto* shape =
+                           dynamic_cast<const ShapeInitExpr*>(expr)) {
+                for (const auto& field : shape->fields) {
+                    collectExpr(field.value.get(), out);
+                }
+            } else if (const auto* fstring =
+                           dynamic_cast<const FStringExpr*>(expr)) {
+                for (const auto& part : fstring->parts) {
+                    collectExpr(part.expr.get(), out);
+                }
+            } else if (const auto* ifExpr =
+                           dynamic_cast<const IfExpr*>(expr)) {
+                collectExpr(ifExpr->condition.get(), out);
+                collectBlock(ifExpr->thenBlock.get(), out);
+                collectBlock(ifExpr->elseBlock.get(), out);
+            } else if (const auto* pick =
+                           dynamic_cast<const PickExpr*>(expr)) {
+                collectExpr(pick->value.get(), out);
+                for (const PickBranch& branch : pick->branches) {
+                    collectBlock(branch.body.get(), out);
+                }
+            }
+        };
+        collectBlock = [&](const BlockStmt* block, Summary& out) {
+            if (!block || out.unknown) {
+                return;
+            }
+            for (const auto& stmtPtr : block->statements) {
+                const Stmt* stmt = stmtPtr.get();
+                if (const auto* binding =
+                        dynamic_cast<const BindingStmt*>(stmt)) {
+                    collectExpr(binding->value.get(), out);
+                } else if (const auto* assign =
+                               dynamic_cast<const AssignStmt*>(stmt)) {
+                    collectExpr(assign->target.get(), out);
+                    collectExpr(assign->value.get(), out);
+                } else if (const auto* ret =
+                               dynamic_cast<const ReturnStmt*>(stmt)) {
+                    collectExpr(ret->value.get(), out);
+                } else if (const auto* exprStmt =
+                               dynamic_cast<const ExprStmt*>(stmt)) {
+                    collectExpr(exprStmt->expr.get(), out);
+                } else if (const auto* nested =
+                               dynamic_cast<const BlockStmt*>(stmt)) {
+                    collectBlock(nested, out);
+                } else if (const auto* scope =
+                               dynamic_cast<const ScopeStmt*>(stmt)) {
+                    collectBlock(scope->body.get(), out);
+                } else if (const auto* ifStmt =
+                               dynamic_cast<const IfStmt*>(stmt)) {
+                    collectExpr(ifStmt->condition.get(), out);
+                    collectBlock(ifStmt->thenBlock.get(), out);
+                    collectBlock(ifStmt->elseBlock.get(), out);
+                } else if (const auto* loop =
+                               dynamic_cast<const LoopStmt*>(stmt)) {
+                    collectExpr(loop->condition.get(), out);
+                    collectBlock(loop->body.get(), out);
+                } else if (const auto* scan =
+                               dynamic_cast<const ScanStmt*>(stmt)) {
+                    collectExpr(scan->iterable.get(), out);
+                    collectBlock(scan->body.get(), out);
+                } else if (const auto* tryStmt =
+                               dynamic_cast<const TryStmt*>(stmt)) {
+                    collectExpr(tryStmt->expr.get(), out);
+                    collectBlock(tryStmt->failBlock.get(), out);
+                } else if (const auto* pick =
+                               dynamic_cast<const PickStmt*>(stmt)) {
+                    collectExpr(pick->value.get(), out);
+                    for (const PickBranch& branch : pick->branches) {
+                        collectBlock(branch.body.get(), out);
+                    }
+                }
+                if (out.unknown) {
+                    return;
+                }
+            }
+        };
         std::vector<Summary> returns;
         if (closure->bodyExpr) {
             const ResolvedType resultType =
                 typeOfExpr(closure->bodyExpr.get());
+            Summary summary;
             if (typeContainsFnDeep(resultType) ||
                 resultType.isGeneric) {
-                returns.push_back(shiftedUpClaimSummary(claimSummaryIn(
-                    closure->bodyExpr.get(), bodyEnv, depth + 1)));
+                summary = shiftedUpClaimSummary(claimSummaryIn(
+                    closure->bodyExpr.get(), bodyEnv, depth + 1));
             } else if (resultType.isView() ||
                        isBorrowCarrierType(resultType)) {
-                returns.push_back(claimEventSummaryIn(
-                    closure->bodyExpr.get(), bodyEnv, depth + 1));
-            } else {
-                returns.push_back(Summary{});
+                summary = claimEventSummaryIn(
+                    closure->bodyExpr.get(), bodyEnv, depth + 1);
             }
+            Summary events;
+            collectExpr(closure->bodyExpr.get(), events);
+            unionClaimSummary(summary, events);
+            returns.push_back(std::move(summary));
         } else if (closure->bodyBlock) {
             claimEnvBlock(closure->bodyBlock.get(), bodyEnv,
                           returns, depth + 1, true);
+            Summary events;
+            collectBlock(closure->bodyBlock.get(), events);
+            returns.push_back(std::move(events));
         } else {
             return unknownClaimSummary();
         }
@@ -1983,6 +2154,8 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
     fnStoreClaimSummaries.clear();
     fnDeclsByIdentity.clear();
     fnMayClaim.clear();
+    fnClaimRoots.clear();
+    fnClaimRootsUnknown.clear();
     if (!module || !semantic) {
         return;
     }
@@ -2006,6 +2179,14 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
             fnStoreClaimSummaries[signature->identity] = {};
         }
     }
+    // Summaries and concrete claim roots feed each
+    // other: a maker returning a scalar claimer names
+    // its root only once the claimer's roots are
+    // known, and the roots scan reads closure-call
+    // summaries. Both only grow, so two rounds of the
+    // pair of fixpoints settle the mutual dependency
+    // for the shapes a body can spell.
+    for (int round = 0; round < 2; ++round) {
     for (int pass = 0; pass < 32; ++pass) {
         bool changed = false;
         for (FnDecl* fn : decls) {
@@ -2110,6 +2291,13 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
     // claim rechecks exactly these bodies.
     for (int pass = 0; pass < 32; ++pass) {
         const size_t beforePass = fnMayClaim.size();
+        size_t rootsBeforePass = 0;
+        for (const auto& [identity, roots] : fnClaimRoots) {
+            (void)identity;
+            rootsBeforePass += roots.size();
+        }
+        const size_t unknownBeforePass =
+            fnClaimRootsUnknown.size();
         for (FnDecl* fn : decls) {
             const FunctionSignature* signature =
                 semantic->lookupFunctionSignature(fn);
@@ -2118,10 +2306,12 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                 continue;
             }
             bool mayClaim = false;
+            std::set<std::string> claimRoots;
+            bool claimRootsUnknown = false;
             std::function<void(const BlockStmt*)> scanBlock;
             const std::function<void(const Expr*)> scanExpr =
                 [&](const Expr* expr) {
-                if (!expr || mayClaim) {
+                if (!expr) {
                     return;
                 }
                 if (const auto* call =
@@ -2136,6 +2326,8 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                             ident &&
                             staticPoolTypes.contains(ident->name)) {
                             mayClaim = true;
+                            claimRoots.insert(nominalTypeIdentity(
+                                moduleName, ident->name));
                             return;
                         }
                     }
@@ -2152,19 +2344,37 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                             (sig->claimEffects.has_value() &&
                              sig->claimEffects->hasEffects())) {
                             mayClaim = true;
-                            return;
+                        }
+                        claimRoots.insert(
+                            sig->viewReturnStaticClaims.begin(),
+                            sig->viewReturnStaticClaims.end());
+                        if (sig->claimEffects.has_value()) {
+                            for (const auto& [root, liveMax] :
+                                 sig->claimEffects->rootLiveMax) {
+                                (void)liveMax;
+                                claimRoots.insert(root);
+                            }
+                        }
+                        if (const auto found = fnClaimRoots.find(
+                                sig->identity);
+                            found != fnClaimRoots.end()) {
+                            claimRoots.insert(found->second.begin(),
+                                              found->second.end());
+                        }
+                        if (fnClaimRootsUnknown.contains(
+                                sig->identity)) {
+                            claimRootsUnknown = true;
                         }
                         if (const auto summary =
                                 claimSummaryForSignature(sig);
                             summary.has_value() &&
                             summary->hasClaims()) {
                             mayClaim = true;
-                            return;
                         }
                         if (!sig->contractIdentity.empty() ||
                             !sig->contractName.empty()) {
                             mayClaim = true;
-                            return;
+                            claimRootsUnknown = true;
                         }
                     } else {
                         const Summary callee =
@@ -2172,7 +2382,14 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                         if (callee.unknown || callee.hasClaims() ||
                             !callee.paramDeps.empty()) {
                             mayClaim = true;
-                            return;
+                        }
+                        if (callee.unknown) {
+                            claimRootsUnknown = true;
+                        } else {
+                            const std::set<std::string> roots =
+                                rootsAtClaimDepth(callee, 1);
+                            claimRoots.insert(roots.begin(),
+                                              roots.end());
                         }
                     }
                     scanExpr(call->callee.get());
@@ -2235,7 +2452,7 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                 }
             };
             scanBlock = [&](const BlockStmt* block) {
-                if (!block || mayClaim) {
+                if (!block) {
                     return;
                 }
                 for (const auto& stmtPtr : block->statements) {
@@ -2283,19 +2500,32 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                             scanBlock(branch.body.get());
                         }
                     }
-                    if (mayClaim) {
-                        return;
-                    }
                 }
             };
             scanBlock(fn->body.get());
             if (mayClaim) {
                 fnMayClaim.insert(signature->identity);
             }
+            if (!claimRoots.empty()) {
+                std::set<std::string>& stored =
+                    fnClaimRoots[signature->identity];
+                stored.insert(claimRoots.begin(), claimRoots.end());
+            }
+            if (claimRootsUnknown) {
+                fnClaimRootsUnknown.insert(signature->identity);
+            }
         }
-        if (fnMayClaim.size() == beforePass) {
+        size_t rootsAfterPass = 0;
+        for (const auto& [identity, roots] : fnClaimRoots) {
+            (void)identity;
+            rootsAfterPass += roots.size();
+        }
+        if (fnMayClaim.size() == beforePass &&
+            rootsAfterPass == rootsBeforePass &&
+            fnClaimRootsUnknown.size() == unknownBeforePass) {
             break;
         }
+    }
     }
 }
 
@@ -2390,7 +2620,10 @@ std::set<std::string> OwnershipChecker::heldClaimRootsOf(
     // counting it as held would reject the one legal
     // claim through it beside a different handle. Its
     // handle-carrying parts still count through the
-    // literal recursion below.
+    // literal recursion below, and a binding whose
+    // closure already captured a taken handle counts
+    // through its capture guard in the ident branch:
+    // that claim is already held, not a future claim.
     const bool callableOnly = typeContainsFnDeep(type);
     const bool mayHold = !callableOnly &&
         (type.isView() || type.isGeneric ||
@@ -2422,8 +2655,9 @@ std::set<std::string> OwnershipChecker::heldClaimRootsOf(
     if (const auto* ident =
             dynamic_cast<const IdentExpr*>(expr)) {
         const auto found = varStates.find(ident->name);
-        if (mayHold && found != varStates.end()) {
-            if (found->second.lexicalBorrow.has_value()) {
+        if (found != varStates.end()) {
+            if (mayHold &&
+                found->second.lexicalBorrow.has_value()) {
                 addToken(*found->second.lexicalBorrow);
             }
             for (const std::string& key :
@@ -2437,7 +2671,28 @@ std::set<std::string> OwnershipChecker::heldClaimRootsOf(
                     (void)ownerName;
                     for (const BorrowToken& active :
                          ownerState.activeBorrows) {
-                        if (active.carrierBindingKey == key) {
+                        if (active.carrierBindingKey != key) {
+                            continue;
+                        }
+                        // A fn-deep binding (a shape or
+                        // container of closures, a reader
+                        // closure) may already hold a
+                        // taken handle through a capture:
+                        // its capture guard names the
+                        // captured binding, unlike the
+                        // candidate token a claiming
+                        // closure carries for its future
+                        // claim, and unlike a held-claim
+                        // seed this recheck planted on a
+                        // parameter. Only those two held
+                        // spellings count for a callable
+                        // value; counting every guard
+                        // would seed a claiming closure
+                        // as holding its own future claim
+                        // and reject its one legal call.
+                        if (mayHold ||
+                            !active.captureSourceName.empty() ||
+                            active.heldClaimGuard) {
                             addToken(active);
                         }
                     }
@@ -2684,6 +2939,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedEscaping = escapingUseNames;
     const auto savedLoopCondition = loopConditionUseNames;
     const auto savedEvents = carrierEventsByName;
+    const auto savedNameInfo = carrierNameInfo;
     const auto savedExits = carrierExits;
     const auto savedContexts = carrierContexts;
     const auto savedAltGroups = carrierAltGroups;
@@ -2691,6 +2947,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedStmtContext = stmtContext;
     const auto savedFlowProofCache = flowProofCache;
     const auto savedFlowSegmentCache = flowSegmentCache;
+    const auto savedFlowCrossingCache = flowCrossingCache;
     const auto savedReleasedGuards = releasedLexicalGuards;
     const auto savedPending = pendingClosureCaptureFrames;
     const auto savedEnded = endedCaptureSourceIds;
@@ -2723,6 +2980,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     escapingUseNames = savedEscaping;
     loopConditionUseNames = savedLoopCondition;
     carrierEventsByName = savedEvents;
+    carrierNameInfo = savedNameInfo;
     carrierExits = savedExits;
     carrierContexts = savedContexts;
     carrierAltGroups = savedAltGroups;
@@ -2730,6 +2988,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     stmtContext = savedStmtContext;
     flowProofCache = savedFlowProofCache;
     flowSegmentCache = savedFlowSegmentCache;
+    flowCrossingCache = savedFlowCrossingCache;
     releasedLexicalGuards = savedReleasedGuards;
     pendingClosureCaptureFrames = savedPending;
     endedCaptureSourceIds = savedEnded;
@@ -2744,6 +3003,57 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     loopDepth = savedLoopDepth;
     deadBranchDepth = savedDeadDepth;
     claimTypeBindings = savedTypeBindings;
+}
+
+// Calling a closure value whose summary names a
+// depth-1 claim root while another binding still
+// holds that root claimed: the claim happens at this
+// call whatever the closure returns, so a
+// scalar-returning claimer beside a live handle
+// conflicts exactly as a second direct take does.
+// Roots the callee value itself already holds (a
+// reader closure returning a view of its captured
+// handle) are not a new claim. A sequential claim
+// after the handle's last use sees no live root and
+// stays legal to compile, panicking by the take-once
+// contract exactly as a sequential named claim does.
+void OwnershipChecker::checkClosureClaimCall(CallExpr* call) {
+    if (!call || resolveCallSignature(call->callee.get()) ||
+        resolveMethodSignature(call->callee.get()).has_value()) {
+        return;
+    }
+    ClaimEnv env;
+    const Summary event =
+        resolveClaimDispatches(claimEventSummaryIn(call, env, 0));
+    if (event.unknown) {
+        return;
+    }
+    const std::set<std::string> claimRoots =
+        rootsAtClaimDepth(event, 1);
+    if (claimRoots.empty()) {
+        return;
+    }
+    std::vector<const Expr*> inputs;
+    inputs.push_back(call->callee.get());
+    for (const auto& arg : call->args) {
+        inputs.push_back(arg.get());
+    }
+    std::set<std::string> liveRoots =
+        liveClaimRootsForCall(call, inputs);
+    for (const std::string& root :
+         heldClaimRootsOf(call->callee.get())) {
+        liveRoots.erase(root);
+    }
+    for (const std::string& root : claimRoots) {
+        if (!liveRoots.contains(root)) {
+            continue;
+        }
+        BorrowToken token;
+        token.rootName = root;
+        token.viewKind = "ref mut";
+        token.rootBindingIdentity = "static:" + root;
+        reportError(call, borrowConflictMessage(token, token));
+    }
 }
 
 // An imported callee's claim effects: its body cannot

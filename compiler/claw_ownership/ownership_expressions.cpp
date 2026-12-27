@@ -953,6 +953,7 @@ void OwnershipChecker::checkClosureExpr(
     if (closure->bodyExpr) {
         const size_t closureFrameDepth =
             pendingClosureCaptureFrames.size();
+        markSelfGuardedTransfer(closure->bodyExpr.get());
         checkExpr(closure->bodyExpr.get(), returnType.isOwned());
         checkReturnClosureEscape(
             closure, closure->bodyExpr.get(), closureFrameDepth);
@@ -1142,6 +1143,13 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
     if (auto* tuple = dynamic_cast<TupleExpr*>(expr)) {
         const ResolvedType tupleType = typeOfExpr(expr);
         const bool consumeElements = isConsume && tupleType.isOwned();
+        if (consumeElements) {
+            std::vector<Expr*> elements;
+            for (auto& element : tuple->elements) {
+                elements.push_back(element.get());
+            }
+            markAggregateTransfers(elements);
+        }
         for (auto& element : tuple->elements) {
             const ResolvedType elementType = typeOfExpr(element.get());
             checkExpr(element.get(), consumeElements && elementType.isOwned());
@@ -1150,6 +1158,13 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
     }
 
     if (auto* array = dynamic_cast<ArrayExpr*>(expr)) {
+        {
+            std::vector<Expr*> elements;
+            for (auto& element : array->elements) {
+                elements.push_back(element.get());
+            }
+            markAggregateTransfers(elements);
+        }
         for (auto& element : array->elements) {
             const ResolvedType elementType = typeOfExpr(element.get());
             checkExpr(element.get(), elementType.isOwned());
@@ -1172,11 +1187,80 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
         if (isConsume && isTrackedOwned(state.type)) {
             recordDropFlagClear(ident, ident->name, state);
             rejectCaptureMove(ident, ident->name, state);
-            if (hasActiveBorrow(state) &&
+            // A plain closure binding extracted from an
+            // aggregate holds a copy of the handle while
+            // the aggregate owns the environment
+            // (envguard/aggregate root naming another
+            // binding): transferring the copy out would
+            // drop that environment under the aggregate.
+            // Moving a whole aggregate is exempt: its
+            // elements travel together.
+            if (state.type.name == "Fn") {
+                const std::string carrierKey =
+                    ident->backendBindingKey.empty()
+                        ? state.backendBindingKey
+                        : ident->backendBindingKey;
+                bool extracted = false;
+                for (const auto& [ownerName, ownerState] :
+                     varStates) {
+                    (void)ownerName;
+                    for (const BorrowToken& active :
+                         ownerState.activeBorrows) {
+                        if (active.carrierBindingKey !=
+                                carrierKey ||
+                            carrierKey.empty()) {
+                            continue;
+                        }
+                        const std::string& root =
+                            active.rootBindingIdentity;
+                        if ((root.rfind("envguard:", 0) == 0 &&
+                             root != "envguard:" + carrierKey) ||
+                            (root.rfind("aggregate:", 0) == 0 &&
+                             root !=
+                                 "aggregate:" + carrierKey)) {
+                            extracted = true;
+                        }
+                    }
+                }
+                if (extracted) {
+                    reportError(
+                        ident,
+                        "Cannot transfer a closure extracted "
+                        "from its aggregate: the copy shares "
+                        "the environment the aggregate owns, "
+                        "so consuming the copy could drop "
+                        "that environment while the "
+                        "aggregate is still alive. Hint: "
+                        "call the closure through the "
+                        "aggregate, or move the whole "
+                        "aggregate.");
+                }
+            }
+            // The aggregate's own envguard/maker-pair stamp
+            // travels with a whole-aggregate move; only a
+            // real view borrow blocks it.
+            const BorrowToken* moveBorrow = nullptr;
+            for (const BorrowToken& active :
+                 state.activeBorrows) {
+                const std::string& root =
+                    active.rootBindingIdentity;
+                if (active.carrierBindingKey ==
+                        state.backendBindingKey &&
+                    (root == "envguard:" +
+                                 state.backendBindingKey ||
+                     root == "aggregate:" +
+                                 state.backendBindingKey)) {
+                    continue;
+                }
+                moveBorrow = &active;
+                break;
+            }
+            if (moveBorrow &&
+                !consumeAggregateTransfer(ident) &&
                 !provParamDeferMove(ident->name,
                                     state.bindingIdentity,
                                     state.activeBorrows)) {
-                if (const auto* borrow = firstActiveBorrow(state)) {
+                if (const auto* borrow = moveBorrow) {
                     const auto origin = borrowOrigin(*borrow);
                     if (origin.has_value()) {
                         reportError(ident->span, ownerConflictMessage(ident->name, *borrow, "move"),
@@ -1220,6 +1304,10 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
                 "Hint: borrow it with `ref values[i]`, or take it out with "
                 "`values.replace(i, new_value)`, which returns the old element.");
         }
+        if (isConsume && elementType.name == "Fn") {
+            rejectFnExtractionTransfer(expr,
+                                       index->object.get());
+        }
         checkExpr(index->object.get(), false);
         checkExpr(index->index.get(), false);
         return;
@@ -1236,6 +1324,13 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
     }
 
     if (auto* shapeInit = dynamic_cast<ShapeInitExpr*>(expr)) {
+        {
+            std::vector<Expr*> elements;
+            for (auto& field : shapeInit->fields) {
+                elements.push_back(field.value.get());
+            }
+            markAggregateTransfers(elements);
+        }
         for (auto& field : shapeInit->fields) {
             const ResolvedType fieldType = typeOfExpr(field.value.get());
             checkExpr(field.value.get(), fieldType.isOwned());
@@ -1269,6 +1364,10 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
                 "Hint: borrow the field, call `clone()` for an explicit copy, or move the complete shape.");
             checkExpr(member->object.get(), false);
             return;
+        }
+        if (isConsume && memberType.name == "Fn") {
+            rejectFnExtractionTransfer(expr,
+                                       member->object.get());
         }
         checkExpr(member->object.get(),
                   isConsume && memberType.isOwned() &&

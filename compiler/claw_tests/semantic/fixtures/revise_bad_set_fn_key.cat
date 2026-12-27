@@ -1,0 +1,11 @@
+// Set[fn] is staged by name: whether two closures are
+// the same key is not decided, so a closure has no
+// Hash/Equal yet and neither @derive nor implements can
+// fix it. The tutor names the explicit-identity wrapper.
+fn main() -> Int32 {
+    var s: Set[fn() -> Int32] = set(|| 1)
+    val inserted = s.insert(|| 2)
+    println(inserted)
+    println(s.len())
+    return 0
+}

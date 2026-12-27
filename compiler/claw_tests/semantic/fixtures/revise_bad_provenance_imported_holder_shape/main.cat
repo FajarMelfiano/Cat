@@ -1,0 +1,11 @@
+// An imported callee changing an owner before calling
+// a closure inside a shape parameter that borrows
+// that owner rejects CAT0202 at check instead of
+// reading the stale view at run.
+import src.lib.{ make_holder, evil_holder }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val h = make_holder(ref text)
+    println(evil_holder(h, ref mut text))
+    return 0
+}

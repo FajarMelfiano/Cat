@@ -808,6 +808,13 @@ bool containsAnchorPayload(const ResolvedType& type) {
     if (canonicalTypeName(type.name) == "Anchor") {
         return true;
     }
+    if (canonicalTypeName(type.name) == "Fn") {
+        // A closure signature is call-time, not stored
+        // storage: `fn() -> Anchor[T]` holds no Anchor in
+        // the payload slot, exactly like the Arena payload
+        // rule for `fn` signatures.
+        return false;
+    }
     return std::any_of(type.params.begin(), type.params.end(), containsAnchorPayload);
 }
 
@@ -824,6 +831,15 @@ bool isAnchorPayloadTypeAllowed(const ResolvedType& type) {
     const std::string base = canonicalTypeName(type.name);
     if (base == "Span" || base == "CStr" || isRawAddressTypeName(base)) {
         return false;
+    }
+    if (base == "Fn") {
+        // Owned closure value; do not recurse into the
+        // signature, whose `ref`/`Str` parameters and
+        // result are views at call time, not stored
+        // storage (`Anchor[fn() -> ref Pool[T, N]]`).
+        // A view Fn (borrow capture) was rejected by the
+        // isView check above.
+        return true;
     }
     return std::all_of(type.params.begin(), type.params.end(), isAnchorPayloadTypeAllowed);
 }

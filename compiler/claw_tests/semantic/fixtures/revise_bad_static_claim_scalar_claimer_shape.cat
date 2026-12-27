@@ -1,0 +1,23 @@
+// A scalar-returning claimer closure inside a shape
+// claims the static Pool when called, exactly as a
+// handle-returning one does: calling it beside a live
+// handle of the same Pool rejects CAT0202 at check
+// instead of passing check/build and panicking
+// `already taken` at run.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+shape Claimer { f: fn() -> USize }
+fn claim_len() -> USize {
+    var handle = pool.take()
+    return handle.len()
+}
+fn make_claimer() -> Claimer { return Claimer { f: || claim_len() } }
+fn evil(c: Claimer, p: ref Pool[Int32, 4]) -> USize {
+    val a = c.f()
+    return a + p.len()
+}
+fn main() -> Int32 {
+    val c = make_claimer()
+    var p = pool.take()
+    println(evil(c, p))
+    return 0
+}

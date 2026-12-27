@@ -1,0 +1,11 @@
+// An imported scalar-returning claimer inside a shape
+// claims the static Pool when the imported callee
+// calls it beside a live handle of the same Pool:
+// CAT0202 at check, not a run-time `already taken`.
+import src.lib.{ make_claimer, take_handle, evil }
+fn main() -> Int32 {
+    val c = make_claimer()
+    var p = take_handle()
+    println(evil(c, p))
+    return 0
+}

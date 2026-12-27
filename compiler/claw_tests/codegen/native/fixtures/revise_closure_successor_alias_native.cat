@@ -1,0 +1,109 @@
+// Integrasi35 residual: a legal store through a successor
+// alias (`val r = ref mut fs; stash(f, r)`) guards the
+// captured source on the ultimate container, exactly as
+// the direct successor place does, so the source releases
+// at the container's last call. Receiver push, field
+// alias, alias of alias, reborrow argument, branch alias
+// over two containers, and index/field assignment through
+// an alias are the same transfer. Mutate-then-call and a
+// parameter-rooted alias stay CAT0202 (bad fixtures).
+// Exact debug and release.
+shape Bag {
+    fs: Vec[fn() -> Int32]
+}
+
+shape Holder {
+    f: fn() -> Int32
+}
+
+fn stash(f: fn() -> Int32, fs: ref mut Vec[fn() -> Int32]) {
+    fs.push(f)
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+
+    // Helper store through a ref mut alias.
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[]
+    val r = ref mut fs
+    stash(f, r)
+    println(fs[0]())
+    a.push(4)
+    println(a[3])
+
+    // Receiver push through the alias.
+    val s2 = a.span()
+    var fs2: Vec[fn() -> Int32] = vec[]
+    val r2 = ref mut fs2
+    r2.push(move || s2[1])
+    println(fs2[0]())
+    a.push(5)
+    println(a[4])
+
+    // Field-place alias.
+    val s3 = a.span()
+    val f3 = move || s3[2]
+    var bag = Bag { fs: vec[] }
+    val r3 = ref mut bag.fs
+    stash(f3, r3)
+    println(bag.fs[0]())
+    a.push(6)
+    println(a[5])
+
+    // Alias of alias.
+    val s4 = a.span()
+    val f4 = move || s4[3]
+    var fs4: Vec[fn() -> Int32] = vec[]
+    val r4 = ref mut fs4
+    val r5 = ref mut r4
+    stash(f4, r5)
+    println(fs4[0]())
+    a.push(7)
+    println(a[6])
+
+    // Reborrow argument.
+    val s5 = a.span()
+    val f5 = move || s5[4]
+    var fs5: Vec[fn() -> Int32] = vec[]
+    val r6 = ref mut fs5
+    stash(f5, ref mut r6)
+    println(fs5[0]())
+    a.push(8)
+    println(a[7])
+
+    // Branch alias over two containers: the guard tags
+    // both possible successors and releases at the last
+    // call through either.
+    val s6 = a.span()
+    val f6 = move || s6[5]
+    var fs6: Vec[fn() -> Int32] = vec[]
+    var fs7: Vec[fn() -> Int32] = vec[]
+    val r7 = if a.len() > 1 { ref mut fs6 } else { ref mut fs7 }
+    stash(f6, r7)
+    println(fs6[0]())
+    a.push(9)
+    println(a[8])
+
+    // Index assignment through an alias.
+    val s7 = a.span()
+    val f7 = move || s7[6]
+    var fs8: Vec[fn() -> Int32] = vec[|| 9]
+    val r8 = ref mut fs8
+    r8[0] = f7
+    println(fs8[0]())
+    a.push(10)
+    println(a[9])
+
+    // Field assignment through an alias.
+    val s8 = a.span()
+    val f8 = move || s8[7]
+    var holder = Holder { f: || 9 }
+    val r9 = ref mut holder
+    r9.f = f8
+    println(holder.f())
+    a.push(11)
+    println(a[10])
+    return 0
+}

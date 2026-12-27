@@ -1,0 +1,14 @@
+// Destructuring a closure tuple adopts the capture
+// guard on the extracted binding: mutating the captured
+// owner before calling it conflicts exactly as calling
+// through the tuple would.
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val pair = (move || s[0], 7)
+    val (f, n) = pair
+    a.push(4)
+    println(f())
+    println(n)
+    return 0
+}

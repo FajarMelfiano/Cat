@@ -1,0 +1,22 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+share shape Reader { share reader: fn() -> USize }
+
+share fn claim_len() -> USize {
+    var handle = pool.take()
+    return handle.len()
+}
+
+share fn take_handle() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+
+share fn make_reader(reader: fn() -> USize) -> Reader {
+    return Reader { reader: reader }
+}
+
+share fn evil(fs: Vec[fn() -> USize], r: Reader) -> USize {
+    val a = fs[0]()
+    return a + r.reader()
+}

@@ -1,0 +1,19 @@
+// Maker/result tuple: mutating the captured source
+// before calling the result element is the same
+// conflict as mutating before a plain closure call;
+// the pair guard freezes the source until the pair's
+// last use.
+fn make(s: Span[Int32]) -> fn() -> Int32 {
+    return move || s[0]
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val m = move || make(s)
+    val f = m()
+    val p = (m, f)
+    a.push(4)
+    println(p.1())
+    return 0
+}

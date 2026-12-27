@@ -27,6 +27,7 @@ struct BinaryExpr;
 struct IfExpr;
 struct PickExpr;
 struct ClosureExpr;
+struct IdentExpr;
 struct BlockStmt;
 struct PickPattern;
 struct PickBranch;
@@ -79,6 +80,14 @@ struct BorrowToken {
     // already is; the view bits were copied, the owner was
     // not. Excluded from operator== like the fields above.
     bool moveCarrierCapture = false;
+    // This static token guards a claim already held (a
+    // held-claim seed on a recheck parameter, a claim a
+    // store effect parked in a target), not the future
+    // claim a claiming closure's candidate token guards
+    // for its call result. Held-claim accounting counts
+    // the first and never the second. Excluded from
+    // operator== like the fields above.
+    bool heldClaimGuard = false;
     // A reserved destination-place borrow: held only while
     // an assignment's right-hand side evaluates, because
     // the store address (`bags[0].value = ...`) is
@@ -319,7 +328,10 @@ struct FlowSegmentCacheEntry {
 };
 
 // Key of one segment transform within a carrier's cache:
-// sequence range, prefix length, and innermost context.
+// the entry-index range the sequence range selects (the
+// transform reads only those entries, so ranges selecting
+// the same entries share one result), prefix length, and
+// innermost context.
 struct FlowSegmentKey {
     size_t lo = 0;
     size_t hi = 0;
@@ -332,6 +344,33 @@ struct FlowSegmentKeyHash {
     size_t operator()(const FlowSegmentKey& key) const {
         size_t hash = key.lo * 1000003u ^ key.hi;
         hash = hash * 1000003u ^ key.prefixLen;
+        hash = hash * 1000003u ^
+            std::hash<const void*>{}(key.innermost);
+        return hash;
+    }
+};
+
+// Key of one crossing state of the flow proof within a
+// carrier's cache: the innermost structured context the
+// proof is about to cross out of (its chain is the unique
+// structured path to that node, so the id names the whole
+// context stack; null is the function top level), the
+// first proof entry at or after the current position,
+// and the live/stop-live/skip-live bits. The crossing
+// result depends only on those, so asking the proof from
+// every statement inside nested scans/loops reuses the
+// outer crossings instead of re-walking every level per
+// statement per carrier.
+struct FlowCrossingKey {
+    const void* innermost = nullptr;
+    size_t entryIndex = 0;
+    uint8_t bits = 0;
+    bool operator==(const FlowCrossingKey&) const = default;
+};
+
+struct FlowCrossingKeyHash {
+    size_t operator()(const FlowCrossingKey& key) const {
+        size_t hash = key.entryIndex * 1000003u ^ key.bits;
         hash = hash * 1000003u ^
             std::hash<const void*>{}(key.innermost);
         return hash;
@@ -393,6 +432,29 @@ private:
     // recorded for a name are name-based, so a shadowed use
     // after the statement only ever blocks the release.
     std::unordered_map<std::string, std::vector<CarrierLivenessEvent>> carrierEventsByName;
+    // Per-name walker facts releaseDeadLexicalBorrows
+    // consults for every carrier at every statement,
+    // folded into one lookup: the separate last-use /
+    // events / mentioned / escaping / loop-condition
+    // hash lookups per carrier per statement were a
+    // quadratic term of their own at carrier-per-level
+    // nesting. Built in collectLastUses from the walker
+    // records above; saved/restored with them.
+    struct CarrierNameInfo {
+        bool hasLastUse = false;
+        SourceSpan lastUse;
+        bool closureMentioned = false;
+        bool escaping = false;
+        bool loopCondition = false;
+        bool hasEvents = false;
+        // Greatest sequence of a Use event for the name:
+        // a use sits after a statement exactly when this
+        // exceeds the statement's sequence.
+        bool hasUseEvent = false;
+        size_t lastUseSequence = 0;
+    };
+    std::unordered_map<std::string, CarrierNameInfo>
+        carrierNameInfo;
     std::vector<CarrierExitEvent> carrierExits;
     std::unordered_map<const void*, CarrierContextInfo> carrierContexts;
     std::unordered_map<const void*, CarrierAltGroup> carrierAltGroups;
@@ -419,7 +481,13 @@ private:
     struct FlowProofCacheEntry {
         bool noUseBeforeKill = false;
         size_t validUntil = 0;
-        std::vector<const void*> context;
+        // The exact structured context, named by its
+        // innermost node and depth: the context chain is
+        // the unique structured path to that node, and
+        // comparing the whole chain per carrier per
+        // statement was itself quadratic in nesting depth.
+        const void* innermost = nullptr;
+        size_t contextSize = 0;
     };
     std::unordered_map<std::string, FlowProofCacheEntry>
         flowProofCache;
@@ -438,6 +506,14 @@ private:
         std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                            FlowSegmentKeyHash>>
         flowSegmentCache;
+    // Memoized crossing states of the flow proof, keyed
+    // by carrier binding key and FlowCrossingKey. Same
+    // clearing/save-restore as flowProofCache.
+    std::unordered_map<
+        std::string,
+        std::unordered_map<FlowCrossingKey, bool,
+                           FlowCrossingKeyHash>>
+        flowCrossingCache;
     // Lexical guards last-use release has already ended,
     // by carrier binding key. Release resets the carrier's
     // lexical borrow, so without this record a loop/scan
@@ -486,6 +562,42 @@ private:
     };
     std::vector<PendingClosureCaptureFrame>
         pendingClosureCaptureFrames;
+    // Maker/result aggregate transfer: moving a maker
+    // binding into the same tuple/shape literal as a
+    // derived closure that borrows its environment
+    // (`val p = (m, f)`, `return Pair { m: m, f: f }`) is
+    // a transfer of the environment alongside its
+    // borrower, not a change or drop, so the move does
+    // not conflict with the derived guard. The guard
+    // tokens are saved here and adoptClosureValue
+    // retargets their root to the adopting aggregate
+    // (`aggregate:<carrier key>`), so separating the
+    // pair afterwards (destructure, field extraction)
+    // stays rejected by name and the source freezes
+    // until the aggregate's last use.
+    std::unordered_set<const Expr*> aggregateTransferIdents;
+    std::vector<BorrowToken> pendingAggregateTransferTokens;
+    void markAggregateTransfers(
+        const std::vector<Expr*>& elements);
+    void markSelfGuardedTransfer(Expr* value);
+    bool consumeAggregateTransfer(const Expr* ident);
+    // Stamp a fn-deep aggregate binding with a self guard
+    // (`envguard:<key>`, plus `aggregate:<key>` for a
+    // tuple with two closure elements): extracting a
+    // closure element copies its handle while the
+    // environment stays owned by the aggregate, so
+    // transferring the copy out (consume/return/store)
+    // would drop the environment under the aggregate.
+    void stampAggregateEnvGuard(const std::string& name,
+                                const std::string& key,
+                                const ResolvedType& type);
+    // >0 while checking a value transferred directly to a
+    // call argument / return / assignment target, where a
+    // closure field/index extraction copy must not escape
+    // its aggregate.
+    int fnExtractionTransferDepth = 0;
+    void rejectFnExtractionTransfer(const Expr* expr,
+                                    const Expr* object);
     // Source borrow ids whose closure-capture clone guard has
     // ended (transient call consumption, carrier rebind kill,
     // scope-exit release). A carrier captured by a closure
@@ -581,6 +693,15 @@ private:
     // call while the caller holds a claim live rechecks
     // exactly those bodies, never every generic call.
     std::unordered_set<std::string> fnMayClaim;
+    // Concrete static roots each local declaration may
+    // claim when called, whatever its return type: a
+    // scalar-returning claimer (`claim_len()`) claims
+    // exactly as a handle-returning one does, and a
+    // closure whose body calls it inherits the root at
+    // depth 1 in its summary. Fixpoint beside fnMayClaim.
+    std::unordered_map<std::string, std::set<std::string>>
+        fnClaimRoots;
+    std::unordered_set<std::string> fnClaimRootsUnknown;
     // Seeds a recheck hands the next checkFnDecl: the
     // concrete type bindings of a generic instantiation
     // (so a bound dispatch in the body resolves to the
@@ -747,6 +868,7 @@ private:
     // simultaneously live claims of one root inside it,
     // or one claim while the caller holds that root
     // live, reject CAT0202 at the call.
+    void checkClosureClaimCall(CallExpr* call);
     void checkClaimEffects(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);
@@ -884,6 +1006,17 @@ private:
                                    size_t frameDepth);
     void duplicateClosureCaptureTokens(const Expr* source,
                                        const std::string& carrierKey);
+    // The tracked local owned roots a store successor place
+    // ultimately writes into, as (binding key, name) pairs:
+    // the root itself for an owned place, or every owned
+    // root a `ref mut` alias binding may point at (a direct
+    // borrow, an alias of an alias, a branch alias naming
+    // two containers), resolved through the alias's active
+    // `ref mut` tokens. Empty when any possible target is a
+    // parameter/static/unknown place this frame cannot
+    // release a guard on, so the store stays escaping.
+    std::vector<std::pair<std::string, std::string>>
+    successorUltimateRoots(const IdentExpr* rootIdent) const;
     void releaseClosureCaptureTokens(const std::string& carrierKey);
     // Record the source ids a set of ending capture tokens
     // was cloned from, so last-use release can tell the

@@ -72,6 +72,24 @@ std::string hashEqualTutorHint(const ResolvedType& type,
                "`with " + type.name +
                ": Equal`, so the definition is checked against it.";
     }
+    if (type.name == "Fn") {
+        // Staged by name, not a missing user implementation:
+        // whether two closures are ever the same key (code
+        // identity, environment identity, or never) is not
+        // decided, and neither `@derive` nor a hand-written
+        // `implements` can fix it -- the type and the
+        // contract are both builtin, so the orphan rule
+        // rejects the block. The tutor names the surface
+        // that exists today: an explicit identity field.
+        return " Hint: a closure has no `" + contract +
+               "` yet: whether two closures are the same key "
+               "is not decided, so `Set[fn(...)]` and "
+               "`Map[fn(...), V]` are staged. Wrap the closure "
+               "in your own shape with an explicit identity "
+               "field and implement `Hash` and `Equal` by hand "
+               "on that field, or key a `Map` by integer/text "
+               "and keep the closures as its values.";
+    }
     // Builtin composite/collection types carry no Hash/Equal of
     // their own and cannot derive one: the tutor must not send the
     // user to `@derive` on a type they do not define.
