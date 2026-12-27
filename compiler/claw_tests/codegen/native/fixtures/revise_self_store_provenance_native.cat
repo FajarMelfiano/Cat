@@ -1,0 +1,68 @@
+// Integrasi42 audit2 legal pairs, exact debug and
+// release: a method storing a closure that borrows its
+// own sibling field (`arm`) guards that field at the
+// caller, so call-only use and disjoint sibling growth
+// stay exact while mutation of the borrowed field is
+// CAT0202 (semantic fixtures); an owned arm, a
+// self-referential maker return, an external-borrow arm,
+// and generic bound dispatch of both stay exact.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+    ys: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+contract Armer {
+    fn arm_owned(self: ref mut)
+    fn go(self: ref mut) -> Int32
+}
+implements Holder with Armer {
+    fn arm(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+    }
+    fn arm_owned(self: ref mut) {
+        val base = 41
+        self.fs.push(move || base + 1)
+    }
+    fn arm_from(self: ref mut, a: ref Vec[Int32]) {
+        self.fs.push(make(a))
+    }
+    fn go(self: ref mut) -> Int32 {
+        scan i over 0..64 {
+            self.xs.push(100 + i)
+        }
+        return self.fs[0]()
+    }
+}
+fn run_arm_owned[T](v: ref mut T) with T: Armer {
+    v.arm_owned()
+}
+fn make_holder() -> Holder {
+    var h = Holder { fs: vec[], xs: vec[7], ys: vec[] }
+    h.arm()
+    return h
+}
+fn main() -> Int32 {
+    var owned = Holder { fs: vec[], xs: vec[1], ys: vec[] }
+    owned.arm_owned()
+    println(owned.go())
+    var h = Holder { fs: vec[], xs: vec[7], ys: vec[1] }
+    h.arm()
+    println(h.fs[0]())
+    h.ys.push(2)
+    h.fs.push(|| 9)
+    println(h.fs[1]() + (h.ys.len() as Int32))
+    var made = make_holder()
+    println(made.fs[0]())
+    var a = vec[7]
+    var ext = Holder { fs: vec[], xs: vec[1], ys: vec[] }
+    ext.arm_from(ref a)
+    println(ext.go())
+    var generic = Holder { fs: vec[], xs: vec[1], ys: vec[] }
+    run_arm_owned(ref mut generic)
+    println(generic.go())
+    return 0
+}

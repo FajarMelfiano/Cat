@@ -275,6 +275,8 @@ void SemanticAnalyzer::analyzeStmt(Stmt* stmt) {
             } else if (resolved.has_value() &&
                        (!resolved->staticClaims.empty() ||
                         !resolved->params.empty() ||
+                        !resolved->selfPaths.empty() ||
+                        !resolved->localPaths.empty() ||
                         !resolved->calls.empty())) {
                 // A static Pool claim handle (`var handle =
                 // pool.take()`) carries the claim even though

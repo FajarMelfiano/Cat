@@ -1,0 +1,25 @@
+// Integrasi42 audit: the provenance twin of the
+// bound-dispatch store -- a closure capturing a Span
+// stored through generic dispatch keeps its source
+// guarded until the container's last call, so
+// mutating the captured owner first stays CAT0202.
+// Before the fix the generic `ref mut T` receiver
+// was not a store target and the call read the
+// mutated owner's old buffer.
+contract Sink { fn put(self: ref mut, f: fn() -> Int32) }
+shape Bag { fs: Vec[fn() -> Int32] }
+implements Bag with Sink {
+    fn put(self: ref mut, f: fn() -> Int32) { self.fs[0] = f }
+}
+fn go[T](t: ref mut T, f: fn() -> Int32) with T: Sink { t.put(f) }
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var bag = Bag { fs: vec[|| 9] }
+    go(ref mut bag, f)
+    a.push(4)
+    a.push(5)
+    println(bag.fs[0]())
+    return 0
+}

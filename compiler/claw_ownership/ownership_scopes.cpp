@@ -213,7 +213,26 @@ void OwnershipChecker::defineTrackedVar(const std::string& name, const TrackedVa
         }
         scopeStack.back().bindings.push_back(std::move(binding));
     }
+    const std::string bindingKey =
+        storedState.backendBindingKey.str();
+    const std::string bindingIdentity =
+        storedState.bindingIdentity;
     varStates[name] = std::move(storedState);
+    if (const auto pending =
+            pendingSelfGuardPaths.find(bindingKey);
+        pending != pendingSelfGuardPaths.end()) {
+        for (const auto& path : pending->second) {
+            BorrowToken token;
+            token.rootName = name;
+            token.accessPath = path;
+            token.viewKind = "ref";
+            token.rootBindingIdentity = bindingIdentity;
+            token.borrowId = nextBorrowId++;
+            token.carrierBindingKey = bindingKey;
+            acquireBorrowToken(token, nullptr);
+        }
+        pendingSelfGuardPaths.erase(pending);
+    }
 }
 
 std::optional<std::pair<size_t, size_t>> OwnershipChecker::findBindingPosition(std::string_view identity) const {

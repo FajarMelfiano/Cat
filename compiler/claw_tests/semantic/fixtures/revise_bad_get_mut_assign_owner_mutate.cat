@@ -1,0 +1,19 @@
+// Integrasi42: changing the captured owner after
+// assigning through a `get_mut` slot, before the
+// slot's last call, stays CAT0202.
+fn main() -> Int32 {
+    var a = vec[1, 2]
+    val s = a.span()
+    var m: Map[Int32, fn() -> Int32] =
+        map { 1: move || s[0] }
+    val k = 1
+    pick m.get_mut(ref k) {
+        Some(slot) {
+            slot = || 9
+            a.push(3)
+            println(slot())
+        }
+        None { println(0) }
+    }
+    return 0
+}

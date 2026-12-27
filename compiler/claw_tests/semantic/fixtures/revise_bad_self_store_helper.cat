@@ -1,0 +1,28 @@
+// Integrasi42 audit2: a free helper storing a closure
+// that borrows the target's own sibling field guards
+// that field at the caller exactly like a method arm.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn arm(h: ref mut Holder) {
+    h.fs.push(make(ref h.xs))
+}
+implements Holder {
+    fn go(self: ref mut) -> Int32 {
+        scan i over 0..64 {
+            self.xs.push(100 + i)
+        }
+        return self.fs[0]()
+    }
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    arm(ref mut h)
+    println(h.go())
+    return 0
+}

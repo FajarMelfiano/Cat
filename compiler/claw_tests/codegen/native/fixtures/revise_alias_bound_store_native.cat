@@ -1,0 +1,180 @@
+// Integrasi42 false-reject: a `ref mut` alias to an
+// fn-carrying field of `self`/a holder parameter is
+// exact like the direct field form (Span derivation
+// and writable store, push, pop, index assign, call),
+// a Map/Arena `get_mut` payload holding a closure or
+// an fn container may be assigned through, and a
+// guarded sibling element may store by `Map.insert`
+// or `replace` when the replaced old element lands
+// in a bound result: the guard retargets to the
+// container and the old element, so consuming either
+// before the sibling's last call stays CAT0202 (bad
+// fixtures). Exact debug and release.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+implements Holder {
+    fn alias_span_store(self: ref mut) -> Int32 {
+        val fs = ref mut self.fs
+        var v = fs.span()
+        v[0] = || 9
+        return v[0]()
+    }
+
+    fn alias_push_pop(self: ref mut) -> Int32 {
+        val fs = ref mut self.fs
+        fs.push(|| 2)
+        val out = fs.pop()
+        pick out {
+            Some(f) { return f() }
+            None { return 0 }
+        }
+    }
+
+    fn alias_assign(self: ref mut) -> Int32 {
+        val fs = ref mut self.fs
+        fs[0] = || 8
+        return fs[0]()
+    }
+
+    fn alias_sibling_after(self: ref mut) -> Int32 {
+        val fs = ref mut self.fs
+        val n = fs[0]()
+        self.xs.push(8)
+        return n + self.xs[1]
+    }
+}
+
+fn holder_alias_span(h: ref mut Holder) -> Span[fn() -> Int32] {
+    val fs = ref mut h.fs
+    return fs.span()
+}
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn insert_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Map[Int32, fn() -> fn() -> Bool] =
+        map { 1: move || || false }
+    val old = makers.insert(1, m)
+    println(f())
+    pick old {
+        Some(o) { println(o()()) }
+        None { println(true) }
+    }
+    return 0
+}
+
+fn insert_param_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    makers: ref mut Map[Int32, fn() -> fn() -> Bool])
+    -> Int32 {
+    val (m, f) = p
+    val old = makers.insert(1, m)
+    println(f())
+    pick old {
+        Some(o) { println(o()()) }
+        None { println(true) }
+    }
+    return 0
+}
+
+fn replace_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] =
+        vec[move || || false]
+    val old = makers.replace(0, m)
+    println(f())
+    println(old()())
+    println(makers[0]()())
+    return 0
+}
+
+fn replace_array_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arr: Array[fn() -> fn() -> Bool, 1] =
+        [move || || false]
+    var old: fn() -> fn() -> Bool = move || || true
+    old = arr.replace(0, m)
+    println(f())
+    println(old()())
+    println(arr[0]()())
+    return 0
+}
+
+fn main() -> Int32 {
+    var h = Holder { fs: vec[|| 1], xs: vec[7] }
+    println(h.alias_span_store())
+    println(h.fs[0]())
+    println(h.alias_push_pop())
+    println(h.alias_assign())
+    println(h.alias_sibling_after())
+    var v = holder_alias_span(ref mut h)
+    v[0] = || 6
+    println(h.fs[0]())
+
+    // Map get_mut payload: assign the closure slot,
+    // assign through an fn-container row, and store
+    // through a Span derived from the row.
+    var slots: Map[Int32, fn() -> Int32] = map { 1: || 1 }
+    val k = 1
+    pick slots.get_mut(ref k) {
+        Some(slot) {
+            slot = || 9
+            println(slot())
+        }
+        None { println(0) }
+    }
+    var rows: Map[Int32, Vec[fn() -> Int32]] =
+        map { 1: vec[|| 1] }
+    pick rows.get_mut(ref k) {
+        Some(row) {
+            row[0] = || 5
+            println(row[0]())
+            var rv = row.span()
+            rv[0] = || 4
+            println(rv[0]())
+        }
+        None { println(0) }
+    }
+    var arena: Arena[fn() -> Int32] =
+        Arena[fn() -> Int32].new()
+    val id = arena.alloc(|| 1)
+    pick arena.try_get_mut(id) {
+        Ok(slot) {
+            slot = || 3
+            println(slot())
+        }
+        Fail(_) { println(0) }
+    }
+
+    // Guarded sibling stores with a bound old element.
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(insert_sibling((m, f)))
+
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    var makers: Map[Int32, fn() -> fn() -> Bool] = map {}
+    println(insert_param_sibling((m2, f2), ref mut makers))
+
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(replace_sibling((m3, f3)))
+
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    println(replace_array_sibling((m4, f4)))
+    return 0
+}

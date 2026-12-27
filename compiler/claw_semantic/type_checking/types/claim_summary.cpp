@@ -312,9 +312,41 @@ Summary claimSummaryAtPath(const Summary& source,
     result.unknown = source.unknown;
     for (const auto& [candidate, byDepth] : source.claims) {
         if (candidate == path) {
-            result.claims[""] = byDepth;
+            for (const auto& [depth, roots] : byDepth) {
+                result.claims[""][depth].insert(
+                    roots.begin(), roots.end());
+            }
         } else if (pathHasPrefix(candidate, path)) {
-            result.claims[suffixAfter(candidate, path)] = byDepth;
+            for (const auto& [depth, roots] : byDepth) {
+                result.claims[suffixAfter(candidate, path)]
+                             [depth]
+                    .insert(roots.begin(), roots.end());
+            }
+        } else if (!path.empty() &&
+                   (candidate.empty() ||
+                    (pathHasPrefix(path, candidate) &&
+                     !(path.size() > candidate.size() &&
+                       path[candidate.size()] >= '0' &&
+                       path[candidate.size()] <= '9')))) {
+            // The literal-element refinement (`[]` read
+            // at `[]0`) is excluded: claimSummaryAtElement
+            // owns that matching, and propagating it here
+            // made a seeded container's future element
+            // claim read as already held in a body
+            // recheck, rejecting the legal claim through
+            // it beside a different Pool.
+            // The claim sits above the place: it was
+            // stored at an unknown subplace of this
+            // value (a bound dispatch may store the
+            // claimer anywhere inside its receiver), so
+            // extracting any subvalue may read it.
+            // Dropping it let a claimer stored through
+            // generic dispatch be called beside a live
+            // handle (integrasi42 audit).
+            for (const auto& [depth, roots] : byDepth) {
+                result.claims[""][depth].insert(
+                    roots.begin(), roots.end());
+            }
         }
     }
     for (const auto& [candidate, byDepth] : source.paramDeps) {

@@ -281,6 +281,21 @@ private:
         std::vector<ViewSourceExpr> inputs;
         std::vector<std::string> inputLocalKeys;
         const AstNode* node = nullptr;
+        // Bound contract dispatch (`t.arm()` inside a
+        // generic body): the implementation is known
+        // only at instantiation, so the forward carries
+        // the contract and receiver pattern and the
+        // per-call specialization resolves the admitted
+        // implementation's exact effect. The generic
+        // evaluation stays conservative over every
+        // input, self included: an implementation may
+        // store a closure borrowing its own sibling
+        // field (integrasi42 audit2).
+        std::string contractName;
+        std::string contractIdentity;
+        std::string methodName;
+        std::optional<ResolvedType> receiverType;
+        std::vector<ResolvedType> contractArgs;
     };
     struct StoreEffectEquation {
         ViewSourceExpr sources;
@@ -900,9 +915,10 @@ private:
     // binding so a later return/store carries them.
     // Unknown provenance into a parameter/static place is
     // CAT0202 with the owning-capture tutor.
-    void recordProvenanceStore(const Expr* target,
-                               const Expr* value,
-                               const AstNode* node);
+    void recordProvenanceStore(
+        const Expr* target, const Expr* value,
+        const AstNode* node,
+        const std::vector<std::string>& slotSuffix = {});
     // Record the store effects of one call: forwarding to
     // a callee whose signature carries store effects
     // composes them onto the argument places; an unknown

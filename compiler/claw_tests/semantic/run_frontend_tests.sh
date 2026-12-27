@@ -4735,6 +4735,32 @@ run_check_fail "static claim helper span store" \
   "$FIXTURE_DIR/revise_bad_static_claim_helper_span_store.cat" \
   "error[CAT0202]"
 
+# Integrasi42 audit: store summaries name the exact
+# place and the generic value -- a method Span-field
+# store, a bound-dispatch store (claim and
+# provenance twins), a generic-typed assign store,
+# and a generic maker container all keep their
+# guards CAT0202 instead of an `already taken`
+# panic / stale read beside a live handle. The
+# legal pairs run exact in the native fixture.
+run_check_pass "dispatch store legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_dispatch_store_legal_native.cat"
+run_check_fail "static claim method span field store" \
+  "$FIXTURE_DIR/revise_bad_static_claim_method_span_field_store.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic dispatch store" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_dispatch_store.cat" \
+  "error[CAT0202]"
+run_check_fail "span fn generic dispatch store" \
+  "$FIXTURE_DIR/revise_bad_span_fn_generic_dispatch_store.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic assign store" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_assign_store.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic maker container" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_maker_container.cat" \
+  "error[CAT0202]"
+
 # Integrasi41 false-reject: builtin view derivation,
 # reads, and extraction over a method's own
 # closure-carrying field are exact (native fixture);
@@ -4760,6 +4786,60 @@ run_check_fail "own field get mut store mutate" \
   "error[CAT0202]"
 run_check_fail "own field span two views" \
   "$FIXTURE_DIR/revise_bad_own_field_span_two_views.cat" \
+  "error[CAT0202]"
+
+# Integrasi42 false-reject: a `ref mut` alias to an
+# fn-carrying field (Span store, push/pop, assign),
+# get_mut payload assign, and sibling Map.insert /
+# replace with a bound old element are exact (native
+# fixture); sibling-field mutation under a live
+# alias, two writable views, consuming the old
+# element or popping the container before the
+# sibling's last call, an unbound insert, and owner
+# mutation under a get_mut slot stay CAT0202.
+run_check_pass "alias bound store" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_alias_bound_store_native.cat"
+run_check_pass "self store provenance" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_self_store_provenance_native.cat"
+# Integrasi42 audit2: self-store provenance compositions
+# (method arm, direct sibling mutation, free helper,
+# self-referential return, local escape through a
+# parameter, generic dispatch arm) stay CAT0202.
+run_check_fail "self store arm go" \
+  "$FIXTURE_DIR/revise_bad_self_store_arm_go.cat" \
+  "error[CAT0202]"
+run_check_fail "self store arm mutate" \
+  "$FIXTURE_DIR/revise_bad_self_store_arm_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "self store helper" \
+  "$FIXTURE_DIR/revise_bad_self_store_helper.cat" \
+  "error[CAT0202]"
+run_check_fail "self store return go" \
+  "$FIXTURE_DIR/revise_bad_self_store_return_go.cat" \
+  "error[CAT0202]"
+run_check_fail "self store escape param" \
+  "$FIXTURE_DIR/revise_bad_self_store_escape_param.cat" \
+  "error[CAT0202]"
+run_check_fail "self store dispatch go" \
+  "$FIXTURE_DIR/revise_bad_self_store_dispatch_go.cat" \
+  "error[CAT0202]"
+run_check_fail "alias sibling mutate" \
+  "$FIXTURE_DIR/revise_bad_alias_sibling_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "alias span two views" \
+  "$FIXTURE_DIR/revise_bad_alias_span_two_views.cat" \
+  "error[CAT0202]"
+run_check_fail "insert consume old" \
+  "$FIXTURE_DIR/revise_bad_insert_consume_old.cat" \
+  "error[CAT0202]"
+run_check_fail "insert unbound sibling" \
+  "$FIXTURE_DIR/revise_bad_insert_unbound_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "replace param pop" \
+  "$FIXTURE_DIR/revise_bad_replace_param_pop.cat" \
+  "error[CAT0202]"
+run_check_fail "get mut assign owner mutate" \
+  "$FIXTURE_DIR/revise_bad_get_mut_assign_owner_mutate.cat" \
   "error[CAT0202]"
 
 echo "[frontend/pass] $FRONTEND_CASES counted cases"

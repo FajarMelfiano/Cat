@@ -1,0 +1,32 @@
+// Integrasi42 audit2: `arm` stores a closure borrowing
+// its own sibling field; `go` grows that field before
+// calling the stored closure, so the composition reads
+// a stale buffer and stays CAT0202 at the caller.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+implements Holder {
+    fn arm(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+    }
+    fn go(self: ref mut) -> Int32 {
+        scan i over 0..64 {
+            self.xs.push(100 + i)
+        }
+        return self.fs[0]()
+    }
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    scan i over 0..64 {
+        h.xs.push(100 + i)
+    }
+    println(h.fs[0]())
+    return 0
+}

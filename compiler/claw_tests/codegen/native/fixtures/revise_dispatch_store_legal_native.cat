@@ -1,0 +1,38 @@
+// Integrasi42 audit legal pairs, exact debug and
+// release: a claimer stored through generic bound
+// dispatch claims once when called; a provenance
+// closure stored the same way guards its source
+// until the container's last call and releases it
+// afterwards; a method Span-field store and a
+// generic maker container keep the same exact
+// behaviour; NaN prints one canonical form.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+contract Sink { fn put(self: ref mut, f: fn() -> Int32) }
+shape Bag { fs: Vec[fn() -> Int32] }
+implements Bag with Sink {
+    fn put(self: ref mut, f: fn() -> Int32) {
+        var v = self.fs.span()
+        v[0] = f
+    }
+}
+fn go[T](t: ref mut T, f: fn() -> Int32) with T: Sink { t.put(f) }
+shape Wrap[T] { f: T }
+fn make[T](f: T) -> Wrap[T] { return Wrap { f: f } }
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var bag = Bag { fs: vec[|| 9] }
+    go(ref mut bag, f)
+    println(bag.fs[0]())
+    a.push(4)
+    println(a[3])
+    var wrapped = make(|| claim_len())
+    println(wrapped.f())
+    var nan: Float64 = 0.0 / 0.0
+    println(nan as Int32)
+    println(nan)
+    println(nan.show())
+    return 0
+}

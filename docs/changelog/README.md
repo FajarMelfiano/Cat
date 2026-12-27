@@ -2,8 +2,13 @@
 
 Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. Changelog mendokumentasikan implementasi dan validasi yang terjadi; dokumen desain kanonis tetap berada di [`docs/design/`](../design/).
 
-Indeks ini digenerate dari nama berkas (407 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
+Indeks ini digenerate dari nama berkas (412 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
+- [`2026-12-27-integrasi42-empat-lane.md`](./2026-12-27-integrasi42-empat-lane.md) — Batch integrasi 42: empat lane di atas integrasi 41 — 27 Des 2026
+- [`2026-12-27-integrasi42-perf.md`](./2026-12-27-integrasi42-perf.md) — Integrasi42 perf: carrier-per-level — 27 Des 2026
+- [`2026-12-27-integrasi42-false-reject.md`](./2026-12-27-integrasi42-false-reject.md) — Integrasi42 lane false-reject — 27 Des 2026
+- [`2026-12-27-integrasi42-audit2.md`](./2026-12-27-integrasi42-audit2.md) — Integrasi42 audit2: self-store provenance antar-metode — 27 Des 2026
+- [`2026-12-27-integrasi42-audit.md`](./2026-12-27-integrasi42-audit.md) — Integrasi42 audit: store dispatch generik, Span field, nilai generik — 27 Des 2026
 - [`2026-12-27-integrasi41-tiga-lane.md`](./2026-12-27-integrasi41-tiga-lane.md) — Batch integrasi 41: tiga lane di atas integrasi 40 — 27 Des 2026
 - [`2026-12-27-integrasi41-perf.md`](./2026-12-27-integrasi41-perf.md) — Integrasi41 perf: carrier-per-level — 27 Des 2026
 - [`2026-12-27-integrasi41-false-reject.md`](./2026-12-27-integrasi41-false-reject.md) — Integrasi41 lane false-reject/staged — 27 Des 2026
