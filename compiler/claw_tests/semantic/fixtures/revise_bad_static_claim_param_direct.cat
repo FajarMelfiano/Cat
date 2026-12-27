@@ -1,0 +1,11 @@
+// A plain `fn` parameter claiming beside a handle
+// parameter holding the same static Pool: two live
+// claims reject CAT0202 at check, not a take panic.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn evil(f: fn() -> ref mut Pool[Int32, 4], p: ref mut Pool[Int32, 4]) -> Int32 {
+    var a = f()
+    println(a.len())
+    println(p.len())
+    return 0
+}
+fn main() -> Int32 { return evil(|| pool.take(), pool.take()) }

@@ -327,7 +327,7 @@ bool isAnchorStaticConstructorCall(const Expr* callee) {
 void releaseBorrowTokenInStateMap(
     std::unordered_map<std::string, TrackedVar>& stateMap,
     const BorrowToken& token) {
-    const auto it = stateMap.find(token.rootName);
+    const auto it = stateMap.find(borrowTokenRootEntryKey(token));
     if (token.rootBindingIdentity.empty() || it == stateMap.end() || !isBorrowRootType(it->second.type) ||
         it->second.bindingIdentity != token.rootBindingIdentity) {
         return;

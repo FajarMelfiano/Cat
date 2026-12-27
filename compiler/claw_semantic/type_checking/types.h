@@ -414,12 +414,32 @@ struct FnClaimSummary {
 // live. Sequential claims after the first result's
 // last use keep the maximum at 1: they stay legal to
 // compile and panic by the take-once contract.
+//
+// A per-key maximum cannot name two different keys
+// live at once: `evil(f, p)` claiming once through
+// the plain `fn` parameter `f` while the handle
+// parameter `p` is still live has (f, 1) -> 1 and no
+// root at all, yet handing it a closure claiming
+// `pool` beside a `pool.take()` handle is two live
+// claims of one root. `livePairs` therefore records
+// every pair of distinct claim keys the body may
+// hold simultaneously -- a claim event beside a held
+// input claim (depth delta 0: the input value itself
+// is the handle, or carries it), a claim event beside
+// another live claim, two claim events in one value.
+// The importer resolves both keys against the actual
+// arguments and rejects when they name one root; a
+// sequential body (the handle's last use before the
+// claim) records no pair and stays legal to compile,
+// panicking by the take-once contract exactly as a
+// sequential second claim in one body does.
 struct ClaimEffectSummary {
     bool unknown = false;
     std::map<std::string, size_t> rootLiveMax;
     // Keyed by (place path in the input, input index,
     // depth delta): a claim through `holder.f()` where
-    // `holder` is input 0 is (".f", 0, 1).
+    // `holder` is input 0 is (".f", 0, 1). Depth delta
+    // 0 is the held claim of the input value itself.
     std::map<std::tuple<std::string, size_t, int>, size_t>
         paramLiveMax;
     // A bound dispatch whose result is claimed through
@@ -431,9 +451,23 @@ struct ClaimEffectSummary {
         size_t liveMax = 1;
     };
     std::vector<DispatchEffect> dispatches;
+    // One claim key, in the same three spellings the
+    // maxima above use, for the simultaneity pairs.
+    struct Key {
+        enum class Kind { Root, Param, Dispatch };
+        Kind kind = Kind::Root;
+        std::string root;
+        std::tuple<std::string, size_t, int> dep{"", 0, 0};
+        DispatchEffect dispatch;
+        bool operator==(const Key& other) const;
+        bool operator<(const Key& other) const;
+    };
+    // Normalized (first < second) pairs of distinct
+    // keys simultaneously live in the body.
+    std::set<std::pair<Key, Key>> livePairs;
     bool hasEffects() const {
         return !rootLiveMax.empty() || !paramLiveMax.empty() ||
-            !dispatches.empty();
+            !dispatches.empty() || !livePairs.empty();
     }
     bool operator==(const ClaimEffectSummary& other) const;
     bool operator!=(const ClaimEffectSummary& other) const {
@@ -455,6 +489,13 @@ FnClaimSummary prefixedClaimSummary(const FnClaimSummary& source,
                                     const std::string& prefix);
 FnClaimSummary claimSummaryAtPath(const FnClaimSummary& source,
                                   const std::string& path);
+// Element extraction: a known literal index reads that
+// literal element (`[]i`) plus whatever an unknown-index
+// store may have placed there (`[]`); any other index
+// may read every element.
+FnClaimSummary claimSummaryAtElement(
+    const FnClaimSummary& source,
+    const std::optional<size_t>& literalIndex);
 FnClaimSummary shiftedDownClaimSummary(const FnClaimSummary& source);
 FnClaimSummary shiftedUpClaimSummary(const FnClaimSummary& source);
 // Apply a callee summary to the actual input summaries:
@@ -573,6 +614,53 @@ struct FunctionSignature {
     };
     std::map<size_t, StoreEffect> storeEffects;
     bool storeEffectsProven = false;
+    // Implicit fn provenance conflict pairs (integration
+    // batch 34): a plain `fn` parameter carries provenance
+    // from an unknown source owner. Each pair names a
+    // source input (self is 0) whose closure/carrier value
+    // may be called or may escape after this body changes
+    // the owner behind the mutated input, at the mutated
+    // field/index path (empty for the whole root). A caller
+    // whose source value borrows the same owner the
+    // mutated input changes then conflicts CAT0202, while
+    // a different owner, a disjoint field, a read-only
+    // body, and a change after the last use (no pair)
+    // stay legal. Derived by the workspace export walk
+    // for an exported declaration; a local callee is
+    // rechecked with the alias seeded instead, so no
+    // summary is needed in-module. `fnConflictProven`
+    // false means no proven summary travels (a contract
+    // method, a foreign signature, an unproven walk):
+    // the caller then treats every alias between a
+    // closure-carrying input and a changeable input as a
+    // conflict, never a guess that it is safe.
+    struct FnConflictPair {
+        size_t source = 0;
+        size_t mutated = 0;
+        std::vector<std::string> mutatedPath;
+        bool operator<(const FnConflictPair& other) const {
+            if (source != other.source) return source < other.source;
+            if (mutated != other.mutated) {
+                return mutated < other.mutated;
+            }
+            return mutatedPath < other.mutatedPath;
+        }
+        bool operator==(const FnConflictPair& other) const {
+            return source == other.source &&
+                mutated == other.mutated &&
+                mutatedPath == other.mutatedPath;
+        }
+    };
+    std::set<FnConflictPair> fnConflictPairs;
+    // Owner places this body may change, by input index
+    // and path inside that input, whether or not a pair
+    // above names them: a caller whose closure value is
+    // still used after the call conflicts with any such
+    // change, even one after the callee's own last use
+    // of the closure.
+    std::map<size_t, std::set<std::vector<std::string>>>
+        fnMutatedPaths;
+    bool fnConflictProven = false;
     // Nested static-claim summary of the returned value
     // (see FnClaimSummary), derived from the defining
     // body by the workspace export walk for an exported
@@ -591,6 +679,17 @@ struct FunctionSignature {
     // twice live, or once while the caller holds a
     // claim live, conflicts at the importer's `check`.
     std::optional<ClaimEffectSummary> claimEffects;
+    // Nested claim summary this call may store into each
+    // input place (key: input index, self is 0), derived
+    // from the defining body exactly like the return
+    // summary: a helper pushing a maker into a `ref mut`
+    // Vec stamps the element claim on the caller's
+    // container, so extracting and calling it twice live
+    // conflicts at `check`. Absent when unproven (a
+    // contract declaration, a foreign signature); the
+    // caller then keeps its conservative unknown store.
+    std::map<size_t, FnClaimSummary> storeClaimSummaries;
+    bool storeClaimSummariesProven = false;
     // Transient per-call copy only: bounds of the enclosing
     // definition where this call was recorded, for the same
     // nested-bound proof as GenericInstantiationInfo.

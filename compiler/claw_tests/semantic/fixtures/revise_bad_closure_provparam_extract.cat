@@ -1,0 +1,10 @@
+// Plain-`fn` parameter provenance: the callee may change
+// the closure source before calling or releasing it.
+fn make_len(text: ref String) -> fn() -> USize { return move || text.len() }
+shape Holder { f: fn() -> USize }
+fn main() -> Int32 { var text = "abcd".to_string()
+  val h = Holder { f: make_len(ref text) }
+  val f = h.f
+ text = "x".to_string()
+ println(f())
+ return 0 }

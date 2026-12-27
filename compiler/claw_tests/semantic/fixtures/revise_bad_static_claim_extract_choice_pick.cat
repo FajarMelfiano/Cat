@@ -1,0 +1,24 @@
+// Container/payload extraction of a claiming closure
+// (integration batch 34): the element claim summary rides
+// the container summary through this extraction, so a
+// second live claim rejects CAT0202 at check instead of
+// passing check/build and panicking `already taken`.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+choice Maker { some(fn() -> ref Pool[Int32, 4]) none }
+fn main() -> Int32 {
+    var slot: Maker = some(|| claim())
+    pick slot {
+        some(f) {
+            val a = f()
+            val b = f()
+            println(a.len())
+    println(b.len())
+        }
+        none { println(0) }
+    }
+    return 0
+}

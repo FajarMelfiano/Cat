@@ -1,0 +1,11 @@
+// Plain-`fn` parameter provenance: the callee may change
+// the closure source before calling or releasing it.
+fn make_len(text: ref String) -> fn() -> USize { return move || text.len() }
+
+fn evil(f: fn() -> USize, t: ref mut String) -> USize { t = "x".to_string()
+ return f() }
+
+fn wrap(f: fn() -> USize, t: ref mut String) -> USize { return evil(f, t) }
+fn main() -> Int32 { var text="abcd".to_string()
+ println(wrap(make_len(ref text), ref mut text))
+ return 0 }

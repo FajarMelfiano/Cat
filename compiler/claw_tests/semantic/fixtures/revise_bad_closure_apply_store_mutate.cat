@@ -1,0 +1,17 @@
+// A plain closure handed beside a ref mut container the
+// callee stores it into keeps guarding its source through
+// the successor container.
+fn stash(f: fn() -> Int32, out: ref mut Vec[fn() -> Int32]) {
+    out.push(f)
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var out: Vec[fn() -> Int32] = vec[]
+    stash(f, ref mut out)
+    a.push(4)
+    println(out[0]())
+    return 0
+}

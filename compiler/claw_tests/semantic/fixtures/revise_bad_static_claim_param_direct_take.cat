@@ -1,0 +1,8 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn evil2(p: ref mut Pool[Int32, 4]) -> Int32 {
+    var a = pool.take()
+    println(a.len())
+    println(p.len())
+    return 0
+}
+fn main() -> Int32 { return evil2(pool.take()) }

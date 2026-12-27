@@ -28,25 +28,27 @@ struct BorrowFlowProof {
         std::string bindingKey;
         std::vector<const void*> context;
     };
-    struct Segment {
-        bool mayUse = false;
-        bool outgoingLive = false;
-        bool stopLive = false;
-        bool skipLive = false;
-    };
+    using Segment = FlowSegmentCacheEntry;
 
     std::vector<Entry> entries;
     const std::unordered_map<const void*, CarrierContextInfo>& contexts;
     const std::unordered_map<const void*, CarrierAltGroup>& altGroups;
     std::string bindingKey;
+    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
+                       FlowSegmentKeyHash>& segmentCache;
 
     BorrowFlowProof(const std::vector<CarrierLivenessEvent>& events,
                     const std::vector<CarrierExitEvent>& exits,
                     const std::unordered_map<const void*, CarrierContextInfo>& contextMap,
                     const std::unordered_map<const void*, CarrierAltGroup>& groupMap,
-                    std::string key)
+                    std::string key,
+                    std::unordered_map<
+                        std::string,
+                        std::unordered_map<FlowSegmentKey,
+                                           FlowSegmentCacheEntry,
+                                           FlowSegmentKeyHash>>& cache)
         : contexts(contextMap), altGroups(groupMap),
-          bindingKey(std::move(key)) {
+          bindingKey(key), segmentCache(cache[bindingKey]) {
         entries.reserve(events.size() + exits.size());
         for (const auto& event : events) {
             entries.push_back(Entry{event.sequence, event.kind, false,
@@ -68,13 +70,34 @@ struct BorrowFlowProof {
         return it == contexts.end() ? nullptr : &it->second;
     }
 
+    // Memoized segment transform: it depends only on the
+    // carrier binding, the sequence range, and the
+    // innermost context of the prefix (the prefix chain is
+    // the unique structured path containing the range), so
+    // each nesting level's body segment is evaluated once
+    // per carrier across all proof queries.
+    Segment segment(const std::vector<const void*>& prefixFull,
+                    size_t prefixLen, size_t lo, size_t hi) {
+        const FlowSegmentKey key{
+            lo, hi, prefixLen,
+            prefixLen == 0 ? nullptr : prefixFull[prefixLen - 1]};
+        if (const auto found = segmentCache.find(key);
+            found != segmentCache.end()) {
+            return found->second;
+        }
+        Segment result = segmentImpl(prefixFull, prefixLen, lo, hi);
+        segmentCache.emplace(key, result);
+        return result;
+    }
+
     // Evaluate the entries in [lo, hi) that sit directly in
-    // `prefix` or in a structured child of it, with the old
-    // borrow live on entry. The sequence range is one
-    // contiguous textual region inside `prefix`, so every
-    // entry in it belongs to the segment.
-    Segment segment(const std::vector<const void*>& prefix, size_t lo,
-                    size_t hi) {
+    // the prefix (the first `prefixLen` contexts of
+    // `prefixFull`) or in a structured child of it, with
+    // the old borrow live on entry. The sequence range is
+    // one contiguous textual region inside the prefix, so
+    // every entry in it belongs to the segment.
+    Segment segmentImpl(const std::vector<const void*>& prefixFull,
+                        size_t prefixLen, size_t lo, size_t hi) {
         Segment result;
         result.outgoingLive = true;
         const auto first = std::lower_bound(
@@ -85,7 +108,7 @@ struct BorrowFlowProof {
         size_t index = static_cast<size_t>(first - entries.begin());
         while (index < entries.size() && entries[index].sequence < hi) {
             const Entry& entry = entries[index];
-            if (entry.context.size() == prefix.size()) {
+            if (entry.context.size() == prefixLen) {
                 // A leaf use/kill/exit with the borrow live.
                 if (entry.isExit) {
                     if (entry.exitKind == CarrierExitKind::Stop) {
@@ -109,14 +132,14 @@ struct BorrowFlowProof {
                 ++index;
                 continue;
             }
-            if (entry.context.size() < prefix.size()) {
+            if (entry.context.size() < prefixLen) {
                 // Outside the segment's context: the walker
                 // never produces this inside a contiguous
                 // region, so fail closed.
                 result.mayUse = true;
                 return result;
             }
-            const void* child = entry.context[prefix.size()];
+            const void* child = entry.context[prefixLen];
             const CarrierContextInfo* info = contextInfo(child);
             if (!info) {
                 result.mayUse = true;
@@ -153,10 +176,14 @@ struct BorrowFlowProof {
                         result.mayUse = true;
                         return result;
                     }
-                    std::vector<const void*> branchPrefix = prefix;
+                    std::vector<const void*> branchPrefix(
+                        prefixFull.begin(),
+                        prefixFull.begin() +
+                            static_cast<long>(prefixLen));
                     branchPrefix.push_back(branchId);
                     const Segment branchResult = segment(
-                        branchPrefix, branchInfo->startSequence,
+                        branchPrefix, branchPrefix.size(),
+                        branchInfo->startSequence,
                         branchInfo->endSequence);
                     item.mayUse = item.mayUse || branchResult.mayUse;
                     itemLive = itemLive || branchResult.outgoingLive;
@@ -174,9 +201,12 @@ struct BorrowFlowProof {
                     itemLive = true;
                     break;
                 }
-                std::vector<const void*> bodyPrefix = prefix;
+                std::vector<const void*> bodyPrefix(
+                    prefixFull.begin(),
+                    prefixFull.begin() +
+                        static_cast<long>(prefixLen));
                 bodyPrefix.push_back(child);
-                const Segment body = segment(bodyPrefix, info->startSequence,
+                const Segment body = segment(bodyPrefix, bodyPrefix.size(), info->startSequence,
                                              info->endSequence);
                 item.mayUse = body.mayUse;
                 itemLive = body.stopLive || info->maySkip;
@@ -187,9 +217,12 @@ struct BorrowFlowProof {
                 break;
             }
             case CarrierContextKind::TryFail: {
-                std::vector<const void*> failPrefix = prefix;
+                std::vector<const void*> failPrefix(
+                    prefixFull.begin(),
+                    prefixFull.begin() +
+                        static_cast<long>(prefixLen));
                 failPrefix.push_back(child);
-                const Segment fail = segment(failPrefix, info->startSequence,
+                const Segment fail = segment(failPrefix, failPrefix.size(), info->startSequence,
                                              info->endSequence);
                 item.mayUse = fail.mayUse;
                 item.stopLive = fail.stopLive;
@@ -205,10 +238,14 @@ struct BorrowFlowProof {
                     itemLive = true;
                     break;
                 }
-                std::vector<const void*> rightPrefix = prefix;
+                std::vector<const void*> rightPrefix(
+                    prefixFull.begin(),
+                    prefixFull.begin() +
+                        static_cast<long>(prefixLen));
                 rightPrefix.push_back(child);
                 const Segment right = segment(
-                    rightPrefix, info->startSequence, info->endSequence);
+                    rightPrefix, rightPrefix.size(),
+                    info->startSequence, info->endSequence);
                 item.mayUse = right.mayUse;
                 item.stopLive = right.stopLive;
                 item.skipLive = right.skipLive;
@@ -255,9 +292,9 @@ struct BorrowFlowProof {
         bool stopLive = false;
         bool skipLive = false;
         size_t pos = stmtSequence + 1;
-        std::vector<const void*> context = stmtContext;
+        size_t contextLen = stmtContext.size();
         while (true) {
-            if (context.empty()) {
+            if (contextLen == 0) {
                 if (!live && !stopLive && !skipLive) {
                     return true;
                 }
@@ -265,16 +302,19 @@ struct BorrowFlowProof {
                 // cross (sema rejects stop/skip there); treat
                 // them as live paths into the rest.
                 const Segment rest = segment(
-                    context, pos, std::numeric_limits<size_t>::max());
+                    stmtContext, 0, pos,
+                    std::numeric_limits<size_t>::max());
                 return !rest.mayUse;
             }
-            const void* child = context.back();
+            const void* child = stmtContext[contextLen - 1];
             const CarrierContextInfo* info = contextInfo(child);
             if (!info) {
                 return false;
             }
             if (live) {
-                const Segment rest = segment(context, pos, info->endSequence);
+                const Segment rest =
+                    segment(stmtContext, contextLen, pos,
+                            info->endSequence);
                 if (rest.mayUse) {
                     return false;
                 }
@@ -286,7 +326,7 @@ struct BorrowFlowProof {
             // path through this context matters: sibling
             // branches never run on it.
             pos = info->endSequence;
-            context.pop_back();
+            --contextLen;
             switch (info->kind) {
             case CarrierContextKind::AltBranch: {
                 const auto groupIt = altGroups.find(info->group);
@@ -346,10 +386,11 @@ struct BorrowFlowProof {
                 // the borrow live covers them, because the
                 // may-live bit cannot grow past live.
                 if (live || skipLive) {
-                    std::vector<const void*> bodyPrefix = context;
-                    bodyPrefix.push_back(child);
+                    // The body prefix is stmtContext up to
+                    // and including this repeat context.
                     const Segment body = segment(
-                        bodyPrefix, info->startSequence, info->endSequence);
+                        stmtContext, contextLen + 1,
+                        info->startSequence, info->endSequence);
                     if (body.mayUse) {
                         return false;
                     }
@@ -379,8 +420,13 @@ bool carrierNoUseBeforeKill(
     const std::unordered_map<const void*, CarrierContextInfo>& contexts,
     const std::unordered_map<const void*, CarrierAltGroup>& altGroups,
     const std::string& bindingKey, size_t stmtSequence,
-    const std::vector<const void*>& stmtContext) {
-    BorrowFlowProof proof(events, exits, contexts, altGroups, bindingKey);
+    const std::vector<const void*>& stmtContext,
+    std::unordered_map<
+        std::string,
+        std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
+                           FlowSegmentKeyHash>>& segmentCache) {
+    BorrowFlowProof proof(events, exits, contexts, altGroups,
+                          bindingKey, segmentCache);
     return proof.noUseBeforeKill(stmtSequence, stmtContext);
 }
 

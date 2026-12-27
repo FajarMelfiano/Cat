@@ -343,6 +343,194 @@ struct EscapeAnalysis {
     std::unordered_map<std::string, size_t> instanceByKey;
     size_t genericInstances = 0;
     std::vector<std::optional<MirCfg>> cfgByFunction;
+    // Nominal type declarations by exact spelling and by tail
+    // name, for deciding whether a place type can hold a
+    // closure at all. A `ref mut Vec[Int32]` argument beside a
+    // carrier closure cannot receive that closure, so marking
+    // the place derived (and then judging a later scalar read
+    // as an escape) was a false CAT0202; a `ref mut Bag` whose
+    // field is `Vec[fn]` still can, so the check expands
+    // shape fields and choice payloads instead of only looking
+    // for `fn(` in the spelling. Unknown nominals and abstract
+    // type parameters stay conservative (may contain).
+    struct TypeDecl {
+        std::vector<std::string> typeParams;
+        std::vector<std::string> memberTypes;
+    };
+    std::unordered_map<std::string, std::vector<TypeDecl>>
+        typeDeclsByName;
+    std::unordered_map<std::string, std::vector<TypeDecl>>
+        typeDeclsByTail;
+
+    void addTypeDecl(const std::string& name, TypeDecl decl) {
+        typeDeclsByName[name].push_back(decl);
+        typeDeclsByTail[baseTail(name)].push_back(std::move(decl));
+    }
+
+    bool typeMayContainFn(const std::string& rawType,
+                          size_t instanceIndex) const {
+        std::set<std::string> visiting;
+        return typeMayContainFn(rawType, instanceIndex, visiting,
+                                0);
+    }
+
+    bool typeMayContainFn(const std::string& rawType,
+                          size_t instanceIndex,
+                          std::set<std::string>& visiting,
+                          int depth) const {
+        if (depth > 128) {
+            return true;
+        }
+        const Instance& instance = instances[instanceIndex];
+        const std::string type = trim(substituteType(
+            stripRefPrefix(rawType), instance.subst));
+        if (type.empty()) {
+            return true;
+        }
+        if (type.find("fn(") != std::string::npos ||
+            mentionsToken(type, "fn")) {
+            return true;
+        }
+        // Abstract type parameters may instantiate as a closure
+        // or a container of one.
+        for (const std::string& name : instance.abstractNames) {
+            if (mentionsToken(type, name)) {
+                return true;
+            }
+        }
+        const MirFunction& function =
+            *functions[instance.function].function;
+        for (const std::string& param : function.typeParams) {
+            const auto bound = instance.subst.find(param);
+            if ((bound == instance.subst.end() ||
+                 bound->second == param) &&
+                mentionsToken(type, param)) {
+                return true;
+            }
+        }
+        // Const-generic arguments (`Array[Int32, 4]`,
+        // `Pool[T, 8]`) hold no value.
+        bool numeric = true;
+        for (const char c : type) {
+            numeric = numeric && c >= '0' && c <= '9';
+        }
+        if (numeric) {
+            return false;
+        }
+        // Tuple spellings: any element may hold the closure.
+        if (type.front() == '(' && type.back() == ')') {
+            const std::string inner =
+                type.substr(1, type.size() - 2);
+            int nesting = 0;
+            size_t start = 0;
+            for (size_t i = 0; i <= inner.size(); ++i) {
+                if (i < inner.size() &&
+                    (inner[i] == '[' || inner[i] == '(')) {
+                    ++nesting;
+                } else if (
+                    i < inner.size() &&
+                    (inner[i] == ']' || inner[i] == ')')) {
+                    --nesting;
+                }
+                if (i == inner.size() ||
+                    (inner[i] == ',' && nesting == 0)) {
+                    if (typeMayContainFn(
+                            inner.substr(start, i - start),
+                            instanceIndex, visiting, depth + 1)) {
+                        return true;
+                    }
+                    start = i + 1;
+                }
+            }
+            return false;
+        }
+        const auto head = parseTypeHead(type);
+        if (!head.has_value()) {
+            return true;
+        }
+        const std::string tail = baseTail(head->base);
+        // Handles into a container are indices, not the
+        // closure: storing through `ref mut Id[fn]` cannot
+        // replace the element.
+        if (tail == "Id" || tail == "Anchor") {
+            return false;
+        }
+        const auto anyArgMayContain = [&]() {
+            for (const std::string& arg : head->args) {
+                if (typeMayContainFn(arg, instanceIndex, visiting,
+                                     depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        static const std::set<std::string> kContainers = {
+            "Vec", "Span", "Maybe", "Result", "Map", "Set",
+            "Queue", "Arena", "Pool", "Array"};
+        if (kContainers.contains(tail)) {
+            return anyArgMayContain();
+        }
+        static const std::set<std::string> kScalars = {
+            "Bool", "Char", "String", "Str", "Unit", "CStr",
+            "USize", "ISize"};
+        if (kScalars.contains(tail)) {
+            return false;
+        }
+        const auto scalarWidth = [&](const std::string& prefix) {
+            if (tail.rfind(prefix, 0) != 0 ||
+                tail.size() == prefix.size()) {
+                return false;
+            }
+            for (size_t i = prefix.size(); i < tail.size(); ++i) {
+                if (tail[i] < '0' || tail[i] > '9') {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (scalarWidth("Int") || scalarWidth("UInt") ||
+            scalarWidth("Float")) {
+            return false;
+        }
+        if (!visiting.insert(type).second) {
+            // Recursive nominal: the outer expansion already
+            // walks every field/payload once; this branch adds
+            // no new member type.
+            return false;
+        }
+        const auto exact = typeDeclsByName.find(head->base);
+        const auto byTail = typeDeclsByTail.find(tail);
+        const std::vector<TypeDecl>* candidates = nullptr;
+        if (exact != typeDeclsByName.end()) {
+            candidates = &exact->second;
+        } else if (byTail != typeDeclsByTail.end()) {
+            candidates = &byTail->second;
+        }
+        if (candidates == nullptr) {
+            visiting.erase(type);
+            return true;
+        }
+        bool mayContain = false;
+        for (const TypeDecl& decl : *candidates) {
+            if (decl.typeParams.size() != head->args.size()) {
+                mayContain = true;
+                continue;
+            }
+            Substitution bindings;
+            for (size_t i = 0; i < decl.typeParams.size(); ++i) {
+                bindings[decl.typeParams[i]] = head->args[i];
+            }
+            for (const std::string& member : decl.memberTypes) {
+                if (typeMayContainFn(
+                        substituteType(member, bindings),
+                        instanceIndex, visiting, depth + 1)) {
+                    mayContain = true;
+                }
+            }
+        }
+        visiting.erase(type);
+        return mayContain;
+    }
 
     std::optional<size_t> resolve(const MirCallInst& call) const {
         if (call.calleeSymbol.empty()) {
@@ -1072,7 +1260,9 @@ struct EscapeAnalysis {
                             if (!derived.contains(
                                     valueIdentity(arg)) &&
                                 arg.type.rfind("ref mut ", 0) ==
-                                    0) {
+                                    0 &&
+                                typeMayContainFn(
+                                    arg.type, instanceIndex)) {
                                 derived.insert(
                                     valueIdentity(arg));
                             }
@@ -1081,7 +1271,10 @@ struct EscapeAnalysis {
                             !derived.contains(valueIdentity(
                                 *call->builtinReceiver)) &&
                             call->builtinReceiver->type.rfind(
-                                "ref mut ", 0) == 0) {
+                                "ref mut ", 0) == 0 &&
+                            typeMayContainFn(
+                                call->builtinReceiver->type,
+                                instanceIndex)) {
                             derived.insert(valueIdentity(
                                 *call->builtinReceiver));
                         }
@@ -1102,11 +1295,11 @@ struct EscapeAnalysis {
                               ((tag.empty() ||
                                 tag == "Generic.call" ||
                                 tag == "Generic.method") &&
-                               call->type.find("fn(") !=
-                                   std::string::npos))) ||
+                               typeMayContainFn(
+                                   call->type, instanceIndex)))) ||
                             (receiverDerived &&
-                             call->type.find("fn(") !=
-                                 std::string::npos &&
+                             typeMayContainFn(
+                                 call->type, instanceIndex) &&
                              // An `Id[fn]` result is an index
                              // into the container, not the
                              // closure: handing it back to
@@ -1150,7 +1343,9 @@ struct EscapeAnalysis {
                     field->result,
                     carrierMode &&
                         derived.contains(
-                            valueIdentity(field->object)));
+                            valueIdentity(field->object)) &&
+                        typeMayContainFn(field->type,
+                                         instanceIndex));
             } else if (
                 const auto* index =
                     std::get_if<MirIndexInst>(&inst)) {
@@ -1158,7 +1353,9 @@ struct EscapeAnalysis {
                     index->result,
                     carrierMode &&
                         derived.contains(
-                            valueIdentity(index->object)));
+                            valueIdentity(index->object)) &&
+                        typeMayContainFn(index->type,
+                                         instanceIndex));
             } else if (
                 const auto* unary =
                     std::get_if<MirUnaryInst>(&inst)) {
@@ -1281,7 +1478,9 @@ struct EscapeAnalysis {
                             edge.kind ==
                                 MirEdgeKind::ScanBody &&
                             derived.contains(
-                                valueIdentity(scan->iterable))) {
+                                valueIdentity(scan->iterable)) &&
+                            typeMayContainFn(scan->itemType,
+                                             instanceIndex)) {
                             derived.insert(key);
                         } else {
                             derived.erase(key);
@@ -1486,6 +1685,9 @@ struct EscapeAnalysis {
                                     if (q != a &&
                                         call->args[q].type.rfind(
                                             "ref mut ", 0) == 0 &&
+                                        typeMayContainFn(
+                                            call->args[q].type,
+                                            instanceIndex) &&
                                         paramIdentities.contains(
                                             valueIdentity(
                                                 call->args[q]))) {
@@ -1497,6 +1699,9 @@ struct EscapeAnalysis {
                                     call->builtinReceiver->type
                                             .rfind("ref mut ",
                                                    0) == 0 &&
+                                    typeMayContainFn(
+                                        call->builtinReceiver->type,
+                                        instanceIndex) &&
                                     paramIdentities.contains(
                                         valueIdentity(
                                             *call
@@ -1999,6 +2204,28 @@ std::vector<MirFinding> checkMirClosureEscapes(
                 const size_t index = analysis.functions.size();
                 analysis.functions.push_back(FunctionRef{&module, fn});
                 analysis.indexByFunction.emplace(fn, index);
+            } else if (
+                const auto* shape = std::get_if<MirShape>(&decl)) {
+                EscapeAnalysis::TypeDecl typeDecl;
+                typeDecl.typeParams = shape->typeParams;
+                for (const MirShapeField& field : shape->fields) {
+                    typeDecl.memberTypes.push_back(field.type);
+                }
+                analysis.addTypeDecl(shape->name,
+                                     std::move(typeDecl));
+            } else if (
+                const auto* choice =
+                    std::get_if<MirChoice>(&decl)) {
+                EscapeAnalysis::TypeDecl typeDecl;
+                typeDecl.typeParams = choice->typeParams;
+                for (const MirChoiceCase& item : choice->cases) {
+                    for (const std::string& payload :
+                         item.payloadTypes) {
+                        typeDecl.memberTypes.push_back(payload);
+                    }
+                }
+                analysis.addTypeDecl(choice->name,
+                                     std::move(typeDecl));
             }
         }
     }

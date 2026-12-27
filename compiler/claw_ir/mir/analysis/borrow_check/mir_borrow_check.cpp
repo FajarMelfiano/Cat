@@ -1,6 +1,7 @@
 #include "claw_ir/mir/analysis/borrow_check/mir_borrow_check.h"
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -225,45 +226,6 @@ bool provStateMapEqual(const ProvStateMap& a, const ProvStateMap& b) {
         }
     }
     return true;
-}
-
-// Join `source` into map[slot], replacing the shared
-// value only when the union actually grows it.
-void unionIntoProvMap(ProvStateMap& map, size_t slot,
-                      const std::shared_ptr<const ProvState>& source) {
-    if (!source || !source->present) {
-        return;
-    }
-    if (!map[slot]) {
-        map[slot] = source;
-        return;
-    }
-    if (map[slot] == source ||
-        provStateEqual(*map[slot], *source)) {
-        return;
-    }
-    ProvState merged = *map[slot];
-    unionProvState(merged, *source);
-    map[slot] =
-        std::make_shared<const ProvState>(std::move(merged));
-}
-
-void unionIntoProvMap(ProvStateMap& map, size_t slot,
-                      const ProvState& source) {
-    if (!source.present) {
-        return;
-    }
-    if (!map[slot]) {
-        map[slot] = std::make_shared<const ProvState>(source);
-        return;
-    }
-    if (provStateEqual(*map[slot], source)) {
-        return;
-    }
-    ProvState merged = *map[slot];
-    unionProvState(merged, source);
-    map[slot] =
-        std::make_shared<const ProvState>(std::move(merged));
 }
 
 // One place a borrow value is stored where it can outlive the
@@ -1283,28 +1245,80 @@ MirBorrowCheckResult checkMirBorrows(
         }
         return roots;
     };
-    const auto isAncestor = [&](const std::string& maybeAncestor,
-                                const std::string& key) {
-        std::vector<std::string> stack{key};
-        std::unordered_set<std::string> seen;
+    // Borrow bindings get fixed bit indices: liveness and
+    // ancestor sets are bitsets over this universe. The
+    // string-set form copied and hashed a set of binding
+    // keys per block per worklist revisit, and nested
+    // must-enter scans revisit blocks per nesting level
+    // with live sets growing per level -- cubic in depth
+    // (depth 200 took ~1 s of CPU in this gate alone in a
+    // Release build, ~5 s Debug). Bitset transfer is a few
+    // word operations per block, and the worklists below
+    // run in dataflow order (reverse postorder descending
+    // for this backward analysis, ascending for the forward
+    // provenance pass) instead of stack order, which
+    // propagated one nesting level per round.
+    std::vector<std::string> borrowKeys;
+    borrowKeys.reserve(provenance.size());
+    for (const auto& [key, prov] : provenance) {
+        (void)prov;
+        borrowKeys.push_back(key);
+    }
+    std::sort(borrowKeys.begin(), borrowKeys.end());
+    std::unordered_map<std::string, size_t> borrowIndex;
+    for (size_t i = 0; i < borrowKeys.size(); ++i) {
+        borrowIndex[borrowKeys[i]] = i;
+    }
+    const size_t liveWords = (borrowKeys.size() + 63) / 64;
+    using LiveSet = std::vector<uint64_t>;
+    const auto liveBit = [](LiveSet& set, size_t index) {
+        set[index / 64] |= uint64_t{1} << (index % 64);
+    };
+    const auto liveTest = [](const LiveSet& set, size_t index) {
+        return (set[index / 64] >> (index % 64)) & uint64_t{1};
+    };
+    // Transitive parent (reborrow ancestor) bitsets, once:
+    // the conflict scan asks this per event per live
+    // borrow, and a fresh DFS with a hash set per question
+    // was the other cubic term when many carriers stay
+    // live across nested scans.
+    std::vector<LiveSet> ancestorSets(
+        borrowKeys.size(), LiveSet(liveWords, 0));
+    for (size_t i = 0; i < borrowKeys.size(); ++i) {
+        std::vector<size_t> stack;
+        const auto seed = provenance.find(borrowKeys[i]);
+        if (seed != provenance.end()) {
+            for (const ParentLink& parent : seed->second.parents) {
+                const auto found = borrowIndex.find(parent.key);
+                if (found != borrowIndex.end()) {
+                    stack.push_back(found->second);
+                }
+            }
+        }
         while (!stack.empty()) {
-            const std::string current = stack.back();
+            const size_t current = stack.back();
             stack.pop_back();
-            if (!seen.insert(current).second) {
+            if (liveTest(ancestorSets[i], current)) {
                 continue;
             }
-            const auto found = provenance.find(current);
+            liveBit(ancestorSets[i], current);
+            const auto found = provenance.find(borrowKeys[current]);
             if (found == provenance.end()) {
                 continue;
             }
             for (const ParentLink& parent : found->second.parents) {
-                if (parent.key == maybeAncestor) {
-                    return true;
+                const auto parentIndex = borrowIndex.find(parent.key);
+                if (parentIndex != borrowIndex.end()) {
+                    stack.push_back(parentIndex->second);
                 }
-                stack.push_back(parent.key);
             }
         }
-        return false;
+    }
+    const auto isAncestor = [&](size_t maybeAncestor,
+                                const std::string& key) {
+        const auto found = borrowIndex.find(key);
+        return found != borrowIndex.end() &&
+            liveTest(ancestorSets[found->second], maybeAncestor);
     };
 
     // --- Backward may-liveness of borrow bindings ------------------
@@ -1316,8 +1330,8 @@ MirBorrowCheckResult checkMirBorrows(
     // carrier live. Events run in reverse within an instruction
     // so a right-hand-side use (`r = r`) stays live before the
     // store that kills it.
-    const auto applyBackward = [&](
-        std::unordered_set<std::string>& live, const EventList& events) {
+    const auto applyBackward = [&](LiveSet& live,
+                                   const EventList& events) {
         for (size_t ei = events.size(); ei-- > 0;) {
             const MirOperandEvent& event = events[ei];
             // A borrow creation defines its carrier: liveness of
@@ -1326,12 +1340,17 @@ MirBorrowCheckResult checkMirBorrows(
             // the scan header every iteration) from looking live
             // across an owner mutation after the scan, on the
             // loop path back into the next scan.
+            const auto created = borrowIndex.find(event.createsKey);
             if (!event.createsKey.empty() &&
-                provenance.count(event.createsKey)) {
-                live.erase(event.createsKey);
+                created != borrowIndex.end()) {
+                live[created->second / 64] &=
+                    ~(uint64_t{1} << (created->second % 64));
             }
-            if (event.provenanceOnly || event.key.empty() ||
-                !provenance.count(event.key)) {
+            if (event.provenanceOnly || event.key.empty()) {
+                continue;
+            }
+            const auto index = borrowIndex.find(event.key);
+            if (index == borrowIndex.end()) {
                 continue;
             }
             // Dropping a carrier (Span/closure view) ends its
@@ -1339,13 +1358,62 @@ MirBorrowCheckResult checkMirBorrows(
             // an owner mutation before the scheduled drop.
             if (event.kind == MirEventKind::Define ||
                 event.kind == MirEventKind::Drop) {
-                live.erase(event.key);
+                live[index->second / 64] &=
+                    ~(uint64_t{1} << (index->second % 64));
             } else {
-                live.insert(event.key);
+                liveBit(live, index->second);
             }
         }
     };
     const size_t count = fn.blocks.size();
+    // Per-block gen/kill summaries of applyBackward, so a
+    // block transfer is gen | (out & ~kill) word operations
+    // instead of re-walking every event with hash lookups
+    // on every revisit. Gen holds uses no earlier (in
+    // reverse order) kill in the block satisfies; a kill
+    // also clears gen, exactly as applyBackward erases.
+    std::vector<LiveSet> blockGen(count, LiveSet(liveWords, 0));
+    std::vector<LiveSet> blockKill(count, LiveSet(liveWords, 0));
+    for (size_t b = 0; b < count; ++b) {
+        LiveSet& gen = blockGen[b];
+        LiveSet& kill = blockKill[b];
+        for (size_t ii = blockEvents[b].size(); ii-- > 0;) {
+            const EventList& events = blockEvents[b][ii];
+            for (size_t ei = events.size(); ei-- > 0;) {
+                const MirOperandEvent& event = events[ei];
+                const auto created =
+                    borrowIndex.find(event.createsKey);
+                if (!event.createsKey.empty() &&
+                    created != borrowIndex.end()) {
+                    liveBit(kill, created->second);
+                    gen[created->second / 64] &=
+                        ~(uint64_t{1} << (created->second % 64));
+                }
+                if (event.provenanceOnly || event.key.empty()) {
+                    continue;
+                }
+                const auto index = borrowIndex.find(event.key);
+                if (index == borrowIndex.end()) {
+                    continue;
+                }
+                if (event.kind == MirEventKind::Define ||
+                    event.kind == MirEventKind::Drop) {
+                    liveBit(kill, index->second);
+                    gen[index->second / 64] &=
+                        ~(uint64_t{1} << (index->second % 64));
+                } else {
+                    liveBit(gen, index->second);
+                }
+            }
+        }
+    }
+    const auto transferLive = [&](size_t b, const LiveSet& out) {
+        LiveSet live(liveWords);
+        for (size_t w = 0; w < liveWords; ++w) {
+            live[w] = blockGen[b][w] | (out[w] & ~blockKill[b][w]);
+        }
+        return live;
+    };
     // Must-enter scan headers (Array[T, N] with N > 0, or a
     // non-empty range/vec/string literal): the exit
     // edge is never taken on the first arrival, only after an
@@ -1366,8 +1434,12 @@ MirBorrowCheckResult checkMirBorrows(
     struct MustEnterScan {
         size_t body = 0;
         size_t exit = 0;
-        std::unordered_set<size_t> region;
+        std::vector<char> region;
     };
+    std::unordered_map<std::string, size_t> blockByLabel;
+    for (size_t b = 0; b < count; ++b) {
+        blockByLabel.emplace(fn.blocks[b].label, b);
+    }
     std::unordered_map<size_t, MustEnterScan> mustEnterScans;
     for (size_t b = 0; b < count; ++b) {
         for (const MirInst& inst : fn.blocks[b].insts) {
@@ -1375,32 +1447,28 @@ MirBorrowCheckResult checkMirBorrows(
             if (!scan || !scanMustEnter(*scan)) {
                 continue;
             }
-            MustEnterScan entry;
-            bool foundBody = false;
-            bool foundExit = false;
-            for (size_t t = 0; t < count; ++t) {
-                if (fn.blocks[t].label == scan->bodyLabel) {
-                    entry.body = t;
-                    foundBody = true;
-                }
-                if (fn.blocks[t].label == scan->exitLabel) {
-                    entry.exit = t;
-                    foundExit = true;
-                }
-            }
-            if (!foundBody || !foundExit || entry.body == b ||
-                entry.body == entry.exit) {
+            const auto bodyIt = blockByLabel.find(scan->bodyLabel);
+            const auto exitIt = blockByLabel.find(scan->exitLabel);
+            if (bodyIt == blockByLabel.end() ||
+                exitIt == blockByLabel.end() ||
+                bodyIt->second == b ||
+                bodyIt->second == exitIt->second) {
                 continue;
             }
+            MustEnterScan entry;
+            entry.body = bodyIt->second;
+            entry.exit = exitIt->second;
+            entry.region.assign(count, 0);
             std::vector<size_t> stack{entry.body};
             while (!stack.empty()) {
                 const size_t current = stack.back();
                 stack.pop_back();
                 if (current == b || current == entry.exit ||
                     !cfg.reachable[current] ||
-                    !entry.region.insert(current).second) {
+                    entry.region[current]) {
                     continue;
                 }
+                entry.region[current] = 1;
                 for (const size_t edgeIndex : cfg.successors[current]) {
                     const MirEdge& edge = cfg.edges[edgeIndex];
                     if (edge.to.has_value()) {
@@ -1411,77 +1479,78 @@ MirBorrowCheckResult checkMirBorrows(
             mustEnterScans[b] = std::move(entry);
         }
     }
-    std::vector<std::unordered_set<std::string>> liveIn(count), liveOut(count);
-    std::vector<std::unordered_set<std::string>> liveInFirstArrival(count);
-    // Worklist chaotic iteration of the same equations:
-    // re-running every block until nothing changes made
-    // nested must-enter scans superlinear (each round
-    // propagated liveness one nesting level, copying a
-    // string set per block; depth 40 took ~10 s in check).
-    // A block is revisited only when a successor's liveIn
+    std::vector<LiveSet> liveIn(count, LiveSet(liveWords, 0));
+    std::vector<LiveSet> liveOut(count, LiveSet(liveWords, 0));
+    std::vector<LiveSet> liveInFirstArrival(
+        count, LiveSet(liveWords, 0));
+    // Worklist chaotic iteration of the same equations,
+    // in reverse-postorder-descending order (successors
+    // before predecessors for this backward analysis): a
+    // block is revisited only when a successor's liveIn
     // (or a scan body's, for first-arrival) actually grew.
+    std::vector<size_t> rpoPosition(count, count);
+    for (size_t i = 0; i < cfg.reversePostOrder.size(); ++i) {
+        rpoPosition[cfg.reversePostOrder[i]] = i;
+    }
     std::unordered_map<size_t, std::vector<size_t>> firstArrivalDependents;
     for (const auto& [header, scan] : mustEnterScans) {
         firstArrivalDependents[scan.body].push_back(header);
     }
-    std::vector<size_t> worklist;
+    std::vector<std::pair<size_t, size_t>> worklist;
     std::vector<char> queued(count, 0);
     const auto enqueue = [&](size_t block) {
         if (block < count && cfg.reachable[block] && !queued[block]) {
             queued[block] = 1;
-            worklist.push_back(block);
+            worklist.emplace_back(rpoPosition[block], block);
+            std::push_heap(worklist.begin(), worklist.end());
         }
     };
-    for (size_t ri = cfg.reversePostOrder.size(); ri-- > 0;) {
-        enqueue(cfg.reversePostOrder[ri]);
+    for (const size_t block : cfg.reversePostOrder) {
+        enqueue(block);
     }
     while (!worklist.empty()) {
-        const size_t b = worklist.back();
+        std::pop_heap(worklist.begin(), worklist.end());
+        const size_t b = worklist.back().second;
         worklist.pop_back();
         queued[b] = 0;
-        {
-            std::unordered_set<std::string> out;
-            for (const size_t edgeIndex : cfg.successors[b]) {
-                const MirEdge& edge = cfg.edges[edgeIndex];
-                if (!edge.to.has_value() || !cfg.reachable[*edge.to]) {
-                    continue;
-                }
-                const auto header = mustEnterScans.find(*edge.to);
-                const auto& successorLive =
-                    header != mustEnterScans.end() &&
-                            !header->second.region.count(b)
-                        ? liveInFirstArrival[*edge.to]
-                        : liveIn[*edge.to];
-                out.insert(successorLive.begin(), successorLive.end());
+        LiveSet out(liveWords, 0);
+        for (const size_t edgeIndex : cfg.successors[b]) {
+            const MirEdge& edge = cfg.edges[edgeIndex];
+            if (!edge.to.has_value() || !cfg.reachable[*edge.to]) {
+                continue;
             }
-            std::unordered_set<std::string> live = out;
-            for (size_t ii = blockEvents[b].size(); ii-- > 0;) {
-                applyBackward(live, blockEvents[b][ii]);
+            const auto header = mustEnterScans.find(*edge.to);
+            const LiveSet& successorLive =
+                header != mustEnterScans.end() &&
+                        !header->second.region[b]
+                    ? liveInFirstArrival[*edge.to]
+                    : liveIn[*edge.to];
+            for (size_t w = 0; w < liveWords; ++w) {
+                out[w] |= successorLive[w];
             }
-            std::unordered_set<std::string> firstLive;
-            const auto mustEnter = mustEnterScans.find(b);
-            if (mustEnter != mustEnterScans.end()) {
-                // First arrival: only the body edge can be
-                // taken, so exit liveness does not flow here.
-                firstLive = liveIn[mustEnter->second.body];
-                for (size_t ii = blockEvents[b].size(); ii-- > 0;) {
-                    applyBackward(firstLive, blockEvents[b][ii]);
-                }
+        }
+        LiveSet live = transferLive(b, out);
+        LiveSet firstLive(liveWords, 0);
+        const auto mustEnter = mustEnterScans.find(b);
+        if (mustEnter != mustEnterScans.end()) {
+            // First arrival: only the body edge can be
+            // taken, so exit liveness does not flow here.
+            firstLive =
+                transferLive(b, liveIn[mustEnter->second.body]);
+        }
+        if (out != liveOut[b] || live != liveIn[b] ||
+            firstLive != liveInFirstArrival[b]) {
+            liveOut[b] = std::move(out);
+            liveIn[b] = std::move(live);
+            liveInFirstArrival[b] = std::move(firstLive);
+            for (const size_t edgeIndex : cfg.predecessors[b]) {
+                enqueue(cfg.edges[edgeIndex].from);
             }
-            if (out != liveOut[b] || live != liveIn[b] ||
-                firstLive != liveInFirstArrival[b]) {
-                liveOut[b] = std::move(out);
-                liveIn[b] = std::move(live);
-                liveInFirstArrival[b] = std::move(firstLive);
-                for (const size_t edgeIndex : cfg.predecessors[b]) {
-                    enqueue(cfg.edges[edgeIndex].from);
-                }
-                const auto dependents =
-                    firstArrivalDependents.find(b);
-                if (dependents != firstArrivalDependents.end()) {
-                    for (const size_t header : dependents->second) {
-                        enqueue(header);
-                    }
+            const auto dependents =
+                firstArrivalDependents.find(b);
+            if (dependents != firstArrivalDependents.end()) {
+                for (const size_t header : dependents->second) {
+                    enqueue(header);
                 }
             }
         }
@@ -1709,10 +1778,41 @@ MirBorrowCheckResult checkMirBorrows(
         return snap;
     };
 
-    const auto applySnapshot = [&](ProvStateMap& state,
-                                   const std::string& target,
-                                   const ProvState& snap,
-                                   bool unionInto) {
+    // Slot-level form of applying a snapshot: returns the
+    // slot's new shared value, or the current one when
+    // nothing semantic changes. The forward state is a
+    // shared copy-on-write map (ProvFlowState below), so
+    // a transfer that changes no slot -- the common case
+    // when a nested scan header is revisited with the
+    // same carrier provenance -- reuses the predecessor
+    // state object instead of copying hundreds of slot
+    // pointers (with atomic refcount traffic) per revisit.
+    const auto unionSlot =
+        [](const std::shared_ptr<const ProvState>& current,
+           const ProvState& snap)
+        -> std::shared_ptr<const ProvState> {
+        if (!snap.present) {
+            return current;
+        }
+        if (!current) {
+            return std::make_shared<const ProvState>(snap);
+        }
+        if (provStateEqual(*current, snap)) {
+            return current;
+        }
+        ProvState merged = *current;
+        unionProvState(merged, snap);
+        if (provStateEqual(*current, merged)) {
+            return current;
+        }
+        return std::make_shared<const ProvState>(
+            std::move(merged));
+    };
+    const auto applySnapshot =
+        [&](std::shared_ptr<const ProvState> current,
+            const std::string& target, const ProvState& snap,
+            bool unionInto)
+        -> std::shared_ptr<const ProvState> {
         // An unknown value (unresolved, and no named root --
         // at most the anonymous temporary slot it was read
         // from) never clears the previous roots: it may borrow
@@ -1721,52 +1821,47 @@ MirBorrowCheckResult checkMirBorrows(
         // temporary root unions in beside the previous roots.
         const bool onlyAnonRoots =
             !snap.roots.empty() &&
-            [&] {
-                for (const Root& root : snap.roots) {
-                    if (!isAnonRootKey(root.key)) {
-                        return false;
-                    }
-                }
-                return true;
-            }();
-        const auto slot = provSlot(target);
-        if (!slot.has_value()) {
-            return;
-        }
+            std::all_of(snap.roots.begin(), snap.roots.end(),
+                        [](const Root& root) {
+                            return isAnonRootKey(root.key);
+                        });
         if (snap.unresolved &&
             (snap.roots.empty() || onlyAnonRoots)) {
-            if (!state[*slot] || !state[*slot]->present) {
-                state[*slot] =
-                    std::make_shared<const ProvState>(snap);
-            } else {
-                unionIntoProvMap(state, *slot, snap);
-                if (state[*slot]->name.empty() &&
-                    !snap.name.empty()) {
-                    ProvState named = *state[*slot];
-                    named.name = snap.name;
-                    state[*slot] =
-                        std::make_shared<const ProvState>(
-                            std::move(named));
-                }
+            if (!current || !current->present) {
+                return std::make_shared<const ProvState>(snap);
             }
-            return;
+            std::shared_ptr<const ProvState> result =
+                unionSlot(current, snap);
+            if (result->name.empty() && !snap.name.empty()) {
+                ProvState named = *result;
+                named.name = snap.name;
+                result = std::make_shared<const ProvState>(
+                    std::move(named));
+            }
+            return result;
         }
+        std::shared_ptr<const ProvState> result = current;
         if (unionInto) {
-            unionIntoProvMap(state, *slot, snap);
-        } else {
-            state[*slot] =
-                std::make_shared<const ProvState>(snap);
+            result = unionSlot(current, snap);
+        } else if (!current ||
+                   !provStateEqual(*current, snap)) {
+            // Keep the shared value when the rebind writes
+            // the same provenance the slot already holds
+            // (a carrier rebound to the same owner inside a
+            // scan): pointer sharing keeps the fixpoint
+            // compares cheap on revisits.
+            result = std::make_shared<const ProvState>(snap);
         }
-        if (state[*slot]->name.empty()) {
+        if (result->name.empty()) {
             const auto named = bindingNames.find(target);
             if (named != bindingNames.end()) {
-                ProvState namedState = *state[*slot];
+                ProvState namedState = *result;
                 namedState.name = named->second;
-                state[*slot] =
-                    std::make_shared<const ProvState>(
-                        std::move(namedState));
+                result = std::make_shared<const ProvState>(
+                    std::move(namedState));
             }
         }
+        return result;
     };
 
     const auto staticSnapshot = [](const std::string& name) {
@@ -1805,9 +1900,34 @@ MirBorrowCheckResult checkMirBorrows(
         bool keepSelf = false;
         std::string keepSelfName;
     };
+    // Shared copy-on-write forward state: the slot map
+    // plus the sorted list of present slots, so joins
+    // iterate present slots only and a transfer/join that
+    // changes no slot reuses the predecessor object.
+    struct ProvFlowState {
+        ProvStateMap slots;
+        std::vector<size_t> present;
+    };
+    using ProvFlowPtr = std::shared_ptr<const ProvFlowState>;
+    const auto makeFlowState =
+        [&](ProvStateMap slots) -> ProvFlowPtr {
+        auto state = std::make_shared<ProvFlowState>();
+        state->present.reserve(slots.size());
+        for (size_t slot = 0; slot < slots.size(); ++slot) {
+            if (slots[slot]) {
+                state->present.push_back(slot);
+            }
+        }
+        state->slots = std::move(slots);
+        return state;
+    };
+    const ProvFlowPtr emptyFlow = makeFlowState(emptyProvMap());
+    const ProvFlowPtr initialFlow = makeFlowState(initialProv);
+
     const auto transferInst = [&](const EventList& events,
-                                  ProvStateMap state) {
-        const ProvStateMap& pre = state;
+                                  const ProvFlowPtr& in)
+        -> ProvFlowPtr {
+        const ProvStateMap& pre = in->slots;
         std::vector<TransferAction> actions;
         std::unordered_set<std::string> created;
         for (size_t ei = 0; ei < events.size(); ++ei) {
@@ -2006,31 +2126,76 @@ MirBorrowCheckResult checkMirBorrows(
             }
             created.insert(target);
         }
+        // Apply actions to touched slots only; copy the
+        // whole map only when a slot actually changes.
+        std::vector<std::pair<
+            size_t, std::shared_ptr<const ProvState>>>
+            touched;
+        const auto currentSlot =
+            [&](size_t slot)
+            -> std::shared_ptr<const ProvState> {
+            for (const auto& [touchedSlot, value] : touched) {
+                if (touchedSlot == slot) {
+                    return value;
+                }
+            }
+            return in->slots[slot];
+        };
         for (const TransferAction& action : actions) {
             const auto slot = provSlot(action.target);
             if (!slot.has_value()) {
                 continue;
             }
+            std::shared_ptr<const ProvState> next;
             if (action.erase) {
-                state[*slot] = nullptr;
+                next = nullptr;
             } else if (action.keepSelf) {
-                if (!state[*slot]) {
-                    state[*slot] =
-                        std::make_shared<const ProvState>(
-                            unknownSnapshot(action.keepSelfName,
-                                            false));
+                next = currentSlot(*slot);
+                if (!next) {
+                    next = std::make_shared<const ProvState>(
+                        unknownSnapshot(action.keepSelfName,
+                                        false));
                 }
             } else {
-                applySnapshot(state, action.target, action.snap,
-                              action.unionInto);
+                next = applySnapshot(currentSlot(*slot),
+                                     action.target, action.snap,
+                                     action.unionInto);
+            }
+            bool recorded = false;
+            for (auto& [touchedSlot, value] : touched) {
+                if (touchedSlot == *slot) {
+                    value = next;
+                    recorded = true;
+                }
+            }
+            if (!recorded) {
+                touched.emplace_back(*slot, next);
             }
         }
-        return state;
+        bool changed = false;
+        for (const auto& [slot, value] : touched) {
+            changed = changed || value != in->slots[slot];
+        }
+        if (!changed) {
+            return in;
+        }
+        auto result = std::make_shared<ProvFlowState>(*in);
+        for (const auto& [slot, value] : touched) {
+            result->slots[slot] = value;
+        }
+        result->present.clear();
+        for (size_t slot = 0; slot < result->slots.size();
+             ++slot) {
+            if (result->slots[slot]) {
+                result->present.push_back(slot);
+            }
+        }
+        return result;
     };
 
     struct BlockTransfer {
-        ProvStateMap out;
-        std::vector<ProvStateMap> afterInst;
+        ProvFlowPtr out;
+        std::vector<ProvFlowPtr> afterInst;
     };
     std::vector<char> blockHasTryFail(count, 0);
     for (const MirEdge& edge : cfg.edges) {
@@ -2038,11 +2203,12 @@ MirBorrowCheckResult checkMirBorrows(
             blockHasTryFail[edge.from] = 1;
         }
     }
-    const auto transferBlock = [&](size_t b, const ProvStateMap& in) {
+    const auto transferBlock = [&](size_t b,
+                                   const ProvFlowPtr& in) {
         BlockTransfer result;
-        ProvStateMap state = in;
+        ProvFlowPtr state = in;
         for (const EventList& events : blockEvents[b]) {
-            state = transferInst(events, std::move(state));
+            state = transferInst(events, state);
             // Mid-block states are read only by try-fail
             // edges; recording a full map copy after every
             // instruction of every block is the other half
@@ -2058,45 +2224,125 @@ MirBorrowCheckResult checkMirBorrows(
     const size_t entryBlock = cfg.reversePostOrder.empty()
         ? 0
         : cfg.reversePostOrder.front();
-    std::vector<ProvStateMap> edgeProv(cfg.edges.size());
+    std::vector<ProvFlowPtr> edgeProv(cfg.edges.size());
     std::vector<char> edgeProvSet(cfg.edges.size(), 0);
-    std::vector<ProvStateMap> blockProvIn(count);
+    std::vector<ProvFlowPtr> blockProvIn(count, emptyFlow);
     // Worklist form of the same fixpoint equations (see
-    // the liveness worklist above): a block is revisited
-    // only when a predecessor edge state actually changed,
-    // instead of re-transferring every block per round.
-    std::vector<size_t> provWorklist;
+    // the liveness worklist above), in reverse-postorder
+    // order for this forward analysis: a block is
+    // revisited only when a predecessor edge state
+    // actually changed, instead of re-transferring every
+    // block per round.
+    std::vector<std::pair<size_t, size_t>> provWorklist;
     std::vector<char> provQueued(count, 0);
     const auto provEnqueue = [&](size_t block) {
         if (block < count && cfg.reachable[block] &&
             !provQueued[block]) {
             provQueued[block] = 1;
-            provWorklist.push_back(block);
+            provWorklist.emplace_back(rpoPosition[block], block);
+            std::push_heap(provWorklist.begin(), provWorklist.end(),
+                           std::greater<>());
         }
     };
-    for (size_t ri = cfg.reversePostOrder.size(); ri-- > 0;) {
-        provEnqueue(cfg.reversePostOrder[ri]);
+    for (const size_t block : cfg.reversePostOrder) {
+        provEnqueue(block);
     }
-    while (!provWorklist.empty()) {
-        const size_t b = provWorklist.back();
-        provWorklist.pop_back();
-        provQueued[b] = 0;
-        {
-            ProvStateMap in = emptyProvMap();
-            if (b == entryBlock) {
-                for (size_t slot = 0; slot < provKeyCount; ++slot) {
-                    unionIntoProvMap(in, slot, initialProv[slot]);
-                }
+    // Join predecessor edge states, starting from the
+    // predecessor with the most present slots so the most
+    // slot values keep their shared identity (pointer
+    // equality in the fixpoint compares) instead of being
+    // re-merged into fresh copies. When every other
+    // predecessor's slots are already covered by the
+    // largest (the nested-scan header case: the entry edge
+    // is a subset of the back edge), the largest state
+    // object is reused as-is. `onlyRegion` restricts to
+    // must-enter back edges; `seedInitial` unions the
+    // entry parameter state.
+    const auto joinPredecessors =
+        [&](size_t b, const MustEnterScan* onlyRegion,
+            bool seedInitial) -> ProvFlowPtr {
+            std::vector<ProvFlowPtr> candidates;
+            if (seedInitial) {
+                candidates.push_back(initialFlow);
             }
             for (const size_t edgeIndex : cfg.predecessors[b]) {
                 if (!edgeProvSet[edgeIndex]) {
                     continue;
                 }
-                for (size_t slot = 0; slot < provKeyCount; ++slot) {
-                    unionIntoProvMap(in, slot,
-                                     edgeProv[edgeIndex][slot]);
+                const MirEdge& edge = cfg.edges[edgeIndex];
+                if (onlyRegion && !onlyRegion->region[edge.from]) {
+                    continue;
+                }
+                candidates.push_back(edgeProv[edgeIndex]);
+            }
+            if (candidates.empty()) {
+                return emptyFlow;
+            }
+            ProvFlowPtr largest = candidates.front();
+            for (const ProvFlowPtr& candidate : candidates) {
+                if (candidate->present.size() >
+                    largest->present.size()) {
+                    largest = candidate;
                 }
             }
+            // Would unioning `other` into `largest` change
+            // any slot? Checked slot by slot over present
+            // slots only, without copying the map.
+            const auto unionChanges =
+                [&](const ProvFlowPtr& other) {
+                    if (other == largest) {
+                        return false;
+                    }
+                    for (const size_t slot : other->present) {
+                        const auto& source = other->slots[slot];
+                        const auto& current = largest->slots[slot];
+                        if (source == current) {
+                            continue;
+                        }
+                        if (!current ||
+                            unionSlot(current, *source) !=
+                                current) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+            bool changes = false;
+            for (const ProvFlowPtr& candidate : candidates) {
+                changes = changes || unionChanges(candidate);
+            }
+            if (!changes) {
+                return largest;
+            }
+            auto result = std::make_shared<ProvFlowState>(*largest);
+            for (const ProvFlowPtr& candidate : candidates) {
+                if (candidate == largest) {
+                    continue;
+                }
+                for (const size_t slot : candidate->present) {
+                    result->slots[slot] = unionSlot(
+                        result->slots[slot],
+                        *candidate->slots[slot]);
+                }
+            }
+            result->present.clear();
+            for (size_t slot = 0; slot < result->slots.size();
+                 ++slot) {
+                if (result->slots[slot]) {
+                    result->present.push_back(slot);
+                }
+            }
+            return result;
+        };
+    while (!provWorklist.empty()) {
+        std::pop_heap(provWorklist.begin(), provWorklist.end(),
+                      std::greater<>());
+        const size_t b = provWorklist.back().second;
+        provWorklist.pop_back();
+        provQueued[b] = 0;
+        {
+            ProvFlowPtr in =
+                joinPredecessors(b, nullptr, b == entryBlock);
             blockProvIn[b] = in;
             const BlockTransfer transfer = transferBlock(b, in);
             // Must-enter scan: the exit edge is only taken
@@ -2106,28 +2352,16 @@ MirBorrowCheckResult checkMirBorrows(
             // A carrier rebound to `None` in the body is then
             // payload-less after the scan, while a maybe-empty
             // scan keeps the pre-scan state on its exit edge.
-            std::optional<ProvStateMap> mustEnterExit;
+            std::optional<ProvFlowPtr> mustEnterExit;
             const auto scanIt = mustEnterScans.find(b);
             if (scanIt != mustEnterScans.end()) {
-                ProvStateMap backIn = emptyProvMap();
-                for (const size_t edgeIndex : cfg.predecessors[b]) {
-                    const MirEdge& edge = cfg.edges[edgeIndex];
-                    if (!edgeProvSet[edgeIndex] ||
-                        !scanIt->second.region.count(edge.from)) {
-                        continue;
-                    }
-                    for (size_t slot = 0; slot < provKeyCount;
-                         ++slot) {
-                        unionIntoProvMap(
-                            backIn, slot,
-                            edgeProv[edgeIndex][slot]);
-                    }
-                }
+                ProvFlowPtr backIn = joinPredecessors(
+                    b, &scanIt->second, false);
                 mustEnterExit = transferBlock(b, backIn).out;
             }
             for (const size_t edgeIndex : cfg.successors[b]) {
                 const MirEdge& edge = cfg.edges[edgeIndex];
-                ProvStateMap next;
+                ProvFlowPtr next;
                 if (edge.kind == MirEdgeKind::TryFail &&
                     edge.instIndex < transfer.afterInst.size()) {
                     // Mid-block edge: state right after the try.
@@ -2139,8 +2373,10 @@ MirBorrowCheckResult checkMirBorrows(
                     next = transfer.out;
                 }
                 if (!edgeProvSet[edgeIndex] ||
-                    !provStateMapEqual(edgeProv[edgeIndex], next)) {
-                    edgeProv[edgeIndex] = std::move(next);
+                    (edgeProv[edgeIndex] != next &&
+                     !provStateMapEqual(edgeProv[edgeIndex]->slots,
+                                        next->slots))) {
+                    edgeProv[edgeIndex] = next;
                     edgeProvSet[edgeIndex] = 1;
                     if (edge.to.has_value()) {
                         provEnqueue(*edge.to);
@@ -2151,12 +2387,12 @@ MirBorrowCheckResult checkMirBorrows(
     }
     // State before each instruction, from the fixpoint block
     // inputs, for the conflict scan.
-    std::vector<std::vector<ProvStateMap>> instProv(count);
+    std::vector<std::vector<ProvFlowPtr>> instProv(count);
     for (const size_t b : cfg.reversePostOrder) {
-        ProvStateMap state = blockProvIn[b];
+        ProvFlowPtr state = blockProvIn[b];
         for (const EventList& events : blockEvents[b]) {
             instProv[b].push_back(state);
-            state = transferInst(events, std::move(state));
+            state = transferInst(events, state);
         }
     }
 
@@ -2189,9 +2425,8 @@ MirBorrowCheckResult checkMirBorrows(
 
     for (const size_t b : cfg.reversePostOrder) {
         // Live-after set per instruction, from the block live-out.
-        std::vector<std::unordered_set<std::string>> liveAfter(
-            blockEvents[b].size());
-        std::unordered_set<std::string> live = liveOut[b];
+        std::vector<LiveSet> liveAfter(blockEvents[b].size());
+        LiveSet live = liveOut[b];
         for (size_t ii = blockEvents[b].size(); ii-- > 0;) {
             liveAfter[ii] = live;
             applyBackward(live, blockEvents[b][ii]);
@@ -2205,7 +2440,7 @@ MirBorrowCheckResult checkMirBorrows(
             // every path here holds the static root and does
             // not conflict, while a join/back edge that may
             // still hold `Some(view)` keeps the owner root.
-            const ProvStateMap& provState = instProv[b][ii];
+            const ProvStateMap& provState = instProv[b][ii]->slots;
 
             // Intra-instruction conflicts (one call borrowing the
             // same owner twice, or borrowing and moving it).
@@ -2349,7 +2584,13 @@ MirBorrowCheckResult checkMirBorrows(
                     continue;
                 }
                 const std::vector<Root> eventRoots = rootsOf(event, provState);
-                for (const std::string& borrowKey : liveBorrows) {
+                for (size_t borrowIdx = 0;
+                     borrowIdx < borrowKeys.size(); ++borrowIdx) {
+                    if (!liveTest(liveBorrows, borrowIdx)) {
+                        continue;
+                    }
+                    const std::string& borrowKey =
+                        borrowKeys[borrowIdx];
                     if (borrowKey == event.key ||
                         borrowKey == event.createsKey ||
                         (destroys && createdHere.count(borrowKey))) {
@@ -2374,7 +2615,7 @@ MirBorrowCheckResult checkMirBorrows(
                     // is a conflict. The flow state's parent set
                     // is the snapshot at derivation time.
                     const auto eventFlow = provAt(provState, event.key);
-                    bool nestedUnder = isAncestor(borrowKey, event.key);
+                    bool nestedUnder = isAncestor(borrowIdx, event.key);
                     if (eventFlow && eventFlow->present) {
                         for (const std::string& parent :
                              eventFlow->parents) {

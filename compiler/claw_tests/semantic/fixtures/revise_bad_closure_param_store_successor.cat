@@ -1,0 +1,29 @@
+// Integrasi34 residual adversarial: forwarding a carrier
+// closure into a parameter container place adopts no guard
+// clone this frame can release, so the closure stays
+// escaping here and changing its captured owner afterwards
+// is CAT0202 -- the caller may call the stored closure
+// after this frame returns. Storing into a local container
+// (native alias fixture) releases at that container's last
+// use instead.
+fn stash(f: fn() -> Int32, box: ref mut Vec[fn() -> Int32]) {
+    box.push(f)
+}
+
+fn bad(f: fn() -> Int32, t: ref mut String,
+       box: ref mut Vec[fn() -> Int32]) {
+    stash(f, box)
+    t = "x".to_string()
+}
+
+fn make_len(text: ref String) -> fn() -> Int32 {
+    return move || text.len() as Int32
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    var box: Vec[fn() -> Int32] = vec[]
+    bad(make_len(ref text), ref mut text, ref mut box)
+    println(box[0]())
+    return 0
+}

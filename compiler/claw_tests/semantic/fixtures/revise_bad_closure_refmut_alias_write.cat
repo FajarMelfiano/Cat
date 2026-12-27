@@ -1,0 +1,20 @@
+// Writing through a local alias of a captured `ref mut`
+// view is writing through the capture: the environment
+// holds a copy of the viewed bits, so the write cannot
+// reach the owner. CAT0114 at check, not a silently
+// lost write or an unsupported native build.
+fn run(r: ref mut Int32) -> Int32 {
+    val f = move || -> {
+        var s = if true { r } else { r }
+        s = 42
+        return s
+    }
+    return f()
+}
+
+fn main() -> Int32 {
+    var x = 41
+    println(run(ref mut x))
+    println(x)
+    return 0
+}

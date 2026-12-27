@@ -1,0 +1,25 @@
+// Integrasi34 residual adversarial: a callee that stores a
+// carrier closure into a shape field through a ref mut shape
+// argument keeps the captured source guarded; mutating the
+// source before calling through the shape is CAT0202. The
+// scalar-field-only callee in the native alias fixture is
+// the legal counterpart.
+shape CounterBag {
+    count: Int32
+    fs: Vec[fn() -> Int32]
+}
+
+fn stash(f: fn() -> Int32, bag: ref mut CounterBag) {
+    bag.fs.push(f)
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var bag = CounterBag { count: 0, fs: vec[] }
+    stash(f, ref mut bag)
+    a.push(4)
+    println(bag.fs[0]())
+    return 0
+}

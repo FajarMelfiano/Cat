@@ -102,6 +102,25 @@ struct BorrowToken {
     }
 };
 
+// The varStates entry a token's active borrows live on.
+// A static Pool root is seeded under both its local name
+// (`pool`, how a direct `pool.take()` spells it) and its
+// module identity (`src.lib::pool`, how a claim summary
+// spells it); keying the entry by the identity for every
+// static token puts a direct take handle and a claim
+// through a closure/maker/import on one active-borrow
+// list, so the two spellings of one root conflict
+// exactly as two of either spelling do. The token's
+// rootName keeps the spelling its diagnostic uses.
+inline std::string borrowTokenRootEntryKey(
+    const BorrowToken& token) {
+    const std::string prefix = "static:";
+    if (token.rootBindingIdentity.rfind(prefix, 0) == 0) {
+        return token.rootBindingIdentity.substr(prefix.size());
+    }
+    return token.rootName;
+}
+
 // Definite-assignment lattice (ratified design decision, 2026-12-22): an uninitialized
 // `var` may be declared, but every read needs the value assigned on
 // every path reaching it. Branch/loop joins keep *why* a value may
@@ -290,6 +309,35 @@ struct CarrierAltGroup {
 // in an exported signature across the module boundary.
 struct ClaimEnv;
 
+// One structured-segment transform of the last-use flow
+// proof (ownership_borrow_flow.cpp).
+struct FlowSegmentCacheEntry {
+    bool mayUse = false;
+    bool outgoingLive = false;
+    bool stopLive = false;
+    bool skipLive = false;
+};
+
+// Key of one segment transform within a carrier's cache:
+// sequence range, prefix length, and innermost context.
+struct FlowSegmentKey {
+    size_t lo = 0;
+    size_t hi = 0;
+    size_t prefixLen = 0;
+    const void* innermost = nullptr;
+    bool operator==(const FlowSegmentKey&) const = default;
+};
+
+struct FlowSegmentKeyHash {
+    size_t operator()(const FlowSegmentKey& key) const {
+        size_t hash = key.lo * 1000003u ^ key.hi;
+        hash = hash * 1000003u ^ key.prefixLen;
+        hash = hash * 1000003u ^
+            std::hash<const void*>{}(key.innermost);
+        return hash;
+    }
+};
+
 class OwnershipChecker {
 public:
     void check(ModuleDecl* module, const SemanticAnalyzer& semantic);
@@ -350,6 +398,60 @@ private:
     std::unordered_map<const void*, CarrierAltGroup> carrierAltGroups;
     std::unordered_map<const Stmt*, size_t> stmtSequence;
     std::unordered_map<const Stmt*, std::vector<const void*>> stmtContext;
+    // Memoized flow-proof results by carrier binding key.
+    // The proof is re-asked at every statement for every
+    // live carrier, and each evaluation walks the
+    // structured contexts, so nested scans/loops with a
+    // carrier per level were quartic in depth. An entry is
+    // only reused at the exact structured context it was
+    // proved in: entering a branch changes the answer
+    // with no carrier event in between (`if flag { mutate }
+    // else { f() }` releases in the branch that never
+    // calls, while the proof before the `if` is false).
+    // Within that context a true result stays true until
+    // the carrier's next kill event (the rebind that
+    // creates the next borrow, whose later uses the proof
+    // must judge afresh) and a false result stays false
+    // until the carrier's next event of any kind; either
+    // way reuse stops at the next exit. Cleared with the
+    // walker data in collectLastUses, and saved/restored
+    // around callee-body rechecks like the walker data.
+    struct FlowProofCacheEntry {
+        bool noUseBeforeKill = false;
+        size_t validUntil = 0;
+        std::vector<const void*> context;
+    };
+    std::unordered_map<std::string, FlowProofCacheEntry>
+        flowProofCache;
+    // Memoized structured-segment transforms of the flow
+    // proof, keyed by carrier binding key, sequence range,
+    // and innermost context. A segment transform depends
+    // only on those, so the body segment of each nesting
+    // level is evaluated once per carrier however many
+    // statements ask the proof from inside it; without
+    // this, crossing every repeat level re-evaluated its
+    // body segment per statement per carrier (quartic in
+    // nesting depth). Same clearing/save-restore as
+    // flowProofCache.
+    std::unordered_map<
+        std::string,
+        std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
+                           FlowSegmentKeyHash>>
+        flowSegmentCache;
+    // Lexical guards last-use release has already ended,
+    // by carrier binding key. Release resets the carrier's
+    // lexical borrow, so without this record a loop/scan
+    // body that rebinds the carrier to the same guard
+    // looks like it creates a brand-new guard on every
+    // pass and the second-pass check re-runs nested bodies
+    // exponentially. The record only ever names a guard
+    // the release proof proved dead on every path from
+    // the release point (no read before a kill), so an
+    // entry guard matching it is the same profile the
+    // carrier held before release. Cleared per function
+    // in collectLastUses.
+    std::unordered_map<std::string, BorrowToken>
+        releasedLexicalGuards;
     // Names with a use that may let the value escape the
     // binding's own last use (stored, returned, captured, or
     // handed to a call that may keep it). Only consulted for
@@ -438,6 +540,9 @@ private:
     // parameter conflict at `check`).
     std::unordered_map<std::string, FnClaimSummary>
         fnClaimSummaries;
+    std::unordered_map<
+        std::string, std::map<size_t, FnClaimSummary>>
+        fnStoreClaimSummaries;
     std::unordered_map<std::string, FnDecl*>
         fnDeclsByIdentity;
     // Binding summaries by backend binding key (a place
@@ -450,8 +555,25 @@ private:
     std::unordered_set<std::string> claimSummaryUnknownKeys;
     std::unordered_map<std::string, FnClaimSummary>
         claimSummaryByName;
+    // Pre-store receiver summary of an `insert`/`replace`
+    // call in the borrow-check walk: the old value it
+    // hands back claims what the container held before
+    // the store, not the union with the new element.
+    std::unordered_map<const CallExpr*, FnClaimSummary>
+        claimOldValueSummary;
     std::unordered_map<std::string, FnClaimSummary>
         pendingParamClaimSeed;
+    // Static roots each parameter's actual argument
+    // already holds claimed (a `pool.take()` handle, a
+    // `claim()` result, a carrier of one), seeded by a
+    // recheck as a guard token on that parameter: a
+    // claim through another parameter (or a direct
+    // take) while the handle parameter is still live
+    // then conflicts at `check`, and a claim after the
+    // handle's last use releases exactly as a local
+    // handle's does.
+    std::unordered_map<std::string, std::set<std::string>>
+        pendingParamHeldClaimSeed;
     std::unordered_set<std::string> claimRecheckVisited;
     // Declarations whose body may claim a static root
     // (directly, through a parameter closure, or through
@@ -470,6 +592,54 @@ private:
     std::unordered_map<std::string, ResolvedType>
         claimTypeBindings;
     std::set<std::string> pendingLiveClaimRoots;
+    // Implicit fn provenance through a plain `fn`
+    // parameter (integration batch 34): when one call
+    // input carries a closure borrowing an owner another
+    // input may change, the alias is recorded before the
+    // arguments evaluate. Borrow conflicts that only
+    // restate that alias (the `ref mut` place against the
+    // closure's guard token, the shared source place
+    // against the `ref mut` place) are deferred to the
+    // pair check after the call, which rechecks a local
+    // callee body with the alias seeded as a guard token
+    // (exact last-use/branch/field behavior), applies an
+    // imported callee's proven conflict pairs, and
+    // rejects conservatively when neither is available.
+    // A mutation during argument evaluation is never
+    // deferred: only the two borrow acquisitions above.
+    struct ProvParamAlias {
+        // Candidate owner token of the source input.
+        BorrowToken candidate;
+        // Place token of the changeable input.
+        BorrowToken mutatedPlace;
+        size_t sourceInput = 0;
+        size_t mutatedInput = 0;
+    };
+    std::vector<std::vector<ProvParamAlias>> provParamDeferStack;
+    // Seed a pair recheck hands the next checkFnDecl: the
+    // source parameter guards the mutated parameter's
+    // owner at the relative path, exactly as if the
+    // closure had captured that place in this frame.
+    struct ProvParamSeed {
+        std::string sourceParam;
+        std::string mutatedParam;
+        std::vector<std::string> relativePath;
+        ResolvedType sourceType;
+        ResolvedType mutatedType;
+        bool mutatedOwned = false;
+        // The caller uses the source value after the
+        // call: any change of the owner inside the body
+        // conflicts, even after the body's last use.
+        bool mutationAny = false;
+    };
+    std::optional<ProvParamSeed> pendingProvParamSeed;
+    // The seed active in the body being checked, for the
+    // owned-parameter drop-escape check at frame exit.
+    std::optional<ProvParamSeed> activeProvParamSeed;
+    std::string activeProvParamCarrierKey;
+    size_t activeProvParamSeedBorrowId = 0;
+    std::unordered_set<std::string> provParamRecheckVisited;
+    size_t provParamRecheckCount = 0;
     FnClaimSummary claimSummaryOf(const Expr* expr) const;
     FnClaimSummary claimSummaryIn(const Expr* expr,
                                   const ClaimEnv& env,
@@ -481,6 +651,29 @@ private:
                        std::vector<FnClaimSummary>& returns,
                        size_t depth,
                        bool closureReturns = false) const;
+    // Record builtin container stores (`push`/`insert`/
+    // `alloc`/`replace` and their `try_` forms) anywhere
+    // inside an expression into the receiver place's env
+    // summary, under the element path: a maker that
+    // builds a Queue/Vec/Map/Pool by storing a claiming
+    // closure and returns the container exports the
+    // element claim, exactly as a literal does.
+    void claimEnvStoresIn(const Expr* expr, ClaimEnv& env,
+                          size_t depth) const;
+    // The same store recording for the borrow-check walk:
+    // union the stored summary into the receiver root
+    // binding's recorded summary at its place path, so a
+    // later extraction from that binding stamps the root.
+    void recordClaimContainerStore(const CallExpr* call);
+    // A helper storing a maker into a `ref mut` container
+    // input: union its proven store claim summary into
+    // the caller's container place, so extraction from
+    // that container stamps the root exactly as a direct
+    // push does.
+    void recordCallStoreClaimEffects(const CallExpr* call);
+    std::optional<std::map<size_t, FnClaimSummary>>
+    storeClaimSummariesForSignature(
+        const FunctionSignature* sig) const;
     // Summary of the claim obtaining `expr`'s value
     // makes, spelled at depth 1: the summary a closure
     // returning this value carries. Concrete roots, a
@@ -490,6 +683,15 @@ private:
     FnClaimSummary claimEventSummaryIn(
         const Expr* expr, const ClaimEnv& env,
         size_t depth) const;
+    // Exclusive root tokens for the claim obtaining
+    // `expr`'s value makes, resolved at this
+    // instantiation: a bound dispatch whose admitted
+    // implementation claims a static Pool stamps that
+    // root on the result exactly as a direct claim
+    // does, instead of proving no owner from the
+    // contract signature alone.
+    std::vector<BorrowToken> claimEventStaticTokens(
+        const Expr* expr) const;
     // The summary a call to this signature returns:
     // the local fixpoint's, or the nested summary an
     // imported signature carries from its export walk.
@@ -519,6 +721,24 @@ private:
                             const std::string& name,
                             const FnClaimSummary& summary);
     void computeFnClaimSummaries(ModuleDecl* module);
+    // Static roots the value of `expr` already holds
+    // claimed when it is handed over: a take handle, a
+    // claim-function result, a carrier/container of
+    // one, a binding guarding one. A claiming closure
+    // value holds nothing yet (its claim happens when
+    // called), so it contributes no root here.
+    std::set<std::string> heldClaimRootsOf(
+        const Expr* expr) const;
+    // Static roots the caller holds live across this
+    // call, excluding a root whose only live token is
+    // the carrier of an argument binding at its last
+    // use in this call: that claim moves into the
+    // callee as the parameter's held claim, whose
+    // liveness inside the body decides, instead of
+    // staying live for the whole call by fiat.
+    std::set<std::string> liveClaimRootsForCall(
+        const CallExpr* call,
+        const std::vector<const Expr*>& inputs) const;
     void maybeRecheckClaimInstantiation(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);
@@ -530,6 +750,66 @@ private:
     void checkClaimEffects(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);
+    // Plain-`fn` parameter provenance pairs
+    // (ownership_provparam.cpp): record the alias inputs
+    // of one call before its arguments evaluate (the
+    // returned frame is pushed for deferral and handed
+    // back to the pair check), decide every alias after
+    // the call, and answer whether one borrow conflict
+    // is exactly a deferred alias restated.
+    struct ProvParamCallFrame {
+        std::vector<ProvParamAlias> aliases;
+        std::vector<Expr*> inputs;
+        std::vector<ResolvedType> inputTypes;
+        std::vector<ResolvedType> paramTypes;
+        bool isMethod = false;
+    };
+    ProvParamCallFrame provParamScanCall(
+        CallExpr* call, const FunctionSignature* signature,
+        const std::optional<MethodSignature>& methodSignature);
+    ProvParamCallFrame provParamScanClosureCall(CallExpr* call);
+    ProvParamCallFrame provParamScanBinary(BinaryExpr* binary);
+    void provParamCheckCall(
+        CallExpr* call, const FunctionSignature* signature,
+        const std::optional<MethodSignature>& methodSignature,
+        const ProvParamCallFrame& frame);
+    void provParamCheckClosureCall(
+        CallExpr* call, const ProvParamCallFrame& frame);
+    void provParamCheckBinary(
+        BinaryExpr* binary, const ProvParamCallFrame& frame);
+    bool provParamDeferConflict(const BorrowToken& requested,
+                                const BorrowToken& active) const;
+    bool provParamDeferMove(
+        const std::string& rootName,
+        const std::string& rootIdentity,
+        const std::vector<BorrowToken>& activeBorrows) const;
+    // Candidate owners of a closure literal: its carrier
+    // captures plus the owners its returned value may
+    // borrow (a maker literal `move || make_len(ref
+    // text)` carries `text` provenance at depth two).
+    std::optional<std::vector<BorrowToken>>
+    closureLiteralCandidates(ClosureExpr* closure, int depth) const;
+    // Seed the active pair alias into the parameters of
+    // the body checkFnDecl just entered, and check the
+    // owned-parameter drop against an escaping source
+    // before the frame exits.
+    void provParamSeedParameters(FnDecl* fn);
+    void provParamCheckFrameExit(FnDecl* fn);
+    bool provParamRecheck(
+        FnDecl* callee, const FunctionSignature* sig,
+        const ProvParamAlias& alias,
+        const ProvParamCallFrame& frame,
+        const std::unordered_map<std::string, ResolvedType>&
+            bindings,
+        bool mutationAny = false);
+    bool provParamSummaryConflict(
+        const FunctionSignature* sig,
+        const ProvParamAlias& alias,
+        bool sourceUsedAfter = false) const;
+    bool provParamSourceUsedAfter(
+        const AstNode* call,
+        const ProvParamCallFrame& frame,
+        const ProvParamAlias& alias) const;
     // Capture tokens whose owner binding left its scope before
     // any carrier adopted the closure (a branch-local owner
     // whose container value flows out of an `if`/`pick`
@@ -778,7 +1058,9 @@ private:
         bool dropFlatWildcards = true,
         const BorrowToken* carrierBorrow = nullptr,
         const std::string& scrutineeCarrierKey = {},
-        bool borrowed = false);
+        bool borrowed = false,
+        const FnClaimSummary* scrutineeSummary = nullptr,
+        const std::string& summaryPath = {});
     // True when any branch pattern binds a payload that borrows
     // the scrutinee's storage (an owned-containing payload bound
     // under a borrowed scrutinee, or a borrow-carrying payload):

@@ -1,0 +1,15 @@
+import src.lib.{ stash_len }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    var box: Vec[fn() -> USize] = vec[]
+    stash_len(ref text, ref mut box)
+    val popped = box.pop()
+    pick popped {
+        Some(f) {
+            text = "x".to_string()
+            println(f())
+        }
+        None { println(0) }
+    }
+    return 0
+}

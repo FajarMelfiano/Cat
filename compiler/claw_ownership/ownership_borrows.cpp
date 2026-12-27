@@ -151,7 +151,7 @@ void OwnershipChecker::releaseBorrowTokenById(
         token.rootBindingIdentity.empty()) {
         return;
     }
-    const auto it = varStates.find(token.rootName);
+    const auto it = varStates.find(borrowTokenRootEntryKey(token));
     if (it == varStates.end() ||
         it->second.bindingIdentity !=
             token.rootBindingIdentity) {
@@ -596,13 +596,35 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
         // same way. The lexical token alone names only the
         // first candidate.
         std::vector<BorrowToken> candidates;
-        if (!ident->backendBindingKey.empty()) {
+        // The binding's lexical token leads: it is the
+        // authorizing borrow a derived guard nests under.
+        // A tagged guard at the same place (the pick
+        // scrutinee token a payload binding adopted)
+        // winning the dedup instead made a closure
+        // capturing the payload conflict with the
+        // payload's own lexical borrow, which no
+        // ancestor exemption named.
+        if (it->second.lexicalBorrow.has_value()) {
+            addBorrowCandidate(
+                candidates, *it->second.lexicalBorrow);
+        }
+        // The binding's own key names its guard tokens
+        // even when this use ident carries no key (a
+        // maker-call result, a container slot): without
+        // it the candidate set named only the slot and
+        // the captured owner went unguarded through a
+        // plain `fn` parameter (integration batch 34).
+        for (const std::string& key :
+             {ident->backendBindingKey,
+              it->second.backendBindingKey}) {
+            if (key.empty()) {
+                continue;
+            }
             for (const auto& [ownerName, ownerState] : varStates) {
                 (void)ownerName;
                 for (const BorrowToken& active :
                      ownerState.activeBorrows) {
-                    if (active.carrierBindingKey ==
-                        ident->backendBindingKey) {
+                    if (active.carrierBindingKey == key) {
                         addBorrowCandidate(candidates, active);
                     }
                 }
@@ -998,6 +1020,12 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
         }
         return candidates;
     }
+    if (auto* closure = dynamic_cast<ClosureExpr*>(expr)) {
+        // A closure literal carries its captures'
+        // provenance, and a maker literal also the
+        // provenance of the closure it returns.
+        return closureLiteralCandidates(closure, 0);
+    }
     if (auto* call = dynamic_cast<CallExpr*>(expr)) {
         if (!isBorrowCarrierType(typeOfExpr(call)) &&
             !typeContainsFnDeep(typeOfExpr(call))) {
@@ -1077,6 +1105,10 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
                 methodSignature.has_value()
                     ? &methodSignature->function
                     : signature);
+            for (const BorrowToken& token :
+                 claimEventStaticTokens(call)) {
+                addBorrowCandidate(candidates, token);
+            }
             if (known && borrowCandidatesUsable(candidates)) {
                 return candidates;
             }
@@ -1142,11 +1174,13 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
             // claim through the closure conflicts exactly
             // as a second direct `claim()` does; unknown
             // return provenance stamps nothing.
-            auto* calleeIdent =
-                dynamic_cast<IdentExpr*>(call->callee.get());
-            const auto calleeSet = calleeIdent
-                ? borrowCandidateSet(calleeIdent)
-                : std::nullopt;
+            // The callee may itself be a call result
+            // (`maker(ref text)()`), a field, or an
+            // element: its candidate set names the
+            // owners the returned closure may borrow
+            // exactly as a named closure binding's does.
+            const auto calleeSet =
+                borrowCandidateSet(call->callee.get());
             const auto claims =
                 closureReturnStaticClaims(call->callee.get());
             if (!calleeSet.has_value() && !claims.has_value()) {
@@ -1190,6 +1224,10 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
             methodSignature.has_value()
                 ? &methodSignature->function
                 : signature);
+        for (const BorrowToken& token :
+             claimEventStaticTokens(call)) {
+            addBorrowCandidate(candidates, token);
+        }
         if (!known || candidates.empty() ||
             !borrowCandidatesUsable(candidates)) {
             // No borrow-typed input at all also stays
@@ -1788,7 +1826,7 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
             "Cannot safely track the owner of this borrowed view. Hint: bind the owner to a local variable before creating the view.");
         return false;
     }
-    const auto it = varStates.find(token.rootName);
+    const auto it = varStates.find(borrowTokenRootEntryKey(token));
     if (it == varStates.end() || !isBorrowRootType(it->second.type) ||
         it->second.bindingIdentity != token.rootBindingIdentity) {
         return false;
@@ -1819,6 +1857,12 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
             continue;
         }
         if (borrowTokensConflict(active, token)) {
+            // A plain-`fn` provenance alias recorded for
+            // this call defers exactly this restated
+            // conflict to the pair check after the call.
+            if (provParamDeferConflict(token, active)) {
+                continue;
+            }
             reportError(node, borrowConflictMessage(token, active));
             return false;
         }
@@ -1833,7 +1877,7 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
 }
 
 void OwnershipChecker::releaseBorrowToken(const BorrowToken& token) {
-    const auto it = varStates.find(token.rootName);
+    const auto it = varStates.find(borrowTokenRootEntryKey(token));
     if (token.rootBindingIdentity.empty() || it == varStates.end() || !isBorrowRootType(it->second.type) ||
         it->second.bindingIdentity != token.rootBindingIdentity) {
         return;
@@ -1877,7 +1921,7 @@ void OwnershipChecker::checkWriteThroughCarrier(const AstNode* node, const Track
         return;
     }
     const BorrowToken& own = *state.lexicalBorrow;
-    const auto rootIt = varStates.find(own.rootName);
+    const auto rootIt = varStates.find(borrowTokenRootEntryKey(own));
     if (rootIt == varStates.end() ||
         rootIt->second.bindingIdentity != own.rootBindingIdentity) {
         return;
@@ -2158,19 +2202,20 @@ void OwnershipChecker::adoptClosureValue(
     recordClaimSummary(carrierKey, carrierName,
                        claimSummaryOf(source));
     // A view carrier source (`r.span()` over a `Vec[fn]`, a
-    // `ref Vec[fn]`) is guarded by its own borrow token,
-    // acquired by the carrier binding path; cloning the
-    // receiver's tokens onto it as closure captures would
-    // make the span conflict with the very borrow it
-    // reborrows.
-    if (source) {
-        const ResolvedType sourceType = typeOfExpr(source);
-        if (sourceType.name == "Span" ||
-            sourceType.name == "Str" ||
-            !sourceType.viewKind.empty()) {
-            return;
-        }
-    }
+    // `ref Vec[fn]` alias) still adopts a clone of the
+    // container's capture guards below: its own borrow
+    // token guards the container place, not the ultimate
+    // owners the stored closures capture, so without the
+    // clone the container's guard could only stay lexical
+    // (mutating the source after the alias's last call was
+    // a false reject, while a Span alias released through
+    // its candidate tokens). duplicateClosureCaptureTokens
+    // excludes the source carrier's lexical token and any
+    // view-authorizing token at the same place, so the
+    // clone never duplicates the borrow the alias
+    // reborrows; only capture guards on ultimate owners
+    // travel, tagged with this binding so they end at its
+    // last use.
     if (!carrierKey.empty()) {
         // Record the static Pool claims this binding's call
         // results are proven to carry, or poison the key
@@ -2314,6 +2359,18 @@ void OwnershipChecker::adoptClosureValue(
                 }),
             orphanedCaptureTokens.end());
     }
+    // Tag the pending capture clones before acquiring
+    // candidate provenance below: a move capture of a
+    // `ref mut` carrier (`cell` from `pool.try_get_mut`)
+    // already guards the ultimate owner exclusively under
+    // this carrier, and the candidate set names that same
+    // owner shared through the capture's lexical token.
+    // Acquiring the shared candidate as a sibling of the
+    // exclusive clone conflicted with the very guard the
+    // closure holds; tagged first, the candidate dedup in
+    // acquireCarrierCandidateTokens sees the stronger
+    // guard already in place and skips the duplicate.
+    tagPendingClosureCaptures(carrierKey, frameDepth);
     if (source && !carrierKey.empty() &&
         !dynamic_cast<const IdentExpr*>(source) &&
         typeContainsFnDeep(typeOfExpr(source))) {
@@ -2327,7 +2384,6 @@ void OwnershipChecker::adoptClosureValue(
             const_cast<Expr*>(source), typeOfExpr(source),
             carrierKey, source, 0, false);
     }
-    tagPendingClosureCaptures(carrierKey, frameDepth);
 }
 
 void OwnershipChecker::noteCaptureTokensEnded(
@@ -3292,6 +3348,25 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             candidate.accessPath == spanProofToken->accessPath) {
             candidate.viewKind = "ref mut";
         }
+        if (sourceBorrowId != 0 && sourceKind == "ref" &&
+            candidate.viewKind == "ref mut" &&
+            candidate.rootBindingIdentity.rfind("static:", 0) !=
+                0) {
+            // A candidate nested under a live shared carrier
+            // (the `Maybe[ref fn]` a Map `get` hands back,
+            // whose payload closure then claims a static)
+            // guards its owner shared: upgrading it to
+            // `ref mut` conflicted with the very carrier
+            // borrow it derives from, so one extracted
+            // claim through Map get/get_mut could never be
+            // legal. A `ref mut` result's exclusive source
+            // is already `ref mut` (or the static claim
+            // below); a shared source cannot be upgraded by
+            // a safe body, and the shared guard still blocks
+            // mutating/moving the owner while the result
+            // lives.
+            candidate.viewKind = "ref";
+        }
         if (candidate.rootBindingIdentity.rfind("static:", 0) ==
                 0 &&
             sourceKind == "ref mut") {
@@ -3328,8 +3403,44 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             candidate.reborrowAncestorIds.push_back(
                 sourceBorrowId);
         }
+        // A live token nested under the candidate's
+        // source token is the very borrow this guard
+        // derives from (a pick payload's lexical token
+        // under its scrutinee guard, captured by a
+        // closure): the shared guard clone coexists with
+        // it, exactly as it coexists with the source.
+        // Without this the closure capturing the payload
+        // conflicted with the payload's own borrow.
+        if (sourceBorrowId != 0 &&
+            candidate.viewKind != "ref mut") {
+            for (const auto& [ownerName, ownerState] :
+                 varStates) {
+                (void)ownerName;
+                for (const BorrowToken& active :
+                     ownerState.activeBorrows) {
+                    if (active.rootBindingIdentity ==
+                            candidate.rootBindingIdentity &&
+                        std::find(
+                            active.reborrowAncestorIds.begin(),
+                            active.reborrowAncestorIds.end(),
+                            sourceBorrowId) !=
+                            active.reborrowAncestorIds.end() &&
+                        std::find(
+                            candidate.reborrowAncestorIds
+                                .begin(),
+                            candidate.reborrowAncestorIds
+                                .end(),
+                            active.borrowId) ==
+                            candidate.reborrowAncestorIds
+                                .end()) {
+                        candidate.reborrowAncestorIds.push_back(
+                            active.borrowId);
+                    }
+                }
+            }
+        }
         candidate.carrierBindingKey = carrierKey;
-        bool alreadyTagged = false;
+        std::optional<BorrowToken> alreadyTagged;
         if (!carrierKey.empty()) {
             for (const auto& [ownerName, ownerState] : varStates) {
                 (void)ownerName;
@@ -3339,13 +3450,34 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                         active.rootBindingIdentity ==
                             candidate.rootBindingIdentity &&
                         active.accessPath == candidate.accessPath &&
-                        active.viewKind == candidate.viewKind) {
-                        alreadyTagged = true;
+                        (active.viewKind == candidate.viewKind ||
+                         (active.viewKind == "ref mut" &&
+                          candidate.viewKind == "ref"))) {
+                        // An exclusive guard already tagged
+                        // with this carrier covers a shared
+                        // candidate for the same place: the
+                        // move-capture clone of a `ref mut`
+                        // carrier guards its owner `ref mut`,
+                        // while candidate provenance names
+                        // the same owner `ref` through the
+                        // capture's lexical token.
+                        alreadyTagged = active;
                     }
                 }
             }
         }
-        if (alreadyTagged) {
+        if (alreadyTagged.has_value()) {
+            // Report the guard already in place: the
+            // receiving carrier's lexical token names it
+            // (a writable `Span[fn]` binding whose
+            // candidate tokens adoptClosureValue acquired
+            // first keeps its proven-mutable lexical
+            // token, instead of an empty acquired set
+            // leaving the binding proof-less). Transient
+            // acquisitions pass an empty carrier key and
+            // never take this path, so no caller releases
+            // a guard it did not acquire here.
+            acquired.push_back(*alreadyTagged);
             continue;
         }
         if (!candidate.originSpan.isValid()) {

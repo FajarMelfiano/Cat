@@ -1,0 +1,11 @@
+// Plain-`fn` parameter provenance: the callee may change
+// the closure source before calling or releasing it.
+fn make_len(text: ref String) -> fn() -> USize { return move || text.len() }
+
+fn bad(f: fn() -> USize, t: ref mut String, box: ref mut Vec[fn() -> USize]) { box.push(f)
+ t="x".to_string() }
+fn main() -> Int32 { var text="abcd".to_string()
+ var box: Vec[fn() -> USize]=vec[]
+ bad(make_len(ref text), ref mut text, ref mut box)
+ println(box[0]())
+ return 0 }

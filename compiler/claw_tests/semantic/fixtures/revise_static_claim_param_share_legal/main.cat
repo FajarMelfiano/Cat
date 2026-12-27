@@ -1,0 +1,7 @@
+// The same imported callee beside a different
+// Pool's handle stays legal and exact; the
+// sequential imported body records no pair.
+import src.lib.{ make_grabber, take_other, evil }
+fn main() -> Int32 {
+    return evil(make_grabber(), take_other())
+}

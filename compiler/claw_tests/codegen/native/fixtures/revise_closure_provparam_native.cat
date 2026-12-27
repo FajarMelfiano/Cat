@@ -1,0 +1,131 @@
+// Plain-`fn` parameter provenance (integration batch 34): a
+// closure that implicitly borrows an owner may enter a plain
+// `fn` parameter, container, generic, contract dispatch, or
+// store helper exactly when the callee cannot change that
+// owner before the closure's last use or escape. Different
+// sources, read-only access, branch/field disjointness, and
+// mutation after the last use stay legal with no surface
+// lifetime syntax and no hidden copy of the owner.
+fn make_len(text: ref String) -> fn() -> USize {
+    return move || text.len()
+}
+
+fn evil(f: fn() -> USize, t: ref mut String) -> USize {
+    t = "x".to_string()
+    return f()
+}
+
+fn ok_last(f: fn() -> USize, t: ref mut String) -> USize {
+    val n = f()
+    t = "x".to_string()
+    return n
+}
+
+fn ok_read(f: fn() -> USize, t: ref mut String) -> USize {
+    println(t.len())
+    return f()
+}
+
+fn ok_branch(f: fn() -> USize, t: ref mut String, flag: Bool) -> USize {
+    if flag {
+        t = "x".to_string()
+        return 0
+    } else {
+        return f()
+    }
+}
+
+shape Holder { text: String
+    other: String }
+
+fn ok_field(h: ref mut Holder, f: fn() -> USize) -> USize {
+    h.other = "x".to_string()
+    return f()
+}
+
+contract Runner { fn run(self: ref mut, f: fn() -> USize) -> USize }
+shape Caller { text: String }
+implements Caller with Runner {
+    fn run(self: ref mut, f: fn() -> USize) -> USize {
+        println(self.text.len())
+        return f()
+    }
+}
+
+fn apply_contract[T](v: ref mut T, f: fn() -> USize) -> USize with T: Runner {
+    return v.run(f)
+}
+
+fn apply_generic[T](f: fn() -> T, t: ref mut String) -> T {
+    t = "x".to_string()
+    return f()
+}
+
+fn ok_vec(box: Vec[fn() -> USize], t: ref mut String) -> USize {
+    val n = box[0]()
+    t = "x".to_string()
+    return n
+}
+
+fn stash(f: fn() -> USize, box: ref mut Vec[fn() -> USize]) {
+    box.push(f)
+}
+
+shape PlainHolder { f: fn() -> Int32 }
+implements PlainHolder {
+    fn take_f(self: ref) -> fn() -> Int32 { return self.f }
+}
+
+fn grow(text: ref mut String) -> USize {
+    text = "zz".to_string()
+    return text.len()
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    var other = "xy".to_string()
+    println(evil(make_len(ref text), ref mut other))
+    println(text)
+    println(other)
+    println(ok_last(make_len(ref text), ref mut text))
+    println(text)
+    text = "abcd".to_string()
+    println(ok_read(make_len(ref text), ref mut text))
+    println(ok_branch(make_len(ref text), ref mut text, false))
+    println(text)
+    var holder = Holder { text: "abcd".to_string(), other: "xy".to_string() }
+    println(ok_field(ref mut holder, make_len(ref holder.text)))
+    println(holder.other)
+    var caller = Caller { text: "abcd".to_string() }
+    println(apply_contract(ref mut caller, make_len(ref caller.text)))
+    other = "xy".to_string()
+    println(apply_generic(make_len(ref text), ref mut other))
+    if true {
+        var box: Vec[fn() -> USize] = vec[make_len(ref text)]
+        println(ok_vec(box, ref mut text))
+        println(text)
+    }
+    text = "abcd".to_string()
+    if true {
+        var stored: Vec[fn() -> USize] = vec[]
+        stash(make_len(ref text), ref mut stored)
+        other = "x".to_string()
+        println(stored[0]())
+        println(other)
+    }
+    if true {
+        var stored_last: Vec[fn() -> USize] = vec[]
+        stash(make_len(ref text), ref mut stored_last)
+        println(stored_last[0]())
+        text = "x".to_string()
+        println(text)
+    }
+    val plain = PlainHolder { f: || 7 }
+    val extracted = plain.f
+    println(extracted())
+    println(plain.take_f()())
+    var owned = "abcd".to_string()
+    val write_owned = move || grow(owned)
+    println(write_owned())
+    return 0
+}
