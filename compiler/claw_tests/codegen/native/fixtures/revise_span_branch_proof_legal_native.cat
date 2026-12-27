@@ -1,0 +1,68 @@
+// Integrasi41 audit legal pairs, exact debug and
+// release: a statement-`if` return and a both-branch
+// assignment of proven derivations still prove the
+// contract promise and store through generic
+// dispatch; a scope assignment of a proven
+// derivation persists; a helper storing a
+// provenance closure through a local Span binding
+// guards the captured source until the container's
+// last call and releases it afterwards; a claimer
+// stored the same way claims exactly once when
+// called.
+contract Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool)
+        -> ref mut Span[Int32]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool)
+        -> ref mut Span[Int32] {
+        var v = other.span()
+        if first {
+            v = self.xs.span()
+        } else {
+            v = self.xs.span()
+        }
+        scope s {
+            var shadow = other.span()
+            println(shadow[0])
+        }
+        return v
+    }
+}
+fn poke[H](h: ref mut H, other: ref Vec[Int32]) with H: Viewer {
+    var view = h.view(other, true)
+    view[0] = 99
+    println(view[0])
+}
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn store_fn(fs: ref mut Vec[fn() -> Int32], f: fn() -> Int32) {
+    var view = fs.span()
+    view[0] = f
+}
+fn store_claim(fs: ref mut Vec[fn() -> USize], f: fn() -> USize) {
+    var view = fs.span()
+    view[0] = f
+}
+fn main() -> Int32 {
+    var holder = Holder { xs: vec[1, 2] }
+    var other = vec[7, 8]
+    poke(ref mut holder, ref other)
+    println(other[0])
+    println(holder.xs[0])
+
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[|| 9]
+    store_fn(ref mut fs, f)
+    println(fs[0]())
+    a.push(4)
+    println(a[3])
+
+    var claims: Vec[fn() -> USize] = vec[|| 9 as USize]
+    store_claim(ref mut claims, || claim_len())
+    println(claims[0]())
+    return 0
+}

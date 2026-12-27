@@ -4705,5 +4705,61 @@ run_check_fail "span contract shared store" \
 run_check_fail "span contract mutate then call" \
   "$FIXTURE_DIR/revise_bad_span_contract_mutate_call.cat" \
   "error[CAT0202]"
+# Integrasi41 audit: the writable-Span proof walk
+# enters statement `if`/`pick` expression branches
+# and restores scope-shadowed bindings, so a shared
+# derivation returned or assigned there breaks the
+# contract proof (CAT0109) instead of storing
+# through a shared Span under generic dispatch; a
+# helper storing through a local Span binding is a
+# store into the caller's container, so the
+# provenance and static-claim guards stay CAT0202
+# instead of a use-after-free / `already taken`
+# panic. The legal pairs run exact in the native
+# fixture below.
+run_check_pass "span branch proof legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_span_branch_proof_legal_native.cat"
+run_check_fail "span contract stmt branch impl" \
+  "$FIXTURE_DIR/revise_bad_span_contract_stmt_branch_impl.cat" \
+  "error[CAT0109]: Implementation of contract 'Viewer' method 'view' does not prove"
+run_check_fail "span contract pick branch impl" \
+  "$FIXTURE_DIR/revise_bad_span_contract_pick_branch_impl.cat" \
+  "error[CAT0109]: Implementation of contract 'Viewer' method 'view' does not prove"
+run_check_fail "span contract scope shadow impl" \
+  "$FIXTURE_DIR/revise_bad_span_contract_scope_shadow_impl.cat" \
+  "error[CAT0109]: Implementation of contract 'Viewer' method 'view' does not prove"
+run_check_fail "span fn helper span store" \
+  "$FIXTURE_DIR/revise_bad_span_fn_helper_span_store.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim helper span store" \
+  "$FIXTURE_DIR/revise_bad_static_claim_helper_span_store.cat" \
+  "error[CAT0202]"
+
+# Integrasi41 false-reject: builtin view derivation,
+# reads, and extraction over a method's own
+# closure-carrying field are exact (native fixture);
+# changing the owner under a live own-field Span,
+# storing a self-capturing closure through the Span
+# then changing the captured field, changing the Map
+# under a live get_mut view, popping then changing
+# the captured owner, and two
+# live writable views stay CAT0202.
+run_check_pass "own field builtin" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_own_field_builtin_native.cat"
+run_check_fail "own field span owner mutate" \
+  "$FIXTURE_DIR/revise_bad_own_field_span_owner_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "own field span store mutate" \
+  "$FIXTURE_DIR/revise_bad_own_field_span_store_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "own field pop mutate" \
+  "$FIXTURE_DIR/revise_bad_own_field_pop_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "own field get mut store mutate" \
+  "$FIXTURE_DIR/revise_bad_own_field_get_mut_store_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "own field span two views" \
+  "$FIXTURE_DIR/revise_bad_own_field_span_two_views.cat" \
+  "error[CAT0202]"
 
 echo "[frontend/pass] $FRONTEND_CASES counted cases"

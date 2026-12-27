@@ -2,14 +2,18 @@
 
 Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. Changelog mendokumentasikan implementasi dan validasi yang terjadi; dokumen desain kanonis tetap berada di [`docs/design/`](../design/).
 
-Indeks ini digenerate dari nama berkas (403 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
+Indeks ini digenerate dari nama berkas (407 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
-- [`2026-12-27-integrasi40-lima-lane.md`](./2026-12-27-integrasi40-lima-lane.md) — Batch integrasi 40: lima lane di atas integrasi 39 — 27 Des 2026
+- [`2026-12-27-integrasi41-tiga-lane.md`](./2026-12-27-integrasi41-tiga-lane.md) — Batch integrasi 41: tiga lane di atas integrasi 40 — 27 Des 2026
+- [`2026-12-27-integrasi41-perf.md`](./2026-12-27-integrasi41-perf.md) — Integrasi41 perf: carrier-per-level — 27 Des 2026
+- [`2026-12-27-integrasi41-false-reject.md`](./2026-12-27-integrasi41-false-reject.md) — Integrasi41 lane false-reject/staged — 27 Des 2026
+- [`2026-12-27-integrasi41-audit-span-branch-store.md`](./2026-12-27-integrasi41-audit-span-branch-store.md) — Integrasi41 audit: bukti Span cabang statement, store lewat Span binding — 27 Des 2026
 - [`2026-12-27-integrasi40-span-contract.md`](./2026-12-27-integrasi40-span-contract.md) — Integrasi40 lane Span contract — 27 Des 2026
-- [`2026-12-27-integrasi40-cli-progress.md`](./2026-12-27-integrasi40-cli-progress.md) — Integrasi40 CLI progress: counter penuh sebelum Completed — 27 Des 2026
-- [`2026-12-27-integrasi40-false-reject.md`](./2026-12-27-integrasi40-false-reject.md) — Integrasi40 lane false-reject — 27 Des 2026
-- [`2026-12-27-integrasi40-audit-maker-method-dispatch.md`](./2026-12-27-integrasi40-audit-maker-method-dispatch.md) — Integrasi40 audit: maker closure dispatch, method helper-of-helper — 27 Des 2026
 - [`2026-12-27-integrasi40-perf.md`](./2026-12-27-integrasi40-perf.md) — Integrasi40 perf: carrier-per-level — 27 Des 2026
+- [`2026-12-27-integrasi40-lima-lane.md`](./2026-12-27-integrasi40-lima-lane.md) — Batch integrasi 40: lima lane di atas integrasi 39 — 27 Des 2026
+- [`2026-12-27-integrasi40-false-reject.md`](./2026-12-27-integrasi40-false-reject.md) — Integrasi40 lane false-reject — 27 Des 2026
+- [`2026-12-27-integrasi40-cli-progress.md`](./2026-12-27-integrasi40-cli-progress.md) — Integrasi40 CLI progress: counter penuh sebelum Completed — 27 Des 2026
+- [`2026-12-27-integrasi40-audit-maker-method-dispatch.md`](./2026-12-27-integrasi40-audit-maker-method-dispatch.md) — Integrasi40 audit: maker closure dispatch, method helper-of-helper — 27 Des 2026
 - [`2026-12-27-integrasi39-tiga-lane.md`](./2026-12-27-integrasi39-tiga-lane.md) — Batch integrasi 39: tiga lane di atas integrasi 38 — 27 Des 2026
 - [`2026-12-27-integrasi39-perf.md`](./2026-12-27-integrasi39-perf.md) — Integrasi39 perf: carrier-per-level — 27 Des 2026
 - [`2026-12-27-integrasi39-false-reject.md`](./2026-12-27-integrasi39-false-reject.md) — Integrasi39 lane false-reject — 27 Des 2026

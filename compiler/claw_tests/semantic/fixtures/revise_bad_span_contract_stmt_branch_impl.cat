@@ -1,0 +1,33 @@
+// Integrasi41 audit: a shared derivation returned
+// from a statement-`if` branch does not prove the
+// contract's writable promise, even when the
+// fallthrough derives from the receiver's `ref mut`
+// field. Before the fix the proof walk never entered
+// the expression statement, generic dispatch stored
+// through the shared Span, and a live shared borrow
+// observed the write: CAT0109 at the implementation.
+contract Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool)
+        -> ref mut Span[Int32]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool)
+        -> ref mut Span[Int32] {
+        if first { return other.span() }
+        return self.xs.span()
+    }
+}
+fn poke[H](h: ref mut H, other: ref Vec[Int32]) with H: Viewer {
+    var view = h.view(other, true)
+    view[0] = 99
+    println(view[0])
+}
+fn main() -> Int32 {
+    var holder = Holder { xs: vec[1, 2] }
+    var other = vec[7, 8]
+    val shared = other.span()
+    poke(ref mut holder, ref other)
+    println(shared[0])
+    return 0
+}

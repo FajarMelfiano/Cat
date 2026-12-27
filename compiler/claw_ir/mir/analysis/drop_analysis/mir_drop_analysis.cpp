@@ -1,6 +1,7 @@
 #include "claw_ir/mir/analysis/drop_analysis/mir_drop_analysis.h"
 
 #include "claw_ir/mir/analysis/dense_bit_state.h"
+#include "claw_ir/mir/analysis/rpo_worklist.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -468,24 +469,16 @@ MirDropAnalysisResult analyzeMirDrops(
     for (size_t i = 0; i < cfg.reversePostOrder.size(); ++i) {
         rpoPosition[cfg.reversePostOrder[i]] = i;
     }
-    std::vector<std::pair<size_t, size_t>> worklist;
-    std::vector<char> queued(count, 0);
+    RpoWorklist worklist(rpoPosition, cfg.reversePostOrder,
+                         /*maxFirst=*/false);
     const auto enqueue = [&](size_t block) {
-        if (block < count && cfg.reachable[block] &&
-            !queued[block]) {
-            queued[block] = 1;
-            worklist.emplace_back(rpoPosition[block], block);
-            std::push_heap(worklist.begin(), worklist.end(),
-                           std::greater<>());
+        if (block < count && cfg.reachable[block]) {
+            worklist.enqueue(block);
         }
     };
     enqueue(0);
     while (!worklist.empty()) {
-        std::pop_heap(worklist.begin(), worklist.end(),
-                      std::greater<>());
-        const size_t blockIndex = worklist.back().second;
-        worklist.pop_back();
-        queued[blockIndex] = 0;
+        const size_t blockIndex = worklist.pop();
         if (!hasInState[blockIndex]) {
             continue;
         }

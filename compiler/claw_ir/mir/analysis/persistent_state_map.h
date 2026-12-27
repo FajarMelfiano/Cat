@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <new>
 #include <utility>
+#include <vector>
 
 namespace claw::frontend::mir_analysis {
 
@@ -70,19 +71,54 @@ class PersistentStateMap {
             ++node->refs;
         }
     }
+    // Node free lists by child count (the allocation
+    // size class): a worklist pop path-copies a handful
+    // of branch/leaf nodes and releases the previous
+    // roots, tens of thousands of pops at
+    // carrier-per-level depth, so node allocation and
+    // freeing through the general allocator was a
+    // measurable share of the gate. One worker thread
+    // (the assumption the plain refcount already
+    // makes), a bounded list per size class, and the
+    // value destructor still runs on release; only the
+    // raw storage is recycled. Lists are per Value
+    // instantiation, so storage never crosses types.
+    static std::vector<void*>& freeList(size_t children) {
+        thread_local std::vector<void*> lists[33];
+        return lists[children];
+    }
+    static size_t nodeBytes(size_t children) {
+        return sizeof(Node) +
+               (children > 1
+                    ? (children - 1) * sizeof(Node*)
+                    : 0);
+    }
+
     static void release(const Node* node) {
         if (!node || --node->refs != 0) {
             return;
         }
         Node* owned = const_cast<Node*>(node);
+        const size_t children =
+            owned->leaf ? 0 : childCount(owned);
         if (!owned->leaf) {
-            const size_t count = childCount(owned);
-            for (size_t i = 0; i < count; ++i) {
+            for (size_t i = 0; i < children; ++i) {
                 release(owned->children[i]);
             }
         }
         owned->value.~Value();
-        ::operator delete(owned);
+#if defined(__SANITIZE_ADDRESS__)
+        // Sanitizer builds keep the general allocator so
+        // a stale node pointer still traps.
+        ::operator delete(owned, nodeBytes(children));
+#else
+        std::vector<void*>& list = freeList(children);
+        if (list.size() < 4096) {
+            list.push_back(owned);
+        } else {
+            ::operator delete(owned, nodeBytes(children));
+        }
+#endif
     }
 
     // Owning handle to a node; copying retains, moving
@@ -127,6 +163,12 @@ class PersistentStateMap {
         ~NodePtr() { release(node_); }
 
         const Node* get() const { return node_; }
+        // Hand the owned reference to the caller.
+        const Node* releaseOwnership() {
+            const Node* node = node_;
+            node_ = nullptr;
+            return node;
+        }
         const Node* operator->() const { return node_; }
         explicit operator bool() const { return node_; }
         bool operator==(const NodePtr& other) const {
@@ -147,9 +189,18 @@ class PersistentStateMap {
     }
 
     static Node* allocateNode(size_t children) {
-        const size_t extra =
-            children > 1 ? (children - 1) * sizeof(Node*) : 0;
-        void* memory = ::operator new(sizeof(Node) + extra);
+        void* memory;
+#if defined(__SANITIZE_ADDRESS__)
+        memory = ::operator new(nodeBytes(children));
+#else
+        std::vector<void*>& list = freeList(children);
+        if (!list.empty()) {
+            memory = list.back();
+            list.pop_back();
+        } else {
+            memory = ::operator new(nodeBytes(children));
+        }
+#endif
         Node* node = new (memory) Node();
         return node;
     }
@@ -313,6 +364,88 @@ class PersistentStateMap {
             return only;
         }
         return makeBranch(bitmap, children, kept);
+    }
+
+    // Keep only the entries whose key satisfies keep,
+    // in one traversal: unchanged subtrees are returned
+    // as themselves (so a retain that drops nothing is
+    // the identical map, and a retain that drops a few
+    // slots path-copies only the branches above them).
+    // Erasing the dead slots one at a time instead
+    // path-copied the root-to-leaf path per dead slot,
+    // and the MIR gate prunes a carrier-per-level state
+    // (O(depth) present slots, most of them dead on an
+    // outer header's back edge) once per worklist pop.
+    // The collapse rule matches eraseRec, so the shape
+    // stays a function of the kept key set alone.
+    //
+    // The recursion walks raw pointers and only the
+    // branches it rebuilds take references: wrapping
+    // every visited node in a retained handle made the
+    // traversal itself (a retain/release pair per node,
+    // plus a release cascade over the kept children of
+    // every unchanged branch) more expensive than the
+    // erase sequence it replaced, measured on the
+    // carrier-live nest. `owned` marks a freshly built
+    // branch whose initial reference the caller must
+    // adopt or release; an unchanged subtree and a
+    // collapsed leaf are borrowed from the input map,
+    // which outlives the traversal.
+    struct Retained {
+        const Node* node = nullptr;
+        bool changed = false;
+        bool owned = false;
+    };
+    template <typename Keep>
+    static Retained retainRec(const Node* node,
+                              const Keep& keep) {
+        if (!node) {
+            return {};
+        }
+        if (node->leaf) {
+            return keep(node->key)
+                       ? Retained{node, false, false}
+                       : Retained{nullptr, true, false};
+        }
+        const Node* children[32];
+        bool childOwned[32];
+        size_t kept = 0;
+        uint32_t bitmap = 0;
+        bool unchanged = true;
+        size_t index = 0;
+        for (uint32_t bits = node->bitmap; bits != 0;
+             bits &= bits - 1) {
+            const uint32_t bit = bits & (~bits + 1u);
+            const Retained child =
+                retainRec(node->children[index], keep);
+            unchanged = unchanged && !child.changed;
+            if (child.node) {
+                bitmap |= bit;
+                children[kept] = child.node;
+                childOwned[kept] = child.owned;
+                ++kept;
+            }
+            ++index;
+        }
+        if (unchanged) {
+            return {node, false, false};
+        }
+        if (kept == 0) {
+            return {nullptr, true, false};
+        }
+        if (kept == 1 && children[0]->leaf) {
+            return {children[0], true, false};
+        }
+        for (size_t i = 0; i < kept; ++i) {
+            retain(children[i]);
+        }
+        NodePtr branch = makeBranch(bitmap, children, kept);
+        for (size_t i = 0; i < kept; ++i) {
+            if (childOwned[i]) {
+                release(children[i]);
+            }
+        }
+        return {branch.releaseOwnership(), true, true};
     }
 
     template <typename Combine>
@@ -479,6 +612,104 @@ class PersistentStateMap {
         return true;
     }
 
+    // Report every slot whose entry differs between a
+    // (old) and b (new): fn(key, &newValue) for an added
+    // or changed slot, fn(key, nullptr) for a removed
+    // one. Pointer-equal subtrees prune, so the walk
+    // costs the changed slots, not the map size: the
+    // MIR gate's edge states grow one carrier slot at a
+    // time over tens of thousands of worklist pops, and
+    // re-deriving a pruned edge state from the previous
+    // one only needs this delta. Values compare with
+    // operator== (for the gate's shared state values
+    // that is identity, exactly the change test its
+    // fixpoint compares use).
+    template <typename Fn>
+    static void diffRec(const Node* a, const Node* b,
+                        unsigned shift, const Fn& fn) {
+        if (a == b) {
+            return;
+        }
+        if (!a) {
+            (void)forEachRec(
+                b, [&](size_t key, const Value& value) {
+                    fn(key, &value);
+                    return true;
+                });
+            return;
+        }
+        if (!b) {
+            (void)forEachRec(
+                a, [&](size_t key, const Value&) {
+                    fn(key, nullptr);
+                    return true;
+                });
+            return;
+        }
+        if (a->leaf && b->leaf) {
+            if (a->key == b->key) {
+                if (!(a->value == b->value)) {
+                    fn(b->key, &b->value);
+                }
+            } else {
+                fn(a->key, nullptr);
+                fn(b->key, &b->value);
+            }
+            return;
+        }
+        if (a->leaf) {
+            const Value* current = findRec(b, a->key, shift);
+            if (!current || !(*current == a->value)) {
+                fn(a->key, current);
+            }
+            (void)forEachRec(
+                b, [&](size_t key, const Value& value) {
+                    if (key != a->key) {
+                        fn(key, &value);
+                    }
+                    return true;
+                });
+            return;
+        }
+        if (b->leaf) {
+            const Value* previous =
+                findRec(a, b->key, shift);
+            if (!previous || !(*previous == b->value)) {
+                fn(b->key, &b->value);
+            }
+            (void)forEachRec(
+                a, [&](size_t key, const Value&) {
+                    if (key != b->key) {
+                        fn(key, nullptr);
+                    }
+                    return true;
+                });
+            return;
+        }
+        size_t indexA = 0;
+        size_t indexB = 0;
+        for (uint32_t bits = a->bitmap | b->bitmap;
+             bits != 0; bits &= bits - 1) {
+            const uint32_t bit = bits & (~bits + 1u);
+            const bool inA = (a->bitmap & bit) != 0;
+            const bool inB = (b->bitmap & bit) != 0;
+            if (inA && inB) {
+                diffRec(a->children[indexA],
+                        b->children[indexB], shift + 5, fn);
+                ++indexA;
+                ++indexB;
+            } else if (inA) {
+                diffRec(a->children[indexA], nullptr,
+                        shift + 5, fn);
+                ++indexA;
+            } else {
+                diffRec(nullptr, b->children[indexB],
+                        shift + 5, fn);
+                ++indexB;
+            }
+        }
+    }
+
     template <typename Eq>
     static bool equalRec(const Node* a, const Node* b,
                          unsigned shift, const Eq& eq) {
@@ -552,6 +783,23 @@ public:
         return PersistentStateMap(eraseRec(root_, key, 0));
     }
 
+    // Entries whose key satisfies keep, everything else
+    // dropped, in one traversal (see retainRec).
+    // Returns *this itself when nothing is dropped.
+    template <typename Keep>
+    PersistentStateMap retainKeys(const Keep& keep) const {
+        const Retained result = retainRec(root_.get(), keep);
+        if (!result.changed) {
+            return *this;
+        }
+        if (!result.node) {
+            return PersistentStateMap();
+        }
+        return PersistentStateMap(
+            result.owned ? NodePtr(result.node)
+                         : NodePtr::retained(result.node));
+    }
+
     // Join: combine(left, right) at shared keys, entries
     // present on one side carried over shared. Returns
     // *this itself when the join changes nothing.
@@ -582,6 +830,14 @@ public:
                              fn(key, value);
                              return true;
                          });
+    }
+
+    // Slots whose entry differs from `other` (this is
+    // the old map, other the new one); see diffRec.
+    template <typename Fn>
+    void diffSlots(const PersistentStateMap& other,
+                   const Fn& fn) const {
+        diffRec(root_.get(), other.root_.get(), 0, fn);
     }
 
     bool sharesRootWith(const PersistentStateMap& other) const {

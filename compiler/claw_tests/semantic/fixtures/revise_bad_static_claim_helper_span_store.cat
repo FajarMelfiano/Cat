@@ -1,0 +1,19 @@
+// Integrasi41 audit: a claimer stored through a
+// helper's local Span binding claims the static
+// Pool when called through the caller's container,
+// so calling it beside a live handle of the same
+// Pool stays CAT0202 instead of panicking
+// `already taken` at runtime.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn poke(fs: ref mut Vec[fn() -> USize], f: fn() -> USize) {
+    var view = fs.span()
+    view[0] = f
+}
+fn main() -> Int32 {
+    var fs: Vec[fn() -> USize] = vec[|| 9 as USize]
+    poke(ref mut fs, || claim_len())
+    var p = pool.take()
+    println(fs[0]() + p.len())
+    return 0
+}

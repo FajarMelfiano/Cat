@@ -1661,6 +1661,15 @@ ADMITTED = {
         FIXTURES / "revise_span_contract_workspace"
         / "main.cat",
         "5\n5\n6\n7\n8\n8\n"),
+    # Integrasi41 audit legal pairs: both-branch
+    # proven assignment and scope shadow still prove
+    # the contract promise under generic dispatch, a
+    # helper Span-binding store guards the captured
+    # source until the container's last call, and a
+    # stored claimer claims once, exact both modes.
+    "span-branch-proof-legal-native": (
+        FIXTURES / "revise_span_branch_proof_legal_native.cat",
+        "7\n99\n7\n99\n1\n4\n0\n"),
     # Integrasi38 false-reject: a destructured unproven
     # pair stores its elements into local containers
     # sequentially (two Vecs, one shared Vec with
@@ -1722,6 +1731,16 @@ ADMITTED = {
         "true\ntrue\n7\ntrue\ntrue\ntrue\n0\ntrue\n"
         "true\ntrue\n0\ntrue\ntrue\n0\ntrue\nabcd\n"
         "1\n3\n2\n4\ntrue\nabcd\n"),
+    # Integrasi41 false-reject: a method over its own
+    # closure-carrying field derives Span[fn] (inherent,
+    # nested, Array, holder parameter), reads
+    # len/is_empty/capacity/contains, extracts with
+    # pop/remove, and hands out get/get_mut/try_get;
+    # exact in both modes.
+    "own-field-builtin-native": (
+        FIXTURES / "revise_own_field_builtin_native.cat",
+        "1\nfalse\ntrue\n1\n1\n7\n4\n6\n3\n20\n1\n30\n"
+        "1\ntrue\n9\n9\n9\n0\n12\n1\n13\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

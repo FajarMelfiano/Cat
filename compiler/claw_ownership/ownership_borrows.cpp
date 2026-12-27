@@ -3932,8 +3932,94 @@ bool OwnershipChecker::spanReturnBodyProvenWritable(
     bool sawReturn = false;
     bool allReturnsProven = true;
 
-    const std::function<bool(const Expr*)> classify =
-        [&](const Expr* node) -> bool {
+    // The proof walk, the value classifier, and the
+    // expression scan are mutually recursive: a branch
+    // expression anywhere (statement, binding value,
+    // call argument, return value) may contain an
+    // explicit `return` or an assignment that changes
+    // what a later return yields, and every such path
+    // must be classified, not only the tail shape.
+    // (Integrasi41 audit: statement `if`/`pick` parse as
+    // expression statements, so a walk that only
+    // recursed into IfStmt/PickStmt never saw a shared
+    // return or a shared assignment inside them, and a
+    // contract implementation could promise a writable
+    // Span while returning a shared derivation.)
+    std::function<bool(const Expr*)> classify;
+    std::function<void(const BlockStmt*, bool,
+                       std::set<std::string>*)>
+        walk;
+    std::function<void(const Expr*)> scanExpr;
+
+    struct Snapshot {
+        std::unordered_map<std::string, bool> writable;
+    };
+    const auto snapshot = [&]() {
+        return Snapshot{writable};
+    };
+    const auto restore = [&](const Snapshot& saved) {
+        writable = saved.writable;
+    };
+    const auto mergeInto = [&](const Snapshot& branch) {
+        for (const auto& [name, value] : branch.writable) {
+            const auto found = writable.find(name);
+            writable[name] =
+                found != writable.end() && found->second &&
+                value;
+        }
+    };
+    // Merge exhaustive alternatives (both `if`
+    // branches, every `pick` branch): a name is proven
+    // afterwards exactly when every alternative leaves
+    // it proven, even when it was unproven before and
+    // each branch assigns a proven derivation.
+    const auto mergeAlternatives =
+        [&](const Snapshot& base,
+            const std::vector<Snapshot>& branches) {
+            std::set<std::string> names;
+            for (const auto& [name, value] : base.writable) {
+                (void)value;
+                names.insert(name);
+            }
+            for (const Snapshot& branch : branches) {
+                for (const auto& [name, value] :
+                     branch.writable) {
+                    (void)value;
+                    names.insert(name);
+                }
+            }
+            writable.clear();
+            for (const std::string& name : names) {
+                bool proven = !branches.empty();
+                for (const Snapshot& branch : branches) {
+                    const auto found =
+                        branch.writable.find(name);
+                    proven = proven &&
+                        found != branch.writable.end() &&
+                        found->second;
+                }
+                writable[name] = proven;
+            }
+        };
+    // A binding declared inside a nested block shadows
+    // any outer binding of the same name only for that
+    // block: restore the outer proof state for every
+    // name the block bound, while assignments to outer
+    // bindings keep their (merged) effect.
+    const auto restoreBound =
+        [&](const Snapshot& base,
+            const std::set<std::string>& bound) {
+            for (const std::string& name : bound) {
+                const auto found = base.writable.find(name);
+                if (found == base.writable.end()) {
+                    writable.erase(name);
+                } else {
+                    writable[name] = found->second;
+                }
+            }
+        };
+
+    classify = [&](const Expr* node) -> bool {
         if (!node) {
             return false;
         }
@@ -4042,8 +4128,26 @@ bool OwnershipChecker::spanReturnBodyProvenWritable(
         };
         if (const auto* ifExpr =
                 dynamic_cast<const IfExpr*>(node)) {
-            return classify(tailOf(ifExpr->thenBlock.get())) &&
-                classify(tailOf(ifExpr->elseBlock.get()));
+            // A branch may `return` before its tail; the
+            // walk records every explicit return, and
+            // the tail value is classified separately.
+            bool proven = true;
+            const Snapshot base = snapshot();
+            std::vector<Snapshot> branches;
+            std::set<std::string> bound;
+            for (const BlockStmt* branch :
+                 {ifExpr->thenBlock.get(),
+                  ifExpr->elseBlock.get()}) {
+                restore(base);
+                walk(branch, false, &bound);
+                proven = proven &&
+                    classify(tailOf(branch));
+                branches.push_back(snapshot());
+            }
+            restore(base);
+            mergeAlternatives(base, branches);
+            restoreBound(base, bound);
+            return proven;
         }
         if (const auto* pick =
                 dynamic_cast<const PickExpr*>(node)) {
@@ -4054,45 +4158,31 @@ bool OwnershipChecker::spanReturnBodyProvenWritable(
             // Maybe[Span] scrutinee holds that Span.
             const bool scrutineeWritable =
                 classify(pick->value.get());
+            bool proven = true;
+            const Snapshot base = snapshot();
+            std::vector<Snapshot> branches;
+            std::set<std::string> bound;
             for (const PickBranch& branch : pick->branches) {
-                std::unordered_map<std::string, bool>
-                    saved;
+                restore(base);
+                bound.insert(branch.bindings.begin(),
+                             branch.bindings.end());
                 for (const std::string& name :
                      branch.bindings) {
-                    saved[name] = writable[name];
                     writable[name] = scrutineeWritable;
                 }
-                const bool proven =
+                walk(branch.body.get(), false, &bound);
+                proven = proven &&
                     classify(tailOf(branch.body.get()));
-                for (const auto& [name, value] : saved) {
-                    writable[name] = value;
-                }
-                if (!proven) {
-                    return false;
-                }
+                branches.push_back(snapshot());
             }
-            return true;
+            restore(base);
+            mergeAlternatives(base, branches);
+            restoreBound(base, bound);
+            return proven;
         }
         return false;
     };
 
-    struct Snapshot {
-        std::unordered_map<std::string, bool> writable;
-    };
-    const auto snapshot = [&]() {
-        return Snapshot{writable};
-    };
-    const auto restore = [&](const Snapshot& saved) {
-        writable = saved.writable;
-    };
-    const auto mergeInto = [&](const Snapshot& branch) {
-        for (const auto& [name, value] : branch.writable) {
-            const auto found = writable.find(name);
-            writable[name] =
-                found != writable.end() && found->second &&
-                value;
-        }
-    };
     const auto recordBinding =
         [&](const std::string& name, const Expr* value) {
             if (name.empty() || name == "_") {
@@ -4102,157 +4192,386 @@ bool OwnershipChecker::spanReturnBodyProvenWritable(
                 value && classify(value);
         };
 
-    const std::function<void(const BlockStmt*, bool)> walk =
-        [&](const BlockStmt* block, bool tailIsReturn) {
-            if (!block) {
-                return;
+    walk = [&](const BlockStmt* block, bool tailIsReturn,
+               std::set<std::string>* boundOut) {
+        if (!block) {
+            return;
+        }
+        const auto noteBound = [&](const std::string& name) {
+            if (boundOut && !name.empty() && name != "_") {
+                boundOut->insert(name);
             }
-            for (size_t i = 0; i < block->statements.size();
-                 ++i) {
-                const Stmt* statement =
-                    block->statements[i].get();
-                const bool last =
-                    i + 1 == block->statements.size();
-                if (const auto* binding =
-                        dynamic_cast<const BindingStmt*>(
-                            statement)) {
-                    if (binding->tuplePattern) {
-                        const std::function<void(
-                            const PickPattern*)>
-                            markUnknown =
-                                [&](const PickPattern* pattern) {
-                                    if (!pattern) {
-                                        return;
-                                    }
-                                    if (pattern->kind ==
-                                        PickPatternKind::
-                                            Binding) {
-                                        writable[pattern->name] =
-                                            false;
-                                    }
-                                    for (const auto& element :
-                                         pattern->elements) {
-                                        markUnknown(
-                                            element.get());
-                                    }
-                                };
-                        markUnknown(
-                            binding->tuplePattern.get());
-                    } else {
-                        recordBinding(binding->name,
-                                      binding->value.get());
-                    }
-                } else if (const auto* assign =
-                               dynamic_cast<const AssignStmt*>(
-                                   statement)) {
-                    if (const auto* target =
-                            dynamic_cast<const IdentExpr*>(
-                                assign->target.get())) {
-                        recordBinding(target->name,
-                                      assign->value.get());
-                    }
-                } else if (const auto* tryStmt =
-                               dynamic_cast<const TryStmt*>(
-                                   statement)) {
-                    writable[tryStmt->name] =
-                        tryStmt->expr &&
-                        classify(tryStmt->expr.get());
-                    const Snapshot base = snapshot();
-                    walk(tryStmt->failBlock.get(), false);
-                    const Snapshot branch = snapshot();
+        };
+        // Walk one conditional branch and merge its
+        // assignment effects back (a name stays proven
+        // only when it was proven before and the branch
+        // keeps it proven), restoring shadowed names.
+        const auto walkBranch =
+            [&](const BlockStmt* branch, bool branchTail) {
+                const Snapshot base = snapshot();
+                std::set<std::string> bound;
+                walk(branch, branchTail, &bound);
+                const Snapshot after = snapshot();
+                restore(base);
+                mergeInto(after);
+                restoreBound(base, bound);
+                if (boundOut) {
+                    boundOut->insert(bound.begin(),
+                                     bound.end());
+                }
+            };
+        // Exhaustive alternatives: merge with
+        // mergeAlternatives so a both-branch proven
+        // assignment proves the name afterwards.
+        const auto walkAlternatives =
+            [&](const BlockStmt* thenBlock,
+                const BlockStmt* elseBlock, bool branchTail) {
+                const Snapshot base = snapshot();
+                std::vector<Snapshot> branches;
+                std::set<std::string> bound;
+                for (const BlockStmt* branch :
+                     {thenBlock, elseBlock}) {
                     restore(base);
-                    mergeInto(branch);
-                } else if (const auto* ret =
-                               dynamic_cast<const ReturnStmt*>(
-                                   statement)) {
-                    sawReturn = true;
-                    allReturnsProven = allReturnsProven &&
-                        classify(ret->value.get());
-                } else if (const auto* exprStmt =
-                               dynamic_cast<const ExprStmt*>(
-                                   statement)) {
+                    walk(branch, branchTail, &bound);
+                    branches.push_back(snapshot());
+                }
+                restore(base);
+                mergeAlternatives(base, branches);
+                restoreBound(base, bound);
+                if (boundOut) {
+                    boundOut->insert(bound.begin(),
+                                     bound.end());
+                }
+            };
+        const auto walkPickAlternatives =
+            [&](const std::vector<PickBranch>& pickBranches,
+                bool scrutineeWritable, bool branchTail) {
+                const Snapshot base = snapshot();
+                std::vector<Snapshot> branches;
+                std::set<std::string> bound;
+                for (const PickBranch& branch :
+                     pickBranches) {
+                    restore(base);
+                    bound.insert(branch.bindings.begin(),
+                                 branch.bindings.end());
+                    for (const std::string& name :
+                         branch.bindings) {
+                        writable[name] = scrutineeWritable;
+                    }
+                    walk(branch.body.get(), branchTail,
+                         &bound);
+                    branches.push_back(snapshot());
+                }
+                restore(base);
+                if (!branches.empty()) {
+                    mergeAlternatives(base, branches);
+                }
+                restoreBound(base, bound);
+                if (boundOut) {
+                    boundOut->insert(bound.begin(),
+                                     bound.end());
+                }
+            };
+        for (size_t i = 0; i < block->statements.size();
+             ++i) {
+            const Stmt* statement =
+                block->statements[i].get();
+            const bool last =
+                i + 1 == block->statements.size();
+            if (const auto* binding =
+                    dynamic_cast<const BindingStmt*>(
+                        statement)) {
+                scanExpr(binding->value.get());
+                if (binding->tuplePattern) {
+                    const std::function<void(
+                        const PickPattern*)>
+                        markUnknown =
+                            [&](const PickPattern* pattern) {
+                                if (!pattern) {
+                                    return;
+                                }
+                                if (pattern->kind ==
+                                    PickPatternKind::
+                                        Binding) {
+                                    writable[pattern->name] =
+                                        false;
+                                    noteBound(pattern->name);
+                                }
+                                for (const auto& element :
+                                     pattern->elements) {
+                                    markUnknown(
+                                        element.get());
+                                }
+                            };
+                    markUnknown(
+                        binding->tuplePattern.get());
+                } else {
+                    noteBound(binding->name);
+                    recordBinding(binding->name,
+                                  binding->value.get());
+                }
+            } else if (const auto* assign =
+                           dynamic_cast<const AssignStmt*>(
+                               statement)) {
+                scanExpr(assign->value.get());
+                if (const auto* target =
+                        dynamic_cast<const IdentExpr*>(
+                            assign->target.get())) {
+                    recordBinding(target->name,
+                                  assign->value.get());
+                }
+            } else if (const auto* tryStmt =
+                           dynamic_cast<const TryStmt*>(
+                               statement)) {
+                scanExpr(tryStmt->expr.get());
+                noteBound(tryStmt->name);
+                writable[tryStmt->name] =
+                    tryStmt->expr &&
+                    classify(tryStmt->expr.get());
+                walkBranch(tryStmt->failBlock.get(), false);
+            } else if (const auto* ret =
+                           dynamic_cast<const ReturnStmt*>(
+                               statement)) {
+                scanExpr(ret->value.get());
+                sawReturn = true;
+                allReturnsProven = allReturnsProven &&
+                    classify(ret->value.get());
+            } else if (const auto* exprStmt =
+                           dynamic_cast<const ExprStmt*>(
+                               statement)) {
+                // Statement `if`/`pick` arrive here as
+                // branch expressions: their explicit
+                // returns and assignments are proof
+                // paths exactly like IfStmt/PickStmt.
+                if (const auto* ifExpr =
+                        dynamic_cast<const IfExpr*>(
+                            exprStmt->expr.get())) {
+                    scanExpr(ifExpr->condition.get());
+                    walkAlternatives(ifExpr->thenBlock.get(),
+                                     ifExpr->elseBlock.get(),
+                                     last && tailIsReturn);
+                } else if (const auto* pickExpr =
+                               dynamic_cast<const PickExpr*>(
+                                   exprStmt->expr.get())) {
+                    scanExpr(pickExpr->value.get());
+                    const bool scrutineeWritable =
+                        pickExpr->value &&
+                        classify(pickExpr->value.get());
+                    walkPickAlternatives(
+                        pickExpr->branches,
+                        scrutineeWritable,
+                        last && tailIsReturn);
+                } else {
+                    scanExpr(exprStmt->expr.get());
                     if (last && tailIsReturn) {
                         sawReturn = true;
                         allReturnsProven =
                             allReturnsProven &&
                             classify(exprStmt->expr.get());
                     }
-                } else if (const auto* ifStmt =
-                               dynamic_cast<const IfStmt*>(
-                                   statement)) {
-                    const Snapshot base = snapshot();
-                    walk(ifStmt->thenBlock.get(),
-                         last && tailIsReturn);
-                    const Snapshot thenBranch = snapshot();
-                    restore(base);
-                    walk(ifStmt->elseBlock.get(),
-                         last && tailIsReturn);
-                    const Snapshot elseBranch = snapshot();
-                    restore(base);
-                    mergeInto(thenBranch);
-                    mergeInto(elseBranch);
-                } else if (const auto* pickStmt =
-                               dynamic_cast<const PickStmt*>(
-                                   statement)) {
-                    const bool scrutineeWritable =
-                        pickStmt->value &&
-                        classify(pickStmt->value.get());
-                    const Snapshot base = snapshot();
-                    std::vector<Snapshot> branches;
-                    for (const PickBranch& branch :
-                         pickStmt->branches) {
-                        restore(base);
-                        for (const std::string& name :
-                             branch.bindings) {
-                            writable[name] =
-                                scrutineeWritable;
-                        }
-                        walk(branch.body.get(),
-                             last && tailIsReturn);
-                        branches.push_back(snapshot());
-                    }
-                    restore(base);
-                    for (const Snapshot& branch : branches) {
-                        mergeInto(branch);
-                    }
-                } else if (const auto* loop =
-                               dynamic_cast<const LoopStmt*>(
-                                   statement)) {
-                    const Snapshot base = snapshot();
-                    walk(loop->body.get(), false);
-                    const Snapshot branch = snapshot();
-                    restore(base);
-                    mergeInto(branch);
-                } else if (const auto* scan =
-                               dynamic_cast<const ScanStmt*>(
-                                   statement)) {
-                    const Snapshot base = snapshot();
-                    writable[scan->itemName] = false;
-                    walk(scan->body.get(), false);
-                    const Snapshot branch = snapshot();
-                    restore(base);
-                    mergeInto(branch);
-                } else if (const auto* scoped =
-                               dynamic_cast<const ScopeStmt*>(
-                                   statement)) {
-                    walk(scoped->body.get(),
-                         last && tailIsReturn);
-                } else if (const auto* blockStmt =
-                               dynamic_cast<const BlockStmt*>(
-                                   statement)) {
-                    walk(blockStmt, last && tailIsReturn);
-                } else if (const auto* raw =
-                               dynamic_cast<const RawStmt*>(
-                                   statement)) {
-                    walk(raw->body.get(), false);
                 }
+            } else if (const auto* ifStmt =
+                           dynamic_cast<const IfStmt*>(
+                               statement)) {
+                scanExpr(ifStmt->condition.get());
+                walkAlternatives(ifStmt->thenBlock.get(),
+                                 ifStmt->elseBlock.get(),
+                                 last && tailIsReturn);
+            } else if (const auto* pickStmt =
+                           dynamic_cast<const PickStmt*>(
+                               statement)) {
+                scanExpr(pickStmt->value.get());
+                const bool scrutineeWritable =
+                    pickStmt->value &&
+                    classify(pickStmt->value.get());
+                walkPickAlternatives(pickStmt->branches,
+                                     scrutineeWritable,
+                                     last && tailIsReturn);
+            } else if (const auto* loop =
+                           dynamic_cast<const LoopStmt*>(
+                               statement)) {
+                scanExpr(loop->condition.get());
+                walkBranch(loop->body.get(), false);
+            } else if (const auto* scan =
+                           dynamic_cast<const ScanStmt*>(
+                               statement)) {
+                scanExpr(scan->iterable.get());
+                const Snapshot base = snapshot();
+                std::set<std::string> bound;
+                bound.insert(scan->itemName);
+                if (!scan->indexName.empty()) {
+                    bound.insert(scan->indexName);
+                }
+                writable[scan->itemName] = false;
+                if (!scan->indexName.empty()) {
+                    writable[scan->indexName] = false;
+                }
+                walk(scan->body.get(), false, &bound);
+                const Snapshot after = snapshot();
+                restore(base);
+                mergeInto(after);
+                restoreBound(base, bound);
+                if (boundOut) {
+                    boundOut->insert(bound.begin(),
+                                     bound.end());
+                }
+            } else if (const auto* scoped =
+                           dynamic_cast<const ScopeStmt*>(
+                               statement)) {
+                // Assignments to outer bindings persist;
+                // bindings declared in the scope shadow
+                // only inside it.
+                const Snapshot base = snapshot();
+                std::set<std::string> bound;
+                walk(scoped->body.get(),
+                     last && tailIsReturn, &bound);
+                restoreBound(base, bound);
+                if (boundOut) {
+                    boundOut->insert(bound.begin(),
+                                     bound.end());
+                }
+            } else if (const auto* blockStmt =
+                           dynamic_cast<const BlockStmt*>(
+                               statement)) {
+                const Snapshot base = snapshot();
+                std::set<std::string> bound;
+                walk(blockStmt, last && tailIsReturn,
+                     &bound);
+                restoreBound(base, bound);
+                if (boundOut) {
+                    boundOut->insert(bound.begin(),
+                                     bound.end());
+                }
+            } else if (const auto* raw =
+                           dynamic_cast<const RawStmt*>(
+                               statement)) {
+                walkBranch(raw->body.get(), false);
             }
-        };
+        }
+    };
+    // Scan an expression for branch blocks that may
+    // `return` or assign before the expression yields
+    // its value (a return inside a call argument or a
+    // condition is still a return path of this
+    // function). Closure bodies are a later call, not
+    // this function's return paths, and are not scanned.
+    scanExpr = [&](const Expr* node) {
+        if (!node) {
+            return;
+        }
+        if (const auto* ifExpr =
+                dynamic_cast<const IfExpr*>(node)) {
+            scanExpr(ifExpr->condition.get());
+            const Snapshot base = snapshot();
+            std::vector<Snapshot> branches;
+            std::set<std::string> bound;
+            for (const BlockStmt* branch :
+                 {ifExpr->thenBlock.get(),
+                  ifExpr->elseBlock.get()}) {
+                restore(base);
+                walk(branch, false, &bound);
+                branches.push_back(snapshot());
+            }
+            restore(base);
+            mergeAlternatives(base, branches);
+            restoreBound(base, bound);
+            return;
+        }
+        if (const auto* pick =
+                dynamic_cast<const PickExpr*>(node)) {
+            scanExpr(pick->value.get());
+            const Snapshot base = snapshot();
+            std::vector<Snapshot> branches;
+            std::set<std::string> bound;
+            for (const PickBranch& branch : pick->branches) {
+                restore(base);
+                bound.insert(branch.bindings.begin(),
+                             branch.bindings.end());
+                for (const std::string& name :
+                     branch.bindings) {
+                    writable[name] = false;
+                }
+                walk(branch.body.get(), false, &bound);
+                branches.push_back(snapshot());
+            }
+            restore(base);
+            if (!branches.empty()) {
+                mergeAlternatives(base, branches);
+            }
+            restoreBound(base, bound);
+            return;
+        }
+        if (const auto* call =
+                dynamic_cast<const CallExpr*>(node)) {
+            scanExpr(call->callee.get());
+            for (const auto& arg : call->args) {
+                scanExpr(arg.get());
+            }
+            return;
+        }
+        if (const auto* binary =
+                dynamic_cast<const BinaryExpr*>(node)) {
+            scanExpr(binary->left.get());
+            scanExpr(binary->right.get());
+            return;
+        }
+        if (const auto* unary =
+                dynamic_cast<const UnaryExpr*>(node)) {
+            scanExpr(unary->operand.get());
+            return;
+        }
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(node)) {
+            scanExpr(member->object.get());
+            return;
+        }
+        if (const auto* index =
+                dynamic_cast<const IndexExpr*>(node)) {
+            scanExpr(index->object.get());
+            scanExpr(index->index.get());
+            return;
+        }
+        if (const auto* borrow =
+                dynamic_cast<const BorrowExpr*>(node)) {
+            scanExpr(borrow->target.get());
+            return;
+        }
+        if (const auto* tuple =
+                dynamic_cast<const TupleExpr*>(node)) {
+            for (const auto& element : tuple->elements) {
+                scanExpr(element.get());
+            }
+            return;
+        }
+        if (const auto* array =
+                dynamic_cast<const ArrayExpr*>(node)) {
+            for (const auto& element : array->elements) {
+                scanExpr(element.get());
+            }
+            return;
+        }
+        if (const auto* shapeInit =
+                dynamic_cast<const ShapeInitExpr*>(node)) {
+            for (const auto& field : shapeInit->fields) {
+                scanExpr(field.value.get());
+            }
+            return;
+        }
+        if (const auto* fstring =
+                dynamic_cast<const FStringExpr*>(node)) {
+            for (const auto& part : fstring->parts) {
+                scanExpr(part.expr.get());
+            }
+            return;
+        }
+    };
     if (bodyExpr) {
+        scanExpr(bodyExpr);
         sawReturn = true;
-        allReturnsProven = classify(bodyExpr);
+        allReturnsProven = classify(bodyExpr) &&
+            allReturnsProven;
     }
-    walk(bodyBlock, true);
+    walk(bodyBlock, true, nullptr);
     return sawReturn && allReturnsProven;
 }
 
