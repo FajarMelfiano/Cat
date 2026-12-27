@@ -1,0 +1,10 @@
+// The same imported callee with the shape closure
+// borrowing a different owner stays accepted.
+import src.lib.{ make_holder, evil_holder }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    var other = "xy".to_string()
+    val h = make_holder(ref other)
+    println(evil_holder(h, ref mut text))
+    return 0
+}

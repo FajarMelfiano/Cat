@@ -186,6 +186,7 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
         for (auto it = heldArgs.rbegin(); it != heldArgs.rend(); ++it) {
             releaseView(it->expr, it->type);
         }
+        checkClosureClaimCall(call);
         provParamCheckClosureCall(call, provFrame);
         finishTransient();
         finishProvParam();
@@ -492,6 +493,7 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                     token.viewKind = "ref mut";
                     token.rootBindingIdentity =
                         "static:" + claim;
+                    token.heldClaimGuard = true;
                     if (!varStates.contains(claim)) {
                         TrackedVar rootState;
                         rootState.type.name = "Pool";
@@ -611,6 +613,7 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
     // conflict here instead of panicking at runtime.
     maybeRecheckClaimInstantiation(call, signature, methodSignature);
     checkClaimEffects(call, signature, methodSignature);
+    checkClosureClaimCall(call);
     provParamCheckCall(call, signature, methodSignature, provFrame);
     finishTransient();
     finishProvParam();

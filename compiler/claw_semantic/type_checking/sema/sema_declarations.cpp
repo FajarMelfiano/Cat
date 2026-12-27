@@ -650,6 +650,55 @@ void SemanticAnalyzer::registerImports(const ModuleDecl* module) {
     };
 
     if (!importedBindings.empty()) {
+        // Transitive shape/choice declarations register
+        // identity-only: a maker-returned shape the
+        // importer never imported by name stays
+        // unnameable there, but its fields are known,
+        // so a closure inside it is seen exactly as
+        // when the type is imported by name. A module
+        // import carries every shared declaration the
+        // same way.
+        for (const auto& binding : importedBindings) {
+            for (const auto& [identity, info] :
+                 binding.transitiveShapes) {
+                ShapeInfo imported = info;
+                imported.isForeign = true;
+                imported.isTransitiveOnly = true;
+                analysisResult.shapesByIdentity.try_emplace(
+                    identity, std::move(imported));
+            }
+            for (const auto& [identity, info] :
+                 binding.transitiveChoices) {
+                ChoiceInfo imported = info;
+                imported.isTransitiveOnly = true;
+                analysisResult.choicesByIdentity.try_emplace(
+                    identity, std::move(imported));
+            }
+            if (binding.moduleInfo) {
+                for (const auto& [name, item] :
+                     binding.moduleInfo->exportedItems) {
+                    (void)name;
+                    if (item.nominalIdentity.empty()) {
+                        continue;
+                    }
+                    if (item.shapeInfo.has_value()) {
+                        ShapeInfo imported = *item.shapeInfo;
+                        imported.isForeign = true;
+                        imported.isTransitiveOnly = true;
+                        analysisResult.shapesByIdentity
+                            .try_emplace(item.nominalIdentity,
+                                         std::move(imported));
+                    }
+                    if (item.choiceInfo.has_value()) {
+                        ChoiceInfo imported = *item.choiceInfo;
+                        imported.isTransitiveOnly = true;
+                        analysisResult.choicesByIdentity
+                            .try_emplace(item.nominalIdentity,
+                                         std::move(imported));
+                    }
+                }
+            }
+        }
         for (const auto& binding : importedBindings) {
             switch (binding.kind) {
                 case SymbolKind::Module:

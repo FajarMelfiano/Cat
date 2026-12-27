@@ -2647,7 +2647,7 @@ void SemanticAnalyzer::analyzeMemberResult(
         } else if (objectType.isOpaqueExternal()) {
             reportError(member->object.get(), opaqueExternalValueUseMessage(objectType, "member access"), "CAT0115");
         } else if (const ShapeInfo* fieldShape = lookupShapeForType(objectType);
-                   fieldShape != nullptr &&
+                   fieldShape != nullptr && !fieldShape->isTransitiveOnly &&
                    fieldShape->fields.find(member->member) != fieldShape->fields.end()) {
             // Field visibility (PRD section 17): `share` is the
             // only visibility rule, so a field without `share`
@@ -2725,6 +2725,9 @@ void SemanticAnalyzer::analyzeMemberResult(
             }
         } else {
             const ShapeInfo* shape = lookupShapeForType(objectType);
+            if (shape && shape->isTransitiveOnly) {
+                shape = nullptr;
+            }
             if (!shape) {
                 if (objectType.isGeneric) {
                     reportError(

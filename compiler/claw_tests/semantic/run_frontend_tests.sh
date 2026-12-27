@@ -3882,6 +3882,24 @@ run_check_pass "one claim through plain fn parameter beside different Pool stays
   "$FIXTURE_DIR/revise_static_claim_param_legal.cat"
 run_check_pass "imported fn parameter claim beside different Pool stays accepted" \
   "$FIXTURE_DIR/revise_static_claim_param_share_legal/main.cat"
+run_check_fail "imported container claim beside reader shape holding same Pool rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_reader_shape/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_pass "imported container claim beside reader shape holding different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_imported_reader_shape_legal/main.cat"
+run_check_fail "scalar-returning claimer in shape beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_scalar_claimer_shape.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_scalar_claimer_shape::pool\` while \`revise_bad_static_claim_scalar_claimer_shape::pool\` is still borrowed."
+run_check_pass "scalar-returning claimer beside different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_scalar_claimer_legal.cat"
+run_check_fail "imported scalar-returning claimer in shape beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_scalar_claimer_shape/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "imported holder shape closure owner changed before call rejected at check" \
+  "$FIXTURE_DIR/revise_bad_provenance_imported_holder_shape/main.cat" \
+  "error[CAT0202]: Cannot change \`text\` while a closure that borrows it is still alive."
+run_check_pass "imported holder shape closure borrowing different owner stays accepted" \
+  "$FIXTURE_DIR/revise_provenance_imported_holder_shape_legal/main.cat"
 run_check_fail "write through ref mut capture alias rejected at check" \
   "$FIXTURE_DIR/revise_bad_closure_refmut_alias_write.cat" \
   "error[CAT0114]: Closure assigns through captured 'r'"

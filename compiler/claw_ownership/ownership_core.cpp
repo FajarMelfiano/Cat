@@ -246,6 +246,7 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
             token.viewKind = "ref mut";
             token.rootBindingIdentity = "static:" + root;
             token.borrowId = nextBorrowId++;
+            token.heldClaimGuard = true;
             token.carrierBindingKey = param.backendBindingKey;
             if (!param.lexicalBorrow.has_value()) {
                 param.lexicalBorrow = token;

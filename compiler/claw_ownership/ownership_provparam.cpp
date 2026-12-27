@@ -443,14 +443,20 @@ OwnershipChecker::provParamScanCall(
                 input.candidates = *set;
                 input.candidatesKnown = true;
             }
-            if (!input.candidatesKnown) {
-                // A container/closure binding whose
-                // candidate set the general machinery
-                // leaves unknown (a `Vec[fn]`/`Pool[fn]`
-                // slot, a maker-call result) still has
-                // its guard tokens tagged with the
-                // binding key on the owner states: those
-                // tokens are exactly its candidates.
+            {
+                // Guard tokens tagged with the binding
+                // key on the owner states are candidates
+                // beside the general candidate set, not
+                // only when that set is unknown: an owned
+                // shape holding a closure (`Holder { f }`
+                // from a maker) proves the known-empty
+                // set for the shape value itself, while
+                // the closure's capture guard on the
+                // owner names the provenance the pair
+                // check must see. A container/closure
+                // binding whose set is unknown (a
+                // `Vec[fn]`/`Pool[fn]` slot, a maker-call
+                // result) is covered by the same tokens.
                 const Expr* root = input.expr;
                 while (root) {
                     if (const auto* member =
@@ -481,15 +487,30 @@ OwnershipChecker::provParamScanCall(
                             (void)ownerName;
                             for (const BorrowToken& active :
                                  ownerState.activeBorrows) {
-                                if (active.carrierBindingKey ==
+                                if (active.carrierBindingKey !=
                                     stateIt->second
                                         .backendBindingKey) {
+                                    continue;
+                                }
+                                bool duplicate = false;
+                                for (const BorrowToken& existing :
+                                     input.candidates) {
+                                    duplicate = duplicate ||
+                                        (existing
+                                                 .rootBindingIdentity ==
+                                             active
+                                                 .rootBindingIdentity &&
+                                         existing.accessPath ==
+                                             active.accessPath);
+                                }
+                                if (!duplicate) {
                                     input.candidates.push_back(
                                         active);
                                 }
                             }
                         }
                         input.candidatesKnown =
+                            input.candidatesKnown ||
                             !input.candidates.empty();
                     }
                 }

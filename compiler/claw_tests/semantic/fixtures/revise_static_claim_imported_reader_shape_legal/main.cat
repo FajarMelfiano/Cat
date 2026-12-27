@@ -1,0 +1,13 @@
+// The same imported shape-reader form beside a claim
+// of a different static Pool stays legal: the held
+// root is the reader capture's own Pool, exactly.
+import src.lib.{ claim_len, take_other, evil, make_reader }
+fn main() -> Int32 {
+    var handle = take_other()
+    val reader = move || handle.len()
+    val r = make_reader(reader)
+    var fs: Vec[fn() -> USize] = vec[]
+    fs.push(|| claim_len())
+    println(evil(fs, r))
+    return 0
+}

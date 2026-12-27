@@ -79,6 +79,14 @@ struct BorrowToken {
     // already is; the view bits were copied, the owner was
     // not. Excluded from operator== like the fields above.
     bool moveCarrierCapture = false;
+    // This static token guards a claim already held (a
+    // held-claim seed on a recheck parameter, a claim a
+    // store effect parked in a target), not the future
+    // claim a claiming closure's candidate token guards
+    // for its call result. Held-claim accounting counts
+    // the first and never the second. Excluded from
+    // operator== like the fields above.
+    bool heldClaimGuard = false;
     // A reserved destination-place borrow: held only while
     // an assignment's right-hand side evaluates, because
     // the store address (`bags[0].value = ...`) is
@@ -581,6 +589,15 @@ private:
     // call while the caller holds a claim live rechecks
     // exactly those bodies, never every generic call.
     std::unordered_set<std::string> fnMayClaim;
+    // Concrete static roots each local declaration may
+    // claim when called, whatever its return type: a
+    // scalar-returning claimer (`claim_len()`) claims
+    // exactly as a handle-returning one does, and a
+    // closure whose body calls it inherits the root at
+    // depth 1 in its summary. Fixpoint beside fnMayClaim.
+    std::unordered_map<std::string, std::set<std::string>>
+        fnClaimRoots;
+    std::unordered_set<std::string> fnClaimRootsUnknown;
     // Seeds a recheck hands the next checkFnDecl: the
     // concrete type bindings of a generic instantiation
     // (so a bound dispatch in the body resolves to the
@@ -747,6 +764,7 @@ private:
     // simultaneously live claims of one root inside it,
     // or one claim while the caller holds that root
     // live, reject CAT0202 at the call.
+    void checkClosureClaimCall(CallExpr* call);
     void checkClaimEffects(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);
