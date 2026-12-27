@@ -502,21 +502,23 @@ OwnershipChecker::closureReturnStaticClaims(
     }
     const FnClaimSummary summary =
         resolveClaimDispatches(claimSummaryOf(source));
-    if (summary.unknown || !summary.dispatches.empty()) {
-        return std::nullopt;
-    }
     // A symbolic parameter dependency at depth 1 (a
     // closure forwarding an input closure's claim, in a
     // definition checked before instantiation) names no
     // concrete root yet; the instantiation recheck seeds
-    // it. Stamping nothing here would call it proven
-    // empty, so it stays unknown.
-    if (const auto pathIt = summary.paramDeps.find("");
-        pathIt != summary.paramDeps.end() &&
-        (pathIt->second.contains(0) ||
-         pathIt->second.contains(1))) {
-        return std::nullopt;
-    }
+    // it. An unknown summary, an unresolved dispatch,
+    // or such a dependency is not proven empty, so with
+    // no proven root it stays unknown. Proven roots
+    // stamp regardless: an unknown or dispatch side
+    // merging in must not erase a claim root the other
+    // side proved, or calling the merged closure beside
+    // a live handle of that root passes check and
+    // panics at runtime.
+    const bool symbolic =
+        summary.unknown || !summary.dispatches.empty() ||
+        (summary.paramDeps.contains("") &&
+         (summary.paramDeps.at("").contains(0) ||
+          summary.paramDeps.at("").contains(1)));
     std::vector<BorrowToken> claims;
     const auto pathIt = summary.claims.find("");
     if (pathIt != summary.claims.end()) {
@@ -530,6 +532,9 @@ OwnershipChecker::closureReturnStaticClaims(
                 claims.push_back(std::move(token));
             }
         }
+    }
+    if (claims.empty() && symbolic) {
+        return std::nullopt;
     }
     return claims;
 }

@@ -1,0 +1,3 @@
+# Batch integrasi 39: tiga lane di atas integrasi 38 — 27 Des 2026
+
+Union audit branch-return/helper-of-helper/unknown, perf prune slot mati MIR/HAMT intrusif, dan false-reject kedalaman claim exact 64 di atas `1af9e2aa`. Konflik union `ownership_claims.cpp` diselesaikan mempertahankan semantik audit (claim terbukti dipertahankan di bawah unknown) dengan API slot perf; konflik test digabung kedua lane. Gate union: build produk/no-LLVM/fuzz 0 warning, frontend 1668, property fuzz 922/922, coverage 6000 nol temuan, robustness 48, ctest 17/17 + 7/7, lampiran 197 126N/6C/63R/2?, ledger 101/509. Residual: perf belum linear, parsial melewati cap 64 konservatif, Span contract dispatch generik menunggu keputusan.

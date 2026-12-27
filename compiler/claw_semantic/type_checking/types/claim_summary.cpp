@@ -53,7 +53,7 @@ std::string dispatchKey(const DispatchTerm& term, int depth) {
 }
 
 std::string summaryKey(const Summary& summary, int depth) {
-    if (depth > 64) {
+    if (depth > 512) {
         return "<deep>";
     }
     std::string key = summary.unknown ? "U" : "K";
@@ -472,11 +472,13 @@ Summary shiftedUpClaimSummary(const Summary& inner) {
     // Depths saturate at kMaxClaimDepth instead of
     // dropping: a claim deeper than the cap is still a
     // claim, recorded at the cap. Dropping it made a
-    // 17-deep nested closure/maker claim invisible, so
+    // deeply nested closure/maker claim invisible, so
     // calling it beside a live handle passed check and
     // panicked `already taken` at runtime. Saturation
     // is conservative only for a partial invocation
-    // beside a live handle at exactly the cap.
+    // beside a live handle past the cap; at or below
+    // the cap the depth is exact, so a partial
+    // invocation that does not claim yet stays legal.
     for (const auto& [path, byDepth] : inner.claims) {
         for (const auto& [depth, roots] : byDepth) {
             if (depth >= 1) {
@@ -567,6 +569,10 @@ Summary applyClaimSummary(
     result.callDeps = callee.callDeps;
     for (const auto& [path, byDepth] : callee.paramDeps) {
         for (size_t depth = 1; depth <= kMaxClaimDepth; ++depth) {
+            if (!byDepth.contains(depth) &&
+                !byDepth.contains(0)) {
+                continue;
+            }
             std::map<Summary::ClaimDep, bool> deps;
             if (const auto at = byDepth.find(depth);
                 at != byDepth.end()) {
@@ -600,8 +606,25 @@ Summary applyClaimSummary(
                     shifted,
                     static_cast<long>(kMaxClaimDepth));
                 if (actual.unknown) {
+                    // Unknown poisons the result, but the
+                    // actual's proven claims and
+                    // dependencies still compose: dropping
+                    // them erased a known claim root
+                    // whenever an unknown side merged in.
                     result.unknown = true;
-                    continue;
+                }
+                // The recorded invocation arguments,
+                // substituted into this namespace once:
+                // composing the actual's call
+                // dependencies below uses them, and a
+                // symbolic actual (the input is itself a
+                // parameter seed) records them on its
+                // identity dependency.
+                std::vector<Summary> invocationArgs;
+                for (const Summary& arg : dep.args) {
+                    invocationArgs.push_back(
+                        applyClaimSummary(arg, inputs,
+                                          typeBindings));
                 }
                 // Every subpath of the input value flows
                 // under the result path: an identity or
@@ -654,6 +677,25 @@ Summary applyClaimSummary(
                     }
                     for (auto innerDep : actualDeps) {
                         innerDep.delta += delta;
+                        if (!invocationArgs.empty() &&
+                            innerDep.args.empty() &&
+                            innerDep.identityPlaceholder &&
+                            innerDep.input == input) {
+                            // The actual is this input
+                            // itself, handed over as a
+                            // parameter seed
+                            // (`call_with2(g, f)` forwarding
+                            // to `call_with(g, f)`): invoking
+                            // it with the recorded arguments
+                            // is invoking the seed with them.
+                            // Dropping the arguments made
+                            // the composed dependency name a
+                            // dispatch invoked with nothing,
+                            // and the claim through the
+                            // claiming argument vanished
+                            // inside a closure summary.
+                            innerDep.args = invocationArgs;
+                        }
                         result.paramDeps[path + suffix][depth]
                             .insert(std::move(innerDep));
                     }
@@ -749,13 +791,6 @@ Summary applyClaimSummary(
                         // the caller's namespace and the
                         // claim vanishes inside a closure
                         // summary.
-                        std::vector<Summary> invocationArgs;
-                        for (const Summary& arg : dep.args) {
-                            invocationArgs.push_back(
-                                applyClaimSummary(
-                                    arg, inputs,
-                                    typeBindings));
-                        }
                         const Summary composed =
                             applyClaimCallDeps(
                                 actualCallDeps,
@@ -944,7 +979,9 @@ Summary substituteSeedDeps(const Summary& arg,
                            const std::vector<Summary>& inputs,
                            int depth) {
     if (depth > 32) {
-        return unknownClaimSummary();
+        Summary preserved = arg;
+        preserved.unknown = true;
+        return preserved;
     }
     Summary result;
     result.unknown = arg.unknown;
@@ -1155,7 +1192,6 @@ Summary applyClaimCallDeps(
         const Summary& actual = inputs[dep.input];
         if (actual.unknown) {
             result.unknown = true;
-            continue;
         }
         const Summary place =
             claimSummaryAtPath(actual, dep.path);

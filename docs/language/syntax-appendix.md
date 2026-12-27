@@ -1,6 +1,6 @@
 # Lampiran kanonik sintaks Cat (27 Des 2026)
 
-Basis: commit `ffca3e17` (union integrasi 37 tiga lane; integrasi 38 di atasnya memperluas entri tuple closure/dispatch tanpa entri/status baru; integrasi 36 + keputusan Set[fn] opsi B di bawahnya; residual
+Basis: commit `1af9e2aa` (union integrasi 38 tiga lane; integrasi 39 di atasnya memperluas entri tuple closure/dispatch tanpa entri/status baru; integrasi 36 + keputusan Set[fn] opsi B di bawahnya; residual
 batch integrasi 34 di atasnya memperluas entri carrier closure
 tanpa entri/status baru: provenance parameter `fn` polos —
 closure yang meminjam owner tidak boleh dipasangkan dengan

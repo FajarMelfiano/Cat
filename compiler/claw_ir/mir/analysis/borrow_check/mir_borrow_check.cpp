@@ -1441,13 +1441,6 @@ MirBorrowCheckResult checkMirBorrows(
             }
         }
     }
-    const auto transferLive = [&](size_t b, const LiveSet& out) {
-        LiveSet live(liveWords);
-        for (size_t w = 0; w < liveWords; ++w) {
-            live[w] = blockGen[b][w] | (out[w] & ~blockKill[b][w]);
-        }
-        return live;
-    };
     // Must-enter scan headers (Array[T, N] with N > 0, or a
     // non-empty range/vec/string literal): the exit
     // edge is never taken on the first arrival, only after an
@@ -1542,12 +1535,20 @@ MirBorrowCheckResult checkMirBorrows(
     for (const size_t block : cfg.reversePostOrder) {
         enqueue(block);
     }
+    // Scratch live sets reused across pops: allocating
+    // three bitset vectors per pop was allocation traffic
+    // proportional to pops, and pops grow with nesting
+    // depth (a live set grows one carrier at a time as
+    // it propagates out of a carrier-per-level nest).
+    LiveSet out(liveWords, 0);
+    LiveSet live(liveWords, 0);
+    LiveSet firstLive(liveWords, 0);
     while (!worklist.empty()) {
         std::pop_heap(worklist.begin(), worklist.end());
         const size_t b = worklist.back().second;
         worklist.pop_back();
         queued[b] = 0;
-        LiveSet out(liveWords, 0);
+        std::fill(out.begin(), out.end(), 0);
         for (const size_t edgeIndex : cfg.successors[b]) {
             const MirEdge& edge = cfg.edges[edgeIndex];
             if (!edge.to.has_value() || !cfg.reachable[*edge.to]) {
@@ -1563,20 +1564,28 @@ MirBorrowCheckResult checkMirBorrows(
                 out[w] |= successorLive[w];
             }
         }
-        LiveSet live = transferLive(b, out);
-        LiveSet firstLive(liveWords, 0);
+        for (size_t w = 0; w < liveWords; ++w) {
+            live[w] = blockGen[b][w] |
+                      (out[w] & ~blockKill[b][w]);
+        }
+        std::fill(firstLive.begin(), firstLive.end(), 0);
         const auto mustEnter = mustEnterScans.find(b);
         if (mustEnter != mustEnterScans.end()) {
             // First arrival: only the body edge can be
             // taken, so exit liveness does not flow here.
-            firstLive =
-                transferLive(b, liveIn[mustEnter->second.body]);
+            const LiveSet& bodyLive =
+                liveIn[mustEnter->second.body];
+            for (size_t w = 0; w < liveWords; ++w) {
+                firstLive[w] = blockGen[b][w] |
+                               (bodyLive[w] &
+                                ~blockKill[b][w]);
+            }
         }
         if (out != liveOut[b] || live != liveIn[b] ||
             firstLive != liveInFirstArrival[b]) {
-            liveOut[b] = std::move(out);
-            liveIn[b] = std::move(live);
-            liveInFirstArrival[b] = std::move(firstLive);
+            liveOut[b] = out;
+            liveIn[b] = live;
+            liveInFirstArrival[b] = firstLive;
             for (const size_t edgeIndex : cfg.predecessors[b]) {
                 enqueue(cfg.edges[edgeIndex].from);
             }
@@ -2377,6 +2386,245 @@ MirBorrowCheckResult checkMirBorrows(
             std::unique(relevant.begin(), relevant.end()),
             relevant.end());
     }
+    // Slot liveness for the forward state: which slots'
+    // incoming values a block can still read (its transfer
+    // reads, plus the conflict scan's reads of the state
+    // before each instruction), and which it writes.
+    // Edge states are pruned to the successor's live-in
+    // slots below. Without pruning, a slot defined inside
+    // a scan/loop body (the scan item, the span temp, a
+    // body-local carrier) rides the back edge into the
+    // header state and from there into every outer
+    // header, so each header state grows one slot per
+    // nesting level and the worklist revisits every block
+    // once per level (41k pops for 601 blocks at depth
+    // 200, each pop joining and comparing states of
+    // O(depth) slots). A pruned slot is one no successor
+    // block reads before rewriting it, so neither the
+    // transfer nor the conflict scan can observe its
+    // absence: every state read is a gen read here or a
+    // read of a slot written earlier in the same block,
+    // and a live borrow's slot is read by the use event
+    // that keeps it live. The one subtle read is
+    // applySnapshot's unknown-value union with the
+    // target's previous roots: a write whose snapshot
+    // may be unresolved therefore reads its target,
+    // unless the snapshot is provably resolved (a static
+    // value, an environment/place root, or a borrow of a
+    // plain owner place with no tracked provenance, whose
+    // snapshot roots at that place and is never
+    // unresolved).
+    const size_t slotCount = provKeyIndex.size();
+    const size_t slotWords = (slotCount + 63) / 64;
+    using SlotSet = std::vector<uint64_t>;
+    std::vector<SlotSet> slotGen(count, SlotSet(slotWords, 0));
+    std::vector<SlotSet> slotKill(count, SlotSet(slotWords, 0));
+    const auto creationResolved =
+        [&](const MirOperandEvent& event) {
+            if (event.envOwned || event.rootPlace ||
+                isStaticLiteral(event.valueText) ||
+                event.key == staticRootKey) {
+                return true;
+            }
+            return !event.key.empty() &&
+                   !borrowBindingKeys.count(event.key) &&
+                   !provenance.count(event.key);
+        };
+    for (size_t b = 0; b < count; ++b) {
+        SlotSet& gen = slotGen[b];
+        SlotSet& kill = slotKill[b];
+        std::unordered_set<size_t> written;
+        const auto readSlot = [&](std::optional<size_t> slot) {
+            if (slot.has_value() && !written.count(*slot)) {
+                gen[*slot / 64] |= uint64_t{1} << (*slot % 64);
+            }
+        };
+        const auto writeSlot = [&](std::optional<size_t> slot) {
+            if (slot.has_value()) {
+                kill[*slot / 64] |= uint64_t{1} << (*slot % 64);
+                written.insert(*slot);
+            }
+        };
+        const auto readKey = [&](const std::string& key) {
+            if (!key.empty()) {
+                readSlot(provSlot(key));
+            }
+        };
+        const auto readTemp = [&](const std::string& name) {
+            if (!name.empty()) {
+                readSlot(provSlot(tempStateKey(name)));
+            }
+        };
+        for (const EventList& events : blockEvents[b]) {
+            for (size_t ei = 0; ei < events.size(); ++ei) {
+                const MirOperandEvent& event = events[ei];
+                if ((event.kind == MirEventKind::Borrow ||
+                     event.kind == MirEventKind::BorrowMut) &&
+                    (!event.createsKey.empty() ||
+                     !event.createsName.empty())) {
+                    readKey(event.key);
+                    readTemp(event.valueText);
+                    const std::optional<size_t> target =
+                        event.createsKey.empty()
+                            ? provSlot(tempStateKey(
+                                  event.createsName))
+                            : provSlot(event.createsKey);
+                    const bool unionInto =
+                        event.provenanceOnly &&
+                        !event.scopedCarrier &&
+                        !event.createsKey.empty();
+                    if (unionInto ||
+                        !creationResolved(event) ||
+                        event.createsName.empty()) {
+                        readSlot(target);
+                    }
+                    writeSlot(target);
+                    continue;
+                }
+                if (event.kind != MirEventKind::Define) {
+                    if (!event.provenanceOnly) {
+                        readKey(event.key);
+                    }
+                    continue;
+                }
+                readTemp(event.valueText);
+                const MirOperandEvent* init =
+                    ei > 0 ? &events.front() : nullptr;
+                if (init) {
+                    readKey(init->key);
+                    readTemp(init->valueText);
+                    const bool initIsBorrow =
+                        !init->key.empty() &&
+                        (init->placeKind == MirPlaceKind::Ref ||
+                         init->placeKind ==
+                             MirPlaceKind::RefMut ||
+                         init->placeKind ==
+                             MirPlaceKind::Carrier ||
+                         event.fnCarrier);
+                    const bool fnTransfer =
+                        initIsBorrow && event.fnCarrier &&
+                        init->kind == MirEventKind::Move &&
+                        init->key != event.key;
+                    if (fnTransfer) {
+                        const auto borrowers =
+                            envRootBorrowers.find(init->key);
+                        if (borrowers !=
+                            envRootBorrowers.end()) {
+                            for (const std::string&
+                                     borrowerKey :
+                                 borrowers->second) {
+                                if (borrowerKey != event.key) {
+                                    readKey(borrowerKey);
+                                    writeSlot(
+                                        provSlot(borrowerKey));
+                                }
+                            }
+                        }
+                    }
+                }
+                if (event.redefine && !event.provenanceOnly) {
+                    // The conflict scan reads the place's
+                    // roots before a redefining store.
+                    readKey(event.key);
+                }
+                const std::optional<size_t> target =
+                    event.key.empty()
+                        ? provSlot(tempStateKey(event.name))
+                        : provSlot(event.key);
+                const bool selfCopy =
+                    init && !event.key.empty() &&
+                    init->key == event.key;
+                const bool defineResolved =
+                    event.initialized &&
+                    (isStaticLiteral(event.valueText) ||
+                     (init &&
+                      (init->kind == MirEventKind::Borrow ||
+                       init->kind ==
+                           MirEventKind::BorrowMut) &&
+                      creationResolved(*init)));
+                if (selfCopy ||
+                    (event.initialized &&
+                     (!defineResolved ||
+                      event.name.empty()))) {
+                    readSlot(target);
+                }
+                writeSlot(target);
+            }
+        }
+    }
+    std::vector<SlotSet> slotLiveIn(count,
+                                    SlotSet(slotWords, 0));
+    std::vector<SlotSet> slotLiveOut(count,
+                                     SlotSet(slotWords, 0));
+    {
+        std::vector<std::pair<size_t, size_t>> slotWorklist;
+        std::vector<char> slotQueued(count, 0);
+        const auto slotEnqueue = [&](size_t block) {
+            if (block < count && cfg.reachable[block] &&
+                !slotQueued[block]) {
+                slotQueued[block] = 1;
+                slotWorklist.emplace_back(rpoPosition[block],
+                                          block);
+                std::push_heap(slotWorklist.begin(),
+                               slotWorklist.end());
+            }
+        };
+        for (const size_t block : cfg.reversePostOrder) {
+            slotEnqueue(block);
+        }
+        SlotSet out(slotWords, 0);
+        SlotSet in(slotWords, 0);
+        while (!slotWorklist.empty()) {
+            std::pop_heap(slotWorklist.begin(),
+                          slotWorklist.end());
+            const size_t b = slotWorklist.back().second;
+            slotWorklist.pop_back();
+            slotQueued[b] = 0;
+            std::fill(out.begin(), out.end(), 0);
+            for (const size_t edgeIndex : cfg.successors[b]) {
+                const MirEdge& edge = cfg.edges[edgeIndex];
+                if (!edge.to.has_value() ||
+                    !cfg.reachable[*edge.to]) {
+                    continue;
+                }
+                const SlotSet& successorIn =
+                    slotLiveIn[*edge.to];
+                for (size_t w = 0; w < slotWords; ++w) {
+                    out[w] |= successorIn[w];
+                }
+            }
+            for (size_t w = 0; w < slotWords; ++w) {
+                in[w] = slotGen[b][w] |
+                        (out[w] & ~slotKill[b][w]);
+            }
+            if (out != slotLiveOut[b] || in != slotLiveIn[b]) {
+                slotLiveOut[b] = out;
+                slotLiveIn[b] = in;
+                for (const size_t edgeIndex :
+                     cfg.predecessors[b]) {
+                    slotEnqueue(cfg.edges[edgeIndex].from);
+                }
+            }
+        }
+    }
+    const auto pruneToLiveIn =
+        [&](const ProvStateMap& state, size_t block) {
+            const SlotSet& live = slotLiveIn[block];
+            std::vector<size_t> dead;
+            state.forEach(
+                [&](size_t slot,
+                    const std::shared_ptr<const ProvState>&) {
+                    if (!((live[slot / 64] >> (slot % 64)) &
+                          uint64_t{1})) {
+                        dead.push_back(slot);
+                    }
+                });
+            ProvStateMap result = state;
+            for (const size_t slot : dead) {
+                result = result.erase(slot);
+            }
+            return result;
+        };
     // Exact slot-content equality, name and root
     // identity included: provStateEqual ignores those,
     // but a delta reused across entry states must
@@ -2707,6 +2955,18 @@ MirBorrowCheckResult checkMirBorrows(
                     next = *mustEnterExit;
                 } else {
                     next = transfer.out;
+                }
+                // Prune slots the successor cannot read
+                // before rewriting (slot liveness above):
+                // they would otherwise ride back edges
+                // into outer headers and grow every header
+                // state by one slot per nesting level.
+                if (edge.to.has_value() &&
+                    cfg.reachable[*edge.to] &&
+                    !(edgeProvSet[edgeIndex] &&
+                      next.sharesRootWith(
+                          edgeProv[edgeIndex]))) {
+                    next = pruneToLiveIn(next, *edge.to);
                 }
                 if (!edgeProvSet[edgeIndex] ||
                     !provFlowEqual(edgeProv[edgeIndex], next)) {

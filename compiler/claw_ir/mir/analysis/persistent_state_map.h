@@ -2,9 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <new>
 #include <utility>
-#include <vector>
 
 namespace claw::frontend::mir_analysis {
 
@@ -28,6 +27,19 @@ namespace claw::frontend::mir_analysis {
 // at that level), so two states holding the same slots
 // align chunk by chunk however they were built.
 //
+// Nodes are intrusively reference counted (plain, not
+// atomic: the compiler checks run on one worker thread,
+// as the claim environment that also uses this map
+// already assumes) and a branch stores its children in
+// the same allocation as the node header. The previous
+// shared_ptr node plus a heap vector of shared_ptr
+// children cost two allocations and up to 32 atomic
+// refcount bumps for every path-copied branch, which at
+// carrier-per-level nesting (one set per transfer, one
+// transfer per worklist pop, pops growing with depth)
+// was the HAMT floor under both the MIR gate and the
+// claim environment.
+//
 // Values must be equality-comparable: a union whose
 // combined value equals the left value keeps the left
 // subtree (and, when nothing at all changed, the left
@@ -37,14 +49,93 @@ namespace claw::frontend::mir_analysis {
 template <typename Value>
 class PersistentStateMap {
     struct Node {
+        mutable uint32_t refs = 1;
         bool leaf = false;
-        size_t key = 0;
-        Value value{};
         uint32_t bitmap = 0;
-        std::vector<std::shared_ptr<const Node>> children;
+        size_t key = 0;
         size_t size = 0;
+        Value value{};
+        // Branch children, popcount(bitmap) of them,
+        // allocated in the same block as the header.
+        Node* children[1];
     };
-    using NodePtr = std::shared_ptr<const Node>;
+
+    static size_t childCount(const Node* node) {
+        return static_cast<size_t>(
+            __builtin_popcount(node->bitmap));
+    }
+
+    static void retain(const Node* node) {
+        if (node) {
+            ++node->refs;
+        }
+    }
+    static void release(const Node* node) {
+        if (!node || --node->refs != 0) {
+            return;
+        }
+        Node* owned = const_cast<Node*>(node);
+        if (!owned->leaf) {
+            const size_t count = childCount(owned);
+            for (size_t i = 0; i < count; ++i) {
+                release(owned->children[i]);
+            }
+        }
+        owned->value.~Value();
+        ::operator delete(owned);
+    }
+
+    // Owning handle to a node; copying retains, moving
+    // steals. Nodes are immutable once published, so
+    // the handle only ever exposes them as const.
+    class NodePtr {
+        const Node* node_ = nullptr;
+
+    public:
+        NodePtr() = default;
+        // Adopts a reference the caller already owns
+        // (a fresh node's initial count, or one retained
+        // for this handle).
+        explicit NodePtr(const Node* node) : node_(node) {}
+        static NodePtr retained(const Node* node) {
+            retain(node);
+            return NodePtr(node);
+        }
+        NodePtr(const NodePtr& other) : node_(other.node_) {
+            retain(node_);
+        }
+        NodePtr(NodePtr&& other) noexcept
+            : node_(other.node_) {
+            other.node_ = nullptr;
+        }
+        NodePtr& operator=(const NodePtr& other) {
+            if (node_ != other.node_) {
+                retain(other.node_);
+                release(node_);
+                node_ = other.node_;
+            }
+            return *this;
+        }
+        NodePtr& operator=(NodePtr&& other) noexcept {
+            if (this != &other) {
+                release(node_);
+                node_ = other.node_;
+                other.node_ = nullptr;
+            }
+            return *this;
+        }
+        ~NodePtr() { release(node_); }
+
+        const Node* get() const { return node_; }
+        const Node* operator->() const { return node_; }
+        explicit operator bool() const { return node_; }
+        bool operator==(const NodePtr& other) const {
+            return node_ == other.node_;
+        }
+        bool operator!=(const NodePtr& other) const {
+            return node_ != other.node_;
+        }
+    };
 
     NodePtr root_;
 
@@ -55,27 +146,43 @@ class PersistentStateMap {
         return (key >> shift) & 31u;
     }
 
-    static NodePtr makeLeaf(size_t key, Value value) {
-        auto node = std::make_shared<Node>();
-        node->leaf = true;
-        node->key = key;
-        node->value = std::move(value);
-        node->size = 1;
+    static Node* allocateNode(size_t children) {
+        const size_t extra =
+            children > 1 ? (children - 1) * sizeof(Node*) : 0;
+        void* memory = ::operator new(sizeof(Node) + extra);
+        Node* node = new (memory) Node();
         return node;
     }
 
-    static NodePtr makeBranch(
-        uint32_t bitmap,
-        std::vector<NodePtr> children) {
-        auto node = std::make_shared<Node>();
+    static NodePtr makeLeaf(size_t key, Value value) {
+        Node* node = allocateNode(0);
+        node->leaf = true;
+        node->key = key;
+        node->size = 1;
+        try {
+            node->value = std::move(value);
+        } catch (...) {
+            release(node);
+            throw;
+        }
+        return NodePtr(node);
+    }
+
+    // Branch over `count` already-retained children in
+    // `children` (ownership of those references moves
+    // into the node).
+    static NodePtr makeBranch(uint32_t bitmap,
+                              const Node* const* children,
+                              size_t count) {
+        Node* node = allocateNode(count);
         node->bitmap = bitmap;
-        node->children = std::move(children);
         size_t total = 0;
-        for (const NodePtr& child : node->children) {
-            total += child->size;
+        for (size_t i = 0; i < count; ++i) {
+            node->children[i] = const_cast<Node*>(children[i]);
+            total += children[i]->size;
         }
         node->size = total;
-        return node;
+        return NodePtr(node);
     }
 
     // Branch holding two leaves whose keys first differ
@@ -87,16 +194,25 @@ class PersistentStateMap {
         const size_t chunkA = chunkOf(a->key, shift);
         const size_t chunkB = chunkOf(b->key, shift);
         if (chunkA == chunkB) {
-            return makeBranch(
-                uint32_t{1} << chunkA,
-                {branchify(a, b, shift + 5)});
+            NodePtr child = branchify(a, b, shift + 5);
+            const Node* children[1] = {child.get()};
+            retain(child.get());
+            return makeBranch(uint32_t{1} << chunkA, children,
+                              1);
         }
         const uint32_t bitmap = (uint32_t{1} << chunkA) |
                                 (uint32_t{1} << chunkB);
+        const Node* children[2];
         if (chunkA < chunkB) {
-            return makeBranch(bitmap, {a, b});
+            children[0] = a.get();
+            children[1] = b.get();
+        } else {
+            children[0] = b.get();
+            children[1] = a.get();
         }
-        return makeBranch(bitmap, {b, a});
+        retain(children[0]);
+        retain(children[1]);
+        return makeBranch(bitmap, children, 2);
     }
 
     static NodePtr setRec(const NodePtr& node, size_t key,
@@ -117,32 +233,46 @@ class PersistentStateMap {
         const uint32_t bit = uint32_t{1} << chunk;
         const size_t index = static_cast<size_t>(
             __builtin_popcount(node->bitmap & (bit - 1)));
+        const size_t count = childCount(node.get());
         if (!(node->bitmap & bit)) {
-            std::vector<NodePtr> children = node->children;
-            children.insert(
-                children.begin() +
-                    static_cast<std::ptrdiff_t>(index),
-                makeLeaf(key, value));
-            return makeBranch(node->bitmap | bit,
-                              std::move(children));
+            NodePtr leaf = makeLeaf(key, value);
+            const Node* children[32];
+            for (size_t i = 0; i < index; ++i) {
+                children[i] = node->children[i];
+                retain(children[i]);
+            }
+            children[index] = leaf.get();
+            retain(leaf.get());
+            for (size_t i = index; i < count; ++i) {
+                children[i + 1] = node->children[i];
+                retain(children[i + 1]);
+            }
+            return makeBranch(node->bitmap | bit, children,
+                              count + 1);
         }
-        NodePtr child = setRec(node->children[index], key,
-                               value, shift + 5);
-        if (child == node->children[index]) {
+        NodePtr child =
+            setRec(NodePtr::retained(node->children[index]), key,
+                   value,
+                   shift + 5);
+        if (child.get() == node->children[index]) {
             return node;
         }
-        std::vector<NodePtr> children = node->children;
-        children[index] = std::move(child);
-        return makeBranch(node->bitmap, std::move(children));
+        const Node* children[32];
+        for (size_t i = 0; i < count; ++i) {
+            children[i] = i == index ? child.get()
+                                     : node->children[i];
+            retain(children[i]);
+        }
+        return makeBranch(node->bitmap, children, count);
     }
 
     static NodePtr eraseRec(const NodePtr& node, size_t key,
                             unsigned shift) {
         if (!node) {
-            return nullptr;
+            return NodePtr();
         }
         if (node->leaf) {
-            return node->key == key ? nullptr : node;
+            return node->key == key ? NodePtr() : node;
         }
         const size_t chunk = chunkOf(key, shift);
         const uint32_t bit = uint32_t{1} << chunk;
@@ -151,29 +281,38 @@ class PersistentStateMap {
         }
         const size_t index = static_cast<size_t>(
             __builtin_popcount(node->bitmap & (bit - 1)));
-        NodePtr child = eraseRec(node->children[index], key,
-                                 shift + 5);
-        if (child == node->children[index]) {
+        NodePtr child = eraseRec(
+            NodePtr::retained(node->children[index]), key,
+            shift + 5);
+        if (child.get() == node->children[index]) {
             return node;
         }
-        std::vector<NodePtr> children = node->children;
+        const size_t count = childCount(node.get());
+        const Node* children[32];
+        size_t kept = 0;
         uint32_t bitmap = node->bitmap;
-        if (!child) {
-            children.erase(children.begin() +
-                           static_cast<std::ptrdiff_t>(index));
-            bitmap &= ~bit;
-            if (children.empty()) {
-                return nullptr;
+        for (size_t i = 0; i < count; ++i) {
+            if (i == index) {
+                if (!child) {
+                    bitmap &= ~bit;
+                    continue;
+                }
+                children[kept++] = child.get();
+            } else {
+                children[kept++] = node->children[i];
             }
-        } else {
-            children[index] = std::move(child);
+            retain(children[kept - 1]);
+        }
+        if (kept == 0) {
+            return NodePtr();
         }
         // Collapse a branch left holding one leaf so the
         // shape stays a function of the key set.
-        if (children.size() == 1 && children.front()->leaf) {
-            return children.front();
+        if (kept == 1 && children[0]->leaf) {
+            NodePtr only(children[0]);
+            return only;
         }
-        return makeBranch(bitmap, std::move(children));
+        return makeBranch(bitmap, children, kept);
     }
 
     template <typename Combine>
@@ -203,23 +342,22 @@ class PersistentStateMap {
             // no-op detection rests on the branch/branch
             // and leaf/leaf paths and on callers joining
             // into the larger state first.
-            const Value* existing = findRec(b, a->key, shift);
+            const Value* existing = findRec(b.get(), a->key, shift);
             Value combined = existing
                                  ? combine(a->value, *existing)
                                  : a->value;
             return setRec(b, a->key, combined, shift);
         }
         if (b->leaf) {
-            const Value* existing = findRec(a, b->key, shift);
+            const Value* existing = findRec(a.get(), b->key, shift);
             Value combined = existing
                                  ? combine(*existing, b->value)
                                  : b->value;
             return setRec(a, b->key, combined, shift);
         }
         const uint32_t bitmap = a->bitmap | b->bitmap;
-        std::vector<NodePtr> children;
-        children.reserve(
-            static_cast<size_t>(__builtin_popcount(bitmap)));
+        const Node* children[32];
+        size_t kept = 0;
         bool unchanged = bitmap == a->bitmap;
         size_t indexA = 0;
         size_t indexB = 0;
@@ -229,35 +367,41 @@ class PersistentStateMap {
         // walk when most chunks are empty.
         for (uint32_t bits = bitmap; bits != 0;
              bits &= bits - 1) {
-            const uint32_t bit =
-                bits & (~bits + 1u);
+            const uint32_t bit = bits & (~bits + 1u);
             const bool inA = (a->bitmap & bit) != 0;
             const bool inB = (b->bitmap & bit) != 0;
             if (inA && inB) {
                 NodePtr child = unionRec(
-                    a->children[indexA], b->children[indexB],
+                    NodePtr::retained(a->children[indexA]),
+                    NodePtr::retained(b->children[indexB]),
                     shift + 5, combine);
                 unchanged = unchanged &&
-                            child == a->children[indexA];
-                children.push_back(std::move(child));
+                            child.get() == a->children[indexA];
+                children[kept++] = child.get();
+                retain(child.get());
                 ++indexA;
                 ++indexB;
             } else if (inA) {
-                children.push_back(a->children[indexA]);
+                children[kept++] = a->children[indexA];
+                retain(children[kept - 1]);
                 ++indexA;
             } else {
                 unchanged = false;
-                children.push_back(b->children[indexB]);
+                children[kept++] = b->children[indexB];
+                retain(children[kept - 1]);
                 ++indexB;
             }
         }
         if (unchanged) {
+            for (size_t i = 0; i < kept; ++i) {
+                release(children[i]);
+            }
             return a;
         }
-        return makeBranch(bitmap, std::move(children));
+        return makeBranch(bitmap, children, kept);
     }
 
-    static const Value* findRec(const NodePtr& node, size_t key,
+    static const Value* findRec(const Node* node, size_t key,
                                 unsigned shift) {
         if (!node) {
             return nullptr;
@@ -282,7 +426,7 @@ class PersistentStateMap {
     // the dataflow subset relations here satisfy (a
     // state is a subset of itself).
     template <typename Pred>
-    static bool subsetRec(const NodePtr& a, const NodePtr& b,
+    static bool subsetRec(const Node* a, const Node* b,
                           unsigned shift, const Pred& pred) {
         if (!a || a == b) {
             return true;
@@ -336,7 +480,7 @@ class PersistentStateMap {
     }
 
     template <typename Eq>
-    static bool equalRec(const NodePtr& a, const NodePtr& b,
+    static bool equalRec(const Node* a, const Node* b,
                          unsigned shift, const Eq& eq) {
         if (a == b) {
             return true;
@@ -358,7 +502,8 @@ class PersistentStateMap {
         if (a->bitmap != b->bitmap) {
             return false;
         }
-        for (size_t i = 0; i < a->children.size(); ++i) {
+        const size_t count = childCount(a);
+        for (size_t i = 0; i < count; ++i) {
             if (!equalRec(a->children[i], b->children[i],
                           shift + 5, eq)) {
                 return false;
@@ -369,15 +514,16 @@ class PersistentStateMap {
 
     // Visits entries until fn returns false.
     template <typename Fn>
-    static bool forEachRec(const NodePtr& node, const Fn& fn) {
+    static bool forEachRec(const Node* node, const Fn& fn) {
         if (!node) {
             return true;
         }
         if (node->leaf) {
             return fn(node->key, node->value);
         }
-        for (const NodePtr& child : node->children) {
-            if (!forEachRec(child, fn)) {
+        const size_t count = childCount(node);
+        for (size_t i = 0; i < count; ++i) {
+            if (!forEachRec(node->children[i], fn)) {
                 return false;
             }
         }
@@ -394,7 +540,7 @@ public:
     // valid while this map (or any map sharing the
     // subtree) is alive.
     const Value* find(size_t key) const {
-        return findRec(root_, key, 0);
+        return findRec(root_.get(), key, 0);
     }
 
     PersistentStateMap set(size_t key, Value value) const {
@@ -420,22 +566,22 @@ public:
     template <typename Pred>
     bool isSubsetOf(const PersistentStateMap& other,
                     const Pred& pred) const {
-        return subsetRec(root_, other.root_, 0, pred);
+        return subsetRec(root_.get(), other.root_.get(), 0, pred);
     }
 
     template <typename Eq>
     bool equals(const PersistentStateMap& other,
                 const Eq& eq) const {
-        return equalRec(root_, other.root_, 0, eq);
+        return equalRec(root_.get(), other.root_.get(), 0, eq);
     }
 
     template <typename Fn>
     void forEach(const Fn& fn) const {
-        (void)forEachRec(root_, [&](size_t key,
-                                     const Value& value) {
-            fn(key, value);
-            return true;
-        });
+        (void)forEachRec(root_.get(),
+                         [&](size_t key, const Value& value) {
+                             fn(key, value);
+                             return true;
+                         });
     }
 
     bool sharesRootWith(const PersistentStateMap& other) const {

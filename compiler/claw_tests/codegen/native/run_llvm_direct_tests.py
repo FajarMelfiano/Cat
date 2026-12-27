@@ -1666,6 +1666,22 @@ ADMITTED = {
         FIXTURES
         / "revise_static_claim_dispatch_composition_legal_native.cat",
         "12\n"),
+    # Integrasi39 audit: branch-return maker,
+    # helper-of-helper, discarded tail closures, tuple
+    # simple claimers, and a 20-deep partial invocation
+    # beside a live handle stay exact in both modes.
+    "static-claim-branch-return-legal-native": (
+        FIXTURES
+        / "revise_static_claim_branch_return_legal_native.cat",
+        "12\n"),
+    # Integrasi39 false-reject: a 20-deep nested
+    # claiming closure invoked only partially beside a
+    # live handle of the same Pool does not claim yet;
+    # exact depth past the old cap of 16, both modes.
+    "claim-depth-partial-legal-native": (
+        FIXTURES
+        / "revise_claim_depth_partial_legal_native.cat",
+        "1\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

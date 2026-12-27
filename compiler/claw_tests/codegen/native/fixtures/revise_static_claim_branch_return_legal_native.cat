@@ -1,0 +1,46 @@
+// The legal pairs of the branch-return and
+// helper-of-helper claim shapes stay exact in both
+// modes: a statement-`if` branch-return maker and a
+// helper-of-helper beside a different Pool, a
+// discarded branch/loop/scope tail closure that is
+// never called beside the same Pool, a tuple of
+// simple claiming closures beside a different Pool,
+// and a 20-deep nested closure invoked only 16
+// times beside a live handle of the same Pool (the
+// claim sits four calls deeper, so the partial
+// invocation claims nothing).
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static other: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn claim_other() -> USize { var h = other.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+fn call_with(g: fn(fn() -> USize) -> USize, f: fn() -> USize) -> USize {
+    return g(f)
+}
+fn call_with2(g: fn(fn() -> USize) -> USize, f: fn() -> USize) -> USize {
+    return call_with(g, f)
+}
+fn make(flag: Bool) -> fn() -> USize {
+    if flag { return || claim_len() }
+    return || (7 as USize)
+}
+fn discarded(flag: Bool) -> fn() -> USize {
+    if flag { || claim_len() }
+    loop flag { || claim_len() }
+    scope s { || claim_len() }
+    return || (3 as USize)
+}
+fn ignore(_: fn() -> fn() -> fn() -> fn() -> USize) -> USize {
+    return (0 as USize)
+}
+fn main() -> Int32 {
+    val f = make(true)
+    val outer = || call_with2(|g: fn() -> USize| apply(g), || (2 as USize))
+    val plain = discarded(false)
+    val pair = (move || claim_len(), move || (0 as USize))
+    val (_, second) = pair
+    val deep = || || || || || || || || || || || || || || || || || || || || claim_other()
+    var p = other.take()
+    println(f() + outer() + plain() + second() + ignore(deep()()()()()()()()()()()()()()()()) + p.len() + (7 as USize))
+    return 0
+}

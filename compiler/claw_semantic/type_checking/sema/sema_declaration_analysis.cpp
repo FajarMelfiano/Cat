@@ -439,7 +439,7 @@ void SemanticAnalyzer::analyzeChoiceDecl(ChoiceDecl* choice) {
             if (containsOwnedTupleValue(payloadType)) {
                 reportError(
                     payload.span,
-                    "Choice payloads cannot contain tuples with owned fields yet; cleanup of owned tuple fields inside a choice is not implemented.", "CAT0113");
+                    "Choice payloads cannot contain tuples with owned fields yet; cleanup of owned tuple fields inside a choice is not implemented. Hint: give the variant the tuple fields as separate payload values, or keep the tuple as a direct value.", "CAT0113");
             }
             if (!validateScopedViewType(payloadType, payload.type.get(), "choice payloads")) {
                 variantInfo.payloadTypes.push_back(std::move(payloadType));
