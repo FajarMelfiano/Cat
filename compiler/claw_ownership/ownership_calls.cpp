@@ -261,7 +261,17 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                     acquireView(member->object.get(), receiverViewType, spanReceiver);
                     borrowedArgs.push_back({member->object.get(), receiverViewType, spanReceiver});
                 } else {
+                    const bool growthStore =
+                        methodSignature->isBuiltin &&
+                        (methodSignature->name == "push" ||
+                         methodSignature->name == "alloc");
+                    if (growthStore) {
+                        ++growthStoreDepth;
+                    }
                     acquireReceiverView(member->object.get(), receiverViewType);
+                    if (growthStore) {
+                        --growthStoreDepth;
+                    }
                     borrowedArgs.push_back({member->object.get(), receiverViewType, spanReceiver});
                 }
             } else if (methodSignature->receiverType.isOwned()) {
@@ -326,6 +336,15 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             acquireView(arg, guardType);
             borrowedArgs.push_back({arg, guardType});
         } else {
+            // A guarded element stored into a local
+            // container by growth (`makers.push(m)` while
+            // `f` may borrow `m`) retargets its guard to
+            // the container instead of conflicting with
+            // the move; see markStoredSiblingTransfer.
+            if (storingBuiltinMethod &&
+                paramType.isOwned()) {
+                markStoredSiblingTransfer(call, arg);
+            }
             ++fnExtractionTransferDepth;
             checkExpr(arg, paramType.isOwned());
             --fnExtractionTransferDepth;
@@ -654,7 +673,23 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 unavailableValueMessage(rootIt->second.storageState,
                                         deferredReceiverRoot));
         } else {
+            // Growth (`push`/`alloc`) drops nothing and
+            // copies heap-stable element headers, so its
+            // receiver borrow is exempt from a
+            // stored-element guard on the container; a
+            // real view/Span borrow still conflicts.
+            const bool growthStore =
+                methodSignature.has_value() &&
+                methodSignature->isBuiltin &&
+                (methodSignature->name == "push" ||
+                 methodSignature->name == "alloc");
+            if (growthStore) {
+                ++growthStoreDepth;
+            }
             acquireReceiverView(deferredReceiver, deferredReceiverType);
+            if (growthStore) {
+                --growthStoreDepth;
+            }
             borrowedArgs.push_back(
                 {deferredReceiver, deferredReceiverType, false});
         }

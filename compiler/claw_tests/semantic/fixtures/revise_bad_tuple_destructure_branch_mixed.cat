@@ -1,7 +1,8 @@
 // A tuple proven independent on one branch and a
 // maker/result pair on the other destructures under
-// the sibling guard; consuming one element before
-// calling the other stays CAT0202.
+// the sibling guard; storing one element into a local
+// container is exact, but dropping that container
+// before calling the other stays CAT0202.
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -16,6 +17,7 @@ fn main() -> Int32 {
     val (m2, f2) = p
     var makers: Vec[fn() -> fn() -> Bool] = vec[]
     makers.push(m2)
+    makers = vec[]
     println(f2())
     println(makers[0]()())
     return 0

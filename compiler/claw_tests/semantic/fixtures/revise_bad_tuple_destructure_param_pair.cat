@@ -1,14 +1,16 @@
 // A parameter tuple may be a maker/result pair the
-// caller assembled: destructuring it is exact, but
-// consuming one element before calling the other is
-// the dangerous separation and stays CAT0202, because
-// the called closure may borrow the consumed element's
-// environment.
+// caller assembled: destructuring it is exact, and
+// storing one element into a local container before
+// calling the other is exact too (the guard retargets
+// to the container), but dropping that container
+// before the other element's call drops the stored
+// environment under it and stays CAT0202.
 fn use_pair(p: (fn() -> fn() -> Bool, fn() -> Bool))
     -> Int32 {
     val (m, f) = p
     var makers: Vec[fn() -> fn() -> Bool] = vec[]
     makers.push(m)
+    makers = vec[]
     println(f())
     println(makers[0]()())
     return 0

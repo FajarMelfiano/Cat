@@ -664,9 +664,16 @@ FnCategoryState SemanticAnalyzer::snapshotFnCategories() {
          scope = scope->parent) {
         for (const auto& [name, symbol] : scope->symbols) {
             (void)name;
+            // Fn presence first: most bindings carry no
+            // fn category to snapshot, and checking that
+            // before the dedup set keeps a deep scope
+            // chain of plain bindings from allocating a
+            // hash node per symbol per snapshot. The
+            // dedup still guards fn symbols reachable
+            // from more than one scope.
             if (!symbol || symbol->kind != SymbolKind::Variable ||
-                !seen.insert(symbol.get()).second ||
-                !typeContainsFnDeep(symbol->type)) {
+                !typeContainsFnDeep(symbol->type) ||
+                !seen.insert(symbol.get()).second) {
                 continue;
             }
             std::vector<TypeCategory> categories;

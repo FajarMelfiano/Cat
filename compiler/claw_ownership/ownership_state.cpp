@@ -87,6 +87,19 @@ bool OwnershipChecker::shouldScheduleConditionalDrop(const TrackedVar& state) co
 }
 
 void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& source) const {
+    // Cached on the shared type: the identity test and
+    // the category join below ask it for every binding
+    // at every nesting level.
+    const auto targetContainsFn = [&]() {
+        if (const auto cached =
+                target.type.cachedContainsFn()) {
+            return *cached;
+        }
+        const bool result =
+            ownership_detail::typeContainsFn(target.type);
+        target.type.setCachedContainsFn(result);
+        return result;
+    };
     // Identity join: every merged field already equals
     // the target's (the common case at carrier-per-level
     // nesting, where a join merges hundreds of bindings
@@ -106,7 +119,7 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
         target.activeBorrows.sharesWith(source.activeBorrows) &&
         target.lexicalBorrow == source.lexicalBorrow &&
         (target.type.sharesWith(source.type) ||
-         !ownership_detail::typeContainsFn(target.type)) &&
+         !targetContainsFn()) &&
         (target.storageState == StorageState::Initialized ||
          !target.lexicalBorrow.has_value())) {
         return;
@@ -115,7 +128,7 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
     // the Fn category tree so a borrow literal on one path
     // keeps the slot View (not consumed by a call argument)
     // and a move literal on one path keeps it Owned.
-    if (ownership_detail::typeContainsFn(target.type)) {
+    if (targetContainsFn()) {
         joinFnCategoryTree(target.type.mut(), source.type);
     }
     target.storageState = mergeStorageState(target.storageState, source.storageState);

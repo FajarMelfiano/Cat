@@ -1,0 +1,28 @@
+// Storing a destructured pair element into a
+// container declared in an inner scope would drop the
+// element at the scope exit while the sibling may
+// still be called afterwards: CAT0202. The container
+// must live at or outside the sibling's scope; a
+// parameter container and `try_push` (which can hand
+// the element back) stay CAT0202 as well.
+fn use_pair(p: (fn() -> fn() -> Bool, fn() -> Bool))
+    -> Int32 {
+    val (m, f) = p
+    if true {
+        var makers: Vec[fn() -> fn() -> Bool] = vec[]
+        makers.push(m)
+        println(makers[0]()())
+    }
+    println(f())
+    return 0
+}
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(use_pair((m, f)))
+    return 0
+}

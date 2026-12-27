@@ -349,6 +349,120 @@ Summary filterClaimDepth(const Summary& source, size_t depth) {
     return result;
 }
 
+// The claim event of calling a value with summary
+// `applied` once at `depth` with `callArgs`: its
+// depth-`depth` claims and parameter dependencies, plus
+// its call dependencies composed with the actual
+// arguments. This is what a dispatch term with
+// `callArgs` contributes once resolved to the admitted
+// implementation's returned-value summary.
+Summary composeDispatchCallEvent(
+    const Summary& applied, size_t depth,
+    const std::vector<Summary>& callArgs) {
+    Summary result;
+    result.unknown = applied.unknown;
+    if (const auto pathIt = applied.claims.find("");
+        pathIt != applied.claims.end()) {
+        for (const size_t claimDepth : {size_t{0}, depth}) {
+            if (const auto found =
+                    pathIt->second.find(claimDepth);
+                found != pathIt->second.end()) {
+                result.claims[""][depth].insert(
+                    found->second.begin(), found->second.end());
+            }
+        }
+    }
+    if (const auto pathIt = applied.paramDeps.find("");
+        pathIt != applied.paramDeps.end()) {
+        for (const size_t depDepth : {size_t{0}, depth}) {
+            if (const auto found =
+                    pathIt->second.find(depDepth);
+                found != pathIt->second.end()) {
+                result.paramDeps[""][depth].insert(
+                    found->second.begin(), found->second.end());
+            }
+        }
+    }
+    if (const auto pathIt = applied.callDeps.find("");
+        pathIt != applied.callDeps.end()) {
+        std::set<Summary::ClaimDep> deps;
+        for (const size_t depDepth : {size_t{0}, depth}) {
+            if (const auto found =
+                    pathIt->second.find(depDepth);
+                found != pathIt->second.end()) {
+                deps.insert(found->second.begin(),
+                            found->second.end());
+            }
+        }
+        if (!deps.empty()) {
+            const Summary composed =
+                applyClaimCallDeps(deps, callArgs);
+            if (composed.unknown) {
+                result.unknown = true;
+            }
+            // applyClaimCallDeps reports the event at
+            // depth 1; this call sits at `depth`.
+            if (const auto composedIt =
+                    composed.claims.find("");
+                composedIt != composed.claims.end()) {
+                if (const auto found =
+                        composedIt->second.find(1);
+                    found != composedIt->second.end()) {
+                    result.claims[""][depth].insert(
+                        found->second.begin(),
+                        found->second.end());
+                }
+            }
+            if (const auto composedIt =
+                    composed.paramDeps.find("");
+                composedIt != composed.paramDeps.end()) {
+                if (const auto found =
+                        composedIt->second.find(1);
+                    found != composedIt->second.end()) {
+                    result.paramDeps[""][depth].insert(
+                        found->second.begin(),
+                        found->second.end());
+                }
+            }
+            if (const auto composedIt =
+                    composed.callDeps.find("");
+                composedIt != composed.callDeps.end()) {
+                if (const auto found =
+                        composedIt->second.find(1);
+                    found != composedIt->second.end()) {
+                    result.callDeps[""][depth].insert(
+                        found->second.begin(),
+                        found->second.end());
+                }
+            }
+            for (auto term : composed.dispatches) {
+                if (term.onlyDepth == 1) {
+                    term.onlyDepth = depth;
+                    term.depthDelta +=
+                        static_cast<int>(depth) - 1;
+                }
+                result.dispatches.push_back(
+                    std::move(term));
+            }
+        }
+    }
+    for (auto term : applied.dispatches) {
+        if (!term.path.empty() ||
+            !term.resultPath.empty()) {
+            continue;
+        }
+        if (term.onlyDepth == 0 ||
+            term.onlyDepth == depth) {
+            term.onlyDepth = depth;
+            if (!term.callArgs.has_value()) {
+                term.callArgs = callArgs;
+            }
+            result.dispatches.push_back(std::move(term));
+        }
+    }
+    return result;
+}
+
 std::set<std::string> rootsAtClaimDepth(const Summary& summary,
                                         size_t depth) {
     std::set<std::string> roots;
@@ -414,6 +528,7 @@ Summary OwnershipChecker::resolveClaimDispatches(
     result.unknown = summary.unknown;
     result.claims = summary.claims;
     result.paramDeps = summary.paramDeps;
+    result.callDeps = summary.callDeps;
     for (auto term : summary.dispatches) {
         term.receiverType =
             substituteType(term.receiverType, claimTypeBindings);
@@ -573,6 +688,13 @@ Summary OwnershipChecker::resolveClaimDispatches(
                 }
             }
             applied = claimSummaryAtPath(applied, term.resultPath);
+            if (term.callArgs.has_value()) {
+                applied = composeDispatchCallEvent(
+                    applied,
+                    term.onlyDepth > 0 ? term.onlyDepth
+                                       : size_t{1},
+                    *term.callArgs);
+            }
             applied = prefixedClaimSummary(applied, term.path);
             unionClaimSummary(result, applied);
             continue;
@@ -611,6 +733,12 @@ Summary OwnershipChecker::resolveClaimDispatches(
             }
         }
         applied = claimSummaryAtPath(applied, term.resultPath);
+        if (term.callArgs.has_value()) {
+            applied = composeDispatchCallEvent(
+                applied,
+                term.onlyDepth > 0 ? term.onlyDepth : size_t{1},
+                *term.callArgs);
+        }
         applied = prefixedClaimSummary(applied, term.path);
         unionClaimSummary(result, applied);
     }
@@ -849,12 +977,35 @@ Summary OwnershipChecker::claimEventSummaryIn(
                      sig->claimEffects->paramLiveMax) {
                     (void)liveMax;
                     const auto& [path, input, delta] = dep;
-                    Summary::ClaimDep claimDep;
-                    claimDep.path = path;
-                    claimDep.input = input;
-                    claimDep.delta = delta - 1;
-                    event.paramDeps[""][1].insert(
-                        std::move(claimDep));
+                    const auto argsIt =
+                        sig->claimEffects->paramArgs.find(dep);
+                    if (argsIt ==
+                            sig->claimEffects->paramArgs.end() ||
+                        argsIt->second.empty()) {
+                        Summary::ClaimDep claimDep;
+                        claimDep.path = path;
+                        claimDep.input = input;
+                        claimDep.delta = delta - 1;
+                        event.paramDeps[""][1].insert(
+                            std::move(claimDep));
+                    } else {
+                        // One dependency per recorded
+                        // invocation, carrying its
+                        // arguments in the callee's input
+                        // namespace; composing with the
+                        // actual inputs below substitutes
+                        // them.
+                        for (const auto& argList :
+                             argsIt->second) {
+                            Summary::ClaimDep claimDep;
+                            claimDep.path = path;
+                            claimDep.input = input;
+                            claimDep.delta = delta - 1;
+                            claimDep.args = argList;
+                            event.paramDeps[""][1].insert(
+                                std::move(claimDep));
+                        }
+                    }
                 }
                 const std::vector<Summary> inputs = claimCallInputs(
                     call, methodSignature, env, depth + 1);
@@ -1047,11 +1198,19 @@ Summary OwnershipChecker::claimEventSummaryIn(
             }
         }
         for (auto term : callee.dispatches) {
-            if (!term.path.empty() || !term.resultPath.empty()) {
-                continue;
-            }
             if (term.onlyDepth == 0 || term.onlyDepth == 1) {
                 term.onlyDepth = 1;
+                // This call is the dispatch result's
+                // invocation: record its arguments so
+                // resolution composes the returned
+                // value's call dependencies with them
+                // (`get_dispatch(ref m)(claimer)`).
+                // The callee place was already extracted,
+                // so the term's value path is spent.
+                term.path.clear();
+                if (!term.callArgs.has_value()) {
+                    term.callArgs = argSummaries;
+                }
                 event.dispatches.push_back(std::move(term));
             }
         }
@@ -3726,8 +3885,53 @@ void OwnershipChecker::checkClaimEffects(
                 }
                 const Summary place =
                     claimSummaryAtPath(actual, path);
-                return rootsAtClaimDepth(
-                    place, static_cast<size_t>(delta));
+                std::set<std::string> roots =
+                    rootsAtClaimDepth(
+                        place, static_cast<size_t>(delta));
+                if (key.argsRecorded) {
+                    if (const auto pathIt =
+                            place.callDeps.find("");
+                        pathIt != place.callDeps.end()) {
+                        std::set<Summary::ClaimDep> deps;
+                        for (const size_t depDepth :
+                             {size_t{0},
+                              static_cast<size_t>(delta)}) {
+                            if (const auto found =
+                                    pathIt->second.find(
+                                        depDepth);
+                                found !=
+                                pathIt->second.end()) {
+                                deps.insert(
+                                    found->second.begin(),
+                                    found->second.end());
+                            }
+                        }
+                        if (!deps.empty()) {
+                            std::vector<Summary>
+                                invocationArgs;
+                            for (const Summary& arg :
+                                 key.args) {
+                                invocationArgs.push_back(
+                                    applyClaimSummary(
+                                        arg, inputs,
+                                        &bindings));
+                            }
+                            const Summary composed =
+                                resolveClaimDispatches(
+                                    applyClaimCallDeps(
+                                        deps,
+                                        invocationArgs));
+                            const std::set<std::string>
+                                composedRoots =
+                                    rootsAtClaimDepth(
+                                        composed, 1);
+                            roots.insert(
+                                composedRoots.begin(),
+                                composedRoots.end());
+                        }
+                    }
+                }
+                return roots;
             }
             const auto& effect = key.dispatch;
             Summary summary;
@@ -3758,11 +3962,28 @@ void OwnershipChecker::checkClaimEffects(
         stored = std::max(stored, count);
     };
     for (const auto& [dep, count] : effects.paramLiveMax) {
-        ClaimEffectSummary::Key key;
-        key.kind = ClaimEffectSummary::Key::Kind::Param;
-        key.dep = dep;
-        for (const std::string& root : rootsOfKey(key)) {
-            addRoot(root, count);
+        const auto argsIt = effects.paramArgs.find(dep);
+        if (argsIt == effects.paramArgs.end() ||
+            argsIt->second.empty()) {
+            ClaimEffectSummary::Key key;
+            key.kind = ClaimEffectSummary::Key::Kind::Param;
+            key.dep = dep;
+            for (const std::string& root : rootsOfKey(key)) {
+                addRoot(root, count);
+            }
+        } else {
+            for (const auto& argList : argsIt->second) {
+                ClaimEffectSummary::Key key;
+                key.kind =
+                    ClaimEffectSummary::Key::Kind::Param;
+                key.dep = dep;
+                key.args = argList;
+                key.argsRecorded = true;
+                for (const std::string& root :
+                     rootsOfKey(key)) {
+                    addRoot(root, count);
+                }
+            }
         }
     }
     for (const auto& effect : effects.dispatches) {

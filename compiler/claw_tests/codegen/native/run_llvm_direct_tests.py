@@ -1640,11 +1640,32 @@ ADMITTED = {
         FIXTURES / "revise_imported_pair_span_workspace"
         / "main.cat",
         "1\n2\n4\n1\n5\n2\n1\n6\n"),
+    # Integrasi38 false-reject: a destructured unproven
+    # pair stores its elements into local containers
+    # sequentially (two Vecs, one shared Vec with
+    # growth, Arena alloc, Anchor sibling) under a
+    # container-retargeted sibling guard, reassembles
+    # into a returned tuple/shape, and `return None`
+    # beside `Some(f)` is proven; exact in both modes.
+    "pair-sequential-store-native": (
+        FIXTURES / "revise_pair_sequential_store_native.cat",
+        "true\ntrue\n0\ntrue\ntrue\nfalse\n0\n"
+        "true\ntrue\n0\n42\n41\n0\n"
+        "true\ntrue\ntrue\ntrue\ntrue\nfalse\n"),
     # Ratified 2026-12-27: a closure is never a Set/Map
     # key; identity is explicit. A wrapper shape keys on
     # its id field alone (hand-written Hash/Equal, equal
     # id keeps the first closure), Map[Int32, fn] and
     # Vec[fn] keep closures as values, exact both modes.
+    # Integrasi38 audit: dispatch composition shapes
+    # (dispatch+claimer helper, stored forwarder, bound
+    # dispatch returning a dispatch closure) beside a
+    # different Pool / with a non-claiming argument stay
+    # exact in both modes.
+    "static-claim-dispatch-composition-legal-native": (
+        FIXTURES
+        / "revise_static_claim_dispatch_composition_legal_native.cat",
+        "12\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

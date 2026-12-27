@@ -2292,13 +2292,141 @@ MirBorrowCheckResult checkMirBorrows(
             blockHasTryFail[edge.from] = 1;
         }
     }
+    // Slots a block's transfer can read or write: the
+    // source and target slots of its borrow creations
+    // and defines (resolveSource reads the event key
+    // and the value temp; applySnapshot reads the
+    // target's current value), plus the borrower slots
+    // an Fn ownership transfer retargets. Every other
+    // slot passes through the block untouched, so the
+    // transfer's effect is a delta over these slots
+    // that depends only on their exact contents.
+    std::vector<std::vector<size_t>> blockRelevantSlots(
+        count);
+    for (size_t b = 0; b < count; ++b) {
+        std::vector<size_t>& relevant =
+            blockRelevantSlots[b];
+        const auto addKey = [&](const std::string& key) {
+            if (const auto slot = provSlot(key)) {
+                relevant.push_back(*slot);
+            }
+        };
+        const auto addTemp = [&](const std::string& name) {
+            addKey(tempStateKey(name));
+        };
+        for (const EventList& events : blockEvents[b]) {
+            for (size_t ei = 0; ei < events.size(); ++ei) {
+                const MirOperandEvent& event = events[ei];
+                if ((event.kind == MirEventKind::Borrow ||
+                     event.kind ==
+                         MirEventKind::BorrowMut) &&
+                    (!event.createsKey.empty() ||
+                     !event.createsName.empty())) {
+                    addKey(event.key);
+                    addTemp(event.valueText);
+                    if (event.createsKey.empty()) {
+                        addTemp(event.createsName);
+                    } else {
+                        addKey(event.createsKey);
+                    }
+                    continue;
+                }
+                if (event.kind != MirEventKind::Define) {
+                    continue;
+                }
+                addTemp(event.valueText);
+                if (event.key.empty()) {
+                    addTemp(event.name);
+                } else {
+                    addKey(event.key);
+                }
+                const MirOperandEvent* init =
+                    ei > 0 ? &events.front() : nullptr;
+                if (!init) {
+                    continue;
+                }
+                addKey(init->key);
+                addTemp(init->valueText);
+                const bool initIsBorrow =
+                    !init->key.empty() &&
+                    (init->placeKind == MirPlaceKind::Ref ||
+                     init->placeKind ==
+                         MirPlaceKind::RefMut ||
+                     init->placeKind ==
+                         MirPlaceKind::Carrier ||
+                     event.fnCarrier);
+                const bool fnTransfer = initIsBorrow &&
+                    event.fnCarrier &&
+                    init->kind == MirEventKind::Move &&
+                    init->key != event.key;
+                if (fnTransfer) {
+                    const auto borrowers =
+                        envRootBorrowers.find(init->key);
+                    if (borrowers !=
+                        envRootBorrowers.end()) {
+                        for (const std::string& borrowerKey :
+                             borrowers->second) {
+                            addKey(borrowerKey);
+                        }
+                    }
+                }
+            }
+        }
+        std::sort(relevant.begin(), relevant.end());
+        relevant.erase(
+            std::unique(relevant.begin(), relevant.end()),
+            relevant.end());
+    }
+    // Exact slot-content equality, name and root
+    // identity included: provStateEqual ignores those,
+    // but a delta reused across entry states must
+    // produce the same names and root order a fresh
+    // transfer would, not only the same may-set.
+    const auto provStateExactEqual =
+        [](const ProvState& a, const ProvState& b) {
+            if (a.present != b.present || a.mut != b.mut ||
+                a.unresolved != b.unresolved ||
+                a.envKind != b.envKind || a.name != b.name ||
+                a.roots.size() != b.roots.size() ||
+                a.parents != b.parents) {
+                return false;
+            }
+            for (size_t i = 0; i < a.roots.size(); ++i) {
+                const Root& left = a.roots[i];
+                const Root& right = b.roots[i];
+                if (left.key != right.key ||
+                    left.name != right.name ||
+                    left.path != right.path ||
+                    left.placeRoot != right.placeRoot) {
+                    return false;
+                }
+            }
+            return true;
+        };
     // A revisit whose entry state is the identical map
     // object as last time (a predecessor grew only in
     // slots the join already covered) reuses the cached
-    // exit state instead of re-walking every event.
+    // exit state instead of re-walking every event. A
+    // revisit whose relevant slots hold exactly the
+    // same contents as the cached entry -- the common
+    // carrier-per-level case, where the growth is in
+    // inner carriers' slots this block never reads --
+    // applies the cached delta to the new entry state:
+    // by induction over the block's instructions, each
+    // read sees the same contents it saw in the cached
+    // transfer (an entry slot by the relevance test, a
+    // slot written earlier in the block by the previous
+    // step), so every written slot gets the same value
+    // and untouched slots pass through from the new
+    // entry. Re-resolving every event's snapshot
+    // (strings and root vectors) per worklist pop was
+    // the remaining per-pop allocation traffic.
     struct TransferCache {
         ProvStateMap in;
         ProvStateMap out;
+        std::vector<std::pair<
+            size_t, std::shared_ptr<const ProvState>>>
+            delta;
         bool valid = false;
     };
     std::vector<TransferCache> transferCaches(count);
@@ -2309,6 +2437,33 @@ MirBorrowCheckResult checkMirBorrows(
             if (in.sharesRootWith(cache.in)) {
                 BlockTransfer result;
                 result.out = cache.out;
+                return result;
+            }
+            bool relevantSame = true;
+            for (const size_t slot :
+                 blockRelevantSlots[b]) {
+                const auto* current = in.find(slot);
+                const auto* cached = cache.in.find(slot);
+                if (!current || !cached) {
+                    relevantSame = !current && !cached;
+                } else if (*current != *cached &&
+                           !provStateExactEqual(**current,
+                                                **cached)) {
+                    relevantSame = false;
+                }
+                if (!relevantSame) {
+                    break;
+                }
+            }
+            if (relevantSame) {
+                BlockTransfer result;
+                result.out = in;
+                for (const auto& [slot, value] :
+                     cache.delta) {
+                    result.out =
+                        value ? result.out.set(slot, value)
+                              : result.out.erase(slot);
+                }
                 return result;
             }
         }
@@ -2326,6 +2481,21 @@ MirBorrowCheckResult checkMirBorrows(
         }
         result.out = state;
         if (!blockHasTryFail[b]) {
+            cache.delta.clear();
+            for (const size_t slot :
+                 blockRelevantSlots[b]) {
+                const auto* before = in.find(slot);
+                const auto* after = state.find(slot);
+                const std::shared_ptr<const ProvState>
+                    beforeValue =
+                        before ? *before : nullptr;
+                const std::shared_ptr<const ProvState>
+                    afterValue = after ? *after : nullptr;
+                if (beforeValue != afterValue) {
+                    cache.delta.emplace_back(slot,
+                                             afterValue);
+                }
+            }
             cache.in = in;
             cache.out = state;
             cache.valid = true;

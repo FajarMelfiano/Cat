@@ -1,8 +1,8 @@
 // Destructuring a maker/result pair apart is exact,
-// but consuming the maker element before calling the
-// result stays CAT0202: the result closure borrows the
-// maker element's environment, so the maker cannot be
-// consumed while the result is still alive.
+// and storing the maker element into a local container
+// before calling the result is exact too, but dropping
+// that container before the result's call drops the
+// maker environment the result borrows: CAT0202.
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -14,6 +14,7 @@ fn main() -> Int32 {
     val (m2, f2) = p
     var makers: Vec[fn() -> fn() -> Bool] = vec[]
     makers.push(m2)
+    makers = vec[]
     println(f2())
     println(makers[0]()())
     return 0

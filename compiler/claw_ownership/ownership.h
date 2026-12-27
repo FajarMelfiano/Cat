@@ -102,6 +102,21 @@ struct BorrowToken {
     // with another reservation. Excluded from operator==
     // like borrowId.
     bool reservedPlace = false;
+    // A sibling/capture guard whose root element was
+    // stored into a local container (`makers.push(m)`
+    // while `f` may borrow `m`'s environment): the root
+    // retargeted to the container binding, so mutating,
+    // consuming, or dropping the container before the
+    // carrier's last use conflicts exactly as changing
+    // the element did. The element type is heap-stable
+    // (a closure environment, an Anchor cell, a String/
+    // Vec buffer), so container growth (`push`/`alloc`,
+    // which only copies the element header and drops
+    // nothing) does not invalidate the carrier and is
+    // exempt from this guard; every other mutation is
+    // not. Excluded from operator== like the fields
+    // above.
+    bool storedElementGuard = false;
 
     // Diagnostic metadata travels with the active token through branch snapshots.
     // It is deliberately excluded from semantic borrow identity.
@@ -540,6 +555,11 @@ public:
         return token_.get();
     }
     void reset() { token_.reset(); }
+    // Owning handle for guard lists that must outlive
+    // the binding entry the token was read from.
+    std::shared_ptr<const BorrowToken> shared() const {
+        return token_;
+    }
 
     bool sharesWith(const SharedLexicalBorrow& other) const {
         return token_ == other.token_;
@@ -634,9 +654,14 @@ class SharedResolvedType {
     // Memoized nominal Fn-deep walk (typeContainsFnDeep
     // expands user shapes through a hash map per call,
     // and release asks it per non-carrier binding per
-    // statement). Shared by copies of this wrapper;
-    // mut() resets it.
+    // statement), the syntactic Fn walk joins ask per
+    // binding per level, and the borrow-carrier test
+    // release asks per binding per statement. Carried
+    // by copies of this wrapper; mut() resets them, and
+    // replacing the wrapper replaces the caches with it.
     mutable std::optional<bool> fnDeepCache_;
+    mutable std::optional<bool> containsFnCache_;
+    mutable std::optional<bool> carrierCache_;
 
     static std::shared_ptr<ResolvedType> defaultType() {
         static const auto shared =
@@ -661,6 +686,8 @@ public:
             type_ = std::make_shared<ResolvedType>(*type_);
         }
         fnDeepCache_.reset();
+        containsFnCache_.reset();
+        carrierCache_.reset();
         return *type_;
     }
     std::optional<bool> cachedFnDeep() const {
@@ -668,6 +695,18 @@ public:
     }
     void setCachedFnDeep(bool value) const {
         fnDeepCache_ = value;
+    }
+    std::optional<bool> cachedContainsFn() const {
+        return containsFnCache_;
+    }
+    void setCachedContainsFn(bool value) const {
+        containsFnCache_ = value;
+    }
+    std::optional<bool> cachedCarrier() const {
+        return carrierCache_;
+    }
+    void setCachedCarrier(bool value) const {
+        carrierCache_ = value;
     }
     bool sharesWith(const SharedResolvedType& other) const {
         return type_ == other.type_;
@@ -1137,8 +1176,17 @@ private:
     // the release point (no read before a kill), so an
     // entry guard matching it is the same profile the
     // carrier held before release. Cleared per function
-    // in collectLastUses.
-    std::unordered_map<std::string, BorrowToken>
+    // in collectLastUses. Values are shared so a
+    // loop/scan entry can snapshot the record as a
+    // vector of pointers: copying the whole map (a node
+    // and a token's strings per guard) at every nesting
+    // level was quadratic allocation traffic, and a
+    // guard overwritten inside the body must not cover
+    // an entry guard, which the shared snapshot keeps
+    // exact where a pointer into the map would not.
+    std::unordered_map<
+        std::string,
+        std::shared_ptr<const BorrowToken>>
         releasedLexicalGuards;
     // Names with a use that may let the value escape the
     // binding's own last use (stored, returned, captured, or
@@ -1214,6 +1262,38 @@ private:
                                 bool targetIsParameter);
     void applyPlainMakerTransfers(
         const std::string& targetName);
+    // Sequential container store of a guarded element
+    // (`makers.push(m)` before `f`'s last call, then
+    // `results.push(f)`): the element is not dropped or
+    // changed, it moves into a local container that
+    // outlives the carrier, so each shared guard token
+    // on the element retargets its root to the container
+    // binding (see BorrowToken::storedElementGuard) and
+    // the move itself is exempted through
+    // aggregateTransferIdents. Only a heap-stable element
+    // type (Fn/Anchor/String/Vec/Queue/Map/Set/Arena)
+    // whose move cannot stale a captured view, a growth
+    // store (`push`/`alloc`, never `try_push`/`insert`/
+    // `replace`, which can hand the element back or drop
+    // an old one), and a container proven local at or
+    // outside the carrier's scope qualify; anything else
+    // keeps the ordinary move conflict.
+    void markStoredSiblingTransfer(CallExpr* call,
+                                   Expr* arg);
+    // >0 while acquiring the deferred receiver borrow of
+    // a growth store (`push`/`alloc`): that borrow is
+    // exempt from stored-element guards on the receiver
+    // (growth copies element headers, drops nothing),
+    // never from a real view/Span borrow.
+    int growthStoreDepth = 0;
+    // Growth stores whose element guard retargeted to
+    // the container, keyed by (call, element identity):
+    // the plain-`fn` provenance pair check for that
+    // call must not re-report the alias the retarget
+    // already decided exactly (the element is stored,
+    // not changed or dropped).
+    std::set<std::pair<const Expr*, std::string>>
+        storedSiblingExemptions;
     // Proven-independent tuple elements (see
     // TrackedVar::provenIndependentTuple): a literal
     // whose elements do not derive from or share a
