@@ -110,6 +110,33 @@ struct ResolvedType {
     std::string describeDiagnosticWithOrigin() const;
 };
 
+// The contract-only writable-Span return spelling
+// (ratified design decision, 2026-12-27, option A): a
+// contract method -- and only a contract method, with
+// its implementation spelling the same form -- may
+// declare `-> ref mut Span[T]`. The spelling is a
+// proof obligation, not a borrow of a Span slot: the
+// value that crosses the boundary is the plain
+// `Span[T]` (address + length), proven writable
+// because every implementation return path must
+// derive it from a unique `ref mut` source. Outside
+// a contract the form keeps the old rule (a safe
+// function cannot return a `ref mut` view, CAT0114),
+// so signatures normalize the spelling to the plain
+// Span and carry the obligation in
+// FunctionSignature::contractRefMutSpanReturn.
+inline bool isRefMutSpanType(const ResolvedType& type) {
+    return type.name == "Span" && !type.isGeneric &&
+        type.viewKind == "ref mut" && type.viewScope.empty() &&
+        type.scopeName.empty() && type.params.size() == 1;
+}
+
+inline ResolvedType plainSpanType(ResolvedType type) {
+    type.viewKind.clear();
+    type.category = TypeCategory::Owned;
+    return type;
+}
+
 struct ShapeInfo {
     bool isViewShape = false;
     std::string scopeParamName;
@@ -737,11 +764,31 @@ struct FunctionSignature {
     // carries no such proof (it may come from a shared
     // borrow, like a plain Span parameter), so this is
     // set only from a body proof: the workspace export
-    // walk for an imported declaration. A contract
-    // method and a foreign signature keep it false; a
-    // local declaration is re-proven from its body by
-    // the ownership checker instead.
+    // walk for an imported declaration. A foreign
+    // signature keeps it false; a local declaration is
+    // re-proven from its body by the ownership checker
+    // instead. The one contract exception is below: a
+    // contract method spelled `-> ref mut Span[T]`
+    // (and its matching implementation) carries the
+    // proof in the signature itself, because the
+    // implementation body is checked against that
+    // obligation at its definition.
     bool viewReturnProvenWritableSpan = false;
+    // Contract-only `-> ref mut Span[T]` return
+    // spelling (ratified design decision, 2026-12-27,
+    // option A; see isRefMutSpanType). True only on a
+    // contract method signature and on an
+    // implementation method whose contract spells the
+    // form and which spells it back exactly; the
+    // stored returnType is the plain `Span[T]` the
+    // caller receives, and viewReturnProvenWritableSpan
+    // is set with it so dispatch (generic bound, local,
+    // imported, `share`) is writable exactly as a
+    // body-proven plain Span return is. An
+    // implementation that spells the form without the
+    // contract spelling it, or a plain contract
+    // dispatch, never sets this.
+    bool contractRefMutSpanReturn = false;
     // Proven independent tuple return: every return
     // path yields a tuple whose closure elements do not
     // borrow or share a sibling element's environment,

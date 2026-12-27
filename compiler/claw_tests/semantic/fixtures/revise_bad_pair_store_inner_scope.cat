@@ -1,10 +1,9 @@
 // Storing a destructured pair element into a
-// container declared in an inner scope would drop the
-// element at the scope exit while the sibling may
-// still be called afterwards: CAT0202. The container
-// must live at or outside the sibling's scope; a
-// parameter container and `try_push` (which can hand
-// the element back) stay CAT0202 as well.
+// container declared in an inner scope drops the
+// element at the scope exit; calling the sibling
+// afterwards would read the dropped element, so the
+// scope exit itself is CAT0202. Calling the sibling
+// only inside the scope is exact (integrasi40).
 fn use_pair(p: (fn() -> fn() -> Bool, fn() -> Bool))
     -> Int32 {
     val (m, f) = p

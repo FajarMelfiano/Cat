@@ -95,7 +95,34 @@ void SemanticAnalyzer::analyzeFnDecl(FnDecl* fn, const std::string& receiverType
         if (currentSignature->returnType.viewKind == "ref mut" ||
             (isBorrowedArenaResultType(currentSignature->returnType) &&
              currentSignature->returnType.params.front().viewKind == "ref mut")) {
-            reportError(fn, "Safe functions cannot return ref mut views. Return an owned value or a ref view derived from a parameter.", "CAT0114");
+            // The one exception never reaches here: a
+            // contract method spelled `-> ref mut Span[T]`
+            // and its matching implementation normalize
+            // to the plain Span in signature registration
+            // (2026-12-27, option A). Every other
+            // `ref mut` return -- a free function, an
+            // inherent method, an implementation whose
+            // contract does not spell the form -- keeps
+            // this rejection, tutored to the contract
+            // spelling when a Span is what was meant.
+            std::string message =
+                "Safe functions cannot return ref mut views. "
+                "Return an owned value or a ref view derived "
+                "from a parameter.";
+            if (isRefMutSpanType(currentSignature->returnType)) {
+                message +=
+                    " Hint: `-> ref mut Span[T]` is a "
+                    "contract-only spelling: declare it on "
+                    "the contract method and spell it back "
+                    "exactly in the implementation, which "
+                    "must derive the Span on every return "
+                    "path from a unique `ref mut` source; "
+                    "outside a contract, return the plain "
+                    "`Span[T]` (writable only when the body "
+                    "proof carries it) or store through a "
+                    "`ref mut Span[T]` parameter.";
+            }
+            reportError(fn, message, "CAT0114");
         }
         std::vector<std::string> returnScopes;
         collectNamedScopeNames(currentSignature->returnType, returnScopes);

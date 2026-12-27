@@ -1,0 +1,163 @@
+// Integrasi40 false-reject: a guarded sibling element
+// may wrap into an aggregate binding (`Some(m)`, a
+// shape field, `Anchor.new(m)`, a tuple beside a
+// scalar, an Array element), store by growth into a
+// parameter container or an inner-scope container, or
+// store by `try_push` into a bound result, before the
+// sibling closure's last call: the guard retargets to
+// the adopting binding/container (both places for
+// `try_push`), so consuming, dropping, or mutating it
+// before that call stays CAT0202 (bad fixtures). A
+// view-capture owner (`val s = text.as_str()`, `f`
+// captures `s`) may likewise store into a container:
+// the heap-stable buffer does not move. A tuple
+// carrier's capture guard ends at the tuple's last
+// projection call, so the captured owner may change
+// afterwards. Exact debug and release.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Holder { m: fn() -> fn() -> Bool }
+
+fn wrap_maybe(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    val holder: Maybe[fn() -> fn() -> Bool] = Some(m)
+    println(f())
+    pick holder {
+        Some(m2) { println(m2()()) }
+        None { println(false) }
+    }
+    return 0
+}
+
+fn param_container(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    makers: ref mut Vec[fn() -> fn() -> Bool]) -> Int32 {
+    val (m, f) = p
+    makers.push(m)
+    makers.push(move || || false)
+    println(f())
+    return 0
+}
+
+fn inner_container(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    if true {
+        var makers: Vec[fn() -> fn() -> Bool] = vec[]
+        makers.push(m)
+        println(f())
+        println(makers[0]()())
+    }
+    return 0
+}
+
+fn try_push_bound(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    val back = makers.try_push(m)
+    pick back {
+        Some(m2) {
+            println(f())
+            println(m2()())
+        }
+        None {
+            println(f())
+            println(makers[0]()())
+        }
+    }
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(wrap_maybe((m, f)))
+
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    val holder = Holder { m: m2 }
+    println(f2())
+    println(holder.m()())
+
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    val anchored = Anchor.new(m3)
+    println(f3())
+    println(anchored.get()()())
+
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    val pair = (m4, 7)
+    println(f4())
+    println(pair.0()())
+    println(pair.1)
+
+    text = "abcd".to_string()
+    val m5 = move || make_show(ref text)
+    val f5 = m5()
+    var arr: Array[fn() -> fn() -> Bool, 1] = [m5]
+    println(f5())
+    println(arr[0]()())
+
+    text = "abcd".to_string()
+    val m6 = move || make_show(ref text)
+    val f6 = m6()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    println(param_container((m6, f6), ref mut makers))
+    println(makers[0]()())
+
+    text = "abcd".to_string()
+    val m7 = move || make_show(ref text)
+    val f7 = m7()
+    println(inner_container((m7, f7)))
+
+    text = "abcd".to_string()
+    val m8 = move || make_show(ref text)
+    val f8 = m8()
+    println(try_push_bound((m8, f8)))
+
+    var owned = "abcd".to_string()
+    val s = owned.as_str()
+    val show = move || s == "abcd"
+    var texts: Vec[String] = vec[]
+    texts.push(owned)
+    texts.push("xy".to_string())
+    println(show())
+    println(texts[0].as_str())
+
+    var a = vec[1, 2, 3]
+    val view = a.span()
+    val first = move || view[0]
+    var boxes: Vec[Vec[Int32]] = vec[]
+    boxes.push(a)
+    println(first())
+    println(boxes[0][2])
+
+    var b = vec[1, 2, 3]
+    val span = b.span()
+    val tuple = (move || span[0], 1)
+    println(tuple.0() + tuple.1)
+    b.push(4)
+    println(b[3])
+
+    var owned2 = "abcd".to_string()
+    val s2 = owned2.as_str()
+    val show2 = move || s2 == "abcd"
+    if true {
+        val wrapped: Maybe[String] = Some(owned2)
+        println(show2())
+        pick wrapped {
+            Some(t) { println(t.as_str()) }
+            None { println("none") }
+        }
+    }
+    return 0
+}

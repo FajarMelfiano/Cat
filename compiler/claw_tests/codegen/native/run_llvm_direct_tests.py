@@ -1640,6 +1640,27 @@ ADMITTED = {
         FIXTURES / "revise_imported_pair_span_workspace"
         / "main.cat",
         "1\n2\n4\n1\n5\n2\n1\n6\n"),
+    # Integrasi40 Span contract (ratified 2026-12-27,
+    # option A): `-> ref mut Span[T]` spelled only on
+    # a contract method, spelled back and proven in
+    # every implementation; generic-bound, concrete,
+    # generic-implementation, branch, and forwarding
+    # dispatch store exact, a closure stored through
+    # a dispatch Span[fn] releases its source at the
+    # container's last call, both modes.
+    "span-contract-writable-native": (
+        FIXTURES / "revise_span_contract_writable_native.cat",
+        "5\n12\n5\n12\n6\n7\n14\n7\n14\n8\n12\n1\n"
+        "8\n12\n10\n0\n1\n4\n"),
+    # Integrasi40 Span contract across modules: a
+    # share contract + implementation, an exported
+    # generic forwarder carrying the dispatch proof,
+    # and a local implementation of the imported
+    # contract all store exact in both modes.
+    "span-contract-workspace": (
+        FIXTURES / "revise_span_contract_workspace"
+        / "main.cat",
+        "5\n5\n6\n7\n8\n8\n"),
     # Integrasi38 false-reject: a destructured unproven
     # pair stores its elements into local containers
     # sequentially (two Vecs, one shared Vec with
@@ -1674,6 +1695,14 @@ ADMITTED = {
         FIXTURES
         / "revise_static_claim_branch_return_legal_native.cat",
         "12\n"),
+    # Integrasi40 audit: maker closure returning a
+    # dispatch closure and a plain method forwarding
+    # dispatch+claimer to a helper beside a different
+    # Pool stay exact in both modes.
+    "static-claim-maker-method-legal-native": (
+        FIXTURES
+        / "revise_static_claim_maker_method_legal_native.cat",
+        "12\n"),
     # Integrasi39 false-reject: a 20-deep nested
     # claiming closure invoked only partially beside a
     # live handle of the same Pool does not claim yet;
@@ -1682,6 +1711,17 @@ ADMITTED = {
         FIXTURES
         / "revise_claim_depth_partial_legal_native.cat",
         "1\n"),
+    # Integrasi40 false-reject: guarded sibling wrap
+    # into aggregate bindings, parameter/inner-scope
+    # container store, bound `try_push`, view-capture
+    # owner store, and tuple carrier last-use release;
+    # exact in both modes.
+    "pair-wrap-store-native": (
+        FIXTURES / "revise_pair_wrap_store_native.cat",
+        "true\ntrue\n0\ntrue\ntrue\ntrue\ntrue\n"
+        "true\ntrue\n7\ntrue\ntrue\ntrue\n0\ntrue\n"
+        "true\ntrue\n0\ntrue\ntrue\n0\ntrue\nabcd\n"
+        "1\n3\n2\n4\ntrue\nabcd\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

@@ -1105,3 +1105,45 @@ salah, changelog `2026-12-26-map-get-mut`. Label ledger
 `G2-PRD-2-MAP` tidak berubah; cakupannya meluas ke method
 ini.
 
+## Keputusan Span contract 27 Des 2026: `ref mut Span[T]` khusus contract
+
+Ringkas: opsi A persis — "Span contract generik pakai ejaan
+`ref mut Span[T]` khusus contract, impl wajib bukti derivasi
+`ref mut`". Metode contract boleh mengeja return
+`-> ref mut Span[T]`; implementasinya wajib mengeja bentuk
+yang sama persis dan membuktikan semua jalur return
+menurunkan Span dari sumber `ref mut` unik. Dispatch-nya
+(generik lewat bound, lokal konkret, impor/`share` lintas
+modul) menghasilkan Span yang boleh ditulis persis seperti
+Span hasil derivasi `ref mut` sendiri.
+
+Dinilai bertiga: Fast — nilai yang menyeberang tetap
+`Span[T]` polos (alamat + panjang), tanpa alokasi, salinan,
+atau ABI baru; ejaan adalah kewajiban bukti di signature,
+bukan pinjaman atas slot Span. Safe — implementasi yang
+menurunkan dari sumber bersama, parameter `Span[T]` polos,
+owner lokal, atau satu cabang campuran ditolak di definisi
+(`CAT0109` bertutor), bukan diam-diam menurunkan dispatch
+menjadi hanya-baca; mutasi owner dan store bersama di bawah
+Span dispatch yang hidup tetap konflik borrow `CAT0202`,
+dan Span dari contract tanpa ejaan tetap hanya-baca.
+Simple — satu ejaan khusus contract; bentuk yang sama di
+fn biasa, metode inherent, atau implementasi yang
+contract-nya tidak mengejanya tetap aturan lama
+(`CAT0114` bertutor ejaan contract), tidak menjadi sintaks
+umum baru tanpa keputusan terpisah. `Maybe[ref mut Span[T]]`
+dan return `ref mut` tipe lain tidak ikut terbuka.
+
+Bukti: fixture native `revise_span_contract_writable_native.cat`
+dan `revise_span_contract_workspace/` exact debug+release
+(dispatch generik bound, impl generik, cabang dua sumber
+`ref mut`, forwarding dispatch, store closure lewat
+`Span[fn]` dengan guard sumber terlepas sesudah panggilan
+terakhir, impor `share contract` + impl lokal atas contract
+impor + forwarder generik ekspor), fixture negatif frontend
+untuk impl shared/campuran/parameter polos, ejaan hilang di
+salah satu sisi, fn biasa/metode inherent, dan pasangan
+berbahaya mutasi owner/store bersama (`CAT0202`), changelog
+`2026-12-27-integrasi40-span-contract`. Label ledger
+`G2-PRD-22-SPAN` tidak berubah; cakupannya meluas ke ejaan
+contract ini.

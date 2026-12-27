@@ -31,6 +31,22 @@ void OwnershipChecker::reportError(const SourceSpan& span, const std::string& ms
     diagnostics.push_back(Diagnostic{"ownership", msg, span});
 }
 
+void OwnershipChecker::reportError(const SourceSpan& span, const std::string& msg,
+                                   const std::string& code) {
+    for (const Diagnostic& existing : diagnostics) {
+        if (existing.message == msg && existing.code == code &&
+            existing.span.line == span.line &&
+            existing.span.column == span.column &&
+            existing.span.length == span.length) {
+            return;
+        }
+    }
+    diagnostics.push_back(Diagnostic{
+        "ownership", msg, span, std::string{},
+        DiagnosticSeverity::Error, std::string{},
+        std::vector<DiagnosticLabel>{}, code});
+}
+
 void OwnershipChecker::reportError(const AstNode* node, const std::string& msg) {
     reportError(node ? node->span : SourceSpan{}, msg);
 }
@@ -338,11 +354,20 @@ void OwnershipChecker::consumePatternSource(const Expr* expr) {
     }
     // The aggregate's own envguard stamp travels with a
     // whole-value consume (pick/destructure scrutinee).
+    // A stored-element guard rooted here travels too:
+    // the payload binding adopts it (see
+    // pendingPickStoredGuards), so the pick itself is
+    // exact and consuming the payload before the
+    // carrier's last use keeps the conflict.
     const BorrowToken* patternBorrow = nullptr;
     for (const BorrowToken& active :
          sourceState.activeBorrows) {
         const std::string& root =
             active.rootBindingIdentity;
+        if (active.storedElementGuard) {
+            pendingPickStoredGuards.push_back(active);
+            continue;
+        }
         if (active.carrierBindingKey ==
                 sourceState.backendBindingKey &&
             (root ==
@@ -373,6 +398,42 @@ void OwnershipChecker::consumePatternSource(const Expr* expr) {
 
     sourceState.storageState = StorageState::Moved;
     sourceState.activeBorrows.clear();
+}
+
+void OwnershipChecker::adoptPendingPickStoredGuards(
+    const std::string& targetName) {
+    if (pendingPickStoredGuards.empty()) {
+        return;
+    }
+    const auto targetIt = varStates.find(targetName);
+    if (targetIt == varStates.end()) {
+        return;
+    }
+    for (const BorrowToken& guard :
+         pendingPickStoredGuards) {
+        BorrowToken retargeted = guard;
+        retargeted.rootName = targetName;
+        retargeted.rootBindingIdentity =
+            targetIt->second.bindingIdentity;
+        retargeted.accessPath.clear();
+        retargeted.borrowId = nextBorrowId++;
+        retargeted.reborrowAncestorIds.push_back(
+            guard.borrowId);
+        bool present = false;
+        for (const BorrowToken& active :
+             targetIt->second.activeBorrows) {
+            present = present ||
+                (active.storedElementGuard &&
+                 active.carrierBindingKey ==
+                     retargeted.carrierBindingKey &&
+                 active.rootBindingIdentity ==
+                     retargeted.rootBindingIdentity);
+        }
+        if (!present) {
+            targetIt->second.activeBorrows.push_back(
+                std::move(retargeted));
+        }
+    }
 }
 
 bool OwnershipChecker::pickBranchConsumesScrutinee(
@@ -477,6 +538,12 @@ void OwnershipChecker::registerPickPatternBindings(
             pickTypeContainsOwned(type, visiting)) {
             defineTrackedVar(
                 "_", TrackedVar{type, false, StorageState::Initialized, {}, std::nullopt, {}});
+            // A discarded payload adopts the stored
+            // guard: it drops at the branch end, so a
+            // carrier used after the pick conflicts at
+            // scope exit exactly as dropping the
+            // scrutinee would.
+            adoptPendingPickStoredGuards("_");
         }
         return;
     }
@@ -498,6 +565,7 @@ void OwnershipChecker::registerPickPatternBindings(
             state.lexicalBorrow = *carrierBorrow;
         }
         defineTrackedVar(pattern->name, state);
+        adoptPendingPickStoredGuards(pattern->name);
         if (scrutineeSummary && typeContainsFnDeep(type)) {
             // The payload binding's claim summary is the
             // scrutinee summary at this pattern's place:

@@ -1,0 +1,17 @@
+// Calling the sibling closure after the inner
+// aggregate that adopted its element dropped at
+// the scope exit: CAT0202.
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val s = text.as_str()
+    val f = move || s == "abcd"
+    if true {
+        val holder: Maybe[String] = Some(text)
+        pick holder {
+            Some(t) { println(t.as_str()) }
+            None { println("none") }
+        }
+    }
+    println(f())
+    return 0
+}

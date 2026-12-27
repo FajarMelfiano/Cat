@@ -69,8 +69,7 @@ NativeBuildResult buildNativeExecutable(
     const std::filesystem::path& outputPath,
     bool explicitOutput,
     NativeBuildProfile profile,
-    const std::function<void(NativeBuildStage)>& onStage,
-    const std::function<void()>& beforeLinkOutput);
+    const std::function<void(NativeBuildStage)>& onStage);
 
 // Structured-build auxiliary output beside the executable
 // (deps/, examples/, build-info/, symbols/) and under

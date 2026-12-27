@@ -3714,9 +3714,10 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedStmtSequence = stmtSequence;
     const auto savedStmtContext = stmtContext;
     const auto savedFlowSegmentCache = flowSegmentCache;
+    const auto savedFlowChainFailsClosed =
+        flowChainFailsClosed;
     const auto savedFlowSharedSegmentCache =
         flowSharedSegmentCache;
-    const auto savedFlowCrossingCache = flowCrossingCache;
     const auto savedReleasedGuards = releasedLexicalGuards;
     const auto savedPending = pendingClosureCaptureFrames;
     const auto savedEnded = endedCaptureSourceIds;
@@ -3756,9 +3757,9 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     stmtSequence = savedStmtSequence;
     stmtContext = savedStmtContext;
     flowSegmentCache = savedFlowSegmentCache;
+    flowChainFailsClosed = savedFlowChainFailsClosed;
     flowSharedSegmentCache =
         savedFlowSharedSegmentCache;
-    flowCrossingCache = savedFlowCrossingCache;
     releasedLexicalGuards = savedReleasedGuards;
     pendingClosureCaptureFrames = savedPending;
     endedCaptureSourceIds = savedEnded;

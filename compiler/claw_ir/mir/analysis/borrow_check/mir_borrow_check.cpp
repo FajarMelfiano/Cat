@@ -1467,7 +1467,11 @@ MirBorrowCheckResult checkMirBorrows(
     for (size_t b = 0; b < count; ++b) {
         blockByLabel.emplace(fn.blocks[b].label, b);
     }
-    std::unordered_map<size_t, MustEnterScan> mustEnterScans;
+    // Indexed by header block: the worklists below ask
+    // per pop and per successor edge, and a hash lookup
+    // per pop is traffic proportional to pops.
+    std::vector<std::optional<MustEnterScan>>
+        mustEnterScans(count);
     for (size_t b = 0; b < count; ++b) {
         for (const MirInst& inst : fn.blocks[b].insts) {
             const auto* scan = std::get_if<MirScanInst>(&inst);
@@ -1519,9 +1523,14 @@ MirBorrowCheckResult checkMirBorrows(
     for (size_t i = 0; i < cfg.reversePostOrder.size(); ++i) {
         rpoPosition[cfg.reversePostOrder[i]] = i;
     }
-    std::unordered_map<size_t, std::vector<size_t>> firstArrivalDependents;
-    for (const auto& [header, scan] : mustEnterScans) {
-        firstArrivalDependents[scan.body].push_back(header);
+    std::vector<std::vector<size_t>>
+        firstArrivalDependents(count);
+    for (size_t header = 0; header < count; ++header) {
+        if (mustEnterScans[header].has_value()) {
+            firstArrivalDependents
+                [mustEnterScans[header]->body]
+                    .push_back(header);
+        }
     }
     std::vector<std::pair<size_t, size_t>> worklist;
     std::vector<char> queued(count, 0);
@@ -1554,10 +1563,9 @@ MirBorrowCheckResult checkMirBorrows(
             if (!edge.to.has_value() || !cfg.reachable[*edge.to]) {
                 continue;
             }
-            const auto header = mustEnterScans.find(*edge.to);
+            const auto& header = mustEnterScans[*edge.to];
             const LiveSet& successorLive =
-                header != mustEnterScans.end() &&
-                        !header->second.region[b]
+                header.has_value() && !header->region[b]
                     ? liveInFirstArrival[*edge.to]
                     : liveIn[*edge.to];
             for (size_t w = 0; w < liveWords; ++w) {
@@ -1569,12 +1577,12 @@ MirBorrowCheckResult checkMirBorrows(
                       (out[w] & ~blockKill[b][w]);
         }
         std::fill(firstLive.begin(), firstLive.end(), 0);
-        const auto mustEnter = mustEnterScans.find(b);
-        if (mustEnter != mustEnterScans.end()) {
+        const auto& mustEnter = mustEnterScans[b];
+        if (mustEnter.has_value()) {
             // First arrival: only the body edge can be
             // taken, so exit liveness does not flow here.
             const LiveSet& bodyLive =
-                liveIn[mustEnter->second.body];
+                liveIn[mustEnter->body];
             for (size_t w = 0; w < liveWords; ++w) {
                 firstLive[w] = blockGen[b][w] |
                                (bodyLive[w] &
@@ -1589,12 +1597,9 @@ MirBorrowCheckResult checkMirBorrows(
             for (const size_t edgeIndex : cfg.predecessors[b]) {
                 enqueue(cfg.edges[edgeIndex].from);
             }
-            const auto dependents =
-                firstArrivalDependents.find(b);
-            if (dependents != firstArrivalDependents.end()) {
-                for (const size_t header : dependents->second) {
-                    enqueue(header);
-                }
+            for (const size_t header :
+                 firstArrivalDependents[b]) {
+                enqueue(header);
             }
         }
     }
@@ -2607,9 +2612,51 @@ MirBorrowCheckResult checkMirBorrows(
             }
         }
     }
+    // Live-slot count per block, for the prune strategy
+    // below: iterating the slots that are not live and
+    // erasing the present ones costs O(slot words +
+    // dead candidates), scanning the state for dead
+    // slots costs O(present slots); a header state at
+    // carrier-per-level nesting holds O(depth) present
+    // slots of which few are dead on the back edge, so
+    // the dead-candidate walk is the cheaper side there,
+    // and the present scan wins when most slots are
+    // dead (a plain nested scan's small state).
+    std::vector<size_t> slotLiveCount(count, 0);
+    for (size_t b = 0; b < count; ++b) {
+        size_t total = 0;
+        for (const uint64_t word : slotLiveIn[b]) {
+            total += static_cast<size_t>(
+                __builtin_popcountll(word));
+        }
+        slotLiveCount[b] = total;
+    }
     const auto pruneToLiveIn =
         [&](const ProvStateMap& state, size_t block) {
             const SlotSet& live = slotLiveIn[block];
+            ProvStateMap result = state;
+            if (slotCount - slotLiveCount[block] <
+                state.size()) {
+                for (size_t w = 0; w < slotWords; ++w) {
+                    uint64_t deadBits = ~live[w];
+                    if (w == slotWords - 1 &&
+                        slotCount % 64 != 0) {
+                        deadBits &=
+                            (uint64_t{1} << (slotCount % 64)) -
+                            1;
+                    }
+                    while (deadBits != 0) {
+                        const unsigned bit =
+                            __builtin_ctzll(deadBits);
+                        deadBits &= deadBits - 1;
+                        const size_t slot = w * 64 + bit;
+                        if (result.find(slot)) {
+                            result = result.erase(slot);
+                        }
+                    }
+                }
+                return result;
+            }
             std::vector<size_t> dead;
             state.forEach(
                 [&](size_t slot,
@@ -2619,7 +2666,6 @@ MirBorrowCheckResult checkMirBorrows(
                         dead.push_back(slot);
                     }
                 });
-            ProvStateMap result = state;
             for (const size_t slot : dead) {
                 result = result.erase(slot);
             }
@@ -2937,10 +2983,10 @@ MirBorrowCheckResult checkMirBorrows(
             // payload-less after the scan, while a maybe-empty
             // scan keeps the pre-scan state on its exit edge.
             std::optional<ProvStateMap> mustEnterExit;
-            const auto scanIt = mustEnterScans.find(b);
-            if (scanIt != mustEnterScans.end()) {
+            const auto& scanIt = mustEnterScans[b];
+            if (scanIt.has_value()) {
                 ProvStateMap backIn = joinPredecessors(
-                    b, &scanIt->second, false);
+                    b, &*scanIt, false);
                 mustEnterExit = transferBlock(b, backIn).out;
             }
             for (const size_t edgeIndex : cfg.successors[b]) {
@@ -3229,6 +3275,35 @@ MirBorrowCheckResult checkMirBorrows(
                              .count(borrowKey))) {
                         continue;
                     }
+                    // Growth of the adopter container
+                    // (`makers.push(other)` after
+                    // `makers.push(m)`): no element
+                    // drops, so the stored maker's
+                    // environment slot a sibling borrows
+                    // survives; a Span/view root is not a
+                    // placeRoot and still conflicts with
+                    // the reallocation.
+                    if ((event.kind == MirEventKind::Mutate ||
+                         event.kind ==
+                             MirEventKind::BorrowMut) &&
+                        event.growthMutate) {
+                        bool envSlotRoot = false;
+                        for (const Root& root : borrowRoots) {
+                            if (!root.placeRoot) {
+                                continue;
+                            }
+                            envSlotRoot = envSlotRoot ||
+                                root.key == event.key;
+                            for (const Root& eventRoot :
+                                 eventRoots) {
+                                envSlotRoot = envSlotRoot ||
+                                    eventRoot.key == root.key;
+                            }
+                        }
+                        if (envSlotRoot) {
+                            continue;
+                        }
+                    }
                     // Plain maker move (`val m2 = m`): the
                     // environment slot transfers to the new
                     // plain binding and the borrower's root
@@ -3237,6 +3312,26 @@ MirBorrowCheckResult checkMirBorrows(
                     // derived result. A move rooted at a
                     // storage owner (a Span over a Vec) has
                     // no placeRoot and still conflicts.
+                    // Stored-element move: a heap-stable
+                    // element moving into aggregate or
+                    // container storage keeps its buffer
+                    // address, so a sibling borrowing it
+                    // is not separated from its
+                    // environment; the frontend guard on
+                    // the adopter decides drop/consume
+                    // before the carrier's last use.
+                    if (event.kind == MirEventKind::Move &&
+                        event.storedElementMove &&
+                        !event.aggregateDest.empty()) {
+                        bool elementRoot = false;
+                        for (const Root& root : borrowRoots) {
+                            elementRoot = elementRoot ||
+                                root.key == event.key;
+                        }
+                        if (elementRoot) {
+                            continue;
+                        }
+                    }
                     if (event.kind == MirEventKind::Move &&
                         !event.plainDest.empty() &&
                         event.plainDestFnValue) {

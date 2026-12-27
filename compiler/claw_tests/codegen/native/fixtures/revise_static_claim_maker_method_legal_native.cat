@@ -1,0 +1,35 @@
+// The legal pairs of the maker-closure dispatch and
+// method helper-of-helper claim shapes stay exact in
+// both modes: a maker closure returning a dispatch
+// closure and a method forwarding dispatch+claimer
+// to a helper, both beside a different Pool, plus a
+// stored maker closure extracted from a Vec beside
+// the same different Pool.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static other: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn apply(f: fn() -> USize) -> USize { return f() }
+fn call_with(g: fn(fn() -> USize) -> USize, f: fn() -> USize) -> USize {
+    return g(f)
+}
+fn call_with2(g: fn(fn() -> USize) -> USize, f: fn() -> USize) -> USize {
+    return call_with(g, f)
+}
+shape Svc { x: Int32 }
+implements Svc {
+    fn go(self: ref, g: fn(fn() -> USize) -> USize, f: fn() -> USize) -> USize {
+        return call_with2(g, f)
+    }
+}
+fn main() -> Int32 {
+    val mk = || |f: fn() -> USize| apply(f)
+    var makers: Vec[fn() -> fn(fn() -> USize) -> USize] =
+        vec[|| |f: fn() -> USize| apply(f)]
+    val s = Svc { x: 1 }
+    val outer = || mk()(|| claim_len()) +
+        s.go(|f: fn() -> USize| apply(f), || (2 as USize)) +
+        makers.span()[0]() (|| (0 as USize))
+    var p = other.take()
+    println(outer() + p.len() + (s.x as USize) + (9 as USize))
+    return 0
+}

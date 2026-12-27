@@ -803,8 +803,7 @@ int runClawMain(int argc, char** argv) {
                     buildProfile,
                     [&buildProgress](claw::driver::NativeBuildStage stage) {
                         buildProgress.stage(stage);
-                    },
-                    [&buildProgress]() { buildProgress.beforeMessage(); });
+                    });
                 const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - buildStarted).count();
                 // Implicit auxiliary paths (build-info and
                 // friends) are guarded like the .cat.o: never
@@ -814,9 +813,18 @@ int runClawMain(int argc, char** argv) {
                 claw::driver::writeStructuredAuxiliary(
                     project, builtPath, buildProfile, projectName,
                     buildResult.buildInfoIdentities);
-                // Debug warnings surface here, after a successful
-                // build and before Completed: a failed build reports
-                // its error first (see the catch blocks below).
+                // Linking and the auxiliary publish -- the last
+                // counted step -- have both returned successfully,
+                // so count that step and close the progress line
+                // at the full counter now. Only then do the
+                // continuation lines print below it: debug warnings
+                // (after a successful build and before Completed;
+                // a failed build reports its error first, see the
+                // catch blocks below), then Completed and
+                // Output/Running. A failure in linking or in the
+                // auxiliary publish never reaches this point, so
+                // it never claims the full counter or Completed.
+                buildProgress.completeFinalStep();
                 emitProjectWarnings();
                 buildProgress.succeed();
                 const std::string finished = std::string("Completed ") +

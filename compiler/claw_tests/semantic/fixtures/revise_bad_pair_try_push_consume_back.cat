@@ -1,0 +1,23 @@
+// Consuming the element `try_push` handed back
+// before the sibling closure's last call drops it
+// under the sibling: CAT0202.
+fn sink[T](_: T) -> Int32 { return 0 }
+fn use_pair(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    val back = makers.try_push(m)
+    pick back {
+        Some(m2) { println(sink(m2)) }
+        None { println(0) }
+    }
+    println(f())
+    return 0
+}
+fn make_show(text: ref String) -> fn() -> Bool { return move || text.as_str() == "abcd" }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(use_pair((m, f)))
+    return 0
+}

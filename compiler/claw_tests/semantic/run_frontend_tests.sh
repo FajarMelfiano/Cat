@@ -4004,6 +4004,17 @@ run_check_pass "70-deep nested closure claim with no live handle stays accepted"
   "$FIXTURE_DIR/revise_static_claim_deep_unknown_legal.cat"
 run_check_pass "20-deep partial invocation beside live handle stays accepted" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_claim_depth_partial_legal_native.cat"
+run_check_fail "maker closure returning dispatch beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_maker_closure_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_maker_closure_dispatch::pool\` while \`revise_bad_static_claim_maker_closure_dispatch::pool\` is still borrowed."
+run_check_fail "method helper-of-helper dispatch+claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_method_helper_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_method_helper_dispatch::pool\` while \`revise_bad_static_claim_method_helper_dispatch::pool\` is still borrowed."
+run_check_fail "imported method helper-of-helper dispatch+claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_method_helper/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_pass "maker closure and method helper legal pairs stay accepted" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_static_claim_maker_method_legal_native.cat"
 
 run_check_pass "temporary carrier by-value argument stays accepted" \
   "$FIXTURE_DIR/revise_borrow_carrier_temporary_argument.cat"
@@ -4568,6 +4579,47 @@ run_check_fail "pair store inner scope" \
 run_check_fail "pair reassemble return single" \
   "$FIXTURE_DIR/revise_bad_pair_reassemble_return_single.cat" \
   "error[CAT0202]"
+# Integrasi40 false-reject: a guarded sibling wraps
+# into an aggregate binding, stores into a parameter
+# or inner-scope container or a bound `try_push`
+# result, a view-capture owner stores into a
+# container, and a tuple carrier's guard ends at its
+# last projection call (native fixture); consuming
+# the adopting aggregate/element, popping the
+# parameter container, returning/storing out the
+# sibling, calling it after the inner drop, dropping
+# the view owner's container, consuming the
+# handed-back element, and mutating before the tuple
+# call stay CAT0202.
+run_check_pass "pair wrap store" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_pair_wrap_store_native.cat"
+run_check_fail "pair wrap consume holder" \
+  "$FIXTURE_DIR/revise_bad_pair_wrap_consume_holder.cat" \
+  "error[CAT0202]"
+run_check_fail "pair wrap pick consume" \
+  "$FIXTURE_DIR/revise_bad_pair_wrap_pick_consume.cat" \
+  "error[CAT0202]"
+run_check_fail "pair param pop" \
+  "$FIXTURE_DIR/revise_bad_pair_param_pop.cat" \
+  "error[CAT0202]"
+run_check_fail "pair param return sibling" \
+  "$FIXTURE_DIR/revise_bad_pair_param_return_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "pair inner store out" \
+  "$FIXTURE_DIR/revise_bad_pair_inner_store_out.cat" \
+  "error[CAT0202]"
+run_check_fail "view capture drop container" \
+  "$FIXTURE_DIR/revise_bad_view_capture_drop_container.cat" \
+  "error[CAT0202]"
+run_check_fail "pair try push consume back" \
+  "$FIXTURE_DIR/revise_bad_pair_try_push_consume_back.cat" \
+  "error[CAT0202]"
+run_check_fail "tuple carrier mutate call" \
+  "$FIXTURE_DIR/revise_bad_tuple_carrier_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "pair wrap inner after" \
+  "$FIXTURE_DIR/revise_bad_pair_wrap_inner_after.cat" \
+  "error[CAT0202]"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \
   "error[CAT0114]"
@@ -4597,6 +4649,61 @@ run_check_fail "index field assignment shared owner" \
   "error[CAT0112]: Member assignment requires mutable storage or a ref mut view"
 run_check_fail "index field assignment read-only span" \
   "$FIXTURE_DIR/revise_bad_index_field_assignment_readonly_span.cat" \
+  "error[CAT0202]"
+
+# Integrasi40 Span contract (ratified 2026-12-27,
+# option A): `-> ref mut Span[T]` is spelled only on
+# a contract method and spelled back in every
+# implementation, which must prove every return path
+# derives from a unique `ref mut` source (native +
+# workspace fixtures above the line); a shared,
+# mixed, or plain-parameter derivation, a missing
+# spelling on either side, and the spelling on a
+# free function or inherent method are rejected
+# tutored, and owner mutation, two live views, a
+# shared read after a dispatch store, and
+# mutate-then-call through the container stay
+# CAT0202. The plain contract dispatch above
+# ("span contract replace") stays CAT0202.
+run_check_pass "span contract writable" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_span_contract_writable_native.cat"
+run_check_pass "span contract workspace" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_span_contract_workspace/main.cat"
+run_check_fail "span contract shared impl" \
+  "$FIXTURE_DIR/revise_bad_span_contract_shared_impl.cat" \
+  "error[CAT0109]: Implementation of contract 'Viewer' method 'view' does not prove"
+run_check_fail "span contract mixed impl" \
+  "$FIXTURE_DIR/revise_bad_span_contract_mixed_impl.cat" \
+  "error[CAT0109]: Implementation of contract 'Viewer' method 'view' does not prove"
+run_check_fail "span contract plain param impl" \
+  "$FIXTURE_DIR/revise_bad_span_contract_plain_param_impl.cat" \
+  "error[CAT0109]: Implementation of contract 'Viewer' method 'view' does not prove"
+run_check_fail "span contract impl plain" \
+  "$FIXTURE_DIR/revise_bad_span_contract_impl_plain.cat" \
+  "error[CAT0109]: Method 'view' return type does not match contract 'Viewer': expected ref mut Span[Int32], got Span[Int32]."
+run_check_fail "span contract impl spelling" \
+  "$FIXTURE_DIR/revise_bad_span_contract_impl_spelling.cat" \
+  "contract-only spelling: add it to the method in contract 'Viewer'"
+run_check_fail "span contract fn spelling" \
+  "$FIXTURE_DIR/revise_bad_span_contract_fn_spelling.cat" \
+  "error[CAT0114]: Safe functions cannot return ref mut views."
+run_check_fail "span contract inherent spelling" \
+  "$FIXTURE_DIR/revise_bad_span_contract_inherent_spelling.cat" \
+  "error[CAT0114]: Safe functions cannot return ref mut views."
+run_check_fail "span contract owner mutate" \
+  "$FIXTURE_DIR/revise_bad_span_contract_owner_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "span contract two views" \
+  "$FIXTURE_DIR/revise_bad_span_contract_two_views.cat" \
+  "error[CAT0202]"
+run_check_fail "span contract generic two views" \
+  "$FIXTURE_DIR/revise_bad_span_contract_generic_two_views.cat" \
+  "error[CAT0202]"
+run_check_fail "span contract shared store" \
+  "$FIXTURE_DIR/revise_bad_span_contract_shared_store.cat" \
+  "error[CAT0202]"
+run_check_fail "span contract mutate then call" \
+  "$FIXTURE_DIR/revise_bad_span_contract_mutate_call.cat" \
   "error[CAT0202]"
 
 echo "[frontend/pass] $FRONTEND_CASES counted cases"

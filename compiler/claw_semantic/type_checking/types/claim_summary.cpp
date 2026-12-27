@@ -679,21 +679,24 @@ Summary applyClaimSummary(
                         innerDep.delta += delta;
                         if (!invocationArgs.empty() &&
                             innerDep.args.empty() &&
-                            innerDep.identityPlaceholder &&
-                            innerDep.input == input) {
-                            // The actual is this input
-                            // itself, handed over as a
-                            // parameter seed
+                            innerDep.identityPlaceholder) {
+                            // The actual is a parameter
+                            // seed itself
                             // (`call_with2(g, f)` forwarding
-                            // to `call_with(g, f)`): invoking
+                            // to `call_with(g, f)`, or a
+                            // method forwarding its dispatch
+                            // parameter, whose seed index is
+                            // shifted by `self`): invoking
                             // it with the recorded arguments
-                            // is invoking the seed with them.
-                            // Dropping the arguments made
-                            // the composed dependency name a
-                            // dispatch invoked with nothing,
-                            // and the claim through the
-                            // claiming argument vanished
-                            // inside a closure summary.
+                            // is invoking the seed with them,
+                            // whatever index the seed carries
+                            // in this namespace. Dropping the
+                            // arguments made the composed
+                            // dependency name a dispatch
+                            // invoked with nothing, and the
+                            // claim through the claiming
+                            // argument vanished inside a
+                            // closure summary.
                             innerDep.args = invocationArgs;
                         }
                         result.paramDeps[path + suffix][depth]
@@ -914,11 +917,26 @@ Summary applyClaimSummary(
 void routeClosureClaimDeps(
     Summary& summary,
     const std::set<std::string>& ownPlaceholderIds) {
+    // Only a depth-0/1 dependency names this closure's
+    // own call: a deeper dependency names the call of a
+    // value this closure returns (a maker closure
+    // returning a dispatch closure, `|| |f| apply(f)`),
+    // whose argument is supplied at that later call, not
+    // a parameter of the enclosing frame. Routing the
+    // deeper call dependency to a parameter dependency
+    // renamed the returned dispatch's argument as an
+    // enclosing input, and the claim through the
+    // claiming closure handed to it vanished beside a
+    // live handle. Likewise a deeper parameter
+    // dependency on this closure's own argument (the
+    // returned value calls it) composes at this
+    // closure's call site, not at the returned value's.
     for (auto& [path, byDepth] : summary.callDeps) {
         for (auto& [depDepth, deps] : byDepth) {
             std::set<Summary::ClaimDep> kept;
             for (auto dep : deps) {
-                if (!dep.placeholderId.empty() &&
+                if (depDepth <= 1 &&
+                    !dep.placeholderId.empty() &&
                     !ownPlaceholderIds.contains(
                         dep.placeholderId)) {
                     summary.paramDeps[path][depDepth]
@@ -948,7 +966,8 @@ void routeClosureClaimDeps(
         for (auto& [depDepth, deps] : byDepth) {
             std::set<Summary::ClaimDep> kept;
             for (auto dep : deps) {
-                if (!dep.placeholderId.empty() &&
+                if (depDepth <= 1 &&
+                    !dep.placeholderId.empty() &&
                     ownPlaceholderIds.contains(
                         dep.placeholderId)) {
                     dep.identityPlaceholder = false;

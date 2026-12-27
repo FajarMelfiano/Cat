@@ -50,7 +50,7 @@ struct BorrowFlowProof {
     const std::vector<CarrierExitEvent>& exits;
     const std::unordered_map<const void*, CarrierContextInfo>& contexts;
     const std::unordered_map<const void*, CarrierAltGroup>& altGroups;
-    std::string bindingKey;
+    std::string_view bindingKey;
     std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                        FlowSegmentKeyHash>& segmentCache;
     // Shared cache for segments holding none of this
@@ -64,31 +64,31 @@ struct BorrowFlowProof {
     // chain. Child segments overwrite the slot at their
     // depth instead of copying the whole prefix vector
     // per child (quadratic in nesting depth per carrier).
-    std::vector<const void*> prefix;
+    // The buffer itself is the checker's, reused across
+    // proof queries: allocating and copying the chain
+    // per query was the same quadratic term one level up.
+    std::vector<const void*>& prefix;
+    std::unordered_map<const void*, bool>& chainFailsClosed;
 
     BorrowFlowProof(const std::vector<CarrierLivenessEvent>& eventStream,
                     const std::vector<CarrierExitEvent>& exitStream,
                     const std::unordered_map<const void*, CarrierContextInfo>& contextMap,
                     const std::unordered_map<const void*, CarrierAltGroup>& groupMap,
-                    std::string key,
-                    std::unordered_map<
-                        std::string,
-                        std::unordered_map<FlowSegmentKey,
-                                           FlowSegmentCacheEntry,
-                                           FlowSegmentKeyHash>>& cache,
+                    std::string_view key,
+                    FlowCarrierCache& cache,
                     std::unordered_map<FlowSegmentKey,
                                        FlowSegmentCacheEntry,
                                        FlowSegmentKeyHash>& sharedCache,
-                    std::unordered_map<
-                        std::string,
-                        std::unordered_map<FlowCrossingKey, bool,
-                                           FlowCrossingKeyHash>>&
-                        crossings)
+                    std::vector<const void*>& prefixScratch,
+                    std::unordered_map<const void*, bool>&
+                        failsClosedMemo)
         : events(eventStream), exits(exitStream),
           contexts(contextMap), altGroups(groupMap),
-          bindingKey(key), segmentCache(cache[bindingKey]),
+          bindingKey(key), segmentCache(cache.segments),
           sharedSegmentCache(sharedCache),
-          crossingCache(crossings[bindingKey]) {}
+          crossingCache(cache.crossings),
+          prefix(prefixScratch),
+          chainFailsClosed(failsClosedMemo) {}
 
     // First entry at or after a sequence position. The
     // proof's answers depend on positions only through
@@ -421,14 +421,32 @@ struct BorrowFlowProof {
 
     bool noUseBeforeKill(size_t stmtSequence,
                          const std::vector<const void*>& stmtContext) {
-        prefix = stmtContext;
+        prefix.assign(stmtContext.begin(),
+                      stmtContext.end());
+        // The chain is the unique structured path to its
+        // innermost context, so the fails-closed answer
+        // memoizes on that id instead of re-hashing every
+        // context on the chain per proof query.
         prefixFailsClosed = false;
-        for (const void* id : stmtContext) {
-            const CarrierContextInfo* info = contextInfo(id);
-            if (!info ||
-                info->kind == CarrierContextKind::Closure) {
-                prefixFailsClosed = true;
-                break;
+        if (!stmtContext.empty()) {
+            const void* innermost = stmtContext.back();
+            if (const auto found =
+                    chainFailsClosed.find(innermost);
+                found != chainFailsClosed.end()) {
+                prefixFailsClosed = found->second;
+            } else {
+                for (const void* id : stmtContext) {
+                    const CarrierContextInfo* info =
+                        contextInfo(id);
+                    if (!info ||
+                        info->kind ==
+                            CarrierContextKind::Closure) {
+                        prefixFailsClosed = true;
+                        break;
+                    }
+                }
+                chainFailsClosed.emplace(innermost,
+                                         prefixFailsClosed);
             }
         }
         return solve(stmtContext.size(), stmtSequence + 1,
@@ -601,21 +619,17 @@ bool carrierNoUseBeforeKill(
     const std::vector<CarrierExitEvent>& exits,
     const std::unordered_map<const void*, CarrierContextInfo>& contexts,
     const std::unordered_map<const void*, CarrierAltGroup>& altGroups,
-    const std::string& bindingKey, size_t stmtSequence,
+    std::string_view bindingKey, size_t stmtSequence,
     const std::vector<const void*>& stmtContext,
-    std::unordered_map<
-        std::string,
-        std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
-                           FlowSegmentKeyHash>>& segmentCache,
+    FlowCarrierCache& carrierCache,
     std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
                        FlowSegmentKeyHash>& sharedSegmentCache,
-    std::unordered_map<
-        std::string,
-        std::unordered_map<FlowCrossingKey, bool,
-                           FlowCrossingKeyHash>>& crossingCache) {
+    std::vector<const void*>& prefixScratch,
+    std::unordered_map<const void*, bool>& chainFailsClosed) {
     BorrowFlowProof proof(events, exits, contexts, altGroups,
-                          bindingKey, segmentCache,
-                          sharedSegmentCache, crossingCache);
+                          bindingKey, carrierCache,
+                          sharedSegmentCache, prefixScratch,
+                          chainFailsClosed);
     return proof.noUseBeforeKill(stmtSequence, stmtContext);
 }
 

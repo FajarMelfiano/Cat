@@ -1,0 +1,17 @@
+// Integrasi40: one unproven branch breaks the
+// contract proof even when the other branch derives
+// from the receiver's `ref mut` field.
+contract Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool) -> ref mut Span[Int32]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool) -> ref mut Span[Int32] {
+        if first {
+            return self.xs.span()
+        } else {
+            return other.span()
+        }
+    }
+}
+fn main() -> Int32 { return 0 }

@@ -524,6 +524,21 @@ void SemanticAnalyzer::resolveTopLevelTypes(const ModuleDecl* module) {
                     }
                 }
                 sig.returnType = method->returnType ? resolveTypeNode(method->returnType.get(), typeParams) : makePlainType("Unit");
+                if (isRefMutSpanType(sig.returnType)) {
+                    // Contract-only writable-Span spelling
+                    // (2026-12-27, option A): the caller
+                    // receives the plain Span, proven
+                    // writable by the obligation every
+                    // implementation is checked against.
+                    // Any other `ref mut` return keeps the
+                    // old CAT0114 rule at the
+                    // implementation.
+                    sig.returnType = plainSpanType(sig.returnType);
+                    sig.contractRefMutSpanReturn = true;
+                    sig.viewReturnProvenWritableSpan = true;
+                    sig.contractName = contract->name;
+                    sig.contractIdentity = info.identity;
+                }
                 populateFunctionScopeMetadata(sig);
                 // A contract method has no body here, so its
                 // borrow source is the conservative signature
@@ -953,6 +968,41 @@ void SemanticAnalyzer::resolveTopLevelTypes(const ModuleDecl* module) {
                         ? targetType
                         : asViewType(targetType, vk);
                 }
+                if (isRefMutSpanType(signature.returnType) &&
+                    impl->contractName.has_value()) {
+                    // The implementation spelling is legal
+                    // exactly when the contract method
+                    // spells `-> ref mut Span[T]` too
+                    // (2026-12-27, option A); then it
+                    // normalizes to the plain Span and the
+                    // body owes the derivation proof.
+                    // Without the contract spelling the
+                    // view kind stays, so signature
+                    // matching and the CAT0114 rule reject
+                    // it with the contract tutor instead
+                    // of silently widening the form.
+                    const auto contractIt =
+                        analysisResult.contractsByName.find(
+                            *impl->contractName);
+                    if (contractIt !=
+                            analysisResult.contractsByName.end()) {
+                        const auto methodIt =
+                            contractIt->second.methods.find(
+                                method->name);
+                        if (methodIt !=
+                                contractIt->second.methods.end() &&
+                            methodIt->second
+                                .contractRefMutSpanReturn) {
+                            signature.returnType = plainSpanType(
+                                signature.returnType);
+                            signature.contractRefMutSpanReturn =
+                                true;
+                            signature
+                                .viewReturnProvenWritableSpan =
+                                true;
+                        }
+                    }
+                }
                 populateFunctionScopeMetadata(signature);
                 // Conservative may-set seed, as for free
                 // functions above; the body fixpoint narrows it.
@@ -1127,10 +1177,47 @@ void SemanticAnalyzer::validateContractImplementation(
         }
 
         const ResolvedType expectedReturn = substituteSelf(contractSig.returnType);
-        if (expectedReturn.describe() != implSig.returnType.describe()) {
+        if (expectedReturn.describe() != implSig.returnType.describe() ||
+            contractSig.contractRefMutSpanReturn !=
+                implSig.contractRefMutSpanReturn) {
+            // The contract-only `ref mut Span[T]` spelling
+            // (2026-12-27, option A) is part of the
+            // signature even though both sides store the
+            // plain Span: spell it back in the diagnostic
+            // and tutor the exact fix for each direction.
+            const auto spelled = [](bool refMutSpan,
+                                    const ResolvedType& type) {
+                return refMutSpan
+                    ? "ref mut " + type.describeDiagnostic()
+                    : type.describeDiagnostic();
+            };
+            std::string hint;
+            if (contractSig.contractRefMutSpanReturn &&
+                !implSig.contractRefMutSpanReturn) {
+                hint = " Hint: contract '" + contractName +
+                    "' promises a writable Span, so spell the "
+                    "implementation return exactly as `-> " +
+                    spelled(true, expectedReturn) +
+                    "` and derive the Span on every return "
+                    "path from a unique `ref mut` source; a "
+                    "plain `Span` return does not carry that "
+                    "proof.";
+            } else if (!contractSig.contractRefMutSpanReturn &&
+                       isRefMutSpanType(implSig.returnType)) {
+                hint = " Hint: `-> ref mut Span[T]` is a "
+                    "contract-only spelling: add it to the "
+                    "method in contract '" + contractName +
+                    "' as well (every implementation then "
+                    "owes the `ref mut` derivation proof), "
+                    "or return the plain `Span[T]` here.";
+            }
             reportError(&impl, "Method '" + methodName + "' return type does not match contract '" +
-                                 contractName + "': expected " + expectedReturn.describeDiagnostic() +
-                                 ", got " + implSig.returnType.describeDiagnostic() + ".", "CAT0109");
+                                 contractName + "': expected " +
+                                 spelled(contractSig.contractRefMutSpanReturn,
+                                         expectedReturn) +
+                                 ", got " +
+                                 spelled(implSig.contractRefMutSpanReturn,
+                                         implSig.returnType) + "." + hint, "CAT0109");
         }
     }
 }
