@@ -1,0 +1,13 @@
+// An imported maker returning a dispatch closure,
+// called with a claiming closure from another
+// closure beside a live handle of the same Pool,
+// claims the static Pool when that outer closure is
+// called: CAT0202 at check.
+import src.lib.{ claim_len, take_handle, make_dispatch }
+fn main() -> Int32 {
+    val g = make_dispatch()
+    val outer = || g(|| claim_len())
+    var p = take_handle()
+    println(outer() + p.len())
+    return 0
+}

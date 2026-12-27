@@ -1888,6 +1888,17 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
             !token.reservedPlace) {
             continue;
         }
+        // Container growth (`push`/`alloc`) copies the
+        // stored element's header and drops nothing, so
+        // it cannot stale the heap-stable element a
+        // stored-element guard freezes; only that guard
+        // is exempt, a real view/Span borrow of the
+        // container still conflicts with the growth.
+        if (growthStoreDepth > 0 &&
+            active.storedElementGuard &&
+            token.viewKind == "ref mut") {
+            continue;
+        }
         if (borrowTokensConflict(active, token)) {
             // A plain-`fn` provenance alias recorded for
             // this call defers exactly this restated
@@ -2246,6 +2257,199 @@ void OwnershipChecker::markPlainMakerTransfer(
         pendingPlainMakerTransfers.push_back(
             {token, targetName});
     }
+}
+
+void OwnershipChecker::markStoredSiblingTransfer(
+    CallExpr* call, Expr* arg) {
+    const auto* ident = dynamic_cast<const IdentExpr*>(arg);
+    if (!call || !ident) {
+        return;
+    }
+    const auto methodSignature =
+        resolveMethodSignature(call->callee.get());
+    if (!methodSignature.has_value() ||
+        !methodSignature->isBuiltin ||
+        (methodSignature->name != "push" &&
+         methodSignature->name != "alloc")) {
+        return;
+    }
+    // Growth stores only: `push` (Vec/Queue) and `alloc`
+    // (Arena/Pool) keep the element until the container
+    // itself is mutated or dropped. `try_push`/
+    // `try_alloc` can hand it back, `insert` can drop a
+    // replaced value, and `replace` hands the old
+    // element out, so those keep the move conflict.
+    const std::string receiverName =
+        methodSignature->receiverType.name;
+    const bool growthReceiver =
+        (methodSignature->name == "push" &&
+         (receiverName == "Vec" ||
+          receiverName == "Queue")) ||
+        (methodSignature->name == "alloc" &&
+         (receiverName == "Arena" ||
+          receiverName == "Pool"));
+    if (!growthReceiver) {
+        return;
+    }
+    const auto argIt = varStates.find(ident->name);
+    if (argIt == varStates.end() ||
+        argIt->second.activeBorrows.empty()) {
+        return;
+    }
+    const TrackedVar& element = argIt->second;
+    // The move itself must not stale a captured view:
+    // only a heap-stable element (closure environment,
+    // Anchor cell, String/Vec/Queue/Map/Set/Arena
+    // buffer) keeps every address a carrier may hold
+    // when its header copies into the container. An
+    // inline shape/tuple/Pool element moves its fields
+    // with it, so it keeps the ordinary conflict.
+    static const std::unordered_set<std::string>
+        heapStable = {"Fn",    "Anchor", "String", "Vec",
+                      "Queue", "Map",    "Set",    "Arena"};
+    if (element.type->isView() ||
+        element.type->isGeneric ||
+        !heapStable.count(element.type->name)) {
+        return;
+    }
+    const std::string elementKey =
+        ident->backendBindingKey.empty()
+            ? element.backendBindingKey.str()
+            : ident->backendBindingKey;
+    // Every live borrow of the element must be a shared
+    // guard a named carrier holds on the element itself:
+    // a `ref mut` view, a reserved place, an extracted
+    // aggregate copy, or a capture whose source binding
+    // dies with the element all keep the conflict.
+    std::vector<BorrowToken> guards;
+    for (const BorrowToken& token : element.activeBorrows) {
+        if (token.viewKind != "ref" ||
+            token.carrierBindingKey.empty() ||
+            token.carrierBindingKey == elementKey ||
+            token.rootBindingIdentity !=
+                element.bindingIdentity ||
+            token.reservedPlace || token.heldClaimGuard ||
+            (!token.captureSourceBindingIdentity.empty() &&
+             token.captureSourceBindingIdentity !=
+                 element.bindingIdentity)) {
+            return;
+        }
+        guards.push_back(token);
+    }
+    if (guards.empty()) {
+        return;
+    }
+    const auto* member =
+        dynamic_cast<const MemberExpr*>(call->callee.get());
+    if (!member) {
+        return;
+    }
+    const Expr* root = member->object.get();
+    while (root) {
+        if (const auto* innerMember =
+                dynamic_cast<const MemberExpr*>(root)) {
+            root = innerMember->object.get();
+        } else if (const auto* innerIndex =
+                       dynamic_cast<const IndexExpr*>(root)) {
+            root = innerIndex->object.get();
+        } else if (const auto* borrow =
+                       dynamic_cast<const BorrowExpr*>(root)) {
+            root = borrow->target.get();
+        } else {
+            break;
+        }
+    }
+    const auto* rootIdent =
+        dynamic_cast<const IdentExpr*>(root);
+    if (!rootIdent || rootIdent->name == ident->name) {
+        return;
+    }
+    // The container must be a proven local place (an
+    // owned binding, or a `ref mut` alias resolving to
+    // local roots): a parameter/static/unknown container
+    // may outlive this frame or drop the element where
+    // the carrier cannot be guarded.
+    const auto targets = successorUltimateRoots(rootIdent);
+    if (targets.empty()) {
+        return;
+    }
+    // The container must drop no earlier than the
+    // carrier's scope: an inner container would drop the
+    // element while an outer carrier may still be
+    // called, with no escape event to reject. A carrier
+    // already stored in this same container fits by
+    // construction.
+    for (const BorrowToken& guard : guards) {
+        std::optional<size_t> carrierDepth;
+        for (const auto& [name, state] : varStates) {
+            (void)name;
+            if (state.backendBindingKey ==
+                guard.carrierBindingKey) {
+                if (const auto position =
+                        findBindingPosition(
+                            state.bindingIdentity)) {
+                    carrierDepth = position->first;
+                }
+                break;
+            }
+        }
+        for (const auto& [targetKey, targetName] : targets) {
+            if (guard.carrierBindingKey == targetKey) {
+                continue;
+            }
+            const auto targetIt = varStates.find(targetName);
+            if (targetIt == varStates.end() ||
+                targetIt->second.isParameter) {
+                return;
+            }
+            const auto targetPosition = findBindingPosition(
+                targetIt->second.bindingIdentity);
+            if (!carrierDepth.has_value() ||
+                !targetPosition.has_value() ||
+                targetPosition->first > *carrierDepth) {
+                return;
+            }
+        }
+    }
+    // Retarget every guard root to the container
+    // binding(s): from here the container is the owner
+    // the carrier freezes. The element binding's own
+    // token list clears with its move below.
+    for (const auto& [targetKey, targetName] : targets) {
+        (void)targetKey;
+        const auto targetIt = varStates.find(targetName);
+        if (targetIt == varStates.end()) {
+            continue;
+        }
+        for (const BorrowToken& guard : guards) {
+            BorrowToken retargeted = guard;
+            retargeted.rootName = targetName;
+            retargeted.rootBindingIdentity =
+                targetIt->second.bindingIdentity;
+            retargeted.accessPath.clear();
+            retargeted.storedElementGuard = true;
+            retargeted.borrowId = nextBorrowId++;
+            retargeted.reborrowAncestorIds.push_back(
+                guard.borrowId);
+            bool present = false;
+            for (const BorrowToken& active :
+                 targetIt->second.activeBorrows) {
+                present = present ||
+                    (active.storedElementGuard &&
+                     active.carrierBindingKey ==
+                         retargeted.carrierBindingKey &&
+                     active.rootBindingIdentity ==
+                         retargeted.rootBindingIdentity);
+            }
+            if (!present) {
+                targetIt->second.activeBorrows.push_back(
+                    std::move(retargeted));
+            }
+        }
+    }
+    aggregateTransferIdents.insert(arg);
+    storedSiblingExemptions.insert(
+        {call, element.bindingIdentity});
 }
 
 void OwnershipChecker::applyPlainMakerTransfers(

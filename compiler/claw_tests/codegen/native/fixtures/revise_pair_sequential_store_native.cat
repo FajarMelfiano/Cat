@@ -1,0 +1,144 @@
+// Integrasi38 false-reject: an unproven closure pair
+// destructured apart may store its elements into local
+// containers one after another before either is called:
+// the sibling guard retargets to the container, so the
+// element is neither dropped nor changed while the
+// other element may still borrow its environment.
+// Two Vecs, one shared Vec, an Arena alloc, and an
+// Anchor sibling are exact; dropping or mutating the
+// container before the sibling's last call, storing
+// into an inner-scope or parameter container, and
+// `try_push` stay CAT0202 (bad fixtures). Reassembling
+// the pair into a returned tuple/shape forwards the
+// parameter provenance, and `return None` beside
+// `return Some(f)` is proven. Exact debug and release.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn use_pair_two_vecs(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    var results: Vec[fn() -> Bool] = vec[]
+    makers.push(m)
+    results.push(f)
+    println(results[0]())
+    println(makers[0]()())
+    return 0
+}
+
+fn use_pair_same_vec(
+    p: (fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var fs: Vec[fn() -> Bool] = vec[]
+    fs.push(m)
+    fs.push(f)
+    fs.push(move || false)
+    println(fs[1]())
+    println(fs[0]())
+    println(fs[2]())
+    return 0
+}
+
+fn use_pair_arena(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena = Arena[fn() -> fn() -> Bool].new()
+    val id = arena.alloc(m)
+    println(f())
+    println(arena.get(id)()())
+    return 0
+}
+
+fn make_reader(a: ref Anchor[Int32]) -> fn() -> Int32 {
+    return move || a.get() + 1
+}
+
+fn use_anchor_pair(
+    p: (Anchor[Int32], fn() -> Int32)) -> Int32 {
+    val (a, f) = p
+    var xs: Vec[Anchor[Int32]] = vec[]
+    xs.push(a)
+    println(f())
+    println(xs[0].get())
+    return 0
+}
+
+fn forward_pair(
+    p: (fn() -> fn() -> Bool, fn() -> Bool))
+    -> (fn() -> fn() -> Bool, fn() -> Bool) {
+    val (m, f) = p
+    return (m, f)
+}
+
+shape Pair {
+    m: fn() -> fn() -> Bool,
+    f: fn() -> Bool
+}
+
+fn forward_shape(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Pair {
+    val (m, f) = p
+    val q = (m, f)
+    val (m2, f2) = q
+    return Pair { m: m2, f: f2 }
+}
+
+fn maybe_show(flag: Bool, text: ref String)
+    -> Maybe[fn() -> Bool] {
+    if flag {
+        return Some(make_show(text))
+    }
+    return None
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(use_pair_two_vecs((m, f)))
+
+    var a = vec[1, 2]
+    val s1 = a.span()
+    val s2 = a.span()
+    val g = move || s1[0] == 1
+    val h = move || s2[1] == 2
+    println(use_pair_same_vec((g, h)))
+
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(use_pair_arena((m2, f2)))
+
+    val anchor = Anchor.new(41)
+    val reader = make_reader(ref anchor)
+    println(use_anchor_pair((anchor, reader)))
+
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    val (m4, f4) = forward_pair((m3, f3))
+    println(f4())
+    println(m4()())
+
+    text = "abcd".to_string()
+    val m5 = move || make_show(ref text)
+    val f5 = m5()
+    val pair = forward_shape((m5, f5))
+    println(pair.f())
+    println(pair.m()())
+
+    text = "abcd".to_string()
+    val shown = maybe_show(true, ref text)
+    pick shown {
+        Some(show) { println(show()) }
+        None { println(false) }
+    }
+    val hidden = maybe_show(false, ref text)
+    pick hidden {
+        Some(show) { println(show()) }
+        None { println(false) }
+    }
+    return 0
+}

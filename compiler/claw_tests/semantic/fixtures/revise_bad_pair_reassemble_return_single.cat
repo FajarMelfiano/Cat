@@ -1,0 +1,24 @@
+// Reassembling a destructured pair into a returned
+// tuple/shape is exact, but returning one element
+// alone while its sibling drops in this frame is the
+// dangerous separation: CAT0202. The extracted
+// element carries the tuple's provenance may-set, so
+// only the ownership sibling guard (rooted at the
+// sibling binding) rejects this, never a blanket
+// unproven-escape rejection of the pair form.
+fn forward(p: (fn() -> fn() -> Bool, fn() -> Bool))
+    -> fn() -> Bool {
+    val (m, f) = p
+    println(m()())
+    return f
+}
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(forward((m, f))())
+    return 0
+}

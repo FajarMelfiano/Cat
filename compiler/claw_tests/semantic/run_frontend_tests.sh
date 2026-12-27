@@ -3954,6 +3954,29 @@ run_check_fail "imported maker capturing dispatch closure handed claimer beside 
   "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
 run_check_pass "stored dispatch shapes beside different Pool stay accepted" \
   "$FIXTURE_DIR/revise_static_claim_stored_dispatch_legal.cat"
+run_check_fail "dispatch+claimer helper inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_dispatch_param_helper.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_dispatch_param_helper::pool\` while \`revise_bad_static_claim_dispatch_param_helper::pool\` is still borrowed."
+run_check_fail "stored forwarder dispatch+claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_stored_forwarder.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_stored_forwarder::pool\` while \`revise_bad_static_claim_stored_forwarder::pool\` is still borrowed."
+run_check_fail "bound dispatch returning dispatch closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_bound_returns_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_bound_returns_dispatch::pool\` while \`revise_bad_static_claim_bound_returns_dispatch::pool\` is still borrowed."
+run_check_fail "bound dispatch returning holder dispatch beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_bound_returns_holder_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_bound_returns_holder_dispatch::pool\` while \`revise_bad_static_claim_bound_returns_holder_dispatch::pool\` is still borrowed."
+run_check_fail "17-deep nested closure claim beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_deep_nested_closure.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_deep_nested_closure::pool\` while \`revise_bad_static_claim_deep_nested_closure::pool\` is still borrowed."
+run_check_fail "imported maker returning dispatch closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_maker_dispatch/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "imported dispatch+claimer helper inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_call_with/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_pass "dispatch composition shapes beside different Pool stay accepted" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_static_claim_dispatch_composition_legal_native.cat"
 
 run_check_pass "temporary carrier by-value argument stays accepted" \
   "$FIXTURE_DIR/revise_borrow_carrier_temporary_argument.cat"
@@ -4497,6 +4520,26 @@ run_check_fail "span call mutate then call" \
   "error[CAT0202]"
 run_check_fail "span contract replace" \
   "$FIXTURE_DIR/revise_bad_span_contract_replace.cat" \
+  "error[CAT0202]"
+# Integrasi38 false-reject: a destructured unproven
+# pair stores its elements into local containers
+# sequentially (two Vecs, one shared Vec, Arena alloc,
+# Anchor sibling) with the sibling guard retargeted to
+# the container, reassembles into a returned
+# tuple/shape, and `return None` beside `Some(f)` is
+# proven (native fixture); dropping the container
+# before the sibling's call, an inner-scope container,
+# and returning one element alone stay CAT0202.
+run_check_pass "pair sequential store" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_pair_sequential_store_native.cat"
+run_check_fail "pair store drop container" \
+  "$FIXTURE_DIR/revise_bad_pair_store_drop_container.cat" \
+  "error[CAT0202]"
+run_check_fail "pair store inner scope" \
+  "$FIXTURE_DIR/revise_bad_pair_store_inner_scope.cat" \
+  "error[CAT0202]"
+run_check_fail "pair reassemble return single" \
+  "$FIXTURE_DIR/revise_bad_pair_reassemble_return_single.cat" \
   "error[CAT0202]"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \

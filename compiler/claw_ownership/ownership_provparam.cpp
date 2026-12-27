@@ -1450,6 +1450,30 @@ void OwnershipChecker::provParamCheckCall(
                 provParamSummaryConflict(sig, alias, usedAfter);
             decided = true;
         }
+        if (!decided &&
+            ((alias.candidate.storedElementGuard &&
+              methodSignature.has_value() &&
+              methodSignature->isBuiltin &&
+              (methodSignature->name == "push" ||
+               methodSignature->name == "alloc")) ||
+             (alias.candidate.rootBindingIdentity ==
+                  alias.mutatedPlace.rootBindingIdentity &&
+              storedSiblingExemptions.count(
+                  {call,
+                   alias.mutatedPlace
+                       .rootBindingIdentity})))) {
+            // A growth store (`makers.push(m)`) whose
+            // element guard retargeted to the local
+            // container: the element is stored, not
+            // changed or dropped, and the container now
+            // freezes until the carrier's last use, so
+            // the alias is decided exactly. Growth into
+            // the very container a stored-element guard
+            // freezes (`fs.push(f)` after `fs.push(m)`)
+            // likewise only copies element headers.
+            conflict = false;
+            decided = true;
+        }
         if (!decided) {
             // No body and no proven summary: the callee
             // may change the owner before calling the

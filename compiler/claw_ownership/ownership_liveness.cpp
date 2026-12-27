@@ -2082,8 +2082,19 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         // holding a closure (`Holder`, `Vec[fn]`, `Maybe[fn]`)
         // is a carrier: its tagged capture tokens end at its
         // last use exactly like a `ref` carrier's token.
-        const bool carrierType =
-            ownership_detail::isBorrowCarrierType(state.type);
+        // Cached on the shared type: asking the carrier
+        // test (several string compares) for every
+        // binding at every statement was a quadratic
+        // term of its own at carrier-per-level nesting.
+        bool carrierType;
+        if (const auto cached = state.type.cachedCarrier()) {
+            carrierType = *cached;
+        } else {
+            carrierType =
+                ownership_detail::isBorrowCarrierType(
+                    state.type);
+            state.type.setCachedCarrier(carrierType);
+        }
         // fn-deep is only consulted for non-carrier
         // containers and the escaping guard below; asking
         // it for every carrier at every statement made
@@ -2552,7 +2563,9 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             }
             if (!released.carrierBindingKey.empty()) {
                 releasedLexicalGuards
-                    [released.carrierBindingKey] = released;
+                    [released.carrierBindingKey] =
+                    std::make_shared<const BorrowToken>(
+                        released);
             }
             it->second.lexicalBorrow.reset();
         }

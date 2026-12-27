@@ -40,6 +40,8 @@ struct EffectKey {
     Kind kind = Kind::Root;
     std::string root;
     std::tuple<std::string, size_t, int> dep{"", 0, 0};
+    std::vector<FnClaimSummary> args;
+    bool argsRecorded = false;
     ClaimEffectSummary::DispatchEffect dispatch;
     std::string encode() const;
 };
@@ -102,6 +104,12 @@ std::string summaryEncode(const FnClaimSummary& summary, int depth) {
         for (const FnClaimSummary& input : term.inputs) {
             key += "[" + summaryEncode(input, depth + 1) + "]";
         }
+        if (term.callArgs.has_value()) {
+            key += "C";
+            for (const FnClaimSummary& arg : *term.callArgs) {
+                key += "[" + summaryEncode(arg, depth + 1) + "]";
+            }
+        }
     }
     return key;
 }
@@ -112,8 +120,16 @@ std::string EffectKey::encode() const {
     }
     if (kind == Kind::Param) {
         const auto& [path, input, delta] = dep;
-        return "P:" + path + ":" + std::to_string(input) + ":" +
+        std::string result = "P:" + path + ":" +
+            std::to_string(input) + ":" +
             std::to_string(delta);
+        if (argsRecorded) {
+            result += "A";
+        }
+        for (const FnClaimSummary& arg : args) {
+            result += "[" + summaryEncode(arg, 0) + "]";
+        }
+        return result;
     }
     FnClaimSummary summary;
     summary.dispatches.push_back(dispatch.term);
@@ -164,6 +180,8 @@ ClaimEffectSummary::Key effectKeyToSummaryKey(
                   : ClaimEffectSummary::Key::Kind::Dispatch;
     result.root = key.root;
     result.dep = key.dep;
+    result.args = key.args;
+    result.argsRecorded = key.argsRecorded;
     result.dispatch = key.dispatch;
     result.dispatch.liveMax = 1;
     return result;
@@ -180,6 +198,8 @@ EffectKey summaryKeyToEffectKey(
                   : EffectKey::Kind::Dispatch;
     result.root = key.root;
     result.dep = key.dep;
+    result.args = key.args;
+    result.argsRecorded = key.argsRecorded;
     result.dispatch = key.dispatch;
     return result;
 }
@@ -697,6 +717,24 @@ public:
         for (const auto& [dep, liveMax] : from.paramLiveMax) {
             size_t& stored = into.paramLiveMax[dep];
             stored = std::max(stored, liveMax);
+        }
+        for (const auto& [dep, argLists] : from.paramArgs) {
+            auto& stored = into.paramArgs[dep];
+            for (const auto& argList : argLists) {
+                bool found = false;
+                for (const auto& existing : stored) {
+                    if (existing.size() == argList.size() &&
+                        std::equal(existing.begin(),
+                                   existing.end(),
+                                   argList.begin())) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    stored.push_back(argList);
+                }
+            }
         }
         into.livePairs.insert(from.livePairs.begin(),
                               from.livePairs.end());
@@ -1263,6 +1301,8 @@ private:
                     key.kind = EffectKey::Kind::Param;
                     key.dep = {dep.path, dep.input,
                                dep.delta + 1};
+                    key.args = dep.args;
+                    key.argsRecorded = dep.delta + 1 >= 1;
                     addEventCount(prov, key, 1);
                 }
             }
@@ -1320,11 +1360,19 @@ private:
             }
         }
         for (auto term : summary.dispatches) {
-            if (!term.path.empty() || !term.resultPath.empty()) {
-                continue;
-            }
             if (term.onlyDepth == 0 || term.onlyDepth == 1) {
                 term.onlyDepth = 1;
+                // This call is the dispatch result's
+                // invocation: record its arguments so
+                // the importer's resolution composes
+                // the returned value's call
+                // dependencies with them. The callee
+                // place was already extracted, so the
+                // term's value path is spent.
+                term.path.clear();
+                if (!term.callArgs.has_value()) {
+                    term.callArgs = inputs;
+                }
                 prov.event.dispatches.push_back(term);
                 EffectKey key;
                 key.kind = EffectKey::Kind::Dispatch;
@@ -1411,9 +1459,110 @@ private:
                     }
                 }
             }
+            if (const auto pathIt = place.callDeps.find("");
+                pathIt != place.callDeps.end()) {
+                // The input value claims through its own
+                // call arguments (`call_with(g, f)`
+                // invoking the dispatch input with the
+                // claiming input): compose with the
+                // invocation arguments recorded on the
+                // effect dependency, substituted with
+                // the actual inputs.
+                std::set<FnClaimSummary::ClaimDep> deps;
+                for (const size_t depDepth :
+                     {size_t{0}, static_cast<size_t>(delta)}) {
+                    if (const auto found =
+                            pathIt->second.find(depDepth);
+                        found != pathIt->second.end()) {
+                        deps.insert(found->second.begin(),
+                                    found->second.end());
+                    }
+                }
+                const auto argsIt = effects.paramArgs.find(dep);
+                if (!deps.empty() &&
+                    argsIt != effects.paramArgs.end()) {
+                    std::vector<FnClaimSummary> inputSummaries;
+                    for (const Provenance& inputProv : inputs) {
+                        inputSummaries.push_back(
+                            inputProv.claim);
+                    }
+                    for (const auto& argList : argsIt->second) {
+                        std::vector<FnClaimSummary>
+                            invocationArgs;
+                        for (const FnClaimSummary& arg :
+                             argList) {
+                            invocationArgs.push_back(
+                                applyClaimSummary(
+                                    arg, inputSummaries,
+                                    &bindings));
+                        }
+                        const FnClaimSummary composed =
+                            applyClaimCallDeps(
+                                deps, invocationArgs);
+                        if (composed.unknown) {
+                            prov.event.unknown = true;
+                            continue;
+                        }
+                        resolvedAny = true;
+                        unionClaimSummary(prov.event, composed);
+                        if (const auto composedIt =
+                                composed.claims.find("");
+                            composedIt !=
+                            composed.claims.end()) {
+                            if (const auto depthIt =
+                                    composedIt->second.find(1);
+                                depthIt !=
+                                composedIt->second.end()) {
+                                for (const std::string& root :
+                                     depthIt->second) {
+                                    EffectKey key;
+                                    key.kind =
+                                        EffectKey::Kind::Root;
+                                    key.root = root;
+                                    addEventCount(prov, key,
+                                                  liveMax);
+                                }
+                            }
+                        }
+                        if (const auto composedIt =
+                                composed.paramDeps.find("");
+                            composedIt !=
+                            composed.paramDeps.end()) {
+                            if (const auto depthIt =
+                                    composedIt->second.find(1);
+                                depthIt !=
+                                composedIt->second.end()) {
+                                for (const auto& innerDep :
+                                     depthIt->second) {
+                                    EffectKey key;
+                                    key.kind =
+                                        EffectKey::Kind::Param;
+                                    key.dep = {innerDep.path,
+                                               innerDep.input,
+                                               innerDep.delta +
+                                                   1};
+                                    key.args = innerDep.args;
+                                    key.argsRecorded = true;
+                                    addEventCount(prov, key,
+                                                  liveMax);
+                                }
+                            }
+                        }
+                        for (const auto& term :
+                             composed.dispatches) {
+                            EffectKey key;
+                            key.kind =
+                                EffectKey::Kind::Dispatch;
+                            key.dispatch.term = term;
+                            key.dispatch.depth = 1;
+                            key.dispatch.liveMax = liveMax;
+                            addEventCount(prov, key, liveMax);
+                        }
+                    }
+                }
+            }
             for (auto term : place.dispatches) {
-                if (!term.path.empty() ||
-                    !term.resultPath.empty()) {
+                if (!term.path.empty()) {
                     continue;
                 }
                 if (term.onlyDepth == 0 ||
@@ -1422,6 +1571,32 @@ private:
                     resolvedAny = true;
                     term.onlyDepth = 1;
                     term.depthDelta += 1 - delta;
+                    term.path.clear();
+                    if (!term.callArgs.has_value()) {
+                        const auto argsIt =
+                            effects.paramArgs.find(dep);
+                        if (argsIt != effects.paramArgs.end() &&
+                            !argsIt->second.empty()) {
+                            std::vector<FnClaimSummary>
+                                inputSummaries;
+                            for (const Provenance& inputProv :
+                                 inputs) {
+                                inputSummaries.push_back(
+                                    inputProv.claim);
+                            }
+                            std::vector<FnClaimSummary>
+                                invocationArgs;
+                            for (const FnClaimSummary& arg :
+                                 argsIt->second.front()) {
+                                invocationArgs.push_back(
+                                    applyClaimSummary(
+                                        arg, inputSummaries,
+                                        &bindings));
+                            }
+                            term.callArgs =
+                                std::move(invocationArgs);
+                        }
+                    }
                     prov.event.dispatches.push_back(term);
                     EffectKey key;
                     key.kind = EffectKey::Kind::Dispatch;
@@ -1685,6 +1860,24 @@ private:
                 size_t& stored =
                     tracker.effects.paramLiveMax[key.dep];
                 stored = std::max(stored, candidate);
+                if (key.argsRecorded) {
+                    auto& argLists =
+                        tracker.effects.paramArgs[key.dep];
+                    bool found = false;
+                    for (const auto& existing : argLists) {
+                        if (existing.size() ==
+                                key.args.size() &&
+                            std::equal(existing.begin(),
+                                       existing.end(),
+                                       key.args.begin())) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        argLists.push_back(key.args);
+                    }
+                }
             } else {
                 bool found = false;
                 for (auto& effect : tracker.effects.dispatches) {
