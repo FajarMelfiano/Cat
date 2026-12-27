@@ -2,8 +2,16 @@
 
 Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. Changelog mendokumentasikan implementasi dan validasi yang terjadi; dokumen desain kanonis tetap berada di [`docs/design/`](../design/).
 
-Indeks ini digenerate dari nama berkas (373 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
+Indeks ini digenerate dari nama berkas (381 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
+- [`2026-12-27-integrasi35-tiga-lane.md`](./2026-12-27-integrasi35-tiga-lane.md) — Batch integrasi 35: tiga lane di atas batch integrasi 34 — 27 Des 2026
+- [`2026-12-27-integrasi35-perf.md`](./2026-12-27-integrasi35-perf.md) — Integrasi35 perf: carrier-per-level depth 200 — 27 Des 2026
+- [`2026-12-27-integrasi35-false-reject-staged.md`](./2026-12-27-integrasi35-false-reject-staged.md) — Integrasi35 lane false-reject/staged — 27 Des 2026
+- [`2026-12-27-integrasi35-audit-claim-reader-shape.md`](./2026-12-27-integrasi35-audit-claim-reader-shape.md) — Integrasi35 audit: shape impor, scalar claimer, provenance holder — 27 Des 2026
+- [`2026-12-26-integrasi34-residual.md`](./2026-12-26-integrasi34-residual.md) — Integrasi34 residual: scan/loop superlinear, alias kontainer closure, audit adversarial — 26 Des 2026
+- [`2026-12-26-closure-provparam.md`](./2026-12-26-closure-provparam.md) — Provenance parameter `fn` polos — 26 Des 2026
+- [`2026-12-26-static-claim-fn-parameter.md`](./2026-12-26-static-claim-fn-parameter.md) — Claim static lewat parameter `fn` polos — 26 Des 2026
+- [`2026-12-26-static-claim-container-extraction.md`](./2026-12-26-static-claim-container-extraction.md) — Claim static lewat ekstraksi kontainer/payload — 26 Des 2026
 - [`2026-12-26-integrasi33-asan-altstack.md`](./2026-12-26-integrasi33-asan-altstack.md) — Integrasi33: alt stack thread provisioning dipulihkan sebelum exit — 26 Des 2026
 - [`2026-12-26-public-presentation-attribution-cleanup.md`](./2026-12-26-public-presentation-attribution-cleanup.md) — Cleanup presentasi publik: atribusi keputusan dinetralkan — 26 Des 2026
 - [`2026-12-26-depth-guard-consistency.md`](./2026-12-26-depth-guard-consistency.md) — Depth-guard consistency: split monolithic walker frames, provisioned compiler stack, import-chain limit, loop/scan dataflow worklists — 26 Des 2026
