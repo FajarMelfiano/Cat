@@ -1,0 +1,17 @@
+// A generic bound dispatch whose admitted
+// implementation claims a static Pool and returns a
+// scalar claims at the call: beside a live handle of
+// the same Pool it rejects CAT0202 at check, exactly
+// as calling the implementation directly does.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+shape Claimer { n: Int32 }
+contract Measure { fn measure(self: ref) -> USize }
+implements Claimer with Measure { fn measure(self: ref) -> USize { return claim_len() } }
+fn run_it[T](value: ref T) -> USize with T: Measure { return value.measure() }
+fn main() -> Int32 {
+    val c = Claimer { n: 1 }
+    var p = pool.take()
+    println(run_it(ref c) + p.len())
+    return 0
+}

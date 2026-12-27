@@ -1,0 +1,4 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+share fn claim_len() -> USize { var h = pool.take() return h.len() }
+share fn take_handle() -> ref Pool[Int32, 4] { var h = pool.take() return ref h }
+share fn make_apply() -> fn(fn() -> USize) -> USize { return |f: fn() -> USize| f() }

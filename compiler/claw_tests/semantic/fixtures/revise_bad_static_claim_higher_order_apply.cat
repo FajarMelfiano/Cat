@@ -1,0 +1,13 @@
+// Higher-order composition: a closure handing a
+// claiming closure to its parameter, itself handed
+// an apply closure, claims when called beside a live
+// handle of the same Pool: CAT0202 at check.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn main() -> Int32 {
+    val apply = |f: fn() -> USize| f()
+    val outer = |g: fn(fn() -> USize) -> USize| g(|| claim_len())
+    var p = pool.take()
+    println(outer(apply) + p.len())
+    return 0
+}

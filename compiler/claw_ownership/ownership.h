@@ -1108,6 +1108,17 @@ private:
     // parameter conflict at `check`).
     std::unordered_map<std::string, FnClaimSummary>
         fnClaimSummaries;
+    // Per-declaration claim event summary: what calling
+    // the declaration claims at depth 1, symbolic in
+    // its inputs (concrete roots, parameter
+    // dependencies with recorded invocation arguments,
+    // bound-dispatch terms). Composing it at a call
+    // site is what makes a closure whose body calls a
+    // helper that invokes a parameter closure
+    // (`|| apply(|| claim_len())`) name the root in
+    // its own summary instead of proving no claim.
+    std::unordered_map<std::string, FnClaimSummary>
+        fnClaimEventSummaries;
     std::unordered_map<
         std::string, std::map<size_t, FnClaimSummary>>
         fnStoreClaimSummaries;

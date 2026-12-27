@@ -3911,6 +3911,29 @@ run_check_fail "write through ref mut capture via helper rejected at check" \
   "error[CAT0114]: Closure assigns through captured 'text'"
 run_check_pass "ref mut capture alias read and owned copy write stay accepted" \
   "$FIXTURE_DIR/revise_closure_refmut_alias_read_legal.cat"
+run_check_fail "closure handing claimer to invoking helper beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_apply_claimer_closure.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_apply_claimer_closure::pool\` while \`revise_bad_static_claim_apply_claimer_closure::pool\` is still borrowed."
+run_check_fail "closure parameter dispatch of claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_closure_param_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_closure_param_dispatch::pool\` while \`revise_bad_static_claim_closure_param_dispatch::pool\` is still borrowed."
+run_check_fail "bound dispatch scalar claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_bound_dispatch_scalar.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_bound_dispatch_scalar::pool\` while \`revise_bad_static_claim_bound_dispatch_scalar::pool\` is still borrowed."
+run_check_fail "higher-order apply of claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_higher_order_apply.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_higher_order_apply::pool\` while \`revise_bad_static_claim_higher_order_apply::pool\` is still borrowed."
+run_check_pass "apply of claimer beside different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_apply_legal.cat"
+run_check_fail "imported helper invoking claimer inside closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_apply/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "imported maker returning apply closure beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_make_apply/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "imported bound dispatch scalar claimer beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_bound_dispatch_scalar/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
 
 run_check_pass "temporary carrier by-value argument stays accepted" \
   "$FIXTURE_DIR/revise_borrow_carrier_temporary_argument.cat"
