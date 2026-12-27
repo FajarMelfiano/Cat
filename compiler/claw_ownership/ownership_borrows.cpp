@@ -1731,6 +1731,7 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
     const std::string sourceViewKind = token->viewKind;
     const size_t sourceBorrowId = token->borrowId;
     const std::vector<size_t> sourceAncestorIds = token->reborrowAncestorIds;
+    const std::string sourceCarrierKey = token->carrierBindingKey;
 
     token->viewKind = viewType.isView() ? viewType.viewKind
         : (isBorrowedArenaResultType(viewType) ||
@@ -1853,6 +1854,40 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
             sourceAncestorIds.begin(), sourceAncestorIds.end());
     }
 
+    if (sourceBorrowId != 0 &&
+        std::find(token->reborrowAncestorIds.begin(),
+                  token->reborrowAncestorIds.end(),
+                  sourceBorrowId) !=
+            token->reborrowAncestorIds.end() &&
+        !sourceCarrierKey.empty()) {
+        // A reborrow of a carrier (`fs.push(...)` through
+        // a `ref mut` alias to an fn-carrying field, a
+        // Span derived from it) suspends the carrier's
+        // whole borrow family: the capture guards tagged
+        // with the carrier's key name the owner the
+        // stored closures may borrow, and they protect
+        // the carrier against other mutation, not
+        // against the carrier's own reborrow. Every
+        // other active borrow still conflicts, and a
+        // shared carrier upgraded to `ref mut` earned
+        // no ancestor above, so it earns none here.
+        for (const auto& [ownerName, ownerState] : varStates) {
+            (void)ownerName;
+            for (const BorrowToken& active :
+                 ownerState.activeBorrows) {
+                if (active.carrierBindingKey ==
+                        sourceCarrierKey &&
+                    active.borrowId != 0 &&
+                    std::find(token->reborrowAncestorIds.begin(),
+                              token->reborrowAncestorIds.end(),
+                              active.borrowId) ==
+                        token->reborrowAncestorIds.end()) {
+                    token->reborrowAncestorIds.push_back(
+                        active.borrowId);
+                }
+            }
+        }
+    }
     return token;
 }
 
@@ -1902,6 +1937,20 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
         if (growthStoreDepth > 0 &&
             active.storedElementGuard &&
             token.viewKind == "ref mut") {
+            continue;
+        }
+        // The deferred receiver borrow of a bound-result
+        // store (`Map.insert`/`replace`) is exempt from
+        // the stored-element guard that store itself
+        // retargeted to the container; every other
+        // guard on the container still conflicts, so
+        // replacing an element an earlier sibling store
+        // froze stays rejected unless its old element
+        // lands in this store's bound result under the
+        // same guard.
+        if (active.storedElementGuard &&
+            token.viewKind == "ref mut" &&
+            boundStoreGuardExemptIds.count(active.borrowId)) {
             continue;
         }
         if (borrowTokensConflict(active, token)) {
@@ -1980,7 +2029,18 @@ void OwnershipChecker::checkWriteThroughCarrier(const AstNode* node, const Track
               std::find(own.reborrowAncestorIds.begin(),
                         own.reborrowAncestorIds.end(),
                         active.borrowId) != own.reborrowAncestorIds.end())) ||
-            (own.borrowId == 0 && active == own);
+            (own.borrowId == 0 && active == own) ||
+            // The capture guard tagged with this very
+            // carrier (`slot = f` through a Map/Arena
+            // `get_mut` payload holding a closure, an
+            // index assign through an fn-field alias)
+            // protects the carrier against other
+            // mutation of the owner; writing through the
+            // carrier is the use it guards, exactly as
+            // the direct field/Span assign form does.
+            (!state.backendBindingKey.empty() &&
+             active.carrierBindingKey ==
+                 state.backendBindingKey);
         if (authorized) {
             continue;
         }
@@ -2537,34 +2597,60 @@ void OwnershipChecker::markStoredSiblingTransfer(
         !methodSignature->isBuiltin ||
         (methodSignature->name != "push" &&
          methodSignature->name != "try_push" &&
-         methodSignature->name != "alloc")) {
+         methodSignature->name != "alloc" &&
+         methodSignature->name != "insert" &&
+         methodSignature->name != "replace")) {
         return;
     }
-    // Growth stores only: `push` (Vec/Queue) and `alloc`
-    // (Arena/Pool) keep the element until the container
-    // itself is mutated or dropped. `try_push` keeps it
-    // in the container or hands it back in the result,
-    // so it qualifies only when that result is directly
-    // bound (expectedTryPushCall) and the guard can
-    // retarget to both places; `try_alloc` can drop the
-    // element on failure, `insert` can drop a replaced
-    // value, and `replace` hands the old element out,
-    // so those keep the move conflict.
-    const bool tryPush =
-        methodSignature->name == "try_push";
-    if (tryPush && expectedTryPushCall != call) {
+    // Stores that keep the element until the container
+    // itself is mutated or dropped: growth `push`
+    // (Vec/Queue) and `alloc` (Arena/Pool) outright.
+    // `try_push` keeps it in the container or hands it
+    // back in the result, and `Map.insert` /
+    // `Vec.replace` / `Array.replace` keep it in the
+    // container and hand the replaced old element out
+    // in the result, so those qualify only when that
+    // result is directly bound (expectedBoundStoreCall)
+    // and the guard can retarget to both places: the
+    // carrier may borrow the stored element's
+    // environment or the old element's, so consuming
+    // either place before its last use conflicts.
+    // `try_alloc` can drop the element on failure and
+    // `Set.insert` drops the incoming element on a
+    // duplicate, so those keep the move conflict, as
+    // does the key argument of `Map.insert` (a
+    // duplicate key drops the incoming key): only the
+    // value argument (index 1) of insert/replace is a
+    // stored sibling.
+    const bool boundResult =
+        methodSignature->name == "try_push" ||
+        methodSignature->name == "insert" ||
+        methodSignature->name == "replace";
+    if (boundResult && expectedBoundStoreCall != call) {
+        return;
+    }
+    if ((methodSignature->name == "insert" ||
+         methodSignature->name == "replace") &&
+        (call->args.size() != 2 ||
+         call->args[1].get() != arg)) {
         return;
     }
     const std::string receiverName =
         methodSignature->receiverType.name;
-    const bool growthReceiver =
-        ((methodSignature->name == "push" || tryPush) &&
+    const bool storingReceiver =
+        ((methodSignature->name == "push" ||
+          methodSignature->name == "try_push") &&
          (receiverName == "Vec" ||
           receiverName == "Queue")) ||
         (methodSignature->name == "alloc" &&
          (receiverName == "Arena" ||
-          receiverName == "Pool"));
-    if (!growthReceiver) {
+          receiverName == "Pool")) ||
+        (methodSignature->name == "insert" &&
+         receiverName == "Map") ||
+        (methodSignature->name == "replace" &&
+         (receiverName == "Vec" ||
+          receiverName == "Array"));
+    if (!storingReceiver) {
         return;
     }
     const auto argIt = varStates.find(ident->name);
@@ -2838,17 +2924,27 @@ void OwnershipChecker::markStoredSiblingTransfer(
             retargeted.borrowId = nextBorrowId++;
             retargeted.reborrowAncestorIds.push_back(
                 guard.borrowId);
-            bool present = false;
+            const BorrowToken* presentToken = nullptr;
             for (const BorrowToken& active :
                  targetIt->second.activeBorrows) {
-                present = present ||
-                    (active.storedElementGuard &&
-                     active.carrierBindingKey ==
-                         retargeted.carrierBindingKey &&
-                     active.rootBindingIdentity ==
-                         retargeted.rootBindingIdentity);
+                if (active.storedElementGuard &&
+                    active.carrierBindingKey ==
+                        retargeted.carrierBindingKey &&
+                    active.rootBindingIdentity ==
+                        retargeted.rootBindingIdentity) {
+                    presentToken = &active;
+                }
             }
-            if (!present) {
+            if (boundResult) {
+                // The deferred receiver borrow of this
+                // very store must not conflict with the
+                // guard it just retargeted to the
+                // container (see boundStoreGuardExemptIds).
+                boundStoreGuardExemptIds.insert(
+                    presentToken ? presentToken->borrowId
+                                 : retargeted.borrowId);
+            }
+            if (!presentToken) {
                 targetIt->second.activeBorrows.push_back(
                     std::move(retargeted));
             }
@@ -2857,25 +2953,27 @@ void OwnershipChecker::markStoredSiblingTransfer(
     aggregateTransferIdents.insert(arg);
     storedSiblingExemptions.insert(
         {call, element.bindingIdentity});
-    if (tryPush) {
+    if (boundResult) {
         // The element may instead land in the bound
-        // result: the same guard retargets there too
-        // once that binding exists, so consuming the
-        // handed-back element before the carrier's last
-        // use conflicts exactly as dropping the
-        // container would.
-        pendingTryPushTransfers.push_back({call, guards});
+        // result (`try_push` failure), or the replaced
+        // old element lands there (`insert`/`replace`):
+        // the same guard retargets there too once that
+        // binding exists, so consuming the handed-back
+        // element before the carrier's last use
+        // conflicts exactly as dropping the container
+        // would.
+        pendingBoundStoreTransfers.push_back({call, guards});
     }
 }
 
-void OwnershipChecker::applyTryPushTransfers(
+void OwnershipChecker::applyBoundStoreTransfers(
     const Expr* value, const std::string& targetName) {
-    if (pendingTryPushTransfers.empty()) {
+    if (pendingBoundStoreTransfers.empty()) {
         return;
     }
     const auto targetIt = varStates.find(targetName);
-    std::vector<TryPushTransfer> remaining;
-    for (auto& transfer : pendingTryPushTransfers) {
+    std::vector<BoundStoreTransfer> remaining;
+    for (auto& transfer : pendingBoundStoreTransfers) {
         if (transfer.call != value ||
             targetIt == varStates.end()) {
             remaining.push_back(std::move(transfer));
@@ -2907,7 +3005,7 @@ void OwnershipChecker::applyTryPushTransfers(
             }
         }
     }
-    pendingTryPushTransfers = std::move(remaining);
+    pendingBoundStoreTransfers = std::move(remaining);
 }
 
 void OwnershipChecker::applyPlainMakerTransfers(
@@ -5587,6 +5685,99 @@ void OwnershipChecker::adoptClosureValue(
                 pendingAggregateTransferTokens.end());
         }
     }
+    // Self-referential maker result: the value's stored
+    // closure may borrow a place inside the value itself
+    // (summary viewReturnSelfPaths, composed through
+    // aggregate literals). Guard those paths of the
+    // receiving binding, so mutating the sibling before
+    // the stored closure's last call conflicts exactly as
+    // a direct install in this frame does.
+    if (source && !carrierKey.empty() &&
+        !carrierName.empty()) {
+        std::set<std::vector<std::string>> selfPaths;
+        const std::function<void(const Expr*,
+                                 std::vector<std::string>)>
+            collect = [&](const Expr* node,
+                          std::vector<std::string> prefix) {
+                if (!node) {
+                    return;
+                }
+                if (const auto* call =
+                        dynamic_cast<const CallExpr*>(node)) {
+                    if (const FunctionSignature* signature =
+                            resolveCallSignature(
+                                call->callee.get())) {
+                        for (const auto& path :
+                             signature->viewReturnSelfPaths) {
+                            std::vector<std::string> full =
+                                prefix;
+                            full.insert(full.end(),
+                                        path.begin(),
+                                        path.end());
+                            selfPaths.insert(
+                                std::move(full));
+                        }
+                    }
+                    return;
+                }
+                if (const auto* shape =
+                        dynamic_cast<const ShapeInitExpr*>(
+                            node)) {
+                    for (const auto& field : shape->fields) {
+                        std::vector<std::string> next =
+                            prefix;
+                        next.push_back(field.name);
+                        collect(field.value.get(),
+                                std::move(next));
+                    }
+                    return;
+                }
+                if (const auto* tuple =
+                        dynamic_cast<const TupleExpr*>(node)) {
+                    for (size_t i = 0;
+                         i < tuple->elements.size(); ++i) {
+                        std::vector<std::string> next =
+                            prefix;
+                        next.push_back(std::to_string(i));
+                        collect(tuple->elements[i].get(),
+                                std::move(next));
+                    }
+                    return;
+                }
+                if (const auto* array =
+                        dynamic_cast<const ArrayExpr*>(node)) {
+                    std::vector<std::string> next = prefix;
+                    next.push_back("[]");
+                    for (const auto& element :
+                         array->elements) {
+                        collect(element.get(), next);
+                    }
+                    return;
+                }
+            };
+        collect(source, {});
+        if (!selfPaths.empty()) {
+            const auto stateIt = varStates.find(carrierName);
+            if (stateIt != varStates.end() &&
+                stateIt->second.backendBindingKey.str() ==
+                    carrierKey) {
+                for (const auto& path : selfPaths) {
+                    BorrowToken token;
+                    token.rootName = carrierName;
+                    token.accessPath = path;
+                    token.viewKind = "ref";
+                    token.rootBindingIdentity =
+                        stateIt->second.bindingIdentity;
+                    token.borrowId = nextBorrowId++;
+                    token.carrierBindingKey = carrierKey;
+                    acquireBorrowToken(token, source);
+                }
+            } else {
+                pendingSelfGuardPaths[carrierKey].insert(
+                    selfPaths.begin(), selfPaths.end());
+            }
+        }
+    }
 }
 
 void OwnershipChecker::noteCaptureTokensEnded(
@@ -5773,6 +5964,19 @@ bool OwnershipChecker::typeContainsFnDeep(const ResolvedType& type) const {
         return false;
     };
     return contains(type, 0);
+}
+
+bool OwnershipChecker::typeMayCarryClaim(
+    const ResolvedType& type) const {
+    if (type.isGeneric || typeContainsFnDeep(type)) {
+        return true;
+    }
+    for (const ResolvedType& param : type.params) {
+        if (typeMayCarryClaim(param)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool OwnershipChecker::tokenRootIsParameterOrStatic(
@@ -6554,6 +6758,114 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                 const_cast<Expr*>(placeExpr));
         }
     }
+    // The place token of a view/Span carrier over an
+    // fn container (`val fs = ref mut self.fs`, a Span
+    // derived from that alias) and the capture guard
+    // naming an ancestor place of the same root (the
+    // stored closures may borrow a sibling field, so
+    // the guard names the whole owner) are one borrow
+    // family: the guard nests under the place token,
+    // exactly as a reborrow nests under its source.
+    // Without the nesting the guard conflicted with
+    // the very alias it protects, so a `ref mut` alias
+    // to an fn-carrying field was rejected while the
+    // direct field form was exact. The guard still
+    // conflicts with every other borrow/mutation of
+    // the owner (a sibling field change while the
+    // alias or its Span is live), and it releases at
+    // the carrier's last use like any capture guard.
+    std::optional<size_t> placeTokenId;
+    std::optional<BorrowToken> placeToken;
+    if (viewPlaceToken.has_value()) {
+        placeToken = viewPlaceToken;
+    } else if (spanProofToken.has_value() &&
+               spanProofToken->viewKind == "ref mut") {
+        placeToken = spanProofToken;
+    }
+    if (placeToken.has_value()) {
+        for (const BorrowToken& candidate : candidates) {
+            if (candidate.rootBindingIdentity ==
+                    placeToken->rootBindingIdentity &&
+                candidate.accessPath ==
+                    placeToken->accessPath &&
+                candidate.borrowId != 0) {
+                // The place candidate derives from a live
+                // carrier token (an alias's lexical
+                // token): its acquired clone nests under
+                // that token, whose id is the ancestor
+                // the guard must also name.
+                placeTokenId = candidate.borrowId;
+            }
+        }
+    }
+    // The place candidate's acquired clone must also
+    // nest under the ancestor guard tokens already
+    // live on the owner (tagged with the source
+    // carrier): acquiring the receiver/Span reborrow
+    // of an fn-field alias otherwise conflicted with
+    // the guard that protects that very alias, while
+    // the direct field form acquired no guard at all.
+    std::vector<size_t> ancestorGuardIds;
+    if (placeToken.has_value()) {
+        for (const BorrowToken& candidate : candidates) {
+            if (candidate.borrowId != 0 &&
+                candidate.rootBindingIdentity ==
+                    placeToken->rootBindingIdentity &&
+                candidate.accessPath.size() <
+                    placeToken->accessPath.size() &&
+                std::equal(candidate.accessPath.begin(),
+                           candidate.accessPath.end(),
+                           placeToken->accessPath.begin())) {
+                ancestorGuardIds.push_back(candidate.borrowId);
+            }
+        }
+        // Guards already cloned onto this carrier by
+        // adoptClosureValue (`var v = fs.span()` clones
+        // the alias guard onto `v` before candidate
+        // acquisition) are the same family: the place
+        // clone nests under them too.
+        if (!carrierKey.empty()) {
+            for (const auto& [ownerName, ownerState] :
+                 varStates) {
+                (void)ownerName;
+                for (const BorrowToken& active :
+                     ownerState.activeBorrows) {
+                    if (active.carrierBindingKey ==
+                            carrierKey &&
+                        active.borrowId != 0 &&
+                        active.rootBindingIdentity ==
+                            placeToken->rootBindingIdentity &&
+                        active.accessPath.size() <
+                            placeToken->accessPath.size() &&
+                        std::equal(active.accessPath.begin(),
+                                   active.accessPath.end(),
+                                   placeToken->accessPath
+                                       .begin())) {
+                        ancestorGuardIds.push_back(
+                            active.borrowId);
+                    }
+                }
+            }
+        }
+    }
+    if (placeToken.has_value()) {
+        // Acquire the place token before its ancestor
+        // guards: the guard clone then nests under the
+        // acquired place clone (placeTokenId below),
+        // and the place clone nests under the live
+        // guard tokens (ancestorGuardIds above). The
+        // reverse order left the place clone
+        // conflicting with the guard clone just
+        // acquired for the same carrier.
+        std::stable_partition(
+            candidates.begin(), candidates.end(),
+            [&](const BorrowToken& candidate) {
+                return candidate.rootBindingIdentity ==
+                           placeToken->rootBindingIdentity &&
+                       candidate.accessPath ==
+                           placeToken->accessPath;
+            });
+    }
     std::vector<BorrowToken> acquired;
     for (BorrowToken candidate : candidates) {
         const auto ownerPosition =
@@ -6709,6 +7021,53 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                 }
             }
         }
+        if (placeToken.has_value() &&
+            candidate.rootBindingIdentity ==
+                placeToken->rootBindingIdentity &&
+            candidate.accessPath.size() <
+                placeToken->accessPath.size() &&
+            std::equal(candidate.accessPath.begin(),
+                       candidate.accessPath.end(),
+                       placeToken->accessPath.begin()) &&
+            candidate.viewKind != "ref mut") {
+            // Ancestor capture guard of the place token:
+            // nest under the place borrow (acquired in
+            // this loop, or the live carrier token it
+            // derives from) so the alias/Span itself is
+            // exact while sibling mutation still
+            // conflicts with the guard.
+            const std::optional<size_t> ancestorId =
+                placeTokenId.has_value()
+                    ? placeTokenId
+                    : (acquired.empty()
+                           ? std::nullopt
+                           : std::optional<size_t>(
+                                 acquired.front().borrowId));
+            if (ancestorId.has_value() &&
+                std::find(candidate.reborrowAncestorIds.begin(),
+                          candidate.reborrowAncestorIds.end(),
+                          *ancestorId) ==
+                    candidate.reborrowAncestorIds.end()) {
+                candidate.reborrowAncestorIds.push_back(
+                    *ancestorId);
+            }
+        }
+        if (placeToken.has_value() &&
+            candidate.rootBindingIdentity ==
+                placeToken->rootBindingIdentity &&
+            candidate.accessPath ==
+                placeToken->accessPath &&
+            candidate.viewKind == "ref mut") {
+            for (const size_t guardId : ancestorGuardIds) {
+                if (std::find(candidate.reborrowAncestorIds.begin(),
+                              candidate.reborrowAncestorIds.end(),
+                              guardId) ==
+                    candidate.reborrowAncestorIds.end()) {
+                    candidate.reborrowAncestorIds.push_back(
+                        guardId);
+                }
+            }
+        }
         if (alreadyTagged.has_value()) {
             // Report the guard already in place: the
             // receiving carrier's lexical token names it
@@ -6727,6 +7086,13 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             candidate.originSpan = source->span;
         }
         if (acquireBorrowToken(candidate, source)) {
+            if (placeToken.has_value() &&
+                candidate.rootBindingIdentity ==
+                    placeToken->rootBindingIdentity &&
+                candidate.accessPath ==
+                    placeToken->accessPath) {
+                placeTokenId = candidate.borrowId;
+            }
             acquired.push_back(candidate);
         }
     }

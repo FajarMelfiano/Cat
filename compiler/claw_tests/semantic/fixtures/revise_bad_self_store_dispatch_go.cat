@@ -1,0 +1,36 @@
+// Integrasi42 audit2: generic bound dispatch of a
+// self-storing arm resolves the admitted
+// implementation's effect at the call, so the later
+// sibling-growing method stays CAT0202.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+contract Armer {
+    fn arm(self: ref mut)
+    fn go(self: ref mut) -> Int32
+}
+implements Holder with Armer {
+    fn arm(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+    }
+    fn go(self: ref mut) -> Int32 {
+        scan i over 0..64 {
+            self.xs.push(100 + i)
+        }
+        return self.fs[0]()
+    }
+}
+fn run_arm[T](v: ref mut T) with T: Armer {
+    v.arm()
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    run_arm(ref mut h)
+    println(h.go())
+    return 0
+}

@@ -1,0 +1,20 @@
+// Integrasi42: a second writable Span over the same
+// field while the alias-derived Span is live stays
+// CAT0202.
+shape Holder { fs: Vec[fn() -> Int32] }
+
+implements Holder {
+    fn go(self: ref mut) -> Int32 {
+        val fs = ref mut self.fs
+        var v = fs.span()
+        var w = self.fs.span()
+        v[0] = || 9
+        return w[0]()
+    }
+}
+
+fn main() -> Int32 {
+    var h = Holder { fs: vec[|| 1] }
+    println(h.go())
+    return 0
+}

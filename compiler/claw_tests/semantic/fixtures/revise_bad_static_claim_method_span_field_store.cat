@@ -1,0 +1,25 @@
+// Integrasi42 audit: a method storing a claimer
+// through a Span binding derived from its own field
+// (`var v = self.fs.span()` then `v[0] = f`) stores
+// into `self.fs`, so calling it beside a live handle
+// stays CAT0202. Before the fix the alias recorded
+// only the root `self`, the summary landed at `[]`
+// instead of `.fs[]`, and the call panicked
+// `already taken` beside the live handle.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+shape Bag { fs: Vec[fn() -> USize] }
+implements Bag {
+    fn put(self: ref mut, f: fn() -> USize) {
+        var v = self.fs.span()
+        v[0] = f
+    }
+}
+fn main() -> Int32 {
+    var bag = Bag { fs: vec[|| 9 as USize] }
+    bag.put(|| claim_len())
+    var h = pool.take()
+    println(bag.fs[0]())
+    println(h.len())
+    return 0
+}

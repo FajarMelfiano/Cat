@@ -764,6 +764,10 @@ std::vector<MirOperandEvent> mirInstEvents(
             out.value(arg, Context::CallArg, paramKind);
             const std::string tag =
                 call->builtinTag.value_or("");
+            // `Map.insert`/`replace` store only their
+            // value argument (index 1); the key/index
+            // argument is not a stored element (a
+            // duplicate key drops the incoming key).
             const bool storingBuiltin =
                 tag == "Vec.push" ||
                 tag == "Vec.try_push" ||
@@ -774,7 +778,11 @@ std::vector<MirOperandEvent> mirInstEvents(
                 tag == "Pool.alloc" ||
                 tag == "Pool.try_alloc" ||
                 tag == "Anchor.new" ||
-                tag == "Vec.literal";
+                tag == "Vec.literal" ||
+                ((tag == "Map.insert" ||
+                  tag == "Vec.replace" ||
+                  tag == "Array.replace") &&
+                 i == 1);
             if (storingBuiltin && !out.events.empty() &&
                 out.events.back().kind ==
                     MirEventKind::Move &&

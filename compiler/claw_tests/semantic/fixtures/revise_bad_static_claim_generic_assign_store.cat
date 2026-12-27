@@ -1,0 +1,19 @@
+// Integrasi42 audit: storing a generic-typed value
+// (`f: T`) by field assignment or index store may
+// store a claimer at instantiation, exactly like a
+// concrete `fn` store. Before the fix only the
+// container-call store (`push`) recorded the
+// generic value and the claimer panicked
+// `already taken` beside a live handle.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+shape Bag[T] { f: T }
+fn poke[T](bag: ref mut Bag[T], f: T) { bag.f = f }
+fn main() -> Int32 {
+    var bag: Bag[fn() -> USize] = Bag { f: || 9 as USize }
+    poke(ref mut bag, || claim_len())
+    var h = pool.take()
+    println(bag.f())
+    println(h.len())
+    return 0
+}

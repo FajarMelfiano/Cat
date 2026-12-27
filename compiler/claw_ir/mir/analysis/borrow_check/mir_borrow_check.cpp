@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -2414,7 +2416,25 @@ MirBorrowCheckResult checkMirBorrows(
     // value, an environment/place root, or a borrow of a
     // plain owner place with no tracked provenance, whose
     // snapshot roots at that place and is never
-    // unresolved).
+    // unresolved). A define from a temp slot written
+    // earlier in the same block by a provably resolved
+    // creation (`%t = data.span()` then `val v = %t`, the
+    // carrier-per-level shape) is the same case one step
+    // removed: the temp's snapshot has a named root (or
+    // is static/environment-rooted), so applySnapshot
+    // replaces the target's previous roots instead of
+    // unioning them, and the define does not read its
+    // target. Treating it as a read made every body-local
+    // carrier slot live-in at every outer header, so the
+    // slot climbed one header per worklist sweep and the
+    // forward provenance worklist popped O(depth^2) times
+    // (80k pops for 601 blocks at depth 200) even though
+    // each pop's delta was a slot no outer block reads.
+    // The resolved-written tracking below is per block
+    // and exact: a slot counts only while its last write
+    // in the block is a creation/define whose snapshot
+    // cannot be the unresolved empty/anonymous form
+    // applySnapshot unions into the previous value.
     const size_t slotCount = provKeyIndex.size();
     const size_t slotWords = (slotCount + 63) / 64;
     using SlotSet = std::vector<uint64_t>;
@@ -2431,10 +2451,46 @@ MirBorrowCheckResult checkMirBorrows(
                    !borrowBindingKeys.count(event.key) &&
                    !provenance.count(event.key);
         };
+    // Temp slots any event in the function writes: a
+    // define whose value temp is not one of them cannot
+    // find a present temp state, so its snapshot is the
+    // init/static/unknown form below, never a stale
+    // temp value from a predecessor block.
+    std::unordered_set<size_t> tempWrittenSlots;
+    for (const auto& events : blockEvents) {
+        for (const EventList& list : events) {
+            for (const MirOperandEvent& event : list) {
+                if ((event.kind == MirEventKind::Borrow ||
+                     event.kind == MirEventKind::BorrowMut) &&
+                    event.createsKey.empty() &&
+                    !event.createsName.empty()) {
+                    if (const auto slot = provSlot(
+                            tempStateKey(event.createsName))) {
+                        tempWrittenSlots.insert(*slot);
+                    }
+                }
+                if (event.kind == MirEventKind::Define &&
+                    event.key.empty() && !event.name.empty()) {
+                    if (const auto slot = provSlot(
+                            tempStateKey(event.name))) {
+                        tempWrittenSlots.insert(*slot);
+                    }
+                }
+            }
+        }
+    }
     for (size_t b = 0; b < count; ++b) {
         SlotSet& gen = slotGen[b];
         SlotSet& kill = slotKill[b];
         std::unordered_set<size_t> written;
+        // Slots whose last write in this block holds a
+        // snapshot that cannot be applySnapshot's
+        // unresolved empty/anonymous form, with the
+        // instruction index of that write: a define reads
+        // its value temp from the pre-instruction state,
+        // so only a temp resolved by an earlier
+        // instruction proves the define's snapshot.
+        std::unordered_map<size_t, size_t> resolvedWritten;
         const auto readSlot = [&](std::optional<size_t> slot) {
             if (slot.has_value() && !written.count(*slot)) {
                 gen[*slot / 64] |= uint64_t{1} << (*slot % 64);
@@ -2456,7 +2512,58 @@ MirBorrowCheckResult checkMirBorrows(
                 readSlot(provSlot(tempStateKey(name)));
             }
         };
-        for (const EventList& events : blockEvents[b]) {
+        const auto slotResolvedBefore =
+            [&](std::optional<size_t> slot, size_t instIndex) {
+                if (!slot.has_value()) {
+                    return false;
+                }
+                const auto found = resolvedWritten.find(*slot);
+                return found != resolvedWritten.end() &&
+                       found->second < instIndex;
+            };
+        // Whether a creation event's snapshot cannot be
+        // the unresolved empty/anonymous form, mirroring
+        // resolveSource: an environment/place/static root
+        // is never unresolved; an owner place adds its own
+        // named root beside any source roots; a source
+        // slot resolved earlier in the block contributes
+        // its named roots (or a resolved rootless state);
+        // an absent named source roots at itself, which
+        // the resolved-written source case already covers
+        // only when present, so a plain source with no
+        // tracked provenance keeps the creationResolved
+        // reading above. Anything else may hold the
+        // unknown form and stays a target read.
+        const auto creationSnapshotResolved =
+            [&](const MirOperandEvent& event, size_t instIndex) {
+                if (event.envOwned || event.rootPlace ||
+                    isStaticLiteral(event.valueText) ||
+                    event.key == staticRootKey) {
+                    return true;
+                }
+                if (event.ownerPlace && !event.key.empty() &&
+                    event.key.rfind("$name:", 0) != 0) {
+                    return true;
+                }
+                if ((event.key.empty() ||
+                     event.key.rfind("$name:", 0) == 0) &&
+                    event.valueText != event.createsName &&
+                    slotResolvedBefore(
+                        provSlot(tempStateKey(event.valueText)),
+                        instIndex)) {
+                    return true;
+                }
+                if (!event.key.empty() &&
+                    event.key.rfind("$name:", 0) != 0 &&
+                    slotResolvedBefore(provSlot(event.key),
+                                       instIndex)) {
+                    return true;
+                }
+                return false;
+            };
+        for (size_t instIndex = 0;
+             instIndex < blockEvents[b].size(); ++instIndex) {
+            const EventList& events = blockEvents[b][instIndex];
             for (size_t ei = 0; ei < events.size(); ++ei) {
                 const MirOperandEvent& event = events[ei];
                 if ((event.kind == MirEventKind::Borrow ||
@@ -2474,12 +2581,22 @@ MirBorrowCheckResult checkMirBorrows(
                         event.provenanceOnly &&
                         !event.scopedCarrier &&
                         !event.createsKey.empty();
+                    const bool snapshotResolved =
+                        creationSnapshotResolved(event, instIndex);
                     if (unionInto ||
-                        !creationResolved(event) ||
-                        event.createsName.empty()) {
+                        (!snapshotResolved &&
+                         (!creationResolved(event) ||
+                          event.createsName.empty()))) {
                         readSlot(target);
                     }
                     writeSlot(target);
+                    if (target.has_value()) {
+                        if (snapshotResolved && !unionInto) {
+                            resolvedWritten[*target] = instIndex;
+                        } else {
+                            resolvedWritten.erase(*target);
+                        }
+                    }
                     continue;
                 }
                 if (event.kind != MirEventKind::Define) {
@@ -2491,10 +2608,11 @@ MirBorrowCheckResult checkMirBorrows(
                 readTemp(event.valueText);
                 const MirOperandEvent* init =
                     ei > 0 ? &events.front() : nullptr;
+                bool initIsBorrow = false;
                 if (init) {
                     readKey(init->key);
                     readTemp(init->valueText);
-                    const bool initIsBorrow =
+                    initIsBorrow =
                         !init->key.empty() &&
                         (init->placeKind == MirPlaceKind::Ref ||
                          init->placeKind ==
@@ -2535,9 +2653,54 @@ MirBorrowCheckResult checkMirBorrows(
                 const bool selfCopy =
                     init && !event.key.empty() &&
                     init->key == event.key;
-                const bool defineResolved =
+                // The define's snapshot is the value temp's
+                // state when that temp is present, else the
+                // init creation's snapshot, else a static or
+                // unknown value; a plain literal define of a
+                // non-borrow binding erases the slot instead.
+                // Each resolved form replaces the target's
+                // previous roots, so none of them reads it.
+                const bool tempResolved =
+                    event.valueText != event.name &&
+                    slotResolvedBefore(
+                        provSlot(tempStateKey(event.valueText)),
+                        instIndex);
+                const bool borrowTyped =
+                    event.placeKind == MirPlaceKind::Ref ||
+                    event.placeKind == MirPlaceKind::RefMut ||
+                    event.placeKind == MirPlaceKind::Carrier;
+                const bool plainLiteral =
+                    !event.valueText.empty() &&
+                    (std::isdigit(static_cast<unsigned char>(
+                         event.valueText.front())) ||
+                     event.valueText == "true" ||
+                     event.valueText == "false");
+                const bool plainErase =
+                    !event.key.empty() && !borrowTyped &&
+                    !borrowBindingKeys.count(event.key) &&
+                    !event.fnCarrier && plainLiteral;
+                // Strict form for marking the target
+                // resolved-written: only a snapshot proven
+                // non-unknown above may prove a later
+                // define in the block, never the looser
+                // creationResolved reading alone.
+                const bool defineSnapshotResolved =
                     event.initialized &&
                     (isStaticLiteral(event.valueText) ||
+                     tempResolved ||
+                     (initIsBorrow && init &&
+                      (tempResolved ||
+                       !tempWrittenSlots.count(
+                           provSlot(tempStateKey(
+                                        event.valueText))
+                               .value_or(
+                                   std::numeric_limits<
+                                       size_t>::max()))) &&
+                      creationSnapshotResolved(*init,
+                                               instIndex)));
+                const bool defineResolved =
+                    event.initialized &&
+                    (defineSnapshotResolved || plainErase ||
                      (init &&
                       (init->kind == MirEventKind::Borrow ||
                        init->kind ==
@@ -2550,6 +2713,13 @@ MirBorrowCheckResult checkMirBorrows(
                     readSlot(target);
                 }
                 writeSlot(target);
+                if (target.has_value() && !selfCopy) {
+                    if (defineSnapshotResolved) {
+                        resolvedWritten[*target] = instIndex;
+                    } else {
+                        resolvedWritten.erase(*target);
+                    }
+                }
             }
         }
     }

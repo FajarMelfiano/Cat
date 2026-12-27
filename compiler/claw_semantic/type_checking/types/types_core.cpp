@@ -639,6 +639,11 @@ ViewSourceExpr unionViewSources(ViewSourceExpr left,
         }
     }
     left.params.insert(right.params.begin(), right.params.end());
+    left.selfPaths.insert(right.selfPaths.begin(),
+                          right.selfPaths.end());
+    for (const auto& [key, paths] : right.localPaths) {
+        left.localPaths[key].insert(paths.begin(), paths.end());
+    }
     left.staticClaims.insert(right.staticClaims.begin(),
                              right.staticClaims.end());
     left.calls.insert(left.calls.end(), right.calls.begin(),

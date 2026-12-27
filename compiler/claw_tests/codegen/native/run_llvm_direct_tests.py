@@ -1670,6 +1670,14 @@ ADMITTED = {
     "span-branch-proof-legal-native": (
         FIXTURES / "revise_span_branch_proof_legal_native.cat",
         "7\n99\n7\n99\n1\n4\n0\n"),
+    # Integrasi42 audit legal pairs: bound-dispatch
+    # and method Span-field stores guard exactly
+    # until the container's last call, a generic
+    # maker container claims once, and NaN prints
+    # one canonical form, exact in both modes.
+    "dispatch-store-legal-native": (
+        FIXTURES / "revise_dispatch_store_legal_native.cat",
+        "1\n4\n0\n0\nnan\nnan\n"),
     # Integrasi38 false-reject: a destructured unproven
     # pair stores its elements into local containers
     # sequentially (two Vecs, one shared Vec with
@@ -1741,6 +1749,25 @@ ADMITTED = {
         FIXTURES / "revise_own_field_builtin_native.cat",
         "1\nfalse\ntrue\n1\n1\n7\n4\n6\n3\n20\n1\n30\n"
         "1\ntrue\n9\n9\n9\n0\n12\n1\n13\n"),
+    # Integrasi42 false-reject: ref mut alias to an
+    # fn-carrying field (Span store/push/pop/assign),
+    # get_mut payload assign, sibling Map.insert and
+    # replace with a bound old element; exact in both
+    # modes.
+    "alias-bound-store-native": (
+        FIXTURES / "revise_alias_bound_store_native.cat",
+        "9\n9\n2\n8\n16\n6\n9\n5\n4\n3\n"
+        "true\nfalse\n0\ntrue\ntrue\n0\n"
+        "true\nfalse\ntrue\n0\n"
+        "true\nfalse\ntrue\n0\n"),
+    # Integrasi42 audit2: self-store provenance legal
+    # pairs (owned arm, self-borrow arm call-only with
+    # disjoint growth, self-referential maker return,
+    # external-borrow arm, generic owned dispatch),
+    # exact in both modes.
+    "self-store-provenance-native": (
+        FIXTURES / "revise_self_store_provenance_native.cat",
+        "42\n7\n11\n7\n7\n42\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"
