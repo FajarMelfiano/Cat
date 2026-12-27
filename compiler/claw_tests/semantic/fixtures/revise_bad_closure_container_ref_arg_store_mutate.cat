@@ -1,0 +1,19 @@
+// A helper extracts the stored closure through a ref
+// container argument into a second container; mutating
+// the source and calling the extracted closure conflicts
+// even though the first container's last use was the call.
+fn stash(fs: ref Vec[fn() -> Int32], out: ref mut Vec[fn() -> Int32]) {
+    out.push(fs[0])
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    var fs: Vec[fn() -> Int32] = vec[]
+    fs.push(move || s[0])
+    var out: Vec[fn() -> Int32] = vec[]
+    stash(ref fs, ref mut out)
+    a.push(4)
+    println(out[0]())
+    return 0
+}

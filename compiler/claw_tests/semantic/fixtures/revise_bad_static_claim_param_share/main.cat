@@ -1,0 +1,8 @@
+// An imported callee claiming through its plain
+// `fn` parameter beside a handle argument claiming
+// the same root rejects CAT0202 at the importer:
+// the exported simultaneity pair resolves both keys.
+import src.lib.{ make_grabber, take_pool, evil }
+fn main() -> Int32 {
+    return evil(make_grabber(), take_pool())
+}

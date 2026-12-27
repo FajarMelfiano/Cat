@@ -598,6 +598,24 @@ run_check_fail "implicit fn provenance: static store of parameter closure reject
 run_check_fail "implicit fn provenance: local carrier source is not provably a parameter" "$FIXTURE_DIR/revise_bad_closure_provenance_local_source.cat" "CAT0202"
 run_check_fail "implicit fn provenance: container-hidden provenance still guards source" "$FIXTURE_DIR/revise_bad_closure_provenance_hidden_container.cat" "CAT0202"
 run_check_fail "implicit fn provenance: ambiguous local/parameter branch rejected" "$FIXTURE_DIR/revise_bad_closure_provenance_ambiguous_branch.cat" "CAT0202"
+run_check_pass "plain-fn parameter provenance: different source, last use, read-only, branch/field disjoint, contract, generic, container/store, extract, owned write exact" "$FIXTURE_DIR/revise_closure_provparam_exact.cat"
+run_check_fail "plain-fn parameter provenance: direct mutate-then-call rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_direct.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: Span owner push/realloc rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_span_push.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: store then mutate in callee rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_store_callee.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: helper forwarding rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_helper_forward.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: generic parameter rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_generic.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: Maybe payload rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_maybe.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: method receiver owner rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_method_receiver.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: owned owner mutated in callee rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_owned_mutate.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: owned owner drop with escaping closure rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_owned_drop_escape.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: loop mutate-then-call rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_loop.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: nested closure capture rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_nested_capture.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: closure-value callee rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_closure_callee.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: maker parameter result rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_maker_param.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: extracted field closure keeps source guard" "$FIXTURE_DIR/revise_bad_closure_provparam_extract.cat" "CAT0202"
+run_check_fail "plain-fn parameter provenance: share direct pair rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_workspace" "CAT0202"
+run_check_fail "plain-fn parameter provenance: share store-effect extraction rejected" "$FIXTURE_DIR/revise_bad_closure_provparam_store_workspace" "CAT0202"
+run_check_fail "captured ref mut view passed to ref mut parameter cannot write through environment" "$FIXTURE_DIR/revise_bad_closure_ref_mut_write_arg.cat" "CAT0114"
 run_check_fail "move-capture carrier closure cannot forward to a storing helper" "$FIXTURE_DIR/revise_bad_borrow_closure_carrier_store_helper.cat" "CAT0202"
 run_check_fail "local carrier closure cannot store through a parameter container" "$FIXTURE_DIR/revise_bad_borrow_closure_carrier_store_local_param.cat" "CAT0202"
 run_check_fail "owner cannot change while a move-capture carrier closure lives" "$FIXTURE_DIR/revise_bad_borrow_closure_carrier_move_mutate_live.cat" "CAT0202"
@@ -3718,6 +3736,164 @@ run_check_pass "one claim through imported maker stays accepted" \
   "$FIXTURE_DIR/revise_static_claim_imported_maker_legal/main.cat"
 run_check_pass "one claim through nested maker stays accepted" \
   "$FIXTURE_DIR/revise_static_claim_nested_legal.cat"
+# Batch integrasi 34 irisan claim-ekstraksi (26 Des 2026): the
+# element claim summary rides the container summary through
+# every extraction (span/index, pop, get/get_mut/try_get,
+# pick payload, scan item, replace/remove, try, parameter
+# and maker/generic/closure-returned containers, stores by
+# push/alloc/insert), so a second live claim through an
+# extracted closure rejects CAT0202 at check instead of
+# passing check/build and panicking `already taken`.
+run_check_fail "second live claim through span index rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_span.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_span::pool\` while \`revise_bad_static_claim_extract_span::pool\` is still borrowed."
+run_check_fail "second live claim through array span index rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_array_span.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_array_span::pool\` while \`revise_bad_static_claim_extract_array_span::pool\` is still borrowed."
+run_check_fail "second live claim through Maybe pick payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_maybe_pick.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_maybe_pick::pool\` while \`revise_bad_static_claim_extract_maybe_pick::pool\` is still borrowed."
+run_check_fail "second live claim through Result pick payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_result_pick.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_result_pick::pool\` while \`revise_bad_static_claim_extract_result_pick::pool\` is still borrowed."
+run_check_fail "second live claim through choice pick payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_choice_pick.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_choice_pick::pool\` while \`revise_bad_static_claim_extract_choice_pick::pool\` is still borrowed."
+run_check_fail "second live claim through Vec pop payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_vec_pop.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_vec_pop::pool\` while \`revise_bad_static_claim_extract_vec_pop::pool\` is still borrowed."
+run_check_fail "second live claim through Queue pop payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_queue_pop.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_queue_pop::pool\` while \`revise_bad_static_claim_extract_queue_pop::pool\` is still borrowed."
+run_check_fail "second live claim through Map get payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_map_get.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_map_get::pool\` while \`revise_bad_static_claim_extract_map_get::pool\` is still borrowed."
+run_check_fail "second live claim through Map get_mut payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_map_get_mut.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_map_get_mut::pool\` while \`revise_bad_static_claim_extract_map_get_mut::pool\` is still borrowed."
+run_check_fail "second live claim through Pool payload get rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_pool_get.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_pool_get::pool\` while \`revise_bad_static_claim_extract_pool_get::pool\` is still borrowed."
+run_check_fail "second live claim through Arena payload get_mut rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_arena_get_mut.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_arena_get_mut::pool\` while \`revise_bad_static_claim_extract_arena_get_mut::pool\` is still borrowed."
+run_check_fail "second live claim through Pool try_get payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_pool_try_get.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_pool_try_get::pool\` while \`revise_bad_static_claim_extract_pool_try_get::pool\` is still borrowed."
+run_check_fail "second live claim through scan Vec item rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_scan_vec.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_scan_vec::pool\` while \`revise_bad_static_claim_extract_scan_vec::pool\` is still borrowed."
+run_check_fail "second live claim through scan Map entry rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_scan_map.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_scan_map::pool\` while \`revise_bad_static_claim_extract_scan_map::pool\` is still borrowed."
+run_check_fail "second live claim through parameter span rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_param_span.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_param_span::pool\` while \`revise_bad_static_claim_extract_param_span::pool\` is still borrowed."
+run_check_fail "second live claim through parameter Maybe rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_param_maybe.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_param_maybe::pool\` while \`revise_bad_static_claim_extract_param_maybe::pool\` is still borrowed."
+run_check_fail "second live claim through parameter Queue pop rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_param_queue.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_param_queue::pool\` while \`revise_bad_static_claim_extract_param_queue::pool\` is still borrowed."
+run_check_fail "second live claim through maker-returned Queue rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_maker_queue.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_maker_queue::pool\` while \`revise_bad_static_claim_extract_maker_queue::pool\` is still borrowed."
+run_check_fail "second live claim through generic maker container rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_generic_maker.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_generic_maker::pool\` while \`revise_bad_static_claim_extract_generic_maker::pool\` is still borrowed."
+run_check_fail "second live claim through holder Vec push rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_holder_vec_push.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_holder_vec_push::pool\` while \`revise_bad_static_claim_extract_holder_vec_push::pool\` is still borrowed."
+run_check_fail "second live claim through replace old element rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_replace.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_replace::pool\` while \`revise_bad_static_claim_extract_replace::pool\` is still borrowed."
+run_check_fail "second live claim through Map remove payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_map_remove.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_map_remove::pool\` while \`revise_bad_static_claim_extract_map_remove::pool\` is still borrowed."
+run_check_fail "second live claim through try payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_try.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_try::pool\` while \`revise_bad_static_claim_extract_try::pool\` is still borrowed."
+run_check_fail "second live claim through pick expression payload rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_pick_expr.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_pick_expr::pool\` while \`revise_bad_static_claim_extract_pick_expr::pool\` is still borrowed."
+run_check_fail "second live claim through closure-returned container rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_closure_container.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_closure_container::pool\` while \`revise_bad_static_claim_extract_closure_container::pool\` is still borrowed."
+run_check_fail "second live claim through helper-stored Vec rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_helper_store.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_helper_store::pool\` while \`revise_bad_static_claim_extract_helper_store::pool\` is still borrowed."
+run_check_fail "second live claim through maker-param-stored Vec rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extract_maker_param_store.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_extract_maker_param_store::pool\` while \`revise_bad_static_claim_extract_maker_param_store::pool\` is still borrowed."
+run_check_fail "second live claim through imported Queue pop rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_queue_extract/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "second live claim through imported Vec span rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_vec_span_extract/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "second live claim through imported Maybe pick rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_maybe_extract/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "second live claim through imported Map get rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_map_extract/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_fail "second live claim through imported holder Vec span rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_imported_holder_extract/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_pass "one extracted claim per container stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_extract_legal.cat"
+run_check_fail "claim through plain fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_direct.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_direct::pool\` while \`revise_bad_static_claim_param_direct::pool\` is still borrowed."
+run_check_fail "claim through maker fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_maker_handle.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_maker_handle::pool\` while \`revise_bad_static_claim_param_maker_handle::pool\` is still borrowed."
+run_check_fail "claim through generic fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_generic.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_generic::pool\` while \`revise_bad_static_claim_param_generic::pool\` is still borrowed."
+run_check_fail "claim through holder field beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_field.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_field::pool\` while \`revise_bad_static_claim_param_field::pool\` is still borrowed."
+run_check_fail "claim through Vec parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_container.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_container::pool\` while \`revise_bad_static_claim_param_container::pool\` is still borrowed."
+run_check_fail "claim through stored fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_store.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_store::pool\` while \`revise_bad_static_claim_param_store::pool\` is still borrowed."
+run_check_fail "claim forwarded through fn parameter beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_forward.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_forward::pool\` while \`revise_bad_static_claim_param_forward::pool\` is still borrowed."
+run_check_fail "direct take beside handle parameter rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_direct_take.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_direct_take::pool\` while \`revise_bad_static_claim_param_direct_take::pool\` is still borrowed."
+run_check_fail "bound dispatch claim beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_bound_dispatch.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_bound_dispatch::pool\` while \`revise_bad_static_claim_param_bound_dispatch::pool\` is still borrowed."
+run_check_fail "returned fn parameter claim beside live handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_return.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_param_return::pool\` while \`pool\` is still borrowed."
+run_check_fail "closure claim beside held handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_held_closure_call.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`revise_bad_static_claim_held_closure_call::pool\` while \`pool\` is still borrowed."
+run_check_fail "imported fn parameter claim beside same-Pool handle rejected at check" \
+  "$FIXTURE_DIR/revise_bad_static_claim_param_share/main.cat" \
+  "error[CAT0202]: Cannot create ref mut view of \`src.lib::pool\` while \`src.lib::pool\` is still borrowed."
+run_check_pass "one claim through plain fn parameter beside different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_param_legal.cat"
+run_check_pass "imported fn parameter claim beside different Pool stays accepted" \
+  "$FIXTURE_DIR/revise_static_claim_param_share_legal/main.cat"
+run_check_fail "write through ref mut capture alias rejected at check" \
+  "$FIXTURE_DIR/revise_bad_closure_refmut_alias_write.cat" \
+  "error[CAT0114]: Closure assigns through captured 'r'"
+run_check_fail "write through nested-closure ref mut return rejected at check" \
+  "$FIXTURE_DIR/revise_bad_closure_refmut_nested_return_write.cat" \
+  "error[CAT0114]: Closure assigns through captured 'r'"
+run_check_fail "write through ref mut capture via helper rejected at check" \
+  "$FIXTURE_DIR/revise_bad_closure_refmut_helper_write.cat" \
+  "error[CAT0114]: Closure assigns through captured 'text'"
+run_check_pass "ref mut capture alias read and owned copy write stay accepted" \
+  "$FIXTURE_DIR/revise_closure_refmut_alias_read_legal.cat"
+
 run_check_pass "temporary carrier by-value argument stays accepted" \
   "$FIXTURE_DIR/revise_borrow_carrier_temporary_argument.cat"
 run_check_pass "local closure assign and if-merge pairs stay accepted" \
@@ -4110,6 +4286,29 @@ run_check_fail "closure container alias span mutate" \
   "error[CAT0202]"
 run_check_fail "closure container alias ref mut mutate" \
   "$FIXTURE_DIR/revise_bad_closure_container_alias_refmut_mutate.cat" \
+  "error[CAT0202]"
+# Integrasi34 residual: a ref/ref mut alias of a closure
+# container (field, alias of alias, rebind, branch, helper
+# ref argument, plain closure beside a ref mut argument)
+# releases the captured source at the alias's/call's last
+# use, exact native; mutate-then-call through the alias
+# and extraction/store successors stay CAT0202.
+run_check_pass "closure container alias last use" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_container_alias_native.cat"
+run_check_fail "closure container alias mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_container_alias_mutate_call.cat" \
+  "error[CAT0202]"
+run_check_fail "closure container ref arg store mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_container_ref_arg_store_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "closure apply store mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_apply_store_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "closure apply bag store mutate then call" \
+  "$FIXTURE_DIR/revise_bad_closure_apply_bag_store_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "closure param store successor mutate" \
+  "$FIXTURE_DIR/revise_bad_closure_param_store_successor.cat" \
   "error[CAT0202]"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \

@@ -1,0 +1,22 @@
+// Plain-`fn` conflict pairs and store effects are derived
+// from the shared bodies: last-use and different-source
+// calls are exact, and a stored closure guards its source
+// until the container's last use.
+share fn make_len(text: ref String) -> fn() -> USize {
+    return move || text.len()
+}
+
+share fn ok_last(f: fn() -> USize, t: ref mut String) -> USize {
+    val n = f()
+    t = "x".to_string()
+    return n
+}
+
+share fn evil(f: fn() -> USize, t: ref mut String) -> USize {
+    t = "x".to_string()
+    return f()
+}
+
+share fn stash_len(text: ref String, box: ref mut Vec[fn() -> USize]) {
+    box.push(move || text.len())
+}

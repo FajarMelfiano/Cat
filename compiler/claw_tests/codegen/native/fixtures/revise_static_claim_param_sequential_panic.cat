@@ -1,0 +1,16 @@
+// Sequential claim through a plain `fn` parameter
+// after the handle parameter's last use compiles,
+// then panics by the take-once contract in debug
+// and release: the handle already claimed the Pool.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+fn seq(f: fn() -> ref mut Pool[Int32, 4], p: ref mut Pool[Int32, 4]) -> Int32 {
+    println(p.len())
+    var a = f()
+    println(a.len())
+    return 0
+}
+
+fn main() -> Int32 {
+    return seq(|| pool.take(), pool.take())
+}

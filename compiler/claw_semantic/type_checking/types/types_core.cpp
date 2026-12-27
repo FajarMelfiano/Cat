@@ -453,7 +453,13 @@ bool canCompareTypes(const ResolvedType& left, const ResolvedType& right) {
 }
 
 ResolvedType adaptMemberType(const ResolvedType& baseType, const ResolvedType& fieldType) {
-    if (!baseType.isView() || fieldType.isPlain() || fieldType.isView()) {
+    // A `fn` field read through a view copies the closure
+    // handle out, exactly like a plain scalar: the handle
+    // is the value, and its implicit provenance guard is
+    // tracked by ownership, not by spelling the read as a
+    // `ref fn` borrow (integration batch 34).
+    if (!baseType.isView() || fieldType.isPlain() || fieldType.isView() ||
+        fieldType.name == "Fn") {
         return fieldType;
     }
 

@@ -32,7 +32,31 @@ std::string diagnosticCode(const Diagnostic& d) {
         // capture of a view, whose wording says so honestly,
         // keeps the same code.
         if (d.message.find("closure escapes its owner") != std::string::npos) return "CAT0202";
-        if (d.message.find("mov") != std::string::npos || d.message.find("Move") != std::string::npos) return "CAT0201";
+        // A move word, not the `mov` inside `remove` (a
+        // Map-remove extraction naming its module in the
+        // claim root reported CAT0201 for a borrow
+        // conflict).
+        const auto hasMoveWord = [&] {
+            for (const std::string_view word :
+                 {"mov", "Mov"}) {
+                size_t at = 0;
+                while ((at = d.message.find(word, at)) !=
+                       std::string::npos) {
+                    const bool wordStart =
+                        at == 0 ||
+                        !((d.message[at - 1] >= 'a' &&
+                           d.message[at - 1] <= 'z') ||
+                          (d.message[at - 1] >= 'A' &&
+                           d.message[at - 1] <= 'Z'));
+                    if (wordStart) {
+                        return true;
+                    }
+                    at += word.size();
+                }
+            }
+            return false;
+        };
+        if (hasMoveWord()) return "CAT0201";
         if (d.message.find("borrow") != std::string::npos) return "CAT0202";
         return "CAT0200";
     }

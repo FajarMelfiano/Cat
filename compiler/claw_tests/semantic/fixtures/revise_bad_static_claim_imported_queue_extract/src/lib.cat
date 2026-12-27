@@ -1,0 +1,25 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+share fn make_queue() -> Queue[fn() -> ref Pool[Int32, 4]] {
+    var q: Queue[fn() -> ref Pool[Int32, 4]] = Queue[fn() -> ref Pool[Int32, 4]].default()
+    q.push(|| claim())
+    return q
+}
+share fn make_vec() -> Vec[fn() -> ref Pool[Int32, 4]] {
+    return vec[|| claim()]
+}
+share fn make_maybe() -> Maybe[fn() -> ref Pool[Int32, 4]] {
+    return Some(|| claim())
+}
+share fn make_map() -> Map[Int32, fn() -> ref Pool[Int32, 4]] {
+    return map{1: || claim()}
+}
+share shape Holder {
+    share fs: Vec[fn() -> ref Pool[Int32, 4]]
+}
+share fn make_holder() -> Holder {
+    return Holder { fs: vec[|| claim()] }
+}

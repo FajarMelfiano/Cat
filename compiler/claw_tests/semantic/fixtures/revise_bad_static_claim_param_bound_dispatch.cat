@@ -1,0 +1,21 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+contract Grabber {
+    fn grab(self: ref) -> ref Pool[Int32, 4]
+}
+shape Impl { share x: Int32 }
+implements Impl with Grabber {
+    fn grab(self: ref) -> ref Pool[Int32, 4] {
+        var handle = pool.take()
+        return ref handle
+    }
+}
+fn evilb[T](g: ref T, p: ref mut Pool[Int32, 4]) -> Int32 with T: Grabber {
+    val a = g.grab()
+    println(a.len())
+    println(p.len())
+    return 0
+}
+fn main() -> Int32 {
+    val impl = Impl { x: 1 }
+    return evilb(ref impl, pool.take())
+}

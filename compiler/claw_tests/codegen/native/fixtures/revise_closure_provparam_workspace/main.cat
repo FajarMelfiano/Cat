@@ -1,0 +1,17 @@
+import src.lib.{ make_len, ok_last, evil, stash_len }
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    var other = "xy".to_string()
+    println(evil(make_len(ref text), ref mut other))
+    println(text)
+    println(other)
+    println(ok_last(make_len(ref text), ref mut text))
+    println(text)
+    text = "abcd".to_string()
+    var box: Vec[fn() -> USize] = vec[]
+    stash_len(ref text, ref mut box)
+    println(box[0]())
+    text = "x".to_string()
+    println(text)
+    return 0
+}

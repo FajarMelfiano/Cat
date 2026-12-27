@@ -1,0 +1,9 @@
+// Plain-`fn` parameter provenance: the callee may change
+// the closure source before calling or releasing it.
+fn make_span(s: Span[Int32]) -> fn() -> Int32 { return move || s[0] }
+
+fn bad(f: fn() -> Int32, v: Vec[Int32]) -> fn() -> Int32 { return f }
+fn main() -> Int32 { var a=vec[41]
+ val g=bad(make_span(a.span()), a)
+ println(g())
+ return 0 }

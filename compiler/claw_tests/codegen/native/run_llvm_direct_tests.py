@@ -1527,6 +1527,20 @@ ADMITTED = {
         FIXTURES / "revise_closure_provenance_workspace"
         / "main.cat",
         "4\n4\n2\n"),
+    # Plain-`fn` parameter provenance (integration batch 34):
+    # different source, last use, read-only, branch/field
+    # disjoint, contract/generic/container/store, field and
+    # method extraction, and owned-capture write-through are
+    # exact in both modes; the share workspace carries the
+    # same conflict-pair/store-effect summary across modules.
+    "closure-provparam-native": (
+        FIXTURES / "revise_closure_provparam_native.cat",
+        "4\nabcd\nx\n4\nx\n4\n4\n4\nabcd\n4\nx\n4\n4\n"
+        "4\n4\nx\n4\nx\n4\nx\n7\n7\n2\n"),
+    "closure-provparam-workspace-native": (
+        FIXTURES / "revise_closure_provparam_workspace"
+        / "main.cat",
+        "4\nabcd\nx\n4\nx\n4\nx\n"),
     # Integrasi33 residual: closures stored into an existing
     # container (push/field/index/nested/method-self/Arena/
     # helper store-effect, stash twice, extract, branch and
@@ -1537,6 +1551,16 @@ ADMITTED = {
         FIXTURES / "revise_closure_container_last_use_native.cat",
         "1\n4\n2\n5\n3\n6\n4\n7\n5\n8\n6\n9\n8\n4\n1\n"
         "10\n3\n50\n50\n60\n"),
+    # Integrasi34 residual: ref/ref mut aliases of a
+    # closure container (field, alias of alias, rebind,
+    # branch, helper ref argument, plain closure beside a
+    # ref mut argument) release the captured source at the
+    # alias's/call's last use, exact in both modes;
+    # mutate-then-call stays CAT0202 in the frontend suite.
+    "closure-container-alias-native": (
+        FIXTURES / "revise_closure_container_alias_native.cat",
+        "1\n4\n2\n5\n3\n6\n4\n7\n5\n8\n6\n9\n7\n10\n8\n11\n"
+        "9\n12\n10\n13\n"),
     # Audit integrasi33 P3: Vec[fn() -> ref Pool] is a
     # legal declaration and a fn() -> ref mut Pool grabber
     # pushes/binds through the shared signature, exact in
@@ -1571,6 +1595,25 @@ ADMITTED = {
     "static-vec-fn-ref-pool-native": (
         FIXTURES / "revise_static_vec_fn_ref_pool_native.cat",
         "41\n1\n42\n0\n0\n"),
+    # Container/payload extraction of a claiming closure
+    # (integration batch 34): span index, Queue pop,
+    # Maybe pick, Map get, Pool payload get, and scan
+    # each claim their own static Pool exactly once.
+    "static-claim-extract-native": (
+        FIXTURES / "revise_static_claim_extract_native.cat",
+        "41\n42\n0\n0\n0\n0\n"),
+    # One claim through a plain `fn` parameter beside a
+    # different Pool's handle (maker and direct closure)
+    # runs exact in both modes.
+    "static-claim-param-native": (
+        FIXTURES / "revise_static_claim_param_native.cat",
+        "41\n0\n0\n41\n0\n0\n"),
+    # The imported share form of the same legal call.
+    "static-claim-param-share-legal-native": (
+        FRONTEND
+        / "revise_static_claim_param_share_legal"
+        / "main.cat",
+        "41\n0\n"),
     # Formerly staged in the closure slice, native through
     # the parity admission/ABI (integration batch 29 union): a move
     # capture of a Span whose owner outlives the closure's
@@ -1720,6 +1763,29 @@ PANICS = {
         / "revise_static_claim_imported_maker_twice_panic"
         / "main.cat",
         True, "41\n1\n",
+        "panic: static value was already taken"),
+    # A second extracted claim after the first result's
+    # last use panics by the take-once contract.
+    "static-claim-extract-twice-panic": (
+        FIXTURES / "revise_static_claim_extract_twice_panic.cat",
+        False, "0\n",
+        "panic: static value was already taken"),
+    "static-claim-extract-twice-panic-release": (
+        FIXTURES / "revise_static_claim_extract_twice_panic.cat",
+        True, "0\n",
+        "panic: static value was already taken"),
+    # Sequential claim through a plain `fn` parameter
+    # after the handle's last use compiles, then panics
+    # by the take-once contract in both modes.
+    "static-claim-param-sequential-panic": (
+        FIXTURES
+        / "revise_static_claim_param_sequential_panic.cat",
+        False, "0\n",
+        "panic: static value was already taken"),
+    "static-claim-param-sequential-panic-release": (
+        FIXTURES
+        / "revise_static_claim_param_sequential_panic.cat",
+        True, "0\n",
         "panic: static value was already taken"),
 }
 # Still rejected before any artifact: has_capacity is not part of

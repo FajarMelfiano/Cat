@@ -1,0 +1,19 @@
+// Reading through a local alias of a captured `ref mut`
+// view stays exact, and writing a local owned copy
+// alias is a plain local write.
+fn run(r: ref mut Int32) -> Int32 {
+    val f = move || -> {
+        var s = if true { r } else { r }
+        var copy = s + 0
+        copy = copy + 1
+        return copy
+    }
+    return f()
+}
+
+fn main() -> Int32 {
+    var x = 41
+    println(run(ref mut x))
+    println(x)
+    return 0
+}

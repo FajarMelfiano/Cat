@@ -1,0 +1,24 @@
+// One claim through a plain `fn` parameter beside a
+// different Pool's handle runs exact in debug and
+// release: the claimed handle allocs and reads back,
+// the beside handle stays empty.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+static other: Pool[Int32, 4] = Pool[Int32, 4].new()
+static third: Pool[Int32, 4] = Pool[Int32, 4].new()
+static fourth: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+fn make() -> fn() -> ref mut Pool[Int32, 4] { return || pool.take() }
+
+fn evil(f: fn() -> ref mut Pool[Int32, 4], p: ref mut Pool[Int32, 4]) -> Int32 {
+    var a = f()
+    val id = a.alloc(41)
+    println(a.get(id))
+    println(p.len())
+    return 0
+}
+
+fn main() -> Int32 {
+    println(evil(make(), other.take()))
+    println(evil(|| third.take(), fourth.take()))
+    return 0
+}

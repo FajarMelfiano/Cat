@@ -1,0 +1,9 @@
+// Plain-`fn` parameter provenance: the callee may change
+// the closure source before calling or releasing it.
+fn make_show(text: ref String) -> fn() -> Bool { return move || text.as_str() == "abcd" }
+fn run(m: fn() -> fn() -> Bool) -> fn() -> Bool { return m() }
+fn main() -> Int32 { var text = "abcd".to_string()
+  val f = run(move || make_show(ref text))
+  text = "zzzzzzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+  println(f())
+  return 0 }

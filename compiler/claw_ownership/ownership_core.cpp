@@ -61,11 +61,18 @@ void OwnershipChecker::check(ModuleDecl* module, const SemanticAnalyzer& semanti
     claimSummaryByKey.clear();
     claimSummaryUnknownKeys.clear();
     claimSummaryByName.clear();
+    claimOldValueSummary.clear();
     pendingParamClaimSeed.clear();
+    pendingParamHeldClaimSeed.clear();
     pendingTypeBindingSeed.clear();
     pendingLiveClaimRoots.clear();
     claimTypeBindings.clear();
     claimRecheckVisited.clear();
+    provParamDeferStack.clear();
+    pendingProvParamSeed.reset();
+    activeProvParamSeed.reset();
+    provParamRecheckVisited.clear();
+    provParamRecheckCount = 0;
     closureReturnClaimsByKey.clear();
     closureReturnClaimUnknownKeys.clear();
     closureEnvKnowledgeByKey.clear();
@@ -134,6 +141,8 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
     // handed a proven claiming closure through.
     claimSummaryByName = pendingParamClaimSeed;
     pendingParamClaimSeed.clear();
+    const auto heldClaimSeed = pendingParamHeldClaimSeed;
+    pendingParamHeldClaimSeed.clear();
     claimTypeBindings = pendingTypeBindingSeed;
     pendingTypeBindingSeed.clear();
     const std::set<std::string> liveClaimRoots =
@@ -146,6 +155,7 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
     // summary for the same binding.
     claimSummaryByKey.clear();
     claimSummaryUnknownKeys.clear();
+    claimOldValueSummary.clear();
     closureReturnClaimsByKey.clear();
     closureReturnClaimUnknownKeys.clear();
     closureEnvKnowledgeByKey.clear();
@@ -208,6 +218,53 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
             defineTrackedVar(fn->params[i].name, paramState);
         }
     }
+    // An instantiation recheck seeds the roots each
+    // argument already holds claimed as a guard token
+    // on that parameter, exactly as a local handle
+    // binding guards its root: a claim through another
+    // parameter (or a direct take) while the handle is
+    // still live conflicts, and the guard releases at
+    // the parameter's last use, so a sequential claim
+    // after it stays legal to compile. The tokens are
+    // pushed without an acquire conflict check -- two
+    // arguments aliasing one handle already conflict
+    // at the caller's transient borrows, and the
+    // recheck must not restate that as a second error.
+    for (const auto& [name, roots] : heldClaimSeed) {
+        const auto paramIt = varStates.find(name);
+        if (paramIt == varStates.end() || roots.empty()) {
+            continue;
+        }
+        TrackedVar& param = paramIt->second;
+        if (param.backendBindingKey.empty()) {
+            param.backendBindingKey =
+                "$claim-held-param-" + name;
+        }
+        for (const std::string& root : roots) {
+            BorrowToken token;
+            token.rootName = root;
+            token.viewKind = "ref mut";
+            token.rootBindingIdentity = "static:" + root;
+            token.borrowId = nextBorrowId++;
+            token.carrierBindingKey = param.backendBindingKey;
+            if (!param.lexicalBorrow.has_value()) {
+                param.lexicalBorrow = token;
+            }
+            TrackedVar& rootState = varStates[root];
+            if (rootState.bindingIdentity.empty()) {
+                rootState.type.name = "Pool";
+                rootState.type.category = TypeCategory::Owned;
+                rootState.storageState =
+                    StorageState::Initialized;
+                rootState.bindingIdentity =
+                    token.rootBindingIdentity;
+            }
+            rootState.activeBorrows.push_back(std::move(token));
+        }
+    }
+    // A plain-`fn` provenance pair recheck seeds its
+    // alias guard on the parameters just defined.
+    provParamSeedParameters(fn);
 
     if (fn->body) {
         for (size_t i = 0; i < fn->body->statements.size(); ++i) {
@@ -234,6 +291,7 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
         }
     }
 
+    provParamCheckFrameExit(fn);
     exitScope();
 }
 
@@ -374,7 +432,8 @@ void OwnershipChecker::registerTuplePatternBindings(const PickPattern* pattern, 
 void OwnershipChecker::registerPickPatternBindings(
     const PickPattern* pattern, const ResolvedType& type, int depth, bool dropFlatWildcards,
     const BorrowToken* carrierBorrow, const std::string& scrutineeCarrierKey,
-    bool borrowed) {
+    bool borrowed, const FnClaimSummary* scrutineeSummary,
+    const std::string& summaryPath) {
     const bool columnBorrowed = borrowed || type.isView();
     if (!pattern) {
         return;
@@ -409,6 +468,17 @@ void OwnershipChecker::registerPickPatternBindings(
             state.lexicalBorrow = *carrierBorrow;
         }
         defineTrackedVar(pattern->name, state);
+        if (scrutineeSummary && typeContainsFnDeep(type)) {
+            // The payload binding's claim summary is the
+            // scrutinee summary at this pattern's place:
+            // calling an extracted maker twice while both
+            // claims live is CAT0202, exactly as calling a
+            // directly bound maker twice is.
+            recordClaimSummary(
+                pattern->backendBindingKey, pattern->name,
+                claimSummaryAtPath(*scrutineeSummary,
+                                   summaryPath));
+        }
         // A payload holding a borrow-capture closure adopts the
         // scrutinee carrier's capture tokens, so assigning the
         // payload to an outer binding or returning it is the
@@ -455,7 +525,7 @@ void OwnershipChecker::registerPickPatternBindings(
             return;
         }
         for (size_t i = 0; i < pattern->elements.size() && i < type.params.size(); ++i) {
-            registerPickPatternBindings(pattern->elements[i].get(), type.params[i], depth + 1, dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed);
+            registerPickPatternBindings(pattern->elements[i].get(), type.params[i], depth + 1, dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed, scrutineeSummary, summaryPath + "." + std::to_string(i));
         }
         return;
     }
@@ -472,7 +542,11 @@ void OwnershipChecker::registerPickPatternBindings(
     for (size_t i = 0; i < pattern->elements.size() && i < payloadTypes.size(); ++i) {
         registerPickPatternBindings(
             pattern->elements[i].get(), substituteType(payloadTypes[i], choiceBindings), depth + 1,
-            dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed);
+            dropFlatWildcards, carrierBorrow, scrutineeCarrierKey, columnBorrowed,
+            scrutineeSummary,
+            summaryPath + (payloadTypes.size() == 1
+                               ? std::string("[]")
+                               : "[]." + std::to_string(i)));
     }
 }
 

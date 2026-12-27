@@ -1,0 +1,13 @@
+// Imported container extraction of a claiming
+// closure: second live claim is CAT0202 at check.
+import src.lib.{ make_vec }
+
+fn main() -> Int32 {
+    var fs = make_vec()
+    val s = fs.span()
+    val a = s[0]()
+    val b = s[0]()
+    println(a.len())
+    println(b.len())
+    return 0
+}

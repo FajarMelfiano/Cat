@@ -1,0 +1,12 @@
+// The claiming closure arrives through a maker:
+// its nested claim summary beside the handle
+// argument is still two live claims.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn make() -> fn() -> ref mut Pool[Int32, 4] { return || pool.take() }
+fn evil(f: fn() -> ref mut Pool[Int32, 4], p: ref mut Pool[Int32, 4]) -> Int32 {
+    var a = f()
+    println(a.len())
+    println(p.len())
+    return 0
+}
+fn main() -> Int32 { return evil(make(), pool.take()) }

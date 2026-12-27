@@ -1,0 +1,13 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn evilr(f: fn() -> ref mut Pool[Int32, 4], p: ref mut Pool[Int32, 4]) -> fn() -> ref mut Pool[Int32, 4] {
+    println(p.len())
+    return f
+}
+fn main() -> Int32 {
+    var held = pool.take()
+    val g = evilr(|| pool.take(), held)
+    var a = g()
+    println(a.len())
+    println(held.len())
+    return 0
+}

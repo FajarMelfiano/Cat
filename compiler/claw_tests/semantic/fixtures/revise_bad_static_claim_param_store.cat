@@ -1,0 +1,12 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn evils(f: fn() -> ref mut Pool[Int32, 4], out: ref mut Vec[fn() -> ref mut Pool[Int32, 4]], p: ref mut Pool[Int32, 4]) -> Int32 {
+    out.push(f)
+    var a = out[0]()
+    println(a.len())
+    println(p.len())
+    return 0
+}
+fn main() -> Int32 {
+    var out: Vec[fn() -> ref mut Pool[Int32, 4]] = vec[]
+    return evils(|| pool.take(), ref mut out, pool.take())
+}
