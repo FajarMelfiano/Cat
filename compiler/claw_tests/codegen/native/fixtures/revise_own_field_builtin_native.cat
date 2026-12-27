@@ -1,0 +1,212 @@
+// Integrasi41 false-reject: a method over its own
+// closure-carrying field may derive a writable
+// Span[fn] from that field (inherent, nested field,
+// Array field, and a plain `ref mut` holder
+// parameter), read len/is_empty/capacity/contains,
+// extract an element with pop/remove, and hand out
+// get/get_mut/try_get views: the builtin neither
+// calls nor drops the stored closures, and a view
+// or element handed back carries the receiver's
+// provenance, so the caller still cannot change a
+// captured owner before the last call (bad
+// fixtures). Exact debug and release.
+shape FnHolder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+implements FnHolder {
+    fn view(self: ref mut) -> Span[fn() -> Int32] {
+        return self.fs.span()
+    }
+
+    fn count(self: ref mut) -> USize {
+        return self.fs.len()
+    }
+
+    fn empty(self: ref mut) -> Bool {
+        return self.fs.is_empty()
+    }
+
+    fn room(self: ref mut) -> USize {
+        return self.fs.capacity()
+    }
+
+    fn take(self: ref mut) -> Maybe[fn() -> Int32] {
+        return self.fs.pop()
+    }
+}
+
+shape Inner {
+    fs: Vec[fn() -> Int32]
+}
+
+shape Outer {
+    inner: Inner
+}
+
+implements Outer {
+    fn view(self: ref mut) -> Span[fn() -> Int32] {
+        return self.inner.fs.span()
+    }
+}
+
+shape ArrayHolder {
+    fs: Array[fn() -> Int32, 2]
+}
+
+implements ArrayHolder {
+    fn view(self: ref mut) -> Span[fn() -> Int32] {
+        return self.fs.span()
+    }
+}
+
+fn holder_view(h: ref mut FnHolder) -> Span[fn() -> Int32] {
+    return h.fs.span()
+}
+
+shape MapHolder {
+    m: Map[Int32, fn() -> Int32]
+}
+
+implements MapHolder {
+    fn count(self: ref mut) -> USize {
+        return self.m.len()
+    }
+
+    fn has(self: ref mut, k: Int32) -> Bool {
+        return self.m.contains(ref k)
+    }
+
+    fn get(self: ref mut, k: Int32)
+        -> Maybe[ref fn() -> Int32] {
+        return self.m.get(ref k)
+    }
+
+    fn slot(self: ref mut, k: Int32)
+        -> Maybe[ref mut fn() -> Int32] {
+        return self.m.get_mut(ref k)
+    }
+
+    fn take(self: ref mut, k: Int32)
+        -> Maybe[fn() -> Int32] {
+        return self.m.remove(ref k)
+    }
+}
+
+shape ArenaHolder {
+    a: Arena[fn() -> Int32]
+}
+
+implements ArenaHolder {
+    fn get(self: ref mut, id: Id[fn() -> Int32])
+        -> Result[ref fn() -> Int32, ArenaError] {
+        return self.a.try_get(id)
+    }
+}
+
+shape QueueHolder {
+    q: Queue[fn() -> Int32]
+}
+
+implements QueueHolder {
+    fn count(self: ref mut) -> USize {
+        return self.q.len()
+    }
+
+    fn take(self: ref mut) -> Maybe[fn() -> Int32] {
+        return self.q.pop()
+    }
+}
+
+fn main() -> Int32 {
+    // Inherent own-field Span[fn]: store a closure
+    // capturing an outside owner through the view,
+    // call it through the field, then change the
+    // owner after the last call.
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var h = FnHolder { fs: vec[|| 9], xs: vec[7] }
+    println(h.count())
+    println(h.empty())
+    println(h.room() >= 1)
+    var v = h.view()
+    v[0] = f
+    println(h.fs[0]())
+
+    // Plain holder parameter and nested/Array fields.
+    var v2 = holder_view(ref mut h)
+    println(v2[0]())
+    println(h.xs[0])
+    a.push(4)
+    println(a[3])
+    var outer = Outer { inner: Inner { fs: vec[|| 8] } }
+    var v3 = outer.view()
+    v3[0] = || 6
+    println(outer.inner.fs[0]())
+    var array_holder = ArrayHolder { fs: [|| 5, || 4] }
+    var v4 = array_holder.view()
+    v4[1] = || 3
+    println(array_holder.fs[1]())
+
+    // Pop hands the element back with its provenance:
+    // call it, then the captured owner may change.
+    var b = vec[10, 20]
+    val sb = b.span()
+    val g = move || sb[1]
+    var h2 = FnHolder { fs: vec[|| 9], xs: vec[1] }
+    h2.fs.push(g)
+    var popped = h2.take()
+    pick popped {
+        Some(p) { println(p()) }
+        None { println(0) }
+    }
+    println(h2.xs[0])
+    b.push(30)
+    println(b[2])
+
+    // Map own field: read, call through get_mut,
+    // remove and call the handed-back element.
+    var mh = MapHolder { m: map { 1: || 9 } }
+    println(mh.count())
+    println(mh.has(1))
+    var slot = mh.slot(1)
+    pick slot {
+        Some(g3) { println(g3()) }
+        None { println(0) }
+    }
+    var got = mh.get(1)
+    pick got {
+        Some(g2) { println(g2()) }
+        None { println(0) }
+    }
+    var removed = mh.take(1)
+    pick removed {
+        Some(g4) { println(g4()) }
+        None { println(0) }
+    }
+    println(mh.count())
+
+    // Arena try_get and Queue pop over own fields.
+    var ah = ArenaHolder {
+        a: Arena[fn() -> Int32].new()
+    }
+    val id = ah.a.alloc(|| 12)
+    var arena_got = ah.get(id)
+    pick arena_got {
+        Ok(g5) { println(g5()) }
+        Fail(_) { println(0) }
+    }
+    var qh = QueueHolder {
+        q: Queue[fn() -> Int32].default()
+    }
+    qh.q.push(|| 13)
+    println(qh.count())
+    var queued = qh.take()
+    pick queued {
+        Some(g6) { println(g6()) }
+        None { println(0) }
+    }
+    return 0
+}

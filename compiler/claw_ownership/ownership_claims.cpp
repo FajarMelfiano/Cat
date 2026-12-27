@@ -151,6 +151,15 @@ struct ClaimEnv {
     // claim; nullopt is unknown.
     PersistentEnvMap<std::optional<std::set<std::string>>>
         views;
+    // View binding -> source place roots it may write
+    // through (a Span derived from a parameter
+    // container, an alias of one, or a dispatch return
+    // over one): an element store through the view is
+    // a store into those places. (Integrasi41 audit:
+    // without the alias the stored claimer summary
+    // landed on the local view binding and the caller
+    // container never learned it claims.)
+    std::map<std::string, std::set<std::string>> aliases;
 };
 
 namespace {
@@ -254,6 +263,10 @@ mergeEnvInto(ClaimEnv& target, const ClaimEnv& source) {
                 std::optional<std::set<std::string>>(
                     std::move(merged)));
         }
+    }
+    for (const auto& [name, roots] : source.aliases) {
+        target.aliases[name].insert(roots.begin(),
+                                    roots.end());
     }
     return changed;
 }
@@ -2406,6 +2419,93 @@ void OwnershipChecker::claimEnvBlock(
         if (valueType.isView() || isBorrowCarrierType(valueType)) {
             env.views[name] = viewClaimsIn(value, env, depth + 1);
         }
+        if (valueType.name == "Span" ||
+            valueType.viewKind == "ref mut") {
+            std::set<std::string> roots;
+            const std::function<void(const Expr*)> collect =
+                [&](const Expr* expr) {
+                    if (!expr) {
+                        return;
+                    }
+                    if (const auto* ident =
+                            dynamic_cast<const IdentExpr*>(
+                                expr)) {
+                        const auto found =
+                            env.aliases.find(ident->name);
+                        if (found != env.aliases.end()) {
+                            roots.insert(found->second.begin(),
+                                         found->second.end());
+                        } else {
+                            roots.insert(ident->name);
+                        }
+                        return;
+                    }
+                    if (const auto* borrow =
+                            dynamic_cast<const BorrowExpr*>(
+                                expr)) {
+                        collect(borrow->target.get());
+                        return;
+                    }
+                    if (const auto* member =
+                            dynamic_cast<const MemberExpr*>(
+                                expr)) {
+                        collect(member->object.get());
+                        return;
+                    }
+                    if (const auto* index =
+                            dynamic_cast<const IndexExpr*>(
+                                expr)) {
+                        collect(index->object.get());
+                        return;
+                    }
+                    if (const auto* call =
+                            dynamic_cast<const CallExpr*>(
+                                expr)) {
+                        if (const auto* member =
+                                dynamic_cast<const MemberExpr*>(
+                                    call->callee.get())) {
+                            collect(member->object.get());
+                        }
+                        for (const auto& arg : call->args) {
+                            const ResolvedType argType =
+                                typeOfExpr(arg.get());
+                            if (argType.viewKind ==
+                                    "ref mut" ||
+                                argType.name == "Span" ||
+                                isContainerReceiverName(
+                                    argType.name)) {
+                                collect(arg.get());
+                            }
+                        }
+                        return;
+                    }
+                    if (const auto* ifExpr =
+                            dynamic_cast<const IfExpr*>(
+                                expr)) {
+                        collect(branchTail(
+                            ifExpr->thenBlock.get()));
+                        collect(branchTail(
+                            ifExpr->elseBlock.get()));
+                        return;
+                    }
+                    if (const auto* pick =
+                            dynamic_cast<const PickExpr*>(
+                                expr)) {
+                        for (const PickBranch& branch :
+                             pick->branches) {
+                            collect(branchTail(
+                                branch.body.get()));
+                        }
+                        return;
+                    }
+                };
+            collect(value);
+            roots.erase(name);
+            if (!roots.empty()) {
+                env.aliases[name].insert(roots.begin(),
+                                         roots.end());
+            }
+        }
     };
     const auto recordReturn = [&](const Expr* value) {
         if (!value) {
@@ -2475,13 +2575,25 @@ void OwnershipChecker::claimEnvBlock(
                         claimSummaryIn(assign->value.get(), env,
                                        depth + 1),
                         path);
-                    const auto* existing =
-                        env.values.find(rootIdent->name);
-                    if (existing &&
-                        existing->has_value()) {
-                        unionClaimSummary(stored, **existing);
+                    std::set<std::string> targets{
+                        rootIdent->name};
+                    const auto alias =
+                        env.aliases.find(rootIdent->name);
+                    if (alias != env.aliases.end()) {
+                        targets.insert(alias->second.begin(),
+                                       alias->second.end());
                     }
-                    env.values[rootIdent->name] = std::move(stored);
+                    for (const std::string& target : targets) {
+                        Summary joined = stored;
+                        const auto* existing =
+                            env.values.find(target);
+                        if (existing &&
+                            existing->has_value()) {
+                            unionClaimSummary(joined,
+                                              **existing);
+                        }
+                        env.values[target] = std::move(joined);
+                    }
                 }
             }
         } else if (const auto* ret =

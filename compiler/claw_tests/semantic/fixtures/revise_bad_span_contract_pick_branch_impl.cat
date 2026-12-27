@@ -1,0 +1,21 @@
+// Integrasi41 audit: same proof hole through a
+// statement-`pick` branch (and a nested statement
+// `if` inside an expression branch): the shared
+// return must break the contract proof, CAT0109.
+contract Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool)
+        -> ref mut Span[Int32]
+}
+shape Holder { xs: Vec[Int32] }
+implements Holder with Viewer {
+    fn view(self: ref mut, other: ref Vec[Int32], first: Bool)
+        -> ref mut Span[Int32] {
+        val m: Maybe[Int32] = if first { Some(1) } else { None }
+        pick m {
+            Some(n) { return other.span() }
+            None { println(0) }
+        }
+        return self.xs.span()
+    }
+}
+fn main() -> Int32 { return 0 }

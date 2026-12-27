@@ -1,0 +1,21 @@
+// Integrasi41: deriving a writable Span[fn] from a
+// method's own field is exact, but changing the
+// owner while that Span is still alive stays
+// CAT0202.
+shape FnHolder {
+    fs: Vec[fn() -> Int32]
+}
+
+implements FnHolder {
+    fn view(self: ref mut) -> Span[fn() -> Int32] {
+        return self.fs.span()
+    }
+}
+
+fn main() -> Int32 {
+    var h = FnHolder { fs: vec[|| 9] }
+    var v = h.view()
+    h.fs.push(|| 8)
+    println(v[0]())
+    return 0
+}

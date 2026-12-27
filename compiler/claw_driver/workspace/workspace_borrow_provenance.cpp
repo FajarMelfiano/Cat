@@ -3475,8 +3475,59 @@ private:
             found->second.prov =
                 joinProvenance(found->second.prov, value);
         } else {
+            const std::set<size_t> rootSources =
+                found->second.prov.sources;
+            const bool rootUnknown =
+                found->second.prov.unknown;
             found->second.prov =
                 joinProvenance(found->second.prov, value);
+            // Storing through a local view binding
+            // (`var view = fs.span()` then `view[0] = f`,
+            // including an alias or branch-merged view)
+            // writes into the view's source place, not
+            // into a local container: when that source
+            // is a parameter, the store is a store
+            // effect of that parameter exactly as a
+            // direct `fs[0] = f` is. (Integrasi41 audit:
+            // recording only the local binding lost the
+            // caller's provenance/claim guard on the
+            // source container, so mutating the captured
+            // owner after the helper returned and then
+            // calling through the container read freed
+            // memory, and a stored claimer panicked
+            // `already taken` beside a live handle.)
+            const bool viewPlace =
+                found->second.typePattern.has_value() &&
+                (found->second.typePattern->name == "Span" ||
+                 found->second.typePattern->viewKind ==
+                     "ref mut" ||
+                 found->second.typePattern->viewKind ==
+                     "ref");
+            if (viewPlace) {
+                for (const size_t source : rootSources) {
+                    recordPairEscape(
+                        value, found->second.typePattern);
+                    auto& effect =
+                        currentStoreEffects[source];
+                    effect.sources.insert(
+                        value.sources.begin(),
+                        value.sources.end());
+                    effect.staticClaims.insert(
+                        value.staticClaims.begin(),
+                        value.staticClaims.end());
+                    for (auto& [name, slot] : env) {
+                        (void)name;
+                        if (slot.paramIndex.has_value() &&
+                            *slot.paramIndex == source) {
+                            slot.prov = joinProvenance(
+                                slot.prov, value);
+                        }
+                    }
+                }
+                if (rootUnknown) {
+                    currentStoreUnknown = true;
+                }
+            }
         }
     }
 

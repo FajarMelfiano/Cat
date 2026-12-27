@@ -1,0 +1,30 @@
+// Integrasi41: a get_mut view handed out of a
+// method's own Map field binds the owner; changing
+// the Map while that view is still alive stays
+// CAT0202.
+shape MapHolder {
+    m: Map[Int32, fn() -> Int32]
+}
+
+implements MapHolder {
+    fn slot(self: ref mut, k: Int32)
+        -> Maybe[ref mut fn() -> Int32] {
+        return self.m.get_mut(ref k)
+    }
+}
+
+fn main() -> Int32 {
+    var h = MapHolder { m: map { 1: || 9 } }
+    var slot = h.slot(1)
+    var one = 1
+    var removed = h.m.remove(ref one)
+    pick slot {
+        Some(g) { println(g()) }
+        None { println(0) }
+    }
+    pick removed {
+        Some(g) { println(g()) }
+        None { println(0) }
+    }
+    return 0
+}

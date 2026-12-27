@@ -1,0 +1,23 @@
+// Integrasi41 audit: a helper storing a
+// provenance-carrying closure through a local
+// Span binding (`var view = fs.span()` then
+// `view[0] = f`) stores into the caller's container
+// exactly as a direct index store does, so mutating
+// the captured source while the container may still
+// be called stays CAT0202. Before the fix this
+// passed check/build/validate/llvm and the call
+// read freed memory.
+fn poke(fs: ref mut Vec[fn() -> Int32], f: fn() -> Int32) {
+    var view = fs.span()
+    view[0] = f
+}
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[|| 9]
+    poke(ref mut fs, f)
+    a.push(4)
+    println(fs[0]())
+    return 0
+}

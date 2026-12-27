@@ -1,0 +1,20 @@
+// Integrasi41: two live writable Span[fn] views of
+// the same own field stay CAT0202.
+shape FnHolder {
+    fs: Vec[fn() -> Int32]
+}
+
+implements FnHolder {
+    fn view(self: ref mut) -> Span[fn() -> Int32] {
+        return self.fs.span()
+    }
+}
+
+fn main() -> Int32 {
+    var h = FnHolder { fs: vec[|| 9] }
+    var first = h.view()
+    var second = h.view()
+    first[0] = || 8
+    println(second[0]())
+    return 0
+}
