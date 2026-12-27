@@ -572,7 +572,10 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
         const auto acquireSelfGuard =
             [&](Expr* target,
                 const std::set<std::vector<std::string>>&
-                    paths) {
+                    paths,
+                const std::optional<
+                    std::set<std::vector<std::string>>>&
+                    placePaths) {
                 const IdentExpr* rootIdent =
                     target ? rootIdentOf(target) : nullptr;
                 if (!rootIdent || paths.empty()) {
@@ -600,22 +603,56 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                     }
                     const bool directRoot =
                         targetName == rootIdent->name;
+                    // Exact slots the stored closure may
+                    // land in, inside this root: the target
+                    // place path plus each summary place.
+                    // Unknown/empty summary places, and an
+                    // alias target, keep one whole-root
+                    // token with no named slot.
+                    std::vector<std::optional<
+                        std::vector<std::string>>>
+                        slots;
+                    if (directRoot && placePaths.has_value() &&
+                        !placePaths->empty()) {
+                        for (const auto& place :
+                             *placePaths) {
+                            std::vector<std::string> full =
+                                placePathOf(target);
+                            full.insert(full.end(),
+                                        place.begin(),
+                                        place.end());
+                            slots.push_back(
+                                std::move(full));
+                        }
+                    } else {
+                        slots.push_back(std::nullopt);
+                    }
                     for (const auto& path : paths) {
-                        BorrowToken token;
-                        token.rootName = targetName;
-                        // Through an alias the exact place
-                        // inside the ultimate root is not
-                        // named here; guard the whole root.
-                        token.accessPath =
-                            directRoot
-                                ? path
-                                : std::vector<std::string>{};
-                        token.viewKind = "ref";
-                        token.rootBindingIdentity =
-                            targetIt->second.bindingIdentity;
-                        token.borrowId = nextBorrowId++;
-                        token.carrierBindingKey = targetKey;
-                        acquireBorrowToken(token, call);
+                        for (const auto& slot : slots) {
+                            BorrowToken token;
+                            token.rootName = targetName;
+                            // Through an alias the exact
+                            // place inside the ultimate root
+                            // is not named here; guard the
+                            // whole root.
+                            token.accessPath =
+                                directRoot
+                                    ? path
+                                    : std::vector<
+                                          std::string>{};
+                            token.viewKind = "ref";
+                            token.rootBindingIdentity =
+                                targetIt->second
+                                    .bindingIdentity;
+                            token.borrowId =
+                                nextBorrowId++;
+                            token.carrierBindingKey =
+                                targetKey;
+                            token.selfGuard = true;
+                            hasSelfGuardTokens = true;
+                            token.carrierAccessPath = slot;
+                            acquireBorrowToken(token, call);
+                        }
                     }
                 }
             };
@@ -664,7 +701,8 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                                     path.end());
                         selfPaths.insert(std::move(full));
                     }
-                    acquireSelfGuard(target, selfPaths);
+                    acquireSelfGuard(target, selfPaths,
+                                     effect.placePaths);
                 }
                 for (const size_t sourceParam : effect.sources) {
                     Expr* source = inputExpr(sourceParam);
@@ -704,7 +742,8 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                             selfPaths.insert(
                                 std::move(full));
                         }
-                        acquireSelfGuard(target, selfPaths);
+                        acquireSelfGuard(target, selfPaths,
+                                     effect.placePaths);
                         if (sourceParam == targetParam) {
                             continue;
                         }

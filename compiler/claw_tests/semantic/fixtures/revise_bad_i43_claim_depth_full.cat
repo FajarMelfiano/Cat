@@ -1,0 +1,14 @@
+// Integrasi43: a 70-deep claiming closure invoked
+// fully beside a live handle claims the same Pool,
+// so it stays CAT0202 past the old cap of 64.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize {
+    var h = pool.take()
+    return h.len()
+}
+fn main() -> Int32 {
+    val f = || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || claim_len()
+    var p = pool.take()
+    println(f()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()() + p.len())
+    return 0
+}

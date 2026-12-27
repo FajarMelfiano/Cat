@@ -1,0 +1,6 @@
+import src.lib.{ make_holder, go }
+fn main() -> Int32 {
+    var h = make_holder()
+    println(go(ref mut h))
+    return 0
+}

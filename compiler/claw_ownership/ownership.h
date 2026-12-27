@@ -117,6 +117,24 @@ struct BorrowToken {
     // not. Excluded from operator== like the fields
     // above.
     bool storedElementGuard = false;
+    // A self-store guard (`h.arm()` installs a closure
+    // borrowing `h.xs` into `h.fs`): the token guards the
+    // borrowed sibling path (accessPath) and its carrier
+    // is the root binding itself. When the store summary
+    // named the exact slot the closure landed in,
+    // carrierAccessPath is that place inside the root
+    // (`fs[]`); the guard may then release once no later
+    // use touches that place or the whole root, even
+    // while a disjoint sibling is still used
+    // (call-then-push). Nullopt is an unnamed slot: the
+    // guard stays lexical on the whole root. Only a
+    // token whose carrier is the root binding itself may
+    // release this way; a clone on an alias/extraction
+    // carrier keeps its own liveness. Excluded from
+    // operator== like the fields above.
+    bool selfGuard = false;
+    std::optional<std::vector<std::string>>
+        carrierAccessPath;
 
     // Diagnostic metadata travels with the active token through branch snapshots.
     // It is deliberately excluded from semantic borrow identity.
@@ -1118,6 +1136,19 @@ struct CarrierLivenessEvent {
     CarrierEventKind kind = CarrierEventKind::Use;
     std::string bindingKey;
     CarrierContextChain context;
+    // Projection path of a use inside its root binding
+    // (`h.fs[0]` records `fs[]`, `h.xs` records `xs`);
+    // an empty path is a whole-root use. Only the
+    // self-guard release reads it: a use disjoint from
+    // the stored closure's slot does not keep that
+    // guard alive. Kill events carry no path.
+    std::vector<std::string> usePath;
+    // A builtin `len`/`is_empty`/`capacity` receiver
+    // read: it reads the container header only, never
+    // an element, so it does not keep a self-store
+    // guard on a slot inside that container alive.
+    // The carrier flow proof still counts it as a use.
+    bool metadataOnly = false;
 };
 
 // One return/stop/skip exit in a function body, with the same
@@ -1305,6 +1336,11 @@ private:
     // flow-proof results (below) are only reused under
     // the walker data they were proved with.
     size_t walkerGeneration = 0;
+    // Set when a self-store guard token is acquired in
+    // this body, so releaseDeadLexicalBorrows only scans
+    // active tokens for the self-guard release in bodies
+    // that have one. Cleared per body in collectLastUses.
+    bool hasSelfGuardTokens = false;
     std::vector<CarrierExitEvent> carrierExits;
     std::unordered_map<const void*, CarrierContextInfo> carrierContexts;
     std::unordered_map<const void*, CarrierAltGroup> carrierAltGroups;
@@ -2052,6 +2088,17 @@ private:
     // release a guard on, so the store stays escaping.
     std::vector<std::pair<std::string, std::string>>
     successorUltimateRoots(const IdentExpr* rootIdent) const;
+    // The same ultimate roots with the claim place path
+    // of the successor inside each root (`.fs`, `[]`):
+    // a store through a Span/get_mut carrier lands at
+    // that place of the ultimate container, and
+    // recording its claim summary at the carrier (or
+    // at the root with no path) lost/misplaced it so
+    // extraction through the container never saw it
+    // (integrasi43 audit).
+    std::vector<std::tuple<std::string, std::string,
+                           std::string>>
+    successorUltimatePlaces(const IdentExpr* rootIdent) const;
     void releaseClosureCaptureTokens(const std::string& carrierKey);
     // Record the source ids a set of ending capture tokens
     // was cloned from, so last-use release can tell the

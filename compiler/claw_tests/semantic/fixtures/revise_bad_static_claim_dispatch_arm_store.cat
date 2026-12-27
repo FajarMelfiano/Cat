@@ -1,0 +1,20 @@
+// Integrasi43 audit: an implementation creating a
+// claimer itself and storing it into its receiver
+// through bound dispatch claims beside a live
+// handle; no argument summary names that claim.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+shape Holder { fs: Vec[fn() -> USize] }
+contract Armer { fn arm(self: ref mut) }
+implements Holder with Armer {
+    fn arm(self: ref mut) { self.fs.push(|| claim_len()) }
+}
+fn run_arm[T](v: ref mut T) with T: Armer { v.arm() }
+fn main() -> Int32 {
+    var holder = Holder { fs: vec[] }
+    run_arm(ref mut holder)
+    var h = pool.take()
+    println(holder.fs[0]())
+    println(h.len())
+    return 0
+}

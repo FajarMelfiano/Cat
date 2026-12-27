@@ -1,0 +1,27 @@
+// Integrasi43 audit: a concrete helper around
+// generic bound dispatch arms the holder; the
+// exported summary must carry the store exactly as
+// the local form does.
+share shape Holder {
+    share fs: Vec[fn() -> Int32]
+    share xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+contract Armer { fn arm(self: ref mut) }
+implements Holder with Armer {
+    fn arm(self: ref mut) { self.fs.push(make(ref self.xs)) }
+}
+fn run_arm[T](v: ref mut T) with T: Armer { v.arm() }
+share fn helper(h: ref mut Holder) { run_arm(h) }
+share fn make_holder() -> Holder {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    helper(ref mut h)
+    return h
+}
+share fn go(h: ref mut Holder) -> Int32 {
+    scan i over 0..64 { h.xs.push(100 + i) }
+    return h.fs[0]()
+}

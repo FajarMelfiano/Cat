@@ -1,0 +1,28 @@
+contract Sink {
+    fn put(self: ref mut, f: fn() -> Int32) -> Int32
+}
+shape Storer {
+    fs: Vec[fn() -> Int32]
+}
+implements Storer with Sink {
+    fn put(self: ref mut, f: fn() -> Int32) -> Int32 {
+        self.fs.push(f)
+        return 1
+    }
+}
+fn go[T](t: ref mut T, f: fn() -> Int32) -> Int32 with T: Sink {
+    return t.put(f)
+}
+fn go2[T](t: ref mut T, f: fn() -> Int32) -> Int32 with T: Sink {
+    return go(ref mut t, f)
+}
+fn main() -> Int32 {
+    var xs = vec[7]
+    val s = xs.span()
+    val f = move || s[0]
+    var st = Storer { fs: vec[] }
+    println(go2(ref mut st, f))
+    xs.push(8)
+    println(st.fs[0]())
+    return 0
+}

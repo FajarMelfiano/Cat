@@ -55,6 +55,8 @@ void SemanticAnalyzer::analyzeFnDecl(FnDecl* fn, const std::string& receiverType
         currentLocalStoreSourceKeys;
     const auto previousLocalStoreForwards =
         currentLocalStoreForwards;
+    const auto previousLocalStorePlacePaths =
+        currentLocalStorePlacePaths;
     const auto previousReturnedLocalKeys =
         currentReturnedLocalKeys;
     const int previousRawDepth = rawDepth;
@@ -77,6 +79,7 @@ void SemanticAnalyzer::analyzeFnDecl(FnDecl* fn, const std::string& receiverType
     currentLocalStoreSources.clear();
     currentLocalStoreSourceKeys.clear();
     currentLocalStoreForwards.clear();
+    currentLocalStorePlacePaths.clear();
     currentReturnedLocalKeys.clear();
     rawDepth = 0;
     // Generic definition checking (PRD section 22 point 1): the
@@ -300,6 +303,8 @@ void SemanticAnalyzer::analyzeFnDecl(FnDecl* fn, const std::string& receiverType
             record.localSources = currentLocalStoreSources;
             record.localSourceKeys = currentLocalStoreSourceKeys;
             record.localForwards = currentLocalStoreForwards;
+            record.localPlacePaths =
+                currentLocalStorePlacePaths;
             record.returnedLocalKeys = currentReturnedLocalKeys;
             storeEffectEquations[signatureIt->second.identity] =
                 std::move(record);
@@ -359,6 +364,8 @@ void SemanticAnalyzer::analyzeFnDecl(FnDecl* fn, const std::string& receiverType
     currentLocalStoreSources = previousLocalStoreSources;
     currentLocalStoreSourceKeys = previousLocalStoreSourceKeys;
     currentLocalStoreForwards = previousLocalStoreForwards;
+    currentLocalStorePlacePaths =
+        previousLocalStorePlacePaths;
     currentReturnedLocalKeys = previousReturnedLocalKeys;
     rawDepth = previousRawDepth;
     exitSemanticScope();
