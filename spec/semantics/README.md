@@ -580,6 +580,16 @@ menyalin semantik bekunya; bila ada beda redaksi, PRD yang menang.
   `Float32`/`Float64`/`Float128` tidak punya `Hash`/`Equal` builtin dan
   bukan kunci: `Set[Float64]`/`Map[Float64, V]` ditolak di check
   bertutor kunci integer/teks atau bungkus bit pattern eksplisit.
+  Closure tidak pernah kunci (keputusan desain teratifikasi 27 Des
+  2026, opsi B): `fn(...)` tanpa `Hash`/`Equal` selamanya — identitas
+  code/environment tidak pernah identitas kunci — jadi
+  `Set[fn(...)]`/`Map[fn(...), V]` ditolak bernama `CAT0109` di semua
+  posisi kunci (literal, insert/contains/remove/get, bound generik
+  `fn`, field `fn` di `@derive(Hash, Equal)`) bertutor identitas
+  eksplisit: wrapper berfield `id` + closure dengan `Hash`/`Equal`
+  tulisan tangan atas `id` saja, atau `Map[Int32, fn(...)]`; closure
+  tetap nilai `Vec`/`Map` value/field shape
+  (`revise_closure_identity_wrapper_native.cat` exact).
 - **Derive dan manual.** Shape mendapat keduanya lewat
   `@derive(Hash, Equal)` (boleh sendiri-sendiri): setiap field dicek
   punya kontraknya, hash digabung menurut urutan deklarasi field,

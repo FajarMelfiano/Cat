@@ -1,6 +1,6 @@
 # Lampiran kanonik sintaks Cat (27 Des 2026)
 
-Basis: commit `4870b063` (lane false-reject integrasi 36 di atas integrasi 35; residual
+Basis: commit `79901801` (union integrasi 36 tiga lane + keputusan Set[fn] opsi B di atas integrasi 35; residual
 batch integrasi 34 di atasnya memperluas entri carrier closure
 tanpa entri/status baru: provenance parameter `fn` polos —
 closure yang meminjam owner tidak boleh dipasangkan dengan
@@ -356,7 +356,7 @@ keputusan desain teratifikasi 23 Des 2026), bentuk di luar irisan ditolak bernam
 
 Basis hitungan: entri tabel lampiran ini sendiri (satu entri = satu
 batas bentuk yang sumbernya menyebut statusnya), dihitung mekanis
-dari kolom Status di atas pada basis `4870b063` 27 Des 2026 —
+dari kolom Status di atas pada basis `79901801` 27 Des 2026 —
 197 entri 126N/6C/63R/2?; lane integrasi 35 memperluas
 cakupan entri yang sudah N/R tanpa entri/status/ledger
 baru; batch integrasi 34 dan
@@ -379,7 +379,7 @@ di bagian Delta status. Ini bukan hitungan 110 baris FFI maupun
 112 bentuk SFI seed, dan bukan ledger G2 (509 ID:
 101 `[diterima compiler]` / 284 `[diputuskan]` /
 124 `[diusulkan]`, dihitung ulang mekanis dari kolom Label baris
-tabel ledger pada basis `4870b063` 27 Des 2026, sama dengan
+tabel ledger pada basis `79901801` 27 Des 2026, sama dengan
 ringkasan ledger dan tidak berubah sejak Set/Map/Queue) —
 granularitas entri di sini dipilih per batas status, jadi
 persennya tidak boleh dibaca sebagai persen kelengkapan bahasa.
@@ -1446,9 +1446,10 @@ compiler tidak dijalankan lokal (bukti CI).
   (`revise_closure_successor_alias_native.cat` exact
   debug+release). Lane yang sama: `Anchor[fn() -> ref
   Pool]` payload owned exact (ekstraksi claim sekali,
-  dua claim hidup `CAT0202`), `Set[fn]` staged bernama
+  dua claim hidup `CAT0202`), `Set[fn]` ditolak bernama
   `CAT0109` bertutor wrapper identitas eksplisit
-  (identitas closure sebagai kunci belum diputuskan),
+  (closure tidak pernah kunci, keputusan teratifikasi
+  27 Des 2026 opsi B),
   maker+hasil dalam satu tuple/shape exact bersama,
   destructure pasangan itu ditolak bernama dan
   destructure tuple closure biasa mengadopsi guard
@@ -1468,7 +1469,9 @@ compiler tidak dijalankan lokal (bukti CI).
   Mutasi-lalu-call, consume maker pindahan, pindah
   ke scope lebih sempit, pasangan maker/result, dan
   pasangan parameter tak terbukti tetap `CAT0202`;
-  `Set[fn]` tetap staged `CAT0109`
+  `Set[fn]`/`Map[fn, V]` ditolak final `CAT0109`
+  (tidak pernah kunci; wrapper `id` exact
+  `revise_closure_identity_wrapper_native.cat`)
   (`revise_closure_successor_call_span_native.cat`,
   `revise_closure_maker_move_native.cat`,
   `revise_tuple_destructure_independent_native.cat`

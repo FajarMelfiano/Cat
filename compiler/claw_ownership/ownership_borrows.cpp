@@ -2763,8 +2763,13 @@ bool OwnershipChecker::tupleReturnBodyProvenIndependent(
             }
             const FunctionSignature* signature =
                 resolveCallSignature(call->callee.get());
+            // The method signature is returned by value:
+            // keep the optional alive in this scope, or
+            // `signature` dangles past the if block
+            // (stack-use-after-scope under ASan).
+            std::optional<MethodSignature> methodSignature;
             if (!signature) {
-                const auto methodSignature =
+                methodSignature =
                     resolveMethodSignature(call->callee.get());
                 if (methodSignature.has_value()) {
                     signature = &methodSignature->function;
@@ -3103,8 +3108,12 @@ bool OwnershipChecker::callReturnsProvenIndependentTuple(
     }
     const FunctionSignature* signature =
         resolveCallSignature(call->callee.get());
+    // Keep the by-value method signature alive in this
+    // scope (see valueProven above): pointing into an
+    // optional local to the if block dangles.
+    std::optional<MethodSignature> methodSignature;
     if (!signature) {
-        const auto methodSignature =
+        methodSignature =
             resolveMethodSignature(call->callee.get());
         if (methodSignature.has_value()) {
             signature = &methodSignature->function;

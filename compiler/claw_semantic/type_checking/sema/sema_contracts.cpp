@@ -73,22 +73,25 @@ std::string hashEqualTutorHint(const ResolvedType& type,
                ": Equal`, so the definition is checked against it.";
     }
     if (type.name == "Fn") {
-        // Staged by name, not a missing user implementation:
-        // whether two closures are ever the same key (code
-        // identity, environment identity, or never) is not
-        // decided, and neither `@derive` nor a hand-written
-        // `implements` can fix it -- the type and the
+        // Final by design (ratified 2026-12-27), not a
+        // missing user implementation and not staged: a
+        // closure is never a key, so neither code identity
+        // nor environment identity is ever the key identity,
+        // and neither `@derive` nor a hand-written
+        // `implements` can change that -- the type and the
         // contract are both builtin, so the orphan rule
-        // rejects the block. The tutor names the surface
-        // that exists today: an explicit identity field.
-        return " Hint: a closure has no `" + contract +
-               "` yet: whether two closures are the same key "
-               "is not decided, so `Set[fn(...)]` and "
-               "`Map[fn(...), V]` are staged. Wrap the closure "
-               "in your own shape with an explicit identity "
-               "field and implement `Hash` and `Equal` by hand "
-               "on that field, or key a `Map` by integer/text "
-               "and keep the closures as its values.";
+        // rejects the block. Identity is the programmer's
+        // explicit choice: an id field on a wrapper shape,
+        // or an id key with the closure as the value.
+        return " Hint: a closure is never a key by design: "
+               "it has no `" + contract +
+               "`, so `Set[fn(...)]` and `Map[fn(...), V]` "
+               "are rejected. Give the closure an explicit "
+               "identity instead: wrap it in your own shape "
+               "with an `id` field and implement `Hash` and "
+               "`Equal` by hand on that field only, or key a "
+               "`Map` by that id (`Map[Int32, fn(...)]`) and "
+               "keep the closures as values.";
     }
     // Builtin composite/collection types carry no Hash/Equal of
     // their own and cannot derive one: the tutor must not send the

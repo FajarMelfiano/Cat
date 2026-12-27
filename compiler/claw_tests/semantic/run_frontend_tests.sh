@@ -4356,8 +4356,11 @@ run_check_fail "closure param store successor mutate" \
 # mutate-then-call and a parameter-rooted alias stay
 # CAT0202. Anchor[fn() -> ref Pool] is an owned payload
 # (native fixture) with extraction claiming exactly
-# once. Set[fn] stays staged by name with an honest
-# tutor. Maker+result tuple/shape transfers together
+# once. A closure is never a Set/Map key by design
+# (ratified 2026-12-27): Set[fn]/Map[fn, V] reject
+# CAT0109 with the explicit-identity tutor, and the
+# wrapper/id-key form is exact (native fixture).
+# Maker+result tuple/shape transfers together
 # (native fixture); mutate-then-call, destructuring the
 # pair apart, and mutating before a destructured
 # closure call stay CAT0202.
@@ -4374,9 +4377,20 @@ run_check_pass "anchor fn ref payload" \
 run_check_fail "anchor fn ref claim twice" \
   "$FIXTURE_DIR/revise_bad_anchor_fn_ref_claim_twice.cat" \
   "error[CAT0202]"
-run_check_fail "set fn key staged" \
+run_check_fail "set fn key never by design" \
   "$FIXTURE_DIR/revise_bad_set_fn_key.cat" \
-  "whether two closures are the same key is not decided"
+  "a closure is never a key by design"
+run_check_fail "map fn key never by design" \
+  "$FIXTURE_DIR/revise_bad_map_fn_key.cat" \
+  "a closure is never a key by design"
+run_check_fail "generic fn key bound never by design" \
+  "$FIXTURE_DIR/revise_bad_generic_fn_key_bound.cat" \
+  "a closure is never a key by design"
+run_check_fail "shape derive fn field key never by design" \
+  "$FIXTURE_DIR/revise_bad_shape_derive_fn_field_key.cat" \
+  "a closure is never a key by design"
+run_check_pass "closure identity wrapper" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_identity_wrapper_native.cat"
 run_check_pass "closure maker tuple together" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_closure_maker_tuple_native.cat"
 run_check_fail "closure maker tuple mutate then call" \
@@ -4430,6 +4444,9 @@ run_check_fail "tuple destructure independent mutate then call" \
   "error[CAT0202]"
 run_check_fail "tuple destructure param pair" \
   "$FIXTURE_DIR/revise_bad_tuple_destructure_param_pair.cat" \
+  "Cannot destructure a maker and its result apart"
+run_check_fail "tuple destructure branch mixed pair" \
+  "$FIXTURE_DIR/revise_bad_tuple_destructure_branch_mixed.cat" \
   "Cannot destructure a maker and its result apart"
 run_check_fail "vec ref pool payload" \
   "$FIXTURE_DIR/revise_bad_vec_ref_pool_payload.cat" \

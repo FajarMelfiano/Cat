@@ -1613,6 +1613,15 @@ ADMITTED = {
         FIXTURES / "revise_tuple_destructure_independent_native.cat",
         "1\n2\n4\n1\n2\n5\n1\n2\n6\n4\n5\n7\n"
         "true\ntrue\ntrue\nx\n"),
+    # Ratified 2026-12-27: a closure is never a Set/Map
+    # key; identity is explicit. A wrapper shape keys on
+    # its id field alone (hand-written Hash/Equal, equal
+    # id keeps the first closure), Map[Int32, fn] and
+    # Vec[fn] keep closures as values, exact both modes.
+    "closure-identity-wrapper-native": (
+        FIXTURES / "revise_closure_identity_wrapper_native.cat",
+        "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"
+        "true\n2\n20\ntrue\n20\n1\n7\n8\n"),
     # Audit integrasi33 P3: Vec[fn() -> ref Pool] is a
     # legal declaration and a fn() -> ref mut Pool grabber
     # pushes/binds through the shared signature, exact in

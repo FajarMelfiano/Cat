@@ -1,0 +1,60 @@
+// Explicit identity wrapper: the id field alone is the
+// key identity (hand-written Hash/Equal), the closure
+// stays a plain value. Duplicate id keeps the first
+// closure; Map[id, fn] and Vec[fn] hold closures as
+// values.
+shape Handler {
+    id: Int32
+    run: fn() -> Int32
+}
+
+implements Handler with Hash {
+    fn hash(self: ref) -> UInt64 {
+        return 7
+    }
+}
+
+implements Handler with Equal {
+    fn equal(self: ref, other: ref Handler) -> Bool {
+        return self.id == other.id
+    }
+}
+
+fn main() -> Int32 {
+    var handlers = set(
+        Handler { id: 1, run: || 10 },
+        Handler { id: 2, run: || 20 },
+        Handler { id: 1, run: || 99 })
+    println(handlers.len())
+    println(handlers.insert(Handler { id: 2, run: || 98 }))
+    println(handlers.insert(Handler { id: 3, run: || 30 }))
+    val probe = Handler { id: 2, run: || 0 }
+    println(handlers.contains(ref probe))
+    scan handler over handlers {
+        println(handler.id)
+        println(handler.run())
+    }
+    println(handlers.remove(ref probe))
+    println(handlers.len())
+
+    var by_id: Map[Int32, fn() -> Int32] =
+        map{1: || 10, 2: || 20}
+    val key = 2
+    val found = by_id.get(ref key)
+    pick found {
+        Some(run) { println(run()) }
+        None { println(0) }
+    }
+    println(by_id.contains(ref key))
+    val removed = by_id.remove(ref key)
+    pick removed {
+        Some(run) { println(run()) }
+        None { println(0) }
+    }
+    println(by_id.len())
+
+    var callbacks: Vec[fn() -> Int32] = vec[|| 7, || 8]
+    println(callbacks[0]())
+    println(callbacks[1]())
+    return 0
+}

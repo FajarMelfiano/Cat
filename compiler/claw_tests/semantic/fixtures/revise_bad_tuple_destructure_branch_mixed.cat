@@ -1,0 +1,20 @@
+// A tuple proven independent on one branch and a
+// maker/result pair on the other is not proven after
+// the join: destructuring it apart stays rejected by
+// name (the branch join ANDs the independence proof).
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    var p = (|| || true, || false)
+    if text.as_str() == "abcd" {
+        val m = move || make_show(ref text)
+        val f = m()
+        p = (m, f)
+    }
+    val (m2, f2) = p
+    println(f2())
+    println(m2()())
+    return 0
+}
