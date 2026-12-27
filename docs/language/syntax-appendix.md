@@ -1,6 +1,6 @@
 # Lampiran kanonik sintaks Cat (27 Des 2026)
 
-Basis: commit `c15bf348` (lane integrasi 40 Span contract: ejaan `ref mut Span[T]` khusus contract opsi A 27 Des 2026, satu entri N baru kelompok 7; union integrasi 39 tiga lane memperluas entri tuple closure/dispatch tanpa entri/status baru; integrasi 36 + keputusan Set[fn] opsi B di bawahnya; residual
+Basis: commit `76193a06` (union integrasi 40 lima lane; lane Span contract: ejaan `ref mut Span[T]` khusus contract opsi A 27 Des 2026, satu entri N baru kelompok 7; union integrasi 39 tiga lane memperluas entri tuple closure/dispatch tanpa entri/status baru; integrasi 36 + keputusan Set[fn] opsi B di bawahnya; residual
 batch integrasi 34 di atasnya memperluas entri carrier closure
 tanpa entri/status baru: provenance parameter `fn` polos —
 closure yang meminjam owner tidak boleh dipasangkan dengan
@@ -357,7 +357,7 @@ keputusan desain teratifikasi 23 Des 2026), bentuk di luar irisan ditolak bernam
 
 Basis hitungan: entri tabel lampiran ini sendiri (satu entri = satu
 batas bentuk yang sumbernya menyebut statusnya), dihitung mekanis
-dari kolom Status di atas pada basis `c15bf348` 27 Des 2026 —
+dari kolom Status di atas pada basis `76193a06` 27 Des 2026 —
 198 entri 127N/6C/63R/2?; lane integrasi 40 menambah
 satu entri N kelompok 7 (ejaan contract `ref mut Span[T]`);
 lane integrasi 35 memperluas
@@ -382,7 +382,7 @@ di bagian Delta status. Ini bukan hitungan 110 baris FFI maupun
 112 bentuk SFI seed, dan bukan ledger G2 (509 ID:
 101 `[diterima compiler]` / 284 `[diputuskan]` /
 124 `[diusulkan]`, dihitung ulang mekanis dari kolom Label baris
-tabel ledger pada basis `c15bf348` 27 Des 2026, sama dengan
+tabel ledger pada basis `76193a06` 27 Des 2026, sama dengan
 ringkasan ledger dan tidak berubah sejak Set/Map/Queue) —
 granularitas entri di sini dipilih per batas status, jadi
 persennya tidak boleh dibaca sebagai persen kelengkapan bahasa.

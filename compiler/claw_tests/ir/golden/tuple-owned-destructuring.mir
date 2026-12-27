@@ -104,10 +104,7 @@ mir.fn keep_after_pick() -> Int32 [scalar] [abi=claw link=internal symbol=revise
     %t2 = field pair.0 : Anchor[Int32]
     %t3 = call %t2.get() : ref Int32 [builtin=Anchor.get]
     call println(%t3) : Unit
-    %t4 = field pair.0 : Anchor[Int32]
-    drop %t4 : Anchor[Int32]
-    %t5 = field pair.1 : Anchor[Int32]
-    drop %t5 : Anchor[Int32]
+    drop pair : Tuple[Anchor[Int32], Anchor[Int32]]
     return result : Int32
 mir.fn transfer_into_tuple() -> Unit [void] [abi=claw link=internal symbol=revise_tuple_owned_destructuring::transfer_into_tuple ffi=false]
   block entry:
@@ -122,10 +119,7 @@ mir.fn transfer_into_tuple() -> Unit [void] [abi=claw link=internal symbol=revis
     %t3 = field pair.1 : Anchor[Int32]
     %t4 = call %t3.get() : ref Int32 [builtin=Anchor.get]
     call println(%t4) : Unit
-    %t5 = field pair.0 : Anchor[Int32]
-    drop %t5 : Anchor[Int32]
-    %t6 = field pair.1 : Anchor[Int32]
-    drop %t6 : Anchor[Int32]
+    drop pair : Tuple[Anchor[Int32], Anchor[Int32]]
     return unit : Unit
 mir.fn drop_nested_tuple() -> Unit [void] [abi=claw link=internal symbol=revise_tuple_owned_destructuring::drop_nested_tuple ffi=false]
   block entry:
@@ -146,10 +140,7 @@ mir.fn drop_nested_tuple() -> Unit [void] [abi=claw link=internal symbol=revise_
     %t7 = field nested.0 : Anchor[Int32]
     %t8 = call %t7.get() : ref Int32 [builtin=Anchor.get]
     val _: ref Int32 = %t8
-    %t9 = field nested.0 : Anchor[Int32]
-    drop %t9 : Anchor[Int32]
-    %t10 = field nested.1 : Anchor[Int32]
-    drop %t10 : Anchor[Int32]
+    drop nested : Tuple[Anchor[Int32], Anchor[Int32]]
 mir.fn main() -> Unit [void] [abi=claw link=internal symbol=revise_tuple_owned_destructuring::main ffi=false]
   block entry:
     %t0 = call make_pair() : Tuple[Anchor[Int32], Anchor[Int32]]
