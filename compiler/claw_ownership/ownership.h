@@ -132,7 +132,12 @@ struct BorrowToken {
 class BorrowTokenList {
     struct Node {
         size_t key = 0;
-        BorrowToken token;
+        // Shared so path-copying a node (insert/erase/
+        // rotate) copies one pointer instead of the
+        // token's strings: an owner borrowed by one
+        // carrier per nesting level pushes/erases through
+        // O(log depth) copied nodes per level.
+        std::shared_ptr<const BorrowToken> token;
         uint64_t priority = 0;
         std::shared_ptr<const Node> left;
         std::shared_ptr<const Node> right;
@@ -152,8 +157,10 @@ class BorrowTokenList {
     static size_t sizeOf(const NodePtr& node) {
         return node ? node->size : 0;
     }
-    static NodePtr makeNode(size_t key, BorrowToken token,
-                            NodePtr left, NodePtr right) {
+    static NodePtr makeNode(
+        size_t key,
+        std::shared_ptr<const BorrowToken> token,
+        NodePtr left, NodePtr right) {
         auto node = std::make_shared<Node>();
         node->key = key;
         node->token = std::move(token);
@@ -178,8 +185,9 @@ class BorrowTokenList {
                      right->left),
             right->right);
     }
-    static NodePtr insertRec(const NodePtr& node, size_t key,
-                             const BorrowToken& token) {
+    static NodePtr insertRec(
+        const NodePtr& node, size_t key,
+        const std::shared_ptr<const BorrowToken>& token) {
         if (!node) {
             return makeNode(key, token, nullptr, nullptr);
         }
@@ -244,17 +252,20 @@ class BorrowTokenList {
         }
         NodePtr left = updateRec(node->left, pred, update);
         NodePtr right = updateRec(node->right, pred, update);
-        if (!pred(node->token)) {
+        if (!pred(*node->token)) {
             if (left == node->left && right == node->right) {
                 return node;
             }
             return makeNode(node->key, node->token, left,
                             right);
         }
-        BorrowToken token = node->token;
+        BorrowToken token = *node->token;
         update(token);
-        return makeNode(node->key, std::move(token), left,
-                        right);
+        return makeNode(
+            node->key,
+            std::make_shared<const BorrowToken>(
+                std::move(token)),
+            left, right);
     }
     template <typename Fn>
     static void forEachRec(const NodePtr& node, const Fn& fn) {
@@ -262,7 +273,7 @@ class BorrowTokenList {
             return;
         }
         forEachRec(node->left, fn);
-        fn(node->key, node->token);
+        fn(node->key, *node->token);
         forEachRec(node->right, fn);
     }
 
@@ -280,14 +291,14 @@ public:
         while (node->left) {
             node = node->left.get();
         }
-        return node->token;
+        return *node->token;
     }
     const BorrowToken& back() const {
         const Node* node = root_.get();
         while (node->right) {
             node = node->right.get();
         }
-        return node->token;
+        return *node->token;
     }
 
     // In-order (acquisition order) forward iterator. The
@@ -318,10 +329,10 @@ public:
             descendLeft(std::move(root));
         }
         const BorrowToken& operator*() const {
-            return stack_.back()->token;
+            return *stack_.back()->token;
         }
         const BorrowToken* operator->() const {
-            return &stack_.back()->token;
+            return stack_.back()->token.get();
         }
         const_iterator& operator++() {
             NodePtr node = stack_.back();
@@ -345,10 +356,15 @@ public:
     const_iterator end() const { return const_iterator{}; }
 
     void push_back(const BorrowToken& token) {
-        root_ = insertRec(root_, nextKey_++, token);
+        root_ = insertRec(
+            root_, nextKey_++,
+            std::make_shared<const BorrowToken>(token));
     }
     void push_back(BorrowToken&& token) {
-        root_ = insertRec(root_, nextKey_++, token);
+        root_ = insertRec(
+            root_, nextKey_++,
+            std::make_shared<const BorrowToken>(
+                std::move(token)));
     }
     void clear() {
         root_.reset();
@@ -403,6 +419,93 @@ public:
         if (doomed.has_value()) {
             root_ = eraseRec(root_, *doomed);
         }
+    }
+
+    // In-order visit without the iterator's shared-node
+    // stack (each iterator step bumps refcounts along
+    // the descent): hot scans over an owner's O(depth)
+    // tokens use this instead of range-for.
+    template <typename Fn>
+    void forEachToken(const Fn& fn) const {
+        forEachRec(root_,
+                   [&](size_t, const BorrowToken& token) {
+                       fn(token);
+                   });
+    }
+
+    template <typename Pred>
+    bool anyToken(const Pred& pred) const {
+        const std::function<bool(const Node*)> walk =
+            [&](const Node* node) {
+                return node &&
+                       (walk(node->left.get()) ||
+                        pred(*node->token) ||
+                        walk(node->right.get()));
+            };
+        return walk(root_.get());
+    }
+
+    // Tokens of this list whose treap node is not shared
+    // with `other`, in acquisition order: the candidate
+    // set a join/coverage test must presence-check
+    // against `other`. A token in a shared subtree is
+    // literally in both lists, so it needs no test; at
+    // carrier-per-level nesting the candidate set is the
+    // one rebind token, where indexing every token of
+    // `other` into a hash set per nesting level was
+    // quadratic allocation traffic. The node-pointer
+    // table is one open-addressing allocation; the walk
+    // prunes at shared subtrees. Pointers stay valid
+    // while this list is alive.
+    void tokensNotSharedWith(
+        const BorrowTokenList& other,
+        std::vector<const BorrowToken*>& out) const {
+        if (!root_ || root_ == other.root_) {
+            return;
+        }
+        if (!other.root_) {
+            forEachToken(
+                [&](const BorrowToken& token) {
+                    out.push_back(&token);
+                });
+            return;
+        }
+        size_t capacity = 16;
+        while (capacity < other.size() * 2) {
+            capacity *= 2;
+        }
+        std::vector<const Node*> table(capacity, nullptr);
+        const size_t mask = capacity - 1;
+        const auto slotOf = [&](const Node* node) {
+            size_t hash = static_cast<size_t>(
+                reinterpret_cast<uintptr_t>(node) >> 4);
+            hash *= 0x9e3779b97f4a7c15ULL;
+            size_t slot = hash & mask;
+            while (table[slot] && table[slot] != node) {
+                slot = (slot + 1) & mask;
+            }
+            return slot;
+        };
+        const std::function<void(const Node*)> insertAll =
+            [&](const Node* node) {
+                if (!node) {
+                    return;
+                }
+                table[slotOf(node)] = node;
+                insertAll(node->left.get());
+                insertAll(node->right.get());
+            };
+        insertAll(other.root_.get());
+        const std::function<void(const Node*)> walk =
+            [&](const Node* node) {
+                if (!node || table[slotOf(node)] == node) {
+                    return;
+                }
+                walk(node->left.get());
+                out.push_back(node->token.get());
+                walk(node->right.get());
+            };
+        walk(root_.get());
     }
 };
 
@@ -594,14 +697,107 @@ struct CarrierNameInfo {
     size_t lastUseSequence = 0;
 };
 
+// A tracked binding's backend key / identity string,
+// shared copy-on-write in effect: branch/loop joins
+// snapshot every binding per nesting level, and these
+// two strings (both past SSO length) allocated on
+// every TrackedVar copy. The strings are never mutated
+// in place, only replaced, so sharing is exact.
+class SharedBindingString {
+    std::shared_ptr<const std::string> value_;
+
+    static std::shared_ptr<const std::string> emptyValue() {
+        static const auto shared =
+            std::make_shared<const std::string>();
+        return shared;
+    }
+
+public:
+    SharedBindingString() : value_(emptyValue()) {}
+    SharedBindingString(const std::string& value)
+        : value_(value.empty()
+                     ? emptyValue()
+                     : std::make_shared<const std::string>(
+                           value)) {}
+    SharedBindingString(std::string&& value)
+        : value_(value.empty()
+                     ? emptyValue()
+                     : std::make_shared<const std::string>(
+                           std::move(value))) {}
+    SharedBindingString& operator=(
+        const std::string& value) {
+        *this = SharedBindingString(value);
+        return *this;
+    }
+    SharedBindingString& operator=(std::string&& value) {
+        *this = SharedBindingString(std::move(value));
+        return *this;
+    }
+
+    operator const std::string&() const { return *value_; }
+    operator std::string_view() const { return *value_; }
+    const std::string& str() const { return *value_; }
+    bool empty() const { return value_->empty(); }
+    size_t size() const { return value_->size(); }
+    size_t rfind(const char* needle, size_t pos) const {
+        return value_->rfind(needle, pos);
+    }
+    std::string substr(size_t pos) const {
+        return value_->substr(pos);
+    }
+    bool operator==(
+        const SharedBindingString& other) const {
+        return value_ == other.value_ ||
+               *value_ == *other.value_;
+    }
+    bool operator!=(
+        const SharedBindingString& other) const {
+        return !(*this == other);
+    }
+    bool operator==(const std::string& other) const {
+        return *value_ == other;
+    }
+    bool operator!=(const std::string& other) const {
+        return *value_ != other;
+    }
+    bool operator==(std::string_view other) const {
+        return std::string_view(*value_) == other;
+    }
+    bool operator!=(std::string_view other) const {
+        return std::string_view(*value_) != other;
+    }
+};
+inline bool operator==(const std::string& left,
+                       const SharedBindingString& right) {
+    return right == left;
+}
+inline bool operator!=(const std::string& left,
+                       const SharedBindingString& right) {
+    return right != left;
+}
+inline std::string operator+(
+    const char* left, const SharedBindingString& right) {
+    return left + right.str();
+}
+inline std::string operator+(
+    const std::string& left,
+    const SharedBindingString& right) {
+    return left + right.str();
+}
+inline std::string operator+(
+    const SharedBindingString& left,
+    const std::string& right) {
+    return left.str() + right;
+}
+
 struct TrackedVar {
     SharedResolvedType type;
     bool isMutableStorage = false;
     StorageState storageState = StorageState::Initialized;
     BorrowTokenList activeBorrows;
     SharedLexicalBorrow lexicalBorrow;
-    std::string backendBindingKey;
-    std::string bindingIdentity;
+    SharedBindingString backendBindingKey;
+    SharedBindingString bindingIdentity;
     bool isStaticBorrow = false;
     // Inside a closure body, a capture binding is the closure's own
     // storage, reused on every call. Moving an owned capture (into a
@@ -657,12 +853,23 @@ struct TrackedVar {
     // This tuple binding's closure elements are proven
     // independent (no element borrows or shares another
     // element's environment), so destructuring it apart
-    // is exact. Proven at the binding from a literal, a
-    // call whose local body returns independent elements,
-    // or a copy/merge of proven tuples; a parameter or
-    // imported tuple stays unproven and its destructure
-    // stays rejected by name. Branch joins AND the proof.
+    // needs no sibling guard. Proven at the binding from
+    // a literal, a call whose body returns independent
+    // elements (local, or an imported maker's exported
+    // summary), or a copy/merge of proven tuples; an
+    // unproven tuple destructures under the sibling
+    // guard instead. Branch joins AND the proof.
     bool provenIndependentTuple = false;
+    // This plain-Span binding is proven writable: its
+    // value derives from a unique mutable source (a
+    // `ref mut` derivation, a call whose body proof
+    // carries across the boundary, a copy of a proven
+    // binding, a pick/try payload of a proven
+    // Maybe[Span]). The lexical token alone does not
+    // always carry the kind (a multi-candidate call
+    // result tags one token per candidate owner), so
+    // the proof rides the binding. Branch joins AND it.
+    bool provenWritableSpan = false;
 };
 
 struct ScopeBinding {
@@ -1035,6 +1242,42 @@ private:
         closurePairIndependentByName;
     void recordClosurePairIndependent(
         const std::string& name, const Expr* value);
+    // Proven writable plain-`Span` returns (see
+    // FunctionSignature::viewReturnProvenWritableSpan):
+    // a call to a local declaration whose every return
+    // path derives the Span from a unique mutable
+    // source, an imported declaration whose exported
+    // signature carries the proof, or a recorded closure
+    // literal with the same body proof. A shared-source
+    // Span, a contract dispatch, and a foreign call stay
+    // unproven and read-only.
+    bool callReturnsProvenWritableSpan(
+        const CallExpr* call) const;
+    bool spanReturnBodyProvenWritable(
+        const std::vector<
+            std::pair<std::string, std::string>>& params,
+        const Expr* bodyExpr, const BlockStmt* bodyBlock,
+        std::set<std::string>& visited) const;
+    // Identities of local declarations proven above,
+    // computed once per module so the last-use walker
+    // tracks a writable-Span successor alias exactly as
+    // the checker tags its guard.
+    std::unordered_set<std::string>
+        writableSpanIdentities;
+    void computeWritableSpanIdentities();
+    std::unordered_map<std::string, bool>
+        closureWritableSpanByName;
+    void recordClosureWritableSpan(
+        const std::string& name, const Expr* value);
+    // Whether this expression's plain-Span value is
+    // proven writable at this point (see
+    // TrackedVar::provenWritableSpan).
+    bool exprProvenWritableSpan(const Expr* expr) const;
+    // Recursion guard for the writable-Span body proof
+    // (a forwarding declaration that calls itself is
+    // unproven on the recursive path).
+    mutable std::set<std::string>
+        writableSpanAnalysisStack;
     void markSelfGuardedTransfer(Expr* value);
     bool consumeAggregateTransfer(const Expr* ident);
     // Stamp a fn-deep aggregate binding with a self guard
@@ -1662,7 +1905,8 @@ private:
         const std::string& scrutineeCarrierKey = {},
         bool borrowed = false,
         const FnClaimSummary* scrutineeSummary = nullptr,
-        const std::string& summaryPath = {});
+        const std::string& summaryPath = {},
+        bool scrutineeProvenWritableSpan = false);
     // True when any branch pattern binds a payload that borrows
     // the scrutinee's storage (an owned-containing payload bound
     // under a borrowed scrutinee, or a borrow-carrying payload):

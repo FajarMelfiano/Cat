@@ -1,0 +1,30 @@
+import src.lib.{ make_pair, view_of }
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+    val (f, g) = make_pair(ref a)
+    println(f())
+    println(g())
+    a.push(4)
+    println(a[3])
+
+    val s = a.span()
+    val h = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[|| 9]
+    var view = view_of(ref mut fs)
+    view[0] = h
+    fs.push(|| 7)
+    println(fs[0]())
+    a.push(5)
+    println(a[4])
+
+    // Proven independent: consuming one element before
+    // calling the other is exact, no sibling guard.
+    val (f2, g2) = make_pair(ref a)
+    var makers: Vec[fn() -> Int32] = vec[]
+    makers.push(f2)
+    println(g2())
+    println(makers[0]())
+    a.push(6)
+    println(a[5])
+    return 0
+}

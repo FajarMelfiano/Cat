@@ -5,10 +5,10 @@
 // call and a closure-literal maker), a copy of a proven
 // tuple, and two results of one external maker. Each
 // extracted binding adopts its own capture guard, so
-// the source releases at the last extracted call. A
-// maker/result pair and a parameter tuple stay
-// rejected by name (bad fixtures). Exact debug and
-// release.
+// the source releases at the last extracted call. An
+// unproven pair destructures under a sibling guard
+// instead (revise_tuple_destructure_unproven_native).
+// Exact debug and release.
 fn make_pair(a: ref Vec[Int32])
     -> (fn() -> Int32, fn() -> Int32) {
     val s1 = a.span()

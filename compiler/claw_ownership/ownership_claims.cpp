@@ -2,6 +2,7 @@
 
 #include "claw_semantic/type_checking/sema.h"
 #include "claw_frontend/ast/ast.h"
+#include "claw_ir/mir/analysis/persistent_state_map.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -22,13 +23,117 @@ using namespace ownership_detail;
 
 using Summary = FnClaimSummary;
 
+// Persistent claim environment map. Branch/loop
+// handling forks the env per nesting level, and an env
+// holding one entry per carrier made those forks (two
+// unordered_map copies, summaries and view sets
+// included), the full merge, and the baseline scan
+// quadratic in nesting depth; copy-on-write still
+// detached a full map copy on the first write in each
+// body. Entries now live in the same persistent
+// hash-array mapped trie the MIR gate uses, keyed by
+// an interned name slot: a fork is one root pointer,
+// a write path-copies O(log entries) trie nodes, and
+// writes record their slot so a merge back into the
+// parent touches only keys the branch actually
+// changed. That merge is exact because the parent
+// only ever grows by union (or poisons to nullopt)
+// through earlier branch merges while a fork is
+// alive, so an unchanged fork entry is already
+// contained in the parent entry it would union into.
+// Name interning is process-wide and append-only
+// (distinct identifiers in the program); the driver
+// runs checks on one worker thread.
+struct ClaimEnvNameTable {
+    std::unordered_map<std::string, size_t> slots;
+    std::vector<std::string> names;
+};
+inline ClaimEnvNameTable& claimEnvNameTable() {
+    static ClaimEnvNameTable table;
+    return table;
+}
+inline size_t claimEnvNameSlot(const std::string& name) {
+    ClaimEnvNameTable& table = claimEnvNameTable();
+    const auto found = table.slots.find(name);
+    if (found != table.slots.end()) {
+        return found->second;
+    }
+    const size_t slot = table.names.size();
+    table.slots.emplace(name, slot);
+    table.names.push_back(name);
+    return slot;
+}
+inline const std::string& claimEnvSlotName(size_t slot) {
+    return claimEnvNameTable().names[slot];
+}
+
+template <typename Value>
+class PersistentEnvMap {
+    using Map = mir_analysis::PersistentStateMap<
+        std::shared_ptr<const Value>>;
+    Map map_;
+    std::unordered_set<size_t> dirty_;
+
+public:
+    PersistentEnvMap() = default;
+    // A fork shares the trie and starts with no
+    // changes of its own to merge back.
+    PersistentEnvMap(const PersistentEnvMap& other)
+        : map_(other.map_) {}
+    PersistentEnvMap& operator=(
+        const PersistentEnvMap& other) {
+        if (this != &other) {
+            map_ = other.map_;
+            dirty_.clear();
+        }
+        return *this;
+    }
+    PersistentEnvMap(PersistentEnvMap&&) = default;
+    PersistentEnvMap& operator=(PersistentEnvMap&&) =
+        default;
+
+    bool empty() const { return map_.empty(); }
+    bool contains(const std::string& name) const {
+        return find(name) != nullptr;
+    }
+    const Value* find(const std::string& name) const {
+        const auto* stored =
+            map_.find(claimEnvNameSlot(name));
+        return stored ? stored->get() : nullptr;
+    }
+    const Value* findSlot(size_t slot) const {
+        const auto* stored = map_.find(slot);
+        return stored ? stored->get() : nullptr;
+    }
+    void set(const std::string& name, Value value) {
+        const size_t slot = claimEnvNameSlot(name);
+        map_ = map_.set(
+            slot,
+            std::make_shared<const Value>(std::move(value)));
+        dirty_.insert(slot);
+    }
+    struct AssignProxy {
+        PersistentEnvMap* map;
+        std::string name;
+        AssignProxy& operator=(Value value) {
+            map->set(name, std::move(value));
+            return *this;
+        }
+    };
+    AssignProxy operator[](const std::string& name) {
+        return AssignProxy{this, name};
+    }
+    const std::unordered_set<size_t>& dirtySlots() const {
+        return dirty_;
+    }
+};
+
 struct ClaimEnv {
     // Name -> summary; nullopt is unknown provenance.
-    std::unordered_map<std::string, std::optional<Summary>> values;
+    PersistentEnvMap<std::optional<Summary>> values;
     // Name -> static roots a view binding is proven to
     // claim; nullopt is unknown.
-    std::unordered_map<std::string,
-                       std::optional<std::set<std::string>>>
+    PersistentEnvMap<std::optional<std::set<std::string>>>
         views;
 };
 
@@ -42,48 +147,96 @@ namespace {
 // declaration is not a legal program. The loop two-pass
 // below therefore re-runs only on a baseline change --
 // unconditional re-running made nested loops exponential
-// (2^depth; depth 24 hung `claw check`).
-bool claimEnvBaselineChanged(const ClaimEnv& before,
-                             const ClaimEnv& after) {
-    for (const auto& [name, value] : before.values) {
-        const auto found = after.values.find(name);
-        if (found == after.values.end() || found->second != value) {
+// (2^depth; depth 24 hung `claw check`). Only keys the
+// merge actually touched can have changed, so the test
+// reads those instead of scanning every baseline entry
+// at every nesting level.
+bool claimEnvBaselineChanged(
+    const ClaimEnv& before, const ClaimEnv& after,
+    const std::vector<std::string>& changedValues,
+    const std::vector<std::string>& changedViews) {
+    for (const std::string& name : changedValues) {
+        const auto* beforeValue = before.values.find(name);
+        if (!beforeValue) {
+            continue;
+        }
+        const auto* afterValue = after.values.find(name);
+        if (!afterValue || *afterValue != *beforeValue) {
             return true;
         }
     }
-    for (const auto& [name, value] : before.views) {
-        const auto found = after.views.find(name);
-        if (found == after.views.end() || found->second != value) {
+    for (const std::string& name : changedViews) {
+        const auto* beforeValue = before.views.find(name);
+        if (!beforeValue) {
+            continue;
+        }
+        const auto* afterValue = after.views.find(name);
+        if (!afterValue || *afterValue != *beforeValue) {
             return true;
         }
     }
     return false;
 }
 
-void mergeEnvInto(ClaimEnv& target,
-                  const ClaimEnv& source) {
-    for (const auto& [name, value] : source.values) {
-        const auto existing = target.values.find(name);
-        if (existing == target.values.end()) {
-            target.values[name] = value;
-        } else if (!existing->second.has_value() ||
+// Merge a fork's changed entries into its parent,
+// returning the names touched in each map.
+std::pair<std::vector<std::string>,
+          std::vector<std::string>>
+mergeEnvInto(ClaimEnv& target, const ClaimEnv& source) {
+    std::pair<std::vector<std::string>,
+              std::vector<std::string>>
+        changed;
+    const auto mergeValues = [&](const std::string& name,
+                                 const std::optional<Summary>&
+                                     value) {
+        changed.first.push_back(name);
+        const auto* existing = target.values.find(name);
+        if (!existing) {
+            target.values.set(name, value);
+        } else if (!existing->has_value() ||
                    !value.has_value()) {
-            existing->second = std::nullopt;
+            target.values.set(name, std::nullopt);
         } else {
-            unionClaimSummary(*existing->second, *value);
+            Summary merged = **existing;
+            unionClaimSummary(merged, *value);
+            target.values.set(
+                name,
+                std::optional<Summary>(std::move(merged)));
+        }
+    };
+    for (const size_t slot : source.values.dirtySlots()) {
+        if (const auto* value =
+                source.values.findSlot(slot)) {
+            mergeValues(claimEnvSlotName(slot), *value);
         }
     }
-    for (const auto& [name, value] : source.views) {
-        const auto existing = target.views.find(name);
-        if (existing == target.views.end()) {
-            target.views[name] = value;
-        } else if (!existing->second.has_value() ||
-                   !value.has_value()) {
-            existing->second = std::nullopt;
-        } else {
-            existing->second->insert(value->begin(), value->end());
+    const auto mergeViews =
+        [&](const std::string& name,
+            const std::optional<std::set<std::string>>&
+                value) {
+            changed.second.push_back(name);
+            const auto* existing = target.views.find(name);
+            if (!existing) {
+                target.views.set(name, value);
+            } else if (!existing->has_value() ||
+                       !value.has_value()) {
+                target.views.set(name, std::nullopt);
+            } else {
+                std::set<std::string> merged = **existing;
+                merged.insert(value->begin(), value->end());
+                target.views.set(
+                    name,
+                    std::optional<std::set<std::string>>(
+                        std::move(merged)));
+            }
+        };
+    for (const size_t slot : source.views.dirtySlots()) {
+        if (const auto* value =
+                source.views.findSlot(slot)) {
+            mergeViews(claimEnvSlotName(slot), *value);
         }
     }
+    return changed;
 }
 
 const Expr* branchTail(const BlockStmt* block) {
@@ -550,14 +703,14 @@ Summary OwnershipChecker::claimEventSummaryIn(
         return unknownClaimSummary();
     }
     if (const auto* ident = dynamic_cast<const IdentExpr*>(expr)) {
-        if (const auto found = env.views.find(ident->name);
-            found != env.views.end()) {
-            if (!found->second.has_value()) {
+        if (const auto* found = env.views.find(ident->name);
+            found) {
+            if (!found->has_value()) {
                 return unknownClaimSummary();
             }
             Summary summary;
-            if (!found->second->empty()) {
-                summary.claims[""][1] = *found->second;
+            if (!(*found)->empty()) {
+                summary.claims[""][1] = **found;
             }
             return summary;
         }
@@ -772,7 +925,19 @@ Summary OwnershipChecker::claimEventSummaryIn(
                 }
             }
             if (sig->viewReturnSourceProven &&
-                sig->hasViewReturnSourceSummary()) {
+                sig->hasViewReturnSourceSummary() &&
+                !fnDeclsByIdentity.contains(sig->identity)) {
+                // An imported proven view return claims
+                // through its stamped token, not an
+                // event this module cannot name. A local
+                // callee still composes its event
+                // summary below: a generic helper whose
+                // return is proven at the declaration
+                // (`fn gapply[T](f: fn() -> T) -> T`)
+                // claims through invoking its argument
+                // at a scalar/carrier instantiation,
+                // and returning empty here lost that
+                // claim inside a closure summary.
                 return Summary{};
             }
             // A local callee's claim effect names the
@@ -989,9 +1154,9 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
     }
     const ResolvedType type = typeOfExpr(expr);
     if (const auto* ident = dynamic_cast<const IdentExpr*>(expr)) {
-        if (const auto found = env.values.find(ident->name);
-            found != env.values.end()) {
-            return found->second.has_value() ? *found->second
+        if (const auto* found = env.values.find(ident->name);
+            found) {
+            return found->has_value() ? **found
                                              : unknownClaimSummary();
         }
         if (!ident->backendBindingKey.empty()) {
@@ -1223,45 +1388,7 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
         for (const Summary& part : returns) {
             unionClaimSummary(merged, part);
         }
-        // Route placeholder dependencies to the
-        // namespace that owns the parameter: this
-        // closure's own parameters are its call
-        // arguments; a captured parameter of an
-        // enclosing closure/declaration rides as a
-        // parameter dependency until that namespace
-        // composes it.
-        for (auto& [path, byDepth] : merged.callDeps) {
-            for (auto& [depDepth, deps] : byDepth) {
-                std::set<Summary::ClaimDep> kept;
-                for (const auto& dep : deps) {
-                    if (!dep.placeholderId.empty() &&
-                        !ownPlaceholderIds.contains(
-                            dep.placeholderId)) {
-                        merged.paramDeps[path][depDepth]
-                            .insert(dep);
-                    } else {
-                        kept.insert(dep);
-                    }
-                }
-                deps = std::move(kept);
-            }
-        }
-        for (auto& [path, byDepth] : merged.paramDeps) {
-            for (auto& [depDepth, deps] : byDepth) {
-                std::set<Summary::ClaimDep> kept;
-                for (const auto& dep : deps) {
-                    if (!dep.placeholderId.empty() &&
-                        ownPlaceholderIds.contains(
-                            dep.placeholderId)) {
-                        merged.callDeps[path][depDepth]
-                            .insert(dep);
-                    } else {
-                        kept.insert(dep);
-                    }
-                }
-                deps = std::move(kept);
-            }
-        }
+        routeClosureClaimDeps(merged, ownPlaceholderIds);
         return merged;
     }
     if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
@@ -1794,14 +1921,14 @@ void OwnershipChecker::claimEnvStoresIn(const Expr* expr,
                         applyClaimSummary(summary, inputs,
                                           &bindings),
                         path);
-                    const auto existing =
+                    const auto* existing =
                         env.values.find(rootName);
-                    if (existing != env.values.end()) {
-                        if (!existing->second.has_value()) {
+                    if (existing) {
+                        if (!existing->has_value()) {
                             continue;
                         }
                         unionClaimSummary(applied,
-                                          *existing->second);
+                                          **existing);
                     }
                     env.values[rootName] =
                         applied.unknown
@@ -1834,12 +1961,12 @@ void OwnershipChecker::claimEnvStoresIn(const Expr* expr,
         Summary summary = prefixedClaimSummary(
             claimSummaryIn(stored, env, depth + 1),
             path + "[]");
-        const auto existing = env.values.find(rootName);
-        if (existing != env.values.end()) {
-            if (!existing->second.has_value()) {
+        const auto* existing = env.values.find(rootName);
+        if (existing) {
+            if (!existing->has_value()) {
                 return; // unknown provenance stays unknown
             }
-            unionClaimSummary(summary, *existing->second);
+            unionClaimSummary(summary, **existing);
         }
         env.values[rootName] =
             summary.unknown
@@ -1924,15 +2051,34 @@ void OwnershipChecker::claimEnvStoresIn(const Expr* expr,
             claimEnvBlock(closure->bodyBlock.get(), bodyEnv,
                           discarded, depth + 1, true);
         }
-        for (auto& [name, value] : env.values) {
-            const auto found = bodyEnv.values.find(name);
-            if (found == bodyEnv.values.end()) {
-                continue;
-            }
-            if (!value.has_value() || !found->second.has_value()) {
-                value = std::nullopt;
-            } else {
-                unionClaimSummary(*value, *found->second);
+        // Union back only names the body changed that
+        // already exist in the enclosing env: an
+        // unchanged body entry is the env entry itself,
+        // and unioning it with itself changes nothing.
+        const auto unionBack =
+            [&](const std::string& name,
+                const std::optional<Summary>& bodyValue) {
+                const auto* value = env.values.find(name);
+                if (!value) {
+                    return;
+                }
+                if (!value->has_value() ||
+                    !bodyValue.has_value()) {
+                    env.values.set(name, std::nullopt);
+                } else {
+                    Summary merged = **value;
+                    unionClaimSummary(merged, *bodyValue);
+                    env.values.set(
+                        name,
+                        std::optional<Summary>(
+                            std::move(merged)));
+                }
+            };
+        for (const size_t slot :
+             bodyEnv.values.dirtySlots()) {
+            if (const auto* value =
+                    bodyEnv.values.findSlot(slot)) {
+                unionBack(claimEnvSlotName(slot), *value);
             }
         }
     }
@@ -1965,7 +2111,7 @@ void OwnershipChecker::recordClaimContainerStore(
     const auto rootIt = varStates.find(rootName);
     const std::string rootKey =
         rootIt != varStates.end()
-            ? rootIt->second.backendBindingKey
+            ? rootIt->second.backendBindingKey.str()
             : rootIdent->backendBindingKey;
     if (rootKey.empty() && rootName.empty()) {
         return;
@@ -2052,7 +2198,7 @@ void OwnershipChecker::recordCallStoreClaimEffects(
         const auto rootIt = varStates.find(rootName);
         const std::string rootKey =
             rootIt != varStates.end()
-                ? rootIt->second.backendBindingKey
+                ? rootIt->second.backendBindingKey.str()
                 : rootIdent->backendBindingKey;
         recordClaimSummary(
             rootKey, rootName,
@@ -2089,10 +2235,10 @@ void OwnershipChecker::claimEnvBlock(
         const ResolvedType valueType = typeOfExpr(value);
         if (typeContainsFnDeep(valueType) || valueType.isGeneric) {
             Summary summary = claimSummaryIn(value, env, depth + 1);
-            const auto existing = env.values.find(name);
-            if (existing != env.values.end() &&
-                existing->second.has_value() && !summary.unknown) {
-                unionClaimSummary(summary, *existing->second);
+            const auto* existing = env.values.find(name);
+            if (existing &&
+                existing->has_value() && !summary.unknown) {
+                unionClaimSummary(summary, **existing);
             }
             env.values[name] =
                 summary.unknown
@@ -2171,11 +2317,11 @@ void OwnershipChecker::claimEnvBlock(
                         claimSummaryIn(assign->value.get(), env,
                                        depth + 1),
                         path);
-                    const auto existing =
+                    const auto* existing =
                         env.values.find(rootIdent->name);
-                    if (existing != env.values.end() &&
-                        existing->second.has_value()) {
-                        unionClaimSummary(stored, *existing->second);
+                    if (existing &&
+                        existing->has_value()) {
+                        unionClaimSummary(stored, **existing);
                     }
                     env.values[rootIdent->name] =
                         stored.unknown
@@ -2253,8 +2399,11 @@ void OwnershipChecker::claimEnvBlock(
                 ClaimEnv bodyEnv = env;
                 claimEnvBlock(loop->body.get(), bodyEnv, returns,
                               depth + 1, closureReturns);
-                mergeEnvInto(env, bodyEnv);
-                if (!claimEnvBaselineChanged(beforeLoop, env)) {
+                const auto changed =
+                    mergeEnvInto(env, bodyEnv);
+                if (!claimEnvBaselineChanged(
+                        beforeLoop, env, changed.first,
+                        changed.second)) {
                     break;
                 }
             }
@@ -2291,13 +2440,13 @@ void OwnershipChecker::claimEnvBlock(
                     claimSummaryIn(tryStmt->expr.get(), env,
                                    depth + 1),
                     "[]");
-                const auto existing =
+                const auto* existing =
                     env.values.find(tryStmt->name);
-                if (existing != env.values.end() &&
-                    existing->second.has_value() &&
+                if (existing &&
+                    existing->has_value() &&
                     !payload.unknown) {
                     unionClaimSummary(payload,
-                                      *existing->second);
+                                      **existing);
                 }
                 env.values[tryStmt->name] =
                     payload.unknown
@@ -2615,13 +2764,13 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                 fnStoreClaimSummaries[signature->identity];
             size_t paramIndex = 0;
             for (const FnParam& param : fn->params) {
-                const auto found = env.values.find(param.name);
-                if (found != env.values.end()) {
+                const auto* found = env.values.find(param.name);
+                if (found) {
                     Summary effect;
-                    if (!found->second.has_value()) {
+                    if (!found->has_value()) {
                         effect = unknownClaimSummary();
                     } else {
-                        effect = *found->second;
+                        effect = **found;
                         // Dependencies on the target input
                         // itself name what the caller's place
                         // already carries; keeping them made
@@ -3059,7 +3208,7 @@ std::set<std::string> OwnershipChecker::heldClaimRootsOf(
             }
             for (const std::string& key :
                  {ident->backendBindingKey,
-                  found->second.backendBindingKey}) {
+                  found->second.backendBindingKey.str()}) {
                 if (key.empty()) {
                     continue;
                 }

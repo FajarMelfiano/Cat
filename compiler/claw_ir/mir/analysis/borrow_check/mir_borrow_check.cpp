@@ -3,6 +3,7 @@
 #include "claw_ir/mir/analysis/persistent_state_map.h"
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -1960,12 +1961,41 @@ MirBorrowCheckResult checkMirBorrows(
         }
     }
 
+    // Scratch reused across transfer calls (never
+    // re-entered: resolveSource/applySnapshot do not
+    // transfer): a fresh actions vector and created
+    // hash set per instruction per worklist pop was
+    // allocation traffic proportional to pops, and the
+    // created set holds at most one entry per event in
+    // the instruction, so a linear scan is exact and
+    // cheaper than hashing every target key.
+    std::vector<TransferAction> transferActions;
+    std::vector<std::string> transferCreated;
+    std::vector<std::pair<
+        size_t, std::shared_ptr<const ProvState>>>
+        transferTouched;
     const auto transferInst = [&](const EventList& events,
                                   const ProvStateMap& in)
         -> ProvStateMap {
         const ProvStateMap& pre = in;
-        std::vector<TransferAction> actions;
-        std::unordered_set<std::string> created;
+        std::vector<TransferAction>& actions =
+            transferActions;
+        std::vector<std::string>& created =
+            transferCreated;
+        actions.clear();
+        created.clear();
+        const auto createdContains =
+            [&](const std::string& target) {
+                return std::find(created.begin(),
+                                 created.end(), target) !=
+                       created.end();
+            };
+        const auto createdInsert =
+            [&](const std::string& target) {
+                if (!createdContains(target)) {
+                    created.push_back(target);
+                }
+            };
         for (size_t ei = 0; ei < events.size(); ++ei) {
             const MirOperandEvent& event = events[ei];
             if ((event.kind == MirEventKind::Borrow ||
@@ -1976,12 +2006,12 @@ MirBorrowCheckResult checkMirBorrows(
                 const std::string target = tempTarget
                     ? tempStateKey(event.createsName)
                     : event.createsKey;
-                const bool unionInto = created.count(target) ||
+                const bool unionInto = createdContains(target) ||
                     (event.provenanceOnly && !event.scopedCarrier &&
                      !tempTarget);
                 actions.push_back(TransferAction{
                     target, resolveSource(event, pre), unionInto});
-                created.insert(target);
+                createdInsert(target);
                 continue;
             }
             if (event.kind != MirEventKind::Define) {
@@ -2037,7 +2067,7 @@ MirBorrowCheckResult checkMirBorrows(
             if (event.key.empty()) {
                 // Temp slot binding/store (branch result slot).
                 const std::string target = tempStateKey(event.name);
-                if (created.count(target)) {
+                if (createdContains(target)) {
                     continue;
                 }
                 if (!event.initialized) {
@@ -2072,11 +2102,11 @@ MirBorrowCheckResult checkMirBorrows(
                             false});
                     }
                 }
-                created.insert(target);
+                createdInsert(target);
                 continue;
             }
             const std::string& target = event.key;
-            if (created.count(target)) {
+            if (createdContains(target)) {
                 continue;
             }
             if (!event.initialized) {
@@ -2167,7 +2197,7 @@ MirBorrowCheckResult checkMirBorrows(
                     for (const std::string& borrowerKey :
                          borrowers->second) {
                         if (borrowerKey == target ||
-                            created.count(borrowerKey)) {
+                            createdContains(borrowerKey)) {
                             continue;
                         }
                         const auto slotState =
@@ -2194,13 +2224,14 @@ MirBorrowCheckResult checkMirBorrows(
                     }
                 }
             }
-            created.insert(target);
+            createdInsert(target);
         }
         // Apply actions to touched slots only; copy the
         // whole map only when a slot actually changes.
         std::vector<std::pair<
-            size_t, std::shared_ptr<const ProvState>>>
-            touched;
+            size_t, std::shared_ptr<const ProvState>>>&
+            touched = transferTouched;
+        touched.clear();
         const auto currentSlot =
             [&](size_t slot)
             -> std::shared_ptr<const ProvState> {
@@ -2371,9 +2402,33 @@ MirBorrowCheckResult checkMirBorrows(
     const auto joinPredecessors =
         [&](size_t b, const MustEnterScan* onlyRegion,
             bool seedInitial) -> ProvStateMap {
-            std::vector<ProvStateMap> candidates;
+            // Candidates on the stack: a join runs per
+            // worklist pop, and most blocks have one or
+            // two predecessor edges, so a heap vector per
+            // pop was allocation traffic proportional to
+            // pops. Overflow (many predecessors) spills
+            // to a vector with the same contents/order.
+            std::array<ProvStateMap, 8> stackCandidates;
+            std::vector<ProvStateMap> heapCandidates;
+            size_t candidateCount = 0;
+            const auto addCandidate =
+                [&](const ProvStateMap& candidate) {
+                    if (candidateCount <
+                        stackCandidates.size()) {
+                        stackCandidates[candidateCount++] =
+                            candidate;
+                    } else {
+                        if (heapCandidates.empty()) {
+                            heapCandidates.assign(
+                                stackCandidates.begin(),
+                                stackCandidates.end());
+                        }
+                        heapCandidates.push_back(candidate);
+                        ++candidateCount;
+                    }
+                };
             if (seedInitial) {
-                candidates.push_back(initialFlow);
+                addCandidate(initialFlow);
             }
             for (const size_t edgeIndex : cfg.predecessors[b]) {
                 if (!edgeProvSet[edgeIndex]) {
@@ -2383,15 +2438,22 @@ MirBorrowCheckResult checkMirBorrows(
                 if (onlyRegion && !onlyRegion->region[edge.from]) {
                     continue;
                 }
-                candidates.push_back(edgeProv[edgeIndex]);
+                addCandidate(edgeProv[edgeIndex]);
             }
-            if (candidates.empty()) {
+            if (candidateCount == 0) {
                 return emptyFlow;
             }
-            ProvStateMap largest = candidates.front();
-            for (const ProvStateMap& candidate : candidates) {
-                if (candidate.size() > largest.size()) {
-                    largest = candidate;
+            const ProvStateMap* candidates =
+                heapCandidates.empty()
+                    ? stackCandidates.data()
+                    : heapCandidates.data();
+            if (candidateCount == 1) {
+                return candidates[0];
+            }
+            ProvStateMap largest = candidates[0];
+            for (size_t i = 1; i < candidateCount; ++i) {
+                if (candidates[i].size() > largest.size()) {
+                    largest = candidates[i];
                 }
             }
             // Would unioning `other` into `largest` change
@@ -2400,14 +2462,22 @@ MirBorrowCheckResult checkMirBorrows(
             // (entry edge a subset of the back edge) costs
             // the changed slots, not every present slot.
             bool changes = false;
-            for (const ProvStateMap& candidate : candidates) {
+            for (size_t i = 0; i < candidateCount; ++i) {
+                const ProvStateMap& candidate = candidates[i];
+                if (candidate.sharesRootWith(largest)) {
+                    continue;
+                }
                 changes = changes ||
                           !slotSubset(candidate, largest);
+                if (changes) {
+                    break;
+                }
             }
             ProvStateMap result = largest;
             if (changes) {
-                for (const ProvStateMap& candidate :
-                     candidates) {
+                for (size_t i = 0; i < candidateCount; ++i) {
+                    const ProvStateMap& candidate =
+                        candidates[i];
                     if (candidate.sharesRootWith(largest)) {
                         continue;
                     }

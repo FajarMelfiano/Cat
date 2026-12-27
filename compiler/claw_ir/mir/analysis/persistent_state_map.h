@@ -223,13 +223,16 @@ class PersistentStateMap {
         bool unchanged = bitmap == a->bitmap;
         size_t indexA = 0;
         size_t indexB = 0;
-        for (size_t chunk = 0; chunk < 32; ++chunk) {
-            const uint32_t bit = uint32_t{1} << chunk;
+        // Visit only occupied chunks: a join/subset walk
+        // runs per worklist pop, and scanning all 32
+        // chunk slots at every trie node dominated the
+        // walk when most chunks are empty.
+        for (uint32_t bits = bitmap; bits != 0;
+             bits &= bits - 1) {
+            const uint32_t bit =
+                bits & (~bits + 1u);
             const bool inA = (a->bitmap & bit) != 0;
             const bool inB = (b->bitmap & bit) != 0;
-            if (!inA && !inB) {
-                continue;
-            }
             if (inA && inB) {
                 NodePtr child = unionRec(
                     a->children[indexA], b->children[indexB],
@@ -303,8 +306,9 @@ class PersistentStateMap {
         }
         size_t indexA = 0;
         size_t indexB = 0;
-        for (size_t chunk = 0; chunk < 32; ++chunk) {
-            const uint32_t bit = uint32_t{1} << chunk;
+        for (uint32_t bits = a->bitmap | b->bitmap;
+             bits != 0; bits &= bits - 1) {
+            const uint32_t bit = bits & (~bits + 1u);
             const bool inA = (a->bitmap & bit) != 0;
             const bool inB = (b->bitmap & bit) != 0;
             if (inA && inB) {

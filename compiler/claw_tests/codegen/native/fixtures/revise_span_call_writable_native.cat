@@ -1,0 +1,139 @@
+// Integrasi37 residual: a plain Span returned from a
+// call is proven writable when every return path of
+// the callee derives it from a unique mutable source:
+// a local function, a generic function, a forwarding
+// function, a closure literal, a method, a branch
+// merge, and a Maybe[Span] try_span forwarder. Storing
+// a closure through it guards the captured source on
+// the ultimate container exactly as a direct writable
+// Span does. A shared-source Span stays read-only and
+// mutate-then-call stays CAT0202 (bad fixtures). Exact
+// debug and release.
+fn view_of(fs: ref mut Vec[fn() -> Int32])
+    -> Span[fn() -> Int32] {
+    return fs.span()
+}
+
+fn forward_view(fs: ref mut Vec[fn() -> Int32])
+    -> Span[fn() -> Int32] {
+    return view_of(fs)
+}
+
+fn generic_view[T](xs: ref mut Vec[T]) -> Span[T] {
+    return xs.span()
+}
+
+fn branch_view(fs: ref mut Vec[fn() -> Int32],
+               other: ref mut Vec[fn() -> Int32],
+               pick_first: Bool)
+    -> Span[fn() -> Int32] {
+    if pick_first {
+        return fs.span()
+    } else {
+        return other.span()
+    }
+}
+
+fn maybe_view(fs: ref mut Vec[fn() -> Int32])
+    -> Maybe[Span[fn() -> Int32]] {
+    return fs.try_span(0, 1)
+}
+
+shape Holder {
+    xs: Vec[Int32]
+}
+
+implements Holder {
+    fn view(self: ref mut) -> Span[Int32] {
+        return self.xs.span()
+    }
+}
+
+fn recursive_view(fs: ref mut Vec[Int32], depth: Int32)
+    -> Span[Int32] {
+    if depth > 0 {
+        return recursive_view(fs, depth - 1)
+    } else {
+        return fs.span()
+    }
+}
+
+fn main() -> Int32 {
+    var a = vec[1, 2, 3]
+
+    // Local function forwarder.
+    val s = a.span()
+    val f = move || s[0]
+    var fs: Vec[fn() -> Int32] = vec[|| 9]
+    var view = view_of(ref mut fs)
+    view[0] = f
+    fs.push(|| 7)
+    println(fs[0]())
+    a.push(4)
+    println(a[3])
+
+    // Forwarding function.
+    val s2 = a.span()
+    val f2 = move || s2[1]
+    var fs2: Vec[fn() -> Int32] = vec[|| 9]
+    var view2 = forward_view(ref mut fs2)
+    view2[0] = f2
+    println(fs2[0]())
+    a.push(5)
+    println(a[4])
+
+    // Closure literal maker.
+    val s3 = a.span()
+    val f3 = move || s3[2]
+    val mk = |x: ref mut Vec[fn() -> Int32]| x.span()
+    var fs3: Vec[fn() -> Int32] = vec[|| 9]
+    var view3 = mk(ref mut fs3)
+    view3[0] = f3
+    println(fs3[0]())
+    a.push(6)
+    println(a[5])
+
+    // Branch merge of two mutable sources.
+    val s4 = a.span()
+    val f4 = move || s4[3]
+    var other: Vec[fn() -> Int32] = vec[|| 8]
+    var fs4: Vec[fn() -> Int32] = vec[|| 9]
+    var view4 = branch_view(ref mut fs4, ref mut other, true)
+    view4[0] = f4
+    println(fs4[0]())
+    a.push(7)
+    println(a[6])
+
+    // Maybe[Span] try_span forwarder through pick.
+    val s5 = a.span()
+    val f5 = move || s5[4]
+    var fs5: Vec[fn() -> Int32] = vec[|| 9]
+    pick maybe_view(ref mut fs5) {
+        Some(view5) {
+            var writable = view5
+            writable[0] = f5
+            println(fs5[0]())
+        }
+        None { println(0 - 1) }
+    }
+    a.push(8)
+    println(a[7])
+
+    // Generic function and method forms.
+    var xs = vec[1, 2]
+    var xview = generic_view(ref mut xs)
+    xview[0] = 5
+    println(xs[0])
+    var holder = Holder { xs: vec[1, 2] }
+    var hview = holder.view()
+    hview[0] = 6
+    println(holder.xs[0])
+
+    // Recursive forwarding proves by induction on the
+    // base case.
+    var fs6 = vec[1]
+    var view6 = recursive_view(ref mut fs6, 2)
+    view6[0] = 5
+    println(fs6[0])
+    return 0
+}

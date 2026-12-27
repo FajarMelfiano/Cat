@@ -1,0 +1,16 @@
+// Discarding an element beside an extracted closure
+// of an unproven tuple stays CAT0202: the discarded
+// element drops at the destructure, and the closure
+// may borrow its environment.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    val p = (m, f)
+    val (_, f2) = p
+    println(f2())
+    return 0
+}

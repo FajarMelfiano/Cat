@@ -1,7 +1,8 @@
-// Destructuring a maker/result pair apart is rejected
-// by name: the result borrows the maker element's
-// environment, so the maker could drop under a live
-// result. Keep the pair together in its tuple.
+// Destructuring a maker/result pair apart is exact,
+// but consuming the maker element before calling the
+// result stays CAT0202: the result closure borrows the
+// maker element's environment, so the maker cannot be
+// consumed while the result is still alive.
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -11,7 +12,9 @@ fn main() -> Int32 {
     val f = m()
     val p = (m, f)
     val (m2, f2) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    makers.push(m2)
     println(f2())
-    println(m2()())
+    println(makers[0]()())
     return 0
 }

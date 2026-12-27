@@ -592,6 +592,20 @@ FnClaimSummary shiftedUpClaimSummary(const FnClaimSummary& source);
 // that owns the parameter composes it later with the
 // actual closure -- including an actual that itself
 // claims through its arguments.
+// Route a closure body's placeholder dependencies to
+// the namespace that owns each parameter: this
+// closure's own parameters are its call arguments, so
+// their dependencies bind to `callDeps` with the
+// identity placeholder cleared -- calling this
+// concrete closure composes the dependency with the
+// actual argument handed over, exactly as calling a
+// named helper does. A captured parameter of an
+// enclosing closure/declaration rides as a parameter
+// dependency (placeholder intact) until that
+// namespace composes it with the actual closure.
+void routeClosureClaimDeps(
+    FnClaimSummary& summary,
+    const std::set<std::string>& ownPlaceholderIds);
 FnClaimSummary applyClaimCallDeps(
     const std::set<FnClaimSummary::ClaimDep>& deps,
     const std::vector<FnClaimSummary>& inputs);
@@ -676,6 +690,30 @@ struct FunctionSignature {
     // proven or specialized; a source with no entry borrows
     // its whole root.
     ViewSourcePaths viewReturnSourcePaths;
+    // Proven writable plain-`Span` return: every return
+    // path of the defining body yields a Span derived
+    // from a unique mutable (`ref mut`) source, so a
+    // caller may store through the returned Span exactly
+    // as through a Span created from its own `ref mut`
+    // owner. The plain `Span[T]` return type alone
+    // carries no such proof (it may come from a shared
+    // borrow, like a plain Span parameter), so this is
+    // set only from a body proof: the workspace export
+    // walk for an imported declaration. A contract
+    // method and a foreign signature keep it false; a
+    // local declaration is re-proven from its body by
+    // the ownership checker instead.
+    bool viewReturnProvenWritableSpan = false;
+    // Proven independent tuple return: every return
+    // path yields a tuple whose closure elements do not
+    // borrow or share a sibling element's environment,
+    // so destructuring it needs no sibling guard. Set
+    // only from a body proof (the workspace export walk
+    // for an imported maker); a contract method and a
+    // foreign signature keep it false, and a local
+    // declaration is re-proven from its body by the
+    // ownership checker instead.
+    bool tupleReturnProvenIndependent = false;
     // Equations of sibling declarations this signature's
     // equation references by identity, for the ones an
     // importer cannot resolve by name (private siblings of

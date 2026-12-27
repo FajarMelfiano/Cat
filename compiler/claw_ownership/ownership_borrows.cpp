@@ -612,7 +612,7 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
         // plain `fn` parameter (integration batch 34).
         for (const std::string& key :
              {ident->backendBindingKey,
-              it->second.backendBindingKey}) {
+              it->second.backendBindingKey.str()}) {
             if (key.empty()) {
                 continue;
             }
@@ -1667,6 +1667,17 @@ std::optional<OwnershipChecker::ReborrowSource> OwnershipChecker::resolveSpanReb
                 return resolveSpanReborrowSource(member->object.get());
             }
         }
+        if (callReturnsProvenWritableSpan(call)) {
+            // The call's body proof makes the returned
+            // plain Span the unique mutable view; there
+            // is no lexical ancestor token to suspend,
+            // the call argument borrow ended with the
+            // call.
+            ReborrowSource source;
+            source.viewKind = "ref mut";
+            source.hasLexicalChain = true;
+            return source;
+        }
         return std::nullopt;
     }
     if (auto* ident = dynamic_cast<IdentExpr*>(expr)) {
@@ -1677,7 +1688,10 @@ std::optional<OwnershipChecker::ReborrowSource> OwnershipChecker::resolveSpanReb
         if (it->second.lexicalBorrow.has_value()) {
             const BorrowToken& lexical = *it->second.lexicalBorrow;
             ReborrowSource source;
-            source.viewKind = lexical.viewKind;
+            source.viewKind =
+                it->second.provenWritableSpan
+                    ? "ref mut"
+                    : lexical.viewKind;
             source.ancestorIds.push_back(lexical.borrowId);
             source.ancestorIds.insert(
                 source.ancestorIds.end(),
@@ -1751,6 +1765,12 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
                     token->viewKind = source->viewKind == "ref mut" ? "ref mut" : "ref";
                     token->reborrowAncestorIds = source->ancestorIds;
                 }
+            } else if (callReturnsProvenWritableSpan(call)) {
+                // A forwarding call whose every return
+                // path derives the Span from a unique
+                // mutable source carries that proof
+                // across the call boundary.
+                token->viewKind = "ref mut";
             }
         }
     } else if ((viewType.name == "Span" && !viewType.isView()) ||
@@ -1773,10 +1793,17 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
                     token->reborrowAncestorIds = source->ancestorIds;
                 }
             }
-            // A Span returned from a call does not preserve the kind:
-            // the plain Span return type carries no mutable proof,
-            // exactly like a plain Span parameter, and the argument
-            // binding was not moved by the call.
+            // A Span returned from a call preserves the
+            // kind only with a body proof that every
+            // return path derives it from a unique
+            // mutable source; the plain Span return type
+            // alone carries no mutable proof, exactly
+            // like a plain Span parameter, and the
+            // argument binding was not moved by the call.
+            if (token->viewKind != "ref mut" &&
+                callReturnsProvenWritableSpan(call)) {
+                token->viewKind = "ref mut";
+            }
         } else if (preserveSpanBorrowKind && viewType.name == "Span" &&
                    sourceViewKind == "ref mut") {
             token->viewKind = "ref mut";
@@ -2004,7 +2031,7 @@ void OwnershipChecker::markAggregateTransfers(
         const auto stateIt = varStates.find(ident->name);
         return stateIt == varStates.end()
             ? std::string{}
-            : stateIt->second.backendBindingKey;
+            : stateIt->second.backendBindingKey.str();
     };
     std::unordered_set<std::string> elementKeys;
     for (Expr* element : elements) {
@@ -2116,7 +2143,7 @@ void OwnershipChecker::markPlainMakerTransfer(
     const TrackedVar& maker = makerIt->second;
     const std::string makerKey =
         ident->backendBindingKey.empty()
-            ? maker.backendBindingKey
+            ? maker.backendBindingKey.str()
             : ident->backendBindingKey;
     // Every live borrow of the maker must be a derived
     // result guard (carrier is the result binding, root
@@ -2354,7 +2381,7 @@ bool OwnershipChecker::tupleElementsProvenIndependent(
                     stateIt->second.isParameter;
                 const std::string key =
                     ident->backendBindingKey.empty()
-                        ? stateIt->second.backendBindingKey
+                        ? stateIt->second.backendBindingKey.str()
                         : ident->backendBindingKey;
                 // The element depends on every binding
                 // whose environment its guard tokens root
@@ -2505,9 +2532,17 @@ bool OwnershipChecker::tupleValueProvenIndependent(
         if (!block || block->statements.empty()) {
             return nullptr;
         }
-        const auto* tail = dynamic_cast<const ExprStmt*>(
-            block->statements.back().get());
-        return tail ? tail->expr.get() : nullptr;
+        const Stmt* last =
+            block->statements.back().get();
+        if (const auto* tail =
+                dynamic_cast<const ExprStmt*>(last)) {
+            return tail->expr.get();
+        }
+        if (const auto* ret =
+                dynamic_cast<const ReturnStmt*>(last)) {
+            return ret->value.get();
+        }
+        return nullptr;
     };
     if (const auto* ifExpr =
             dynamic_cast<const IfExpr*>(value)) {
@@ -2669,10 +2704,17 @@ bool OwnershipChecker::tupleReturnBodyProvenIndependent(
             if (!block || block->statements.empty()) {
                 return nullptr;
             }
-            const auto* tail =
-                dynamic_cast<const ExprStmt*>(
-                    block->statements.back().get());
-            return tail ? tail->expr.get() : nullptr;
+            const Stmt* last =
+                block->statements.back().get();
+            if (const auto* tail =
+                    dynamic_cast<const ExprStmt*>(last)) {
+                return tail->expr.get();
+            }
+            if (const auto* ret =
+                    dynamic_cast<const ReturnStmt*>(last)) {
+                return ret->value.get();
+            }
+            return nullptr;
         };
         std::vector<const Expr*> tails;
         if (const auto* ifExpr =
@@ -2779,6 +2821,9 @@ bool OwnershipChecker::tupleReturnBodyProvenIndependent(
                 visited.count(signature->identity)) {
                 return false;
             }
+            if (signature->tupleReturnProvenIndependent) {
+                return true;
+            }
             const auto declIt =
                 fnDeclsByIdentity.find(signature->identity);
             if (declIt == fnDeclsByIdentity.end() ||
@@ -2803,10 +2848,17 @@ bool OwnershipChecker::tupleReturnBodyProvenIndependent(
             if (!block || block->statements.empty()) {
                 return nullptr;
             }
-            const auto* tail =
-                dynamic_cast<const ExprStmt*>(
-                    block->statements.back().get());
-            return tail ? tail->expr.get() : nullptr;
+            const Stmt* last =
+                block->statements.back().get();
+            if (const auto* tail =
+                    dynamic_cast<const ExprStmt*>(last)) {
+                return tail->expr.get();
+            }
+            if (const auto* ret =
+                    dynamic_cast<const ReturnStmt*>(last)) {
+                return ret->value.get();
+            }
+            return nullptr;
         };
         if (const auto* ifExpr =
                 dynamic_cast<const IfExpr*>(node)) {
@@ -3123,6 +3175,13 @@ bool OwnershipChecker::callReturnsProvenIndependentTuple(
         signature->externalInfo.has_value()) {
         return false;
     }
+    if (signature->tupleReturnProvenIndependent) {
+        // An imported maker whose exported signature
+        // carries the body proof of independent
+        // elements; a contract dispatch signature never
+        // carries it.
+        return true;
+    }
     const auto declIt =
         fnDeclsByIdentity.find(signature->identity);
     if (declIt == fnDeclsByIdentity.end() ||
@@ -3169,6 +3228,634 @@ void OwnershipChecker::recordClosurePairIndependent(
         existing == closurePairIndependentByName.end()
             ? proven
             : (existing->second && proven);
+}
+
+namespace {
+
+// A plain Span value, possibly wrapped in the
+// Maybe/Result a `try_span` derivation returns. A
+// `ref mut Span` view already carries its proof in the
+// type and is not this summary's subject.
+bool isPlainSpanLikeType(const ResolvedType& type) {
+    if (type.name == "Span" && !type.isView()) {
+        return true;
+    }
+    return (type.name == "Maybe" ||
+            type.name == "Result") &&
+        !type.params.empty() &&
+        type.params.front().name == "Span" &&
+        !type.params.front().isView();
+}
+
+} // namespace
+
+bool OwnershipChecker::spanReturnBodyProvenWritable(
+    const std::vector<
+        std::pair<std::string, std::string>>& params,
+    const Expr* bodyExpr, const BlockStmt* bodyBlock,
+    std::set<std::string>& visited) const {
+    (void)visited;
+    std::unordered_map<std::string, bool> writable;
+    std::unordered_map<std::string, std::string>
+        paramViewKinds;
+    for (const auto& [param, viewKind] : params) {
+        writable[param] = false;
+        paramViewKinds[param] = viewKind;
+    }
+    bool sawReturn = false;
+    bool allReturnsProven = true;
+
+    const std::function<bool(const Expr*)> classify =
+        [&](const Expr* node) -> bool {
+        if (!node) {
+            return false;
+        }
+        // No plain-Span type gate here: a return value in
+        // a branch carries type Never in sema's records,
+        // and the derivation shape below is the proof.
+        if (const auto* ident =
+                dynamic_cast<const IdentExpr*>(node)) {
+            const auto found = writable.find(ident->name);
+            if (found != writable.end() && found->second) {
+                return true;
+            }
+            // A `ref mut Span` parameter copied into the
+            // plain return keeps its unique mutable
+            // proof; a plain Span parameter does not.
+            const ResolvedType type = typeOfExpr(node);
+            return type.isView() &&
+                type.viewKind == "ref mut";
+        }
+        if (const auto* call =
+                dynamic_cast<const CallExpr*>(node)) {
+            if (const auto* calleeIdent =
+                    dynamic_cast<const IdentExpr*>(
+                        call->callee.get())) {
+                if ((calleeIdent->name == "Some" ||
+                     calleeIdent->name == "Ok") &&
+                    call->args.size() == 1) {
+                    return classify(call->args[0].get());
+                }
+            }
+            const auto methodSignature =
+                resolveMethodSignature(call->callee.get());
+            if (methodSignature.has_value() &&
+                methodSignature->isBuiltin &&
+                (methodSignature->name == "span" ||
+                 methodSignature->name == "try_span")) {
+                const auto* member =
+                    dynamic_cast<const MemberExpr*>(
+                        call->callee.get());
+                if (!member) {
+                    return false;
+                }
+                const Expr* receiver =
+                    member->object.get();
+                // The derivation is writable exactly when
+                // the receiver is the unique mutable view
+                // of its owner: a `ref mut` place, a
+                // proven writable Span (sub-span), or a
+                // binding holding one. A shared `ref` or
+                // an owned container's own Span is the
+                // shared view and stays read-only.
+                if (typeOfExpr(receiver).viewKind ==
+                    "ref mut") {
+                    return true;
+                }
+                const Expr* root = receiver;
+                while (root) {
+                    if (const auto* memberNode =
+                            dynamic_cast<const MemberExpr*>(
+                                root)) {
+                        root = memberNode->object.get();
+                    } else if (const auto* indexNode =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       root)) {
+                        root = indexNode->object.get();
+                    } else if (const auto* borrowNode =
+                                   dynamic_cast<
+                                       const BorrowExpr*>(
+                                       root)) {
+                        root = borrowNode->target.get();
+                    } else {
+                        break;
+                    }
+                }
+                if (const auto* rootIdent =
+                        dynamic_cast<const IdentExpr*>(
+                            root)) {
+                    const auto kind =
+                        paramViewKinds.find(rootIdent->name);
+                    if (kind != paramViewKinds.end() &&
+                        kind->second == "ref mut") {
+                        return true;
+                    }
+                }
+                return classify(receiver);
+            }
+            return callReturnsProvenWritableSpan(call);
+        }
+        const auto tailOf = [](const BlockStmt* block)
+            -> const Expr* {
+            if (!block || block->statements.empty()) {
+                return nullptr;
+            }
+            const Stmt* last =
+                block->statements.back().get();
+            if (const auto* tail =
+                    dynamic_cast<const ExprStmt*>(last)) {
+                return tail->expr.get();
+            }
+            if (const auto* ret =
+                    dynamic_cast<const ReturnStmt*>(last)) {
+                return ret->value.get();
+            }
+            return nullptr;
+        };
+        if (const auto* ifExpr =
+                dynamic_cast<const IfExpr*>(node)) {
+            return classify(tailOf(ifExpr->thenBlock.get())) &&
+                classify(tailOf(ifExpr->elseBlock.get()));
+        }
+        if (const auto* pick =
+                dynamic_cast<const PickExpr*>(node)) {
+            if (pick->branches.empty()) {
+                return false;
+            }
+            // A payload binding of a proven writable
+            // Maybe[Span] scrutinee holds that Span.
+            const bool scrutineeWritable =
+                classify(pick->value.get());
+            for (const PickBranch& branch : pick->branches) {
+                std::unordered_map<std::string, bool>
+                    saved;
+                for (const std::string& name :
+                     branch.bindings) {
+                    saved[name] = writable[name];
+                    writable[name] = scrutineeWritable;
+                }
+                const bool proven =
+                    classify(tailOf(branch.body.get()));
+                for (const auto& [name, value] : saved) {
+                    writable[name] = value;
+                }
+                if (!proven) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    };
+
+    struct Snapshot {
+        std::unordered_map<std::string, bool> writable;
+    };
+    const auto snapshot = [&]() {
+        return Snapshot{writable};
+    };
+    const auto restore = [&](const Snapshot& saved) {
+        writable = saved.writable;
+    };
+    const auto mergeInto = [&](const Snapshot& branch) {
+        for (const auto& [name, value] : branch.writable) {
+            const auto found = writable.find(name);
+            writable[name] =
+                found != writable.end() && found->second &&
+                value;
+        }
+    };
+    const auto recordBinding =
+        [&](const std::string& name, const Expr* value) {
+            if (name.empty() || name == "_") {
+                return;
+            }
+            writable[name] =
+                value && classify(value);
+        };
+
+    const std::function<void(const BlockStmt*, bool)> walk =
+        [&](const BlockStmt* block, bool tailIsReturn) {
+            if (!block) {
+                return;
+            }
+            for (size_t i = 0; i < block->statements.size();
+                 ++i) {
+                const Stmt* statement =
+                    block->statements[i].get();
+                const bool last =
+                    i + 1 == block->statements.size();
+                if (const auto* binding =
+                        dynamic_cast<const BindingStmt*>(
+                            statement)) {
+                    if (binding->tuplePattern) {
+                        const std::function<void(
+                            const PickPattern*)>
+                            markUnknown =
+                                [&](const PickPattern* pattern) {
+                                    if (!pattern) {
+                                        return;
+                                    }
+                                    if (pattern->kind ==
+                                        PickPatternKind::
+                                            Binding) {
+                                        writable[pattern->name] =
+                                            false;
+                                    }
+                                    for (const auto& element :
+                                         pattern->elements) {
+                                        markUnknown(
+                                            element.get());
+                                    }
+                                };
+                        markUnknown(
+                            binding->tuplePattern.get());
+                    } else {
+                        recordBinding(binding->name,
+                                      binding->value.get());
+                    }
+                } else if (const auto* assign =
+                               dynamic_cast<const AssignStmt*>(
+                                   statement)) {
+                    if (const auto* target =
+                            dynamic_cast<const IdentExpr*>(
+                                assign->target.get())) {
+                        recordBinding(target->name,
+                                      assign->value.get());
+                    }
+                } else if (const auto* tryStmt =
+                               dynamic_cast<const TryStmt*>(
+                                   statement)) {
+                    writable[tryStmt->name] =
+                        tryStmt->expr &&
+                        classify(tryStmt->expr.get());
+                    const Snapshot base = snapshot();
+                    walk(tryStmt->failBlock.get(), false);
+                    const Snapshot branch = snapshot();
+                    restore(base);
+                    mergeInto(branch);
+                } else if (const auto* ret =
+                               dynamic_cast<const ReturnStmt*>(
+                                   statement)) {
+                    sawReturn = true;
+                    allReturnsProven = allReturnsProven &&
+                        classify(ret->value.get());
+                } else if (const auto* exprStmt =
+                               dynamic_cast<const ExprStmt*>(
+                                   statement)) {
+                    if (last && tailIsReturn) {
+                        sawReturn = true;
+                        allReturnsProven =
+                            allReturnsProven &&
+                            classify(exprStmt->expr.get());
+                    }
+                } else if (const auto* ifStmt =
+                               dynamic_cast<const IfStmt*>(
+                                   statement)) {
+                    const Snapshot base = snapshot();
+                    walk(ifStmt->thenBlock.get(),
+                         last && tailIsReturn);
+                    const Snapshot thenBranch = snapshot();
+                    restore(base);
+                    walk(ifStmt->elseBlock.get(),
+                         last && tailIsReturn);
+                    const Snapshot elseBranch = snapshot();
+                    restore(base);
+                    mergeInto(thenBranch);
+                    mergeInto(elseBranch);
+                } else if (const auto* pickStmt =
+                               dynamic_cast<const PickStmt*>(
+                                   statement)) {
+                    const bool scrutineeWritable =
+                        pickStmt->value &&
+                        classify(pickStmt->value.get());
+                    const Snapshot base = snapshot();
+                    std::vector<Snapshot> branches;
+                    for (const PickBranch& branch :
+                         pickStmt->branches) {
+                        restore(base);
+                        for (const std::string& name :
+                             branch.bindings) {
+                            writable[name] =
+                                scrutineeWritable;
+                        }
+                        walk(branch.body.get(),
+                             last && tailIsReturn);
+                        branches.push_back(snapshot());
+                    }
+                    restore(base);
+                    for (const Snapshot& branch : branches) {
+                        mergeInto(branch);
+                    }
+                } else if (const auto* loop =
+                               dynamic_cast<const LoopStmt*>(
+                                   statement)) {
+                    const Snapshot base = snapshot();
+                    walk(loop->body.get(), false);
+                    const Snapshot branch = snapshot();
+                    restore(base);
+                    mergeInto(branch);
+                } else if (const auto* scan =
+                               dynamic_cast<const ScanStmt*>(
+                                   statement)) {
+                    const Snapshot base = snapshot();
+                    writable[scan->itemName] = false;
+                    walk(scan->body.get(), false);
+                    const Snapshot branch = snapshot();
+                    restore(base);
+                    mergeInto(branch);
+                } else if (const auto* scoped =
+                               dynamic_cast<const ScopeStmt*>(
+                                   statement)) {
+                    walk(scoped->body.get(),
+                         last && tailIsReturn);
+                } else if (const auto* blockStmt =
+                               dynamic_cast<const BlockStmt*>(
+                                   statement)) {
+                    walk(blockStmt, last && tailIsReturn);
+                } else if (const auto* raw =
+                               dynamic_cast<const RawStmt*>(
+                                   statement)) {
+                    walk(raw->body.get(), false);
+                }
+            }
+        };
+    if (bodyExpr) {
+        sawReturn = true;
+        allReturnsProven = classify(bodyExpr);
+    }
+    walk(bodyBlock, true);
+    return sawReturn && allReturnsProven;
+}
+
+bool OwnershipChecker::callReturnsProvenWritableSpan(
+    const CallExpr* call) const {
+    if (!call) {
+        return false;
+    }
+    // No result-type gate: a forwarding return in a
+    // branch carries type Never; the callee signature's
+    // declared return type is checked below instead.
+    if (const auto* calleeIdent =
+            dynamic_cast<const IdentExpr*>(
+                call->callee.get())) {
+        const auto found =
+            closureWritableSpanByName.find(
+                calleeIdent->name);
+        if (found != closureWritableSpanByName.end()) {
+            return found->second;
+        }
+    }
+    if (const auto* literal =
+            dynamic_cast<const ClosureExpr*>(
+                call->callee.get())) {
+        std::vector<std::pair<std::string, std::string>>
+            params;
+        for (const ClosureParam& param : literal->params) {
+            params.push_back(
+                {param.name,
+                 param.type ? param.type->viewKind
+                            : std::string{}});
+        }
+        std::set<std::string> visited;
+        return spanReturnBodyProvenWritable(
+            params, literal->bodyExpr.get(),
+            literal->bodyBlock.get(), visited);
+    }
+    const FunctionSignature* signature =
+        resolveCallSignature(call->callee.get());
+    std::optional<MethodSignature> methodSignature;
+    if (!signature) {
+        methodSignature =
+            resolveMethodSignature(call->callee.get());
+        if (methodSignature.has_value()) {
+            signature = &methodSignature->function;
+        }
+    }
+    if (!signature || signature->identity.empty() ||
+        !isPlainSpanLikeType(signature->returnType)) {
+        return false;
+    }
+    if (signature->viewReturnProvenWritableSpan) {
+        return true;
+    }
+    if (signature->externalInfo.has_value()) {
+        return false;
+    }
+    if (writableSpanIdentities.count(
+            signature->identity)) {
+        return true;
+    }
+    const auto declIt =
+        fnDeclsByIdentity.find(signature->identity);
+    if (declIt == fnDeclsByIdentity.end() ||
+        !declIt->second->body) {
+        return false;
+    }
+    if (!writableSpanAnalysisStack
+             .insert(signature->identity)
+             .second) {
+        return false;
+    }
+    std::vector<std::pair<std::string, std::string>>
+        params;
+    for (const FnParam& param : declIt->second->params) {
+        params.push_back(
+            {param.name,
+             param.type ? param.type->viewKind
+                        : std::string{}});
+    }
+    std::set<std::string> visited;
+    const bool proven = spanReturnBodyProvenWritable(
+        params, nullptr, declIt->second->body.get(),
+        visited);
+    writableSpanAnalysisStack.erase(signature->identity);
+    return proven;
+}
+
+void OwnershipChecker::computeWritableSpanIdentities() {
+    writableSpanIdentities.clear();
+    std::vector<std::string> candidates;
+    for (const auto& [identity, decl] :
+         fnDeclsByIdentity) {
+        if (!decl || !decl->body) {
+            continue;
+        }
+        const FunctionSignature* signature =
+            semantic
+                ? semantic->lookupFunctionSignature(decl)
+                : nullptr;
+        if (!signature ||
+            !isPlainSpanLikeType(signature->returnType)) {
+            continue;
+        }
+        candidates.push_back(identity);
+        writableSpanIdentities.insert(identity);
+    }
+    // Greatest fixpoint: start optimistic so recursive
+    // forwarding (`return view_of(fs, depth - 1)`)
+    // proves by induction on the base case, then drop
+    // every candidate whose body derivation fails
+    // until stable. A candidate that only ever recurses
+    // never produces a Span, so keeping it is harmless;
+    // a shared-source base case removes itself and then
+    // everything forwarding to it.
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const std::string& identity : candidates) {
+            if (!writableSpanIdentities.count(identity)) {
+                continue;
+            }
+            const FnDecl* decl =
+                fnDeclsByIdentity.at(identity);
+            std::vector<std::pair<std::string, std::string>>
+                params;
+            for (const FnParam& param : decl->params) {
+                params.push_back(
+                    {param.name,
+                     param.type ? param.type->viewKind
+                                : std::string{}});
+            }
+            std::set<std::string> visited;
+            writableSpanAnalysisStack.insert(identity);
+            const bool proven =
+                spanReturnBodyProvenWritable(
+                    params, nullptr, decl->body.get(),
+                    visited);
+            writableSpanAnalysisStack.erase(identity);
+            if (!proven) {
+                writableSpanIdentities.erase(identity);
+                changed = true;
+            }
+        }
+    }
+}
+
+void OwnershipChecker::recordClosureWritableSpan(
+    const std::string& name, const Expr* value) {
+    if (name.empty() || name == "_" || !value ||
+        typeOfExpr(value).name != "Fn") {
+        return;
+    }
+    bool proven = false;
+    if (const auto* literal =
+            dynamic_cast<const ClosureExpr*>(value)) {
+        std::vector<std::pair<std::string, std::string>>
+            params;
+        for (const ClosureParam& param : literal->params) {
+            params.push_back(
+                {param.name,
+                 param.type ? param.type->viewKind
+                            : std::string{}});
+        }
+        std::set<std::string> visited;
+        proven = spanReturnBodyProvenWritable(
+            params, literal->bodyExpr.get(),
+            literal->bodyBlock.get(), visited);
+    } else if (const auto* ident =
+                   dynamic_cast<const IdentExpr*>(value)) {
+        const auto found =
+            closureWritableSpanByName.find(ident->name);
+        proven = found != closureWritableSpanByName.end() &&
+            found->second;
+    }
+    const auto existing =
+        closureWritableSpanByName.find(name);
+    closureWritableSpanByName[name] =
+        existing == closureWritableSpanByName.end()
+            ? proven
+            : (existing->second && proven);
+}
+
+bool OwnershipChecker::exprProvenWritableSpan(
+    const Expr* expr) const {
+    if (!expr ||
+        (!isPlainSpanLikeType(typeOfExpr(expr)) &&
+         typeOfExpr(expr).name != "Never")) {
+        return false;
+    }
+    if (const auto* ident =
+            dynamic_cast<const IdentExpr*>(expr)) {
+        const auto found = varStates.find(ident->name);
+        if (found != varStates.end() &&
+            found->second.provenWritableSpan) {
+            return true;
+        }
+        const ResolvedType type = typeOfExpr(expr);
+        return type.isView() &&
+            type.viewKind == "ref mut";
+    }
+    if (const auto* call =
+            dynamic_cast<const CallExpr*>(expr)) {
+        if (const auto* calleeIdent =
+                dynamic_cast<const IdentExpr*>(
+                    call->callee.get())) {
+            if ((calleeIdent->name == "Some" ||
+                 calleeIdent->name == "Ok") &&
+                call->args.size() == 1) {
+                return exprProvenWritableSpan(
+                    call->args[0].get());
+            }
+        }
+        const auto methodSignature =
+            resolveMethodSignature(call->callee.get());
+        if (methodSignature.has_value() &&
+            methodSignature->isBuiltin &&
+            (methodSignature->name == "span" ||
+             methodSignature->name == "try_span")) {
+            const auto* member =
+                dynamic_cast<const MemberExpr*>(
+                    call->callee.get());
+            if (!member) {
+                return false;
+            }
+            const Expr* receiver = member->object.get();
+            return typeOfExpr(receiver).viewKind ==
+                    "ref mut" ||
+                exprProvenWritableSpan(receiver);
+        }
+        return callReturnsProvenWritableSpan(call);
+    }
+    const auto tailOf = [](const BlockStmt* block)
+        -> const Expr* {
+        if (!block || block->statements.empty()) {
+            return nullptr;
+        }
+        const Stmt* last =
+            block->statements.back().get();
+        if (const auto* tail =
+                dynamic_cast<const ExprStmt*>(last)) {
+            return tail->expr.get();
+        }
+        if (const auto* ret =
+                dynamic_cast<const ReturnStmt*>(last)) {
+            return ret->value.get();
+        }
+        return nullptr;
+    };
+    if (const auto* ifExpr =
+            dynamic_cast<const IfExpr*>(expr)) {
+        return exprProvenWritableSpan(
+                   tailOf(ifExpr->thenBlock.get())) &&
+            exprProvenWritableSpan(
+                tailOf(ifExpr->elseBlock.get()));
+    }
+    if (const auto* pick =
+            dynamic_cast<const PickExpr*>(expr)) {
+        if (pick->branches.empty()) {
+            return false;
+        }
+        for (const PickBranch& branch : pick->branches) {
+            if (!exprProvenWritableSpan(
+                    tailOf(branch.body.get()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
 }
 
 void OwnershipChecker::rejectFnExtractionTransfer(

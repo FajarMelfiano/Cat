@@ -800,6 +800,58 @@ Summary applyClaimSummary(
 }
 
 
+void routeClosureClaimDeps(
+    Summary& summary,
+    const std::set<std::string>& ownPlaceholderIds) {
+    for (auto& [path, byDepth] : summary.callDeps) {
+        for (auto& [depDepth, deps] : byDepth) {
+            std::set<Summary::ClaimDep> kept;
+            for (auto dep : deps) {
+                if (!dep.placeholderId.empty() &&
+                    !ownPlaceholderIds.contains(
+                        dep.placeholderId)) {
+                    summary.paramDeps[path][depDepth]
+                        .insert(dep);
+                } else {
+                    if (!dep.placeholderId.empty()) {
+                        // Bound to this closure's own
+                        // call arguments: a call site
+                        // composes it with the actual
+                        // argument instead of recording
+                        // it as an unknown parameter's
+                        // invocation. Without this, a
+                        // stored dispatch closure
+                        // (`|f| apply(f)` in a field,
+                        // element, or local) called with
+                        // a claiming closure beside a
+                        // live handle lost the claim.
+                        dep.identityPlaceholder = false;
+                    }
+                    kept.insert(std::move(dep));
+                }
+            }
+            deps = std::move(kept);
+        }
+    }
+    for (auto& [path, byDepth] : summary.paramDeps) {
+        for (auto& [depDepth, deps] : byDepth) {
+            std::set<Summary::ClaimDep> kept;
+            for (auto dep : deps) {
+                if (!dep.placeholderId.empty() &&
+                    ownPlaceholderIds.contains(
+                        dep.placeholderId)) {
+                    dep.identityPlaceholder = false;
+                    summary.callDeps[path][depDepth]
+                        .insert(std::move(dep));
+                } else {
+                    kept.insert(std::move(dep));
+                }
+            }
+            deps = std::move(kept);
+        }
+    }
+}
+
 Summary applyClaimCallDeps(
     const std::set<Summary::ClaimDep>& deps,
     const std::vector<Summary>& inputs) {
