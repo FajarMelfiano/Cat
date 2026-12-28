@@ -260,8 +260,59 @@ if "error[CAT0002]: Character literal must contain exactly one Unicode scalar va
 if "compile rejected" not in visible.rstrip() and "failed" not in visible.rstrip():
     raise SystemExit("final PTY line is not the settled compile failure status")
 diagnostic_at = visible.find("error[CAT0002]: Character literal")
-if diagnostic_at < 0 or not visible[:diagnostic_at].endswith("\n"):
-    raise SystemExit("compile diagnostic was interleaved with the progress line")
+# A parse failure happens while the project loads, before the
+# package name and step total are known, so no progress line
+# paints at all (integration44: no placeholder name or guessed
+# total): the diagnostic is the first line, never appended to
+# or interleaved with a progress line.
+if diagnostic_at != 0:
+    raise SystemExit(
+        "pre-load compile diagnostic must be the first line, "
+        f"with no progress line before it: {visible!r}")
+if "Building" in visible or "Completed" in visible:
+    raise SystemExit(
+        f"pre-load compile failure painted progress: {visible!r}")
+PY
+
+    # The interleaving guard itself belongs to a failure after
+    # the project loads: the progress line is open, and the
+    # semantic diagnostic must start on the line below it,
+    # never on the progress line itself.
+    printf '%s\n' '[cli-status/pass] PTY semantic error closes the progress line before its diagnostic'
+    printf 'fn main() -> Int32 { val x: Int32 = "no" return 0 }\n' >"$TEST_DIR/pty-semantic-failure.cat"
+    set +e
+    env -u NO_COLOR TERM=xterm-256color \
+      python3 "$SCRIPT_DIR/capture_pty.py" "$TEST_DIR/pty-semantic-failure.stderr" "$TEST_DIR/pty-semantic-failure.stdout" color -- \
+      "$CLAW_EXE" build "$TEST_DIR/pty-semantic-failure.cat" "$TEST_DIR/pty-semantic-failure.exe"
+    pty_semantic_failure_rc=$?
+    set -e
+    [[ "$pty_semantic_failure_rc" -eq 1 ]] || fail "PTY semantic failure exit code changed: $pty_semantic_failure_rc"
+    grep -Fq 'build failed for' "$TEST_DIR/pty-semantic-failure.stderr" || fail "PTY semantic failure summary missing"
+    assert_ansi_color_policy "$TEST_DIR/pty-semantic-failure.stderr" "PTY semantic failure summary"
+    python3 - "$TEST_DIR/pty-semantic-failure.stderr" "$IS_POSIX" <<'PY'
+import re
+import sys
+from pathlib import Path
+raw = Path(sys.argv[1]).read_bytes()
+text = raw.decode(errors="replace")
+visible = re.sub(r"\x1b\[[0-9;]*m", "", text)
+diagnostic_at = visible.find("error[CAT0101]: Initializer type mismatch")
+if diagnostic_at < 0:
+    raise SystemExit(f"PTY semantic diagnostic missing: {visible!r}")
+if "Completed" in visible or "[6/6]" in visible:
+    raise SystemExit(f"failed build reported full progress: {visible!r}")
+if sys.argv[2] == "1":
+    prefix = visible[:diagnostic_at]
+    if "Building" not in prefix or "Checking" not in prefix \
+            or "[1/6]" not in prefix:
+        raise SystemExit(
+            f"post-load failure lost its progress line: {visible!r}")
+    if not prefix.endswith("\n"):
+        raise SystemExit(
+            "semantic diagnostic was interleaved with the "
+            f"progress line: {visible!r}")
+elif diagnostic_at != 0 or b"\x1b" in raw:
+    raise SystemExit("Windows emitted progress or an ANSI escape")
 PY
 
   fi

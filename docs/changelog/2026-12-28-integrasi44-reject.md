@@ -131,3 +131,23 @@ exact sesudah lane ini, debug dan release
 - Lampiran sintaks tetap 198 entri 127N/6C/63R/2?,
   tanpa entri/status baru; entri tuple closure
   diperluas cakupannya.
+
+## Koreksi CI PR150
+
+CI full-suite Release gagal di
+`cli/run_cli_status_tests.sh`: assertion PTY lama
+menuntut `\n` sebelum diagnostic parse, mengencode
+perilaku placeholder lama. Kegagalan parse terjadi
+saat load, sebelum nama package/total dikenal, jadi
+kontrak baru memang diagnostic baris pertama tanpa
+baris progress. Assertion diperbaiki ke kontrak
+exact itu (diagnostic di posisi 0, tanpa
+Building/Completed), dan guard interleave dipindah
+ke kegagalan semantic sesudah load: progress
+`Checking [1/6]` tertutup `\n` sebelum diagnostic
+`CAT0101`, tanpa Completed/`[6/6]`. Reproduksi dan
+gate lokal persis CI (Release, clang sistem Ubuntu
+18.1.3, LLVM SDK 23.1.3): build 146/146 rc=0,
+cli-status rc=0, robustness 52 kasus rc=0, frontend
+1767 counted cases rc=0, diagnostic-format dan
+build-UX rc=0, `run_all_tests.sh` penuh rc=0.
