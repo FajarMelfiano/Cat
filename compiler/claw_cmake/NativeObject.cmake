@@ -109,6 +109,7 @@ add_library(claw_native_object STATIC
     compiler/claw_native/src/runtime_print.cpp
     compiler/claw_native/src/runtime_memory.cpp
     compiler/claw_native/src/runtime_vec.cpp
+    compiler/claw_native/src/runtime_smq.cpp
     compiler/claw_native/src/runtime_string.cpp
     compiler/claw_native/src/runtime_stack_guard.cpp
     compiler/claw_backend/linker/crt_discovery.cpp

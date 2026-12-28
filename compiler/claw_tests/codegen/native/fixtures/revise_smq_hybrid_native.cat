@@ -1,0 +1,317 @@
+// Set/Map hybrid hash index (i46): a dense insertion-order
+// buffer plus an open-addressing index over the stored key
+// hashes. Semantics are the ratified ones, unchanged: scan is
+// first-insertion order, a duplicate keeps the first key and
+// position (Map replaces the value and returns the old one),
+// removal shifts later entries down and reinsertion appends at
+// the end, a constant hand-written Hash still separates by
+// Equal, and owned/closure/Unit values drop exactly once.
+// Sizes here cross several index growths and removals rebuild
+// the index, so a stale or mis-probed entry changes a checksum.
+shape Collide {
+    code: Int32
+    label: String
+}
+
+implements Collide with Hash {
+    fn hash(self: ref) -> UInt64 {
+        return 7
+    }
+}
+
+implements Collide with Equal {
+    fn equal(self: ref, other: ref Collide) -> Bool {
+        return self.code == other.code
+    }
+}
+
+fn bump[K](table: ref mut Map[K, Int32], key: ref K, delta: Int32) -> Bool
+    with K: Hash, K: Equal {
+    pick table.get_mut(key) {
+        Some(value) {
+            value = value + delta
+            return true
+        }
+        None { return false }
+    }
+}
+
+fn main() -> Int32 {
+    // Map[Int32, Int32]: 5000 permuted inserts (1973 is coprime
+    // with 5000), full get sweep, absent probes, duplicate
+    // replace keeping position, remove every even key, scan
+    // order checksum, reinsert evens at the end.
+    var table = Map[Int32, Int32].default()
+    scan i over 0..5000 {
+        val key = (i * 1973) % 5000
+        pick table.insert(key, key * 3) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(table.len())
+    var total: Int64 = 0
+    scan i over 0..5000 {
+        pick table.get(ref i) {
+            Some(value) { total = total + (value as Int64) }
+            None { total = total + 1 }
+        }
+    }
+    println(total)
+    val absent = 5000
+    println(table.contains(ref absent))
+    pick table.get(ref absent) {
+        Some(value) { println(value) }
+        None { println("absent") }
+    }
+    val first_key = 0
+    pick table.insert(first_key, 777) {
+        Some(old) { println(old) }
+        None { println("new") }
+    }
+    var head: Int64 = 0
+    var seen = 0
+    scan entry over table {
+        if seen < 3 {
+            head = head * 10000 + (entry.0 as Int64)
+            seen = seen + 1
+        }
+    }
+    println(head)
+    scan i over 0..2500 {
+        val key = i * 2
+        pick table.remove(ref key) {
+            Some(value) {
+                if key != 0 {
+                    if value != key * 3 {
+                        println(9001)
+                    }
+                }
+            }
+            None { println(9002) }
+        }
+    }
+    println(table.len())
+    var order_sum: Int64 = 0
+    var position: Int64 = 1
+    scan entry over table {
+        order_sum = order_sum + position * (entry.0 as Int64)
+        position = position + 1
+    }
+    println(order_sum)
+    scan i over 0..2500 {
+        val key = i * 2
+        pick table.insert(key, key + 1) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(table.len())
+    var tail_key = 0
+    scan entry over table {
+        tail_key = entry.0
+    }
+    println(tail_key)
+    val zero = 0
+    pick table.get(ref zero) {
+        Some(value) { println(value) }
+        None { println("gone") }
+    }
+    println(bump(ref mut table, ref zero, 100))
+    pick table.get(ref zero) {
+        Some(value) { println(value) }
+        None { println("gone") }
+    }
+
+    // Set[Int32]: 3000 permuted inserts, every duplicate
+    // refused, remove multiples of three, scan checksum.
+    var values_set = Set[Int32].default()
+    scan i over 0..3000 {
+        val key = (i * 104729) % 3000
+        if values_set.insert(key) == false {
+            println(9003)
+        }
+    }
+    println(values_set.len())
+    var refused = 0
+    scan i over 0..3000 {
+        if values_set.insert(i) == false {
+            refused = refused + 1
+        }
+    }
+    println(refused)
+    scan i over 0..1000 {
+        val key = i * 3
+        if values_set.remove(ref key) == false {
+            println(9004)
+        }
+    }
+    println(values_set.len())
+    var set_sum: Int64 = 0
+    var set_position: Int64 = 1
+    scan value over values_set {
+        set_sum = set_sum + set_position * (value as Int64)
+        set_position = set_position + 1
+    }
+    println(set_sum)
+    val kept = 2999
+    println(values_set.contains(ref kept))
+    val dropped = 2997
+    println(values_set.contains(ref dropped))
+
+    // Map[String, Int32]: owned keys across growth, remove
+    // half, reinsert, generic bump over a String key.
+    var words = Map[String, Int32].default()
+    scan i over 0..1000 {
+        pick words.insert(f"k{i}", i) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(words.len())
+    var word_total: Int64 = 0
+    scan i over 0..1000 {
+        val key = f"k{i}"
+        pick words.get(ref key) {
+            Some(value) { word_total = word_total + (value as Int64) }
+            None { word_total = word_total + 1 }
+        }
+    }
+    println(word_total)
+    scan i over 0..500 {
+        val key = f"k{i * 2}"
+        pick words.remove(ref key) {
+            Some(value) {
+                if value != i * 2 {
+                    println(9005)
+                }
+            }
+            None { println(9006) }
+        }
+    }
+    println(words.len())
+    val k999 = "k999".to_string()
+    println(bump(ref mut words, ref k999, 1))
+    pick words.get(ref k999) {
+        Some(value) { println(value) }
+        None { println("gone") }
+    }
+    var word_head = 0
+    var word_seen = 0
+    scan entry over words {
+        if word_seen < 1 {
+            word_head = entry.1
+            word_seen = word_seen + 1
+        }
+    }
+    println(word_head)
+
+    // Constant-hash manual keys: one probe cluster, Equal
+    // decides; remove from the middle, reinsert at the end,
+    // duplicate keeps the first stored key's label.
+    var collide = Map[Collide, Int32].default()
+    scan i over 0..300 {
+        pick collide.insert(
+            Collide { code: i, label: f"c{i}" }, i * 2) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(collide.len())
+    var collide_total: Int64 = 0
+    scan i over 0..300 {
+        val probe = Collide { code: i, label: "probe".to_string() }
+        pick collide.get(ref probe) {
+            Some(value) { collide_total = collide_total + (value as Int64) }
+            None { collide_total = collide_total + 1 }
+        }
+    }
+    println(collide_total)
+    val middle = Collide { code: 150, label: "probe".to_string() }
+    pick collide.remove(ref middle) {
+        Some(value) { println(value) }
+        None { println("gone") }
+    }
+    println(collide.contains(ref middle))
+    pick collide.insert(
+        Collide { code: 150, label: "back".to_string() }, 999) {
+        Some(old) { println(old) }
+        None { println("stored") }
+    }
+    pick collide.insert(
+        Collide { code: 150, label: "dupe".to_string() }, 111) {
+        Some(old) { println(old) }
+        None { println("stored") }
+    }
+    var collide_tail = 0
+    var collide_label_len: USize = 0
+    scan entry over collide {
+        collide_tail = entry.0.code
+        collide_label_len = entry.0.label.len()
+    }
+    println(collide_tail)
+    println(collide_label_len)
+
+    // Closure values: owned move captures stored, replaced
+    // through get_mut, removed exactly once.
+    var makers: Map[Int32, fn() -> Int32] = map {}
+    scan i over 0..100 {
+        val text = f"v{i}"
+        val inserted = makers.insert(i, move || text.len() as Int32 + i)
+        pick inserted {
+            Some(old) { println(old()) }
+            None {}
+        }
+    }
+    println(makers.len())
+    var maker_total = 0
+    scan i over 0..100 {
+        pick makers.get(ref i) {
+            Some(make) { maker_total = maker_total + make() }
+            None { maker_total = maker_total + 1 }
+        }
+    }
+    println(maker_total)
+    val fifty = 50
+    pick makers.get_mut(ref fifty) {
+        Some(slot) {
+            slot = || 4242
+            println(slot())
+        }
+        None { println(0) }
+    }
+    val removed_maker = makers.remove(ref fifty)
+    pick removed_maker {
+        Some(make) { println(make()) }
+        None { println("gone") }
+    }
+    println(makers.len())
+
+    // Unit key/element churn through remove and reinsert.
+    var unit_map = Map[Unit, Int32].default()
+    pick unit_map.insert((), 1) {
+        Some(old) { println(old) }
+        None { println("stored") }
+    }
+    pick unit_map.insert((), 2) {
+        Some(old) { println(old) }
+        None { println("stored") }
+    }
+    val unit_key = ()
+    pick unit_map.remove(ref unit_key) {
+        Some(value) { println(value) }
+        None { println("gone") }
+    }
+    println(unit_map.len())
+    pick unit_map.insert((), 3) {
+        Some(old) { println(old) }
+        None { println("stored") }
+    }
+    var unit_set = Set[Unit].default()
+    println(unit_set.insert(()))
+    println(unit_set.insert(()))
+    println(unit_set.remove(ref unit_key))
+    println(unit_set.insert(()))
+    println(unit_set.len())
+    return 0
+}

@@ -1053,6 +1053,26 @@ ADMITTED = {
         FRONTEND / "revise_smq_cross_module_manual_key" / "main.cat",
         "0\ntrue\ntrue\nfalse\ntrue\n2\n1\na\n2\nb\n"
         "none\none\n1\nfirst\nuno\n"),
+    # Hybrid hash index (i46): dense insertion-order buffer
+    # plus open-addressing index over stored hashes. Thousands
+    # of permuted inserts/gets, duplicate-first position,
+    # remove-half + reinsert-at-end order checksums, String
+    # keys, constant-hash manual cluster, closure values,
+    # Unit churn, generic bound bump. Exact debug+release.
+    "smq-hybrid-native": (
+        FIXTURES / "revise_smq_hybrid_native.cat",
+        "5000\n37492500\nfalse\nabsent\n0\n19733946\n2500\n"
+        "7819581250\n5000\n4998\n1\ntrue\n101\n3000\n3000\n"
+        "2000\n3000800500\ntrue\nfalse\n1000\n499500\n500\n"
+        "true\n1000\n1\n300\n89700\n300\nfalse\nstored\n999\n"
+        "150\n4\n100\n5240\n4242\n4242\n99\nstored\n1\n2\n0\n"
+        "stored\ntrue\nfalse\ntrue\ntrue\n1\n"),
+    # Hybrid index across a module boundary: shared manual
+    # Hash/Equal key, 2000-entry Map, remove-half order
+    # checksum, Set contains/remove.
+    "smq-hybrid-workspace": (
+        FIXTURES / "revise_smq_hybrid_workspace" / "main.cat",
+        "2000\n2001000\n1000\n497033500\n500\ntrue\ntrue\nfalse\n"),
     "span-owned-elements": (
         FIXTURES / "revise_span_owned_elements.cat",
         "4\n2\n4\n9\n5\n3\nfalse\n3\n5\n-1\n1\n3\n3\n4\n1\n-2\n"),

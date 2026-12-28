@@ -18,6 +18,7 @@ Indeks ini digenerate dari nama berkas (426 entri, terbaru dulu; judul diambil d
 - [`2026-12-28-integrasi43-audit.md`](./2026-12-28-integrasi43-audit.md) — Integrasi43 audit: store lewat carrier dan dispatch terforward — 28 Des 2026
 - [`2026-12-28-integrasi43-false-reject.md`](./2026-12-28-integrasi43-false-reject.md) — Integrasi43 lane false-reject — 28 Des 2026
 - [`2026-12-28-integrasi43-perf.md`](./2026-12-28-integrasi43-perf.md) — Integrasi43 perf: carrier-per-level — 28 Des 2026
+- [`2026-12-28-i46-map-set-hybrid-hash.md`](./2026-12-28-i46-map-set-hybrid-hash.md) — i46: indeks hash hybrid Map/Set — 28 Des 2026
 - [`2026-12-27-integrasi42-empat-lane.md`](./2026-12-27-integrasi42-empat-lane.md) — Batch integrasi 42: empat lane di atas integrasi 41 — 27 Des 2026
 - [`2026-12-27-integrasi42-perf.md`](./2026-12-27-integrasi42-perf.md) — Integrasi42 perf: carrier-per-level — 27 Des 2026
 - [`2026-12-27-integrasi42-false-reject.md`](./2026-12-27-integrasi42-false-reject.md) — Integrasi42 lane false-reject — 27 Des 2026
