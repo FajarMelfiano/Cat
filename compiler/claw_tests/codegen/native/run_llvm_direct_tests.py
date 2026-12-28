@@ -1891,6 +1891,16 @@ ADMITTED = {
     "i47-residual-native": (
         FIXTURES / "revise_i47_residual_native.cat",
         "7\n65\n9\n65\n" + "true\ntrue\n0\n" * 7),
+    # Integrasi47 audit: the self-store guard transfers
+    # and releases exactly -- call-then-grow at the
+    # caller, whole-field replacement kill inside arm,
+    # whole-root move, builder return through a method
+    # arm, Map-value arm, owned parameter consumed
+    # in-frame; grow-before-call twins stay CAT0202 in
+    # the frontend suite.
+    "i47-self-store-legal-native": (
+        FIXTURES / "revise_i47_self_store_legal_native.cat",
+        "7\n65\n3\n65\n7\n65\n7\n1\n7\n65\n7\n65\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

@@ -658,8 +658,22 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
             if (it->second.lexicalBorrow.has_value()) {
                 addBorrowCandidate(
                     candidates, *it->second.lexicalBorrow);
-            } else if (candidates.empty() &&
-                       isBorrowRootType(it->second.type)) {
+            } else if (isBorrowRootType(it->second.type) &&
+                       it->second.type->name != "Fn" &&
+                       (it->second.type->isView() ||
+                        it->second.type->name == "Span" ||
+                        isBorrowedSpanMaybeType(
+                            it->second.type))) {
+                // The slot token is added even when tagged
+                // capture clones already name other owners:
+                // a `ref mut` parameter container that
+                // adopted a guarded sibling (`makers.push(m)`)
+                // has a clone rooted at the sibling carrier,
+                // and without the place token a later
+                // `makers.pop()` acquired only that clone
+                // and never conflicted with the stored
+                // element guard on the container itself
+                // (integrasi47 audit).
                 BorrowToken token;
                 token.rootName = ident->name;
                 token.rootBindingIdentity =
@@ -2208,7 +2222,8 @@ void OwnershipChecker::markAggregateTransfers(
     }
 }
 
-void OwnershipChecker::markSelfGuardedTransfer(Expr* value) {
+void OwnershipChecker::markSelfGuardedTransfer(
+    Expr* value, const std::string& adoptedCarrierKey) {
     const auto* ident = dynamic_cast<const IdentExpr*>(value);
     if (!ident || ident->backendBindingKey.empty()) {
         return;
@@ -2224,8 +2239,20 @@ void OwnershipChecker::markSelfGuardedTransfer(Expr* value) {
     // aggregate, so only the move conflict is exempted.
     for (const BorrowToken& token :
          stateIt->second.activeBorrows) {
-        if (token.carrierBindingKey !=
+        if (token.carrierBindingKey ==
             ident->backendBindingKey) {
+            continue;
+        }
+        // A binding statement adopts the source's guards
+        // onto the new binding before checking the move
+        // (consuming the source clears them), so a clone
+        // tagged with exactly that new binding's key is
+        // the pre-adopted guard travelling with the
+        // aggregate, not an outside borrow blocking it.
+        // Any other carrier (a scan view, a live alias)
+        // still blocks the move.
+        if (adoptedCarrierKey.empty() ||
+            token.carrierBindingKey != adoptedCarrierKey) {
             return;
         }
     }
@@ -6936,7 +6963,8 @@ void OwnershipChecker::tagSelfGuardSlot(
 }
 
 void OwnershipChecker::duplicateClosureCaptureTokens(
-    const Expr* source, const std::string& carrierKey) {
+    const Expr* source, const std::string& carrierKey,
+    const std::string& carrierName) {
     if (!source || carrierKey.empty()) {
         return;
     }
@@ -7086,11 +7114,26 @@ void OwnershipChecker::duplicateClosureCaptureTokens(
         }
         return viewAuthorizingPlaces.count(place) != 0;
     };
+    // A whole-root move into a named binding
+    // (`var h2 = h`) transfers a self-store guard with
+    // the aggregate: the stored closure now borrows a
+    // sibling inside `h2`, so the clone's root retargets
+    // to the new binding (slot and guarded path keep
+    // their spelling) instead of staying on the
+    // moved-from root, where mutating `h2.xs` before
+    // calling `h2.fs[0]()` conflicted with nothing and
+    // read a stale buffer (integrasi47 audit). An
+    // extraction source (`h.fs[0]`, a call result) is
+    // not a whole-root move and keeps the old root.
+    const auto* wholeRoot =
+        dynamic_cast<const IdentExpr*>(source);
+    std::vector<BorrowToken> retargeted;
     for (auto& [ownerName, ownerState] : varStates) {
         (void)ownerName;
         std::vector<BorrowToken> clones;
         for (const BorrowToken& active : ownerState.activeBorrows) {
             if (sourceKeys.count(active.carrierBindingKey) &&
+                active.carrierBindingKey != carrierKey &&
                 !lexicalTokenIds.count(active.borrowId) &&
                 !isViewAuthorizingToken(active) &&
                 !(dynamic_cast<const CallExpr*>(source) &&
@@ -7114,11 +7157,45 @@ void OwnershipChecker::duplicateClosureCaptureTokens(
                     clone.reborrowAncestorIds.end()) {
                     clone.reborrowAncestorIds.push_back(active.borrowId);
                 }
+                if (wholeRoot && !carrierName.empty() &&
+                    carrierName != wholeRoot->name &&
+                    active.selfGuard &&
+                    active.rootName == wholeRoot->name &&
+                    active.carrierBindingKey ==
+                        wholeRoot->backendBindingKey) {
+                    clone.rootName = carrierName;
+                    retargeted.push_back(std::move(clone));
+                    continue;
+                }
                 clones.push_back(clone);
             }
         }
         for (BorrowToken& clone : clones) {
             ownerState.activeBorrows.push_back(std::move(clone));
+        }
+    }
+    if (!retargeted.empty()) {
+        hasSelfGuardTokens = true;
+        const auto carrierIt = varStates.find(carrierName);
+        if (carrierIt != varStates.end() &&
+            carrierIt->second.backendBindingKey.str() ==
+                carrierKey) {
+            for (BorrowToken& token : retargeted) {
+                token.rootBindingIdentity =
+                    carrierIt->second.bindingIdentity;
+                carrierIt->second.activeBorrows.push_back(
+                    std::move(token));
+            }
+        } else {
+            // The receiving binding is not defined yet
+            // (a binding statement adopts before it
+            // defines): defineTrackedVar stamps the
+            // identity and acquires the guard there.
+            auto& pending =
+                pendingSelfGuardTokens[carrierKey];
+            for (BorrowToken& token : retargeted) {
+                pending.push_back(std::move(token));
+            }
         }
     }
     // Orphaned guards (a move-capture carrier parameter with
@@ -7233,7 +7310,8 @@ void OwnershipChecker::adoptClosureValue(
             before.insert(orphan.borrowId);
         }
     }
-    duplicateClosureCaptureTokens(source, carrierKey);
+    duplicateClosureCaptureTokens(source, carrierKey,
+                                  carrierName);
     const bool selfSource = [&] {
         // `f = stash(f)`: the value may be the carrier's own
         // closure, whose captures must stay guarded.
@@ -7807,6 +7885,35 @@ void OwnershipChecker::checkClosureCarrierScope(
             // Implicit provenance from a parameter source:
             // the caller guards the owner while the target
             // lives, wherever in this frame it is stored.
+            return;
+        }
+        if (targetEscapesFrame &&
+            [&] {
+                for (const auto& [name, state] :
+                     varStates) {
+                    (void)name;
+                    for (const BorrowToken& other :
+                         state.activeBorrows) {
+                        if (other.storedElementGuard &&
+                            other.rootName == targetName) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }()) {
+            // A proven sibling transfer into a parameter
+            // container (`makers.push(m)` while `f` may
+            // borrow `m`): the guard retargeted to the
+            // container and the store-effect summary
+            // forwards it to the caller, who freezes the
+            // source while the container lives. The
+            // element's environment travels with the
+            // container, so this is not an escape past a
+            // dying owner (integrasi47 audit: keying
+            // `ref mut` parameters made this store adopt
+            // and scope-check a guard it previously
+            // skipped).
             return;
         }
         const bool frameEscape = targetEscapesFrame;

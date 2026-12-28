@@ -35,7 +35,11 @@ bool typeContainsFn(const ResolvedType& type);
 // Structured may-live proof over one carrier's recorded
 // use/kill/exit events (ownership_borrow_flow.cpp): true when
 // no path from just after the statement reads the carrier
-// before a kill of the exact binding.
+// before a kill of the exact binding. With `exitIsUse`, a
+// return or fallthrough with the borrow still live also
+// counts as a read: a self-store guard on a `ref mut`
+// parameter root escapes to the caller, who may call the
+// stored closure after this frame returns.
 bool carrierNoUseBeforeKill(
     const std::vector<CarrierLivenessEvent>& events,
     const std::vector<CarrierExitEvent>& exits,
@@ -47,7 +51,8 @@ bool carrierNoUseBeforeKill(
     FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
                 FlowSegmentKeyHash>& sharedSegmentCache,
     std::vector<const void*>& prefixScratch,
-    FlatMemoMap<const void*, bool>& chainFailsClosed);
+    FlatMemoMap<const void*, bool>& chainFailsClosed,
+    bool exitIsUse = false);
 
 bool isBorrowRootType(const ResolvedType& type);
 

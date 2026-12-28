@@ -693,7 +693,19 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 : nullptr;
         };
         const auto adoptIntoTarget =
-            [&](Expr* target, Expr* source) {
+            [&](Expr* target, Expr* source,
+                bool provenSource = false) {
+            // Only a value that may hold a closure adopts
+            // capture guards into the target place. A
+            // plain borrow argument (`get_mut(ref k)`)
+            // is not stored by the call; adopting its
+            // borrow token onto the receiver root made
+            // the scope check report the key escaping
+            // into `self` (integrasi47 audit).
+            if (!provenSource &&
+                !typeContainsFnDeep(typeOfExpr(source))) {
+                return;
+            }
             if (!target || !source || target == source) {
                 return;
             }
@@ -996,7 +1008,7 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                             continue;
                         }
                     }
-                    adoptIntoTarget(target, source);
+                    adoptIntoTarget(target, source, true);
                 }
                 // Static claims stored through the target
                 // guard the root while the target lives.

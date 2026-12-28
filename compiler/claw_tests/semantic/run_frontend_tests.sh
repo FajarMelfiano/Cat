@@ -4910,6 +4910,41 @@ run_check_fail "i47 assign arena reset" \
   "error[CAT0202]"
 run_check_fail "i47 assign push pop" \
   "$FIXTURE_DIR/revise_bad_i47_assign_push_pop.cat" \
+# Integrasi47 audit: a self-store guard escapes the
+# storing frame with its root -- growing the sibling
+# inside `arm` (Vec and Map forms, branch-return
+# included) or through a `ref mut` parameter, growing
+# it at the caller of a builder that armed through a
+# method, and growing it after a whole-root move into
+# a fresh binding all stay CAT0202. The legal pairs
+# (call-then-grow, whole-field replacement kill,
+# move/builder/Map exact forms) run in the native
+# fixture.
+run_check_pass "i47 self store legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i47_self_store_legal_native.cat"
+run_check_fail "i47 self store arm grow" \
+  "$FIXTURE_DIR/revise_bad_i47_self_store_arm_grow.cat" \
+  "error[CAT0202]"
+run_check_fail "i47 self store map arm grow" \
+  "$FIXTURE_DIR/revise_bad_i47_self_store_map_arm_grow.cat" \
+  "error[CAT0202]"
+run_check_fail "i47 self store arm branch return" \
+  "$FIXTURE_DIR/revise_bad_i47_self_store_arm_branch_return.cat" \
+  "error[CAT0202]"
+run_check_fail "i47 self store param grow" \
+  "$FIXTURE_DIR/revise_bad_i47_self_store_param_grow.cat" \
+  "error[CAT0202]"
+run_check_fail "i47 self store return arm grow" \
+  "$FIXTURE_DIR/revise_bad_i47_self_store_return_arm_grow.cat" \
+  "error[CAT0202]"
+run_check_fail "i47 self store move grow" \
+  "$FIXTURE_DIR/revise_bad_i47_self_store_move_grow.cat" \
+  "error[CAT0202]"
+run_check_fail "i47 self store arm elem mutate" \
+  "$FIXTURE_DIR/revise_bad_i47_self_store_arm_elem_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "i47 self store arm replace sibling" \
+  "$FIXTURE_DIR/revise_bad_i47_self_store_arm_replace_sibling.cat" \
   "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,

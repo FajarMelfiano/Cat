@@ -1117,10 +1117,60 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         const bool provenIndependentTuple =
             bind->value && bindingType.name == "Tuple" &&
             tupleValueProvenIndependent(bind->value.get());
+        // A whole-root move (`var h2 = h`) adopts the
+        // source's capture guards before the initializer
+        // is checked: consuming the source clears its
+        // active borrows, so adopting afterwards cloned
+        // nothing and a self-store guard stayed behind on
+        // the moved-from root while the new root's
+        // sibling grew under the stored closure
+        // (integrasi47 audit). The retargeted clone waits
+        // in pendingSelfGuardTokens until defineTrackedVar
+        // below; the original token still guards the move
+        // itself through markSelfGuardedTransfer.
+        const bool adoptedIdentSource = [&] {
+            const auto* ident =
+                bind->value
+                    ? dynamic_cast<const IdentExpr*>(
+                          bind->value.get())
+                    : nullptr;
+            if (!ident ||
+                !typeContainsFnDeep(bindingType)) {
+                return false;
+            }
+            // Only a source carrying a self-store guard
+            // needs the early adoption; an ordinary
+            // closure/maker move keeps the established
+            // adopt-after-consume order its plain-maker
+            // transfer proof is built on.
+            const auto sourceIt =
+                varStates.find(ident->name);
+            if (sourceIt == varStates.end()) {
+                return false;
+            }
+            for (const BorrowToken& active :
+                 sourceIt->second.activeBorrows) {
+                if (active.selfGuard &&
+                    active.carrierBindingKey ==
+                        ident->backendBindingKey) {
+                    return true;
+                }
+            }
+            return false;
+        }();
+        if (adoptedIdentSource) {
+            adoptClosureValue(bind->value.get(),
+                              bind->backendBindingKey,
+                              closureFrameDepth, bind->name);
+        }
         if (bind->value) {
             const bool consumeInitializer = !bindingType.isView() && typeOfExpr(bind->value.get()).isOwned();
             if (consumeInitializer) {
-                markSelfGuardedTransfer(bind->value.get());
+                markSelfGuardedTransfer(
+                    bind->value.get(),
+                    adoptedIdentSource
+                        ? bind->backendBindingKey
+                        : std::string{});
                 markPlainMakerTransfer(
                     bind->value.get(), bind->name,
                     scopeStack.empty()
@@ -1140,7 +1190,8 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 return;
             }
         }
-        if (bind->value && typeContainsFnDeep(bindingType)) {
+        if (bind->value && typeContainsFnDeep(bindingType) &&
+            !adoptedIdentSource) {
             // The new binding is the closure carrier: captures of
             // a closure literal in the initializer, and of any
             // closure binding the initializer copies or returns,
@@ -1764,6 +1815,26 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         // either way: the new element is not the known
         // literal.
         markAssignSiblingTransfer(assign);
+        // Self-store guards live before this store: a
+        // whole-field replacement below drops the closures
+        // they guard, so those guards end at the store
+        // (the liveness proof cannot see a kill already
+        // past when exit counts as a slot use, as it does
+        // for a `ref mut` parameter root). Guards the
+        // stored value itself adopts are new ids and stay.
+        std::unordered_set<size_t> preStoreGuardIds;
+        if (assign->op == "=") {
+            for (const auto& [name, state] : varStates) {
+                (void)name;
+                for (const BorrowToken& active :
+                     state.activeBorrows) {
+                    if (active.selfGuard) {
+                        preStoreGuardIds.insert(
+                            active.borrowId);
+                    }
+                }
+            }
+        }
         if (assign->value) {
             checkExpr(assign->value.get(), typeOfExpr(assign->value.get()).isOwned());
         }
@@ -2078,6 +2149,52 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             }
         }
 
+        if (assign->op == "=" &&
+            !preStoreGuardIds.empty()) {
+            // Whole-field replacement kill (see
+            // preStoreGuardIds): erase pre-existing
+            // self-store guards whose slot sits under the
+            // replaced member-only path. An index target
+            // replaces one element; sibling elements may
+            // still hold the guarded closure, so it kills
+            // nothing. A conditional replacement erases
+            // only on its branch state; the join unions
+            // the other branch's guard back.
+            std::vector<std::string> path;
+            const Expr* place = assign->target.get();
+            while (const auto* member =
+                       dynamic_cast<const MemberExpr*>(
+                           place)) {
+                path.insert(path.begin(), member->member);
+                place = member->object.get();
+            }
+            if (const auto* root =
+                    dynamic_cast<const IdentExpr*>(place);
+                root && !path.empty()) {
+                const auto rootIt =
+                    varStates.find(root->name);
+                if (rootIt != varStates.end()) {
+                    rootIt->second.activeBorrows.eraseIf(
+                        [&](const BorrowToken& active) {
+                            if (!active.selfGuard ||
+                                !preStoreGuardIds.count(
+                                    active.borrowId) ||
+                                !active.carrierAccessPath
+                                     .has_value() ||
+                                active.carrierAccessPath
+                                        ->size() <
+                                    path.size()) {
+                                return false;
+                            }
+                            return std::equal(
+                                path.begin(), path.end(),
+                                active.carrierAccessPath
+                                    ->begin());
+                        });
+                }
+            }
+        }
+
         // Path mutation conflicts with every active borrow of the target
         // except the exact carrier authorizing it: a `ref mut` view, or a
         // Span derived from one (its token kind is "ref mut" and its ancestor
@@ -2270,7 +2387,39 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 if (!spanCarrierKey.empty() &&
                     active.carrierBindingKey == spanCarrierKey &&
                     borrowPathIsPrefix(active, mutationTarget)) {
-                    continue;
+                    // A self-store guard tagged with the
+                    // root itself (`self.fs.push(make(ref
+                    // self.xs))`, carrier = the parameter
+                    // root) is not the carrier authorizing
+                    // this store: mutating the guarded
+                    // sibling (`self.xs[0] = 99`, `self.xs
+                    // = vec[99]`) stales the stored closure
+                    // exactly as growing it does. Only a
+                    // store into the guard's own slot (the
+                    // whole-field replacement that kills
+                    // it) is authorized (integrasi47
+                    // audit).
+                    const bool selfGuardSibling =
+                        active.selfGuard &&
+                        active.carrierAccessPath.has_value() &&
+                        [&] {
+                            const auto& slot =
+                                *active.carrierAccessPath;
+                            const auto& target =
+                                mutationTarget.accessPath;
+                            const size_t common = std::min(
+                                slot.size(), target.size());
+                            for (size_t i = 0; i < common;
+                                 ++i) {
+                                if (slot[i] != target[i]) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }();
+                    if (!selfGuardSibling) {
+                        continue;
+                    }
                 }
                 // The source carrier's own capture guard
                 // (`row` from Map `get_mut`, an fn-field

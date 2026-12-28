@@ -135,6 +135,24 @@ struct LastUseWalker {
     // such a call tracks exactly as the checker tags it.
     const std::unordered_set<std::string>*
         writableSpanIdentities = nullptr;
+    // Synthetic parameter binding keys by name (see
+    // OwnershipChecker::paramBindingKeys): a parameter
+    // ident carries no backendBindingKey, so its use/kill
+    // events would name no binding and a guard adopted
+    // on the parameter could neither release at a slot
+    // kill nor be kept by a slot use.
+    const std::unordered_map<std::string, std::string>*
+        paramBindingKeys = nullptr;
+    std::string eventKey(const std::string& name,
+                         const std::string& key) const {
+        if (!key.empty() || !paramBindingKeys) {
+            return key;
+        }
+        const auto it = paramBindingKeys->find(name);
+        return it == paramBindingKeys->end()
+                   ? key
+                   : it->second;
+    }
     bool inClosure = false;
     // Escape classification for closure carriers: an identifier
     // use is non-escaping only in the positions expr()/stmt()
@@ -333,7 +351,8 @@ struct LastUseWalker {
         CarrierLivenessEvent event;
         event.sequence = nextSequence++;
         event.kind = CarrierEventKind::Use;
-        event.bindingKey = ident->backendBindingKey;
+        event.bindingKey =
+            eventKey(ident->name, ident->backendBindingKey);
         event.context = context;
         event.usePath.assign(projectionStack.rbegin(),
                              projectionStack.rend());
@@ -342,7 +361,9 @@ struct LastUseWalker {
             std::move(event));
     }
 
-    void noteKill(const std::string& name, const std::string& bindingKey) {
+    void noteKill(const std::string& name,
+                  const std::string& bindingKey,
+                  std::vector<std::string> path = {}) {
         if (inClosure && !shadowedHere(name)) {
             const auto captured = capturedHere(name);
             if (captured.has_value() && !*captured) {
@@ -351,8 +372,13 @@ struct LastUseWalker {
                 closureMentionedNames.insert(name);
             }
         }
-        eventsByName[name].push_back(CarrierLivenessEvent{
-            nextSequence++, CarrierEventKind::Kill, bindingKey, context});
+        CarrierLivenessEvent event;
+        event.sequence = nextSequence++;
+        event.kind = CarrierEventKind::Kill;
+        event.bindingKey = eventKey(name, bindingKey);
+        event.context = context;
+        event.usePath = std::move(path);
+        eventsByName[name].push_back(std::move(event));
     }
 
     void noteExit(CarrierExitKind kind) {
@@ -1946,6 +1972,40 @@ struct LastUseWalker {
                     dynamic_cast<const IndexExpr*>(
                         assign->target.get())) {
                     placeRootAllowed(assign->target.get());
+                    // A whole-field replacement
+                    // (`self.fs = vec[]`, `h.inner.fs =
+                    // ...`) drops every closure stored
+                    // under that field, so it kills a
+                    // self-store guard on a slot inside
+                    // it exactly as a binding rebind
+                    // kills the whole root. An index
+                    // target (`fs[0] = ...`) replaces
+                    // one element only; sibling elements
+                    // may still hold the guarded
+                    // closure, so it kills nothing.
+                    if (assign->op == "=") {
+                        std::vector<std::string> path;
+                        const Expr* place =
+                            assign->target.get();
+                        while (const auto* member =
+                                   dynamic_cast<
+                                       const MemberExpr*>(
+                                       place)) {
+                            path.insert(path.begin(),
+                                        member->member);
+                            place = member->object.get();
+                        }
+                        if (const auto* root =
+                                dynamic_cast<
+                                    const IdentExpr*>(
+                                    place);
+                            root && !path.empty()) {
+                            noteKill(
+                                root->name,
+                                root->backendBindingKey,
+                                std::move(path));
+                        }
+                    }
                 } else {
                     expr(assign->target.get());
                 }
@@ -2122,6 +2182,7 @@ void OwnershipChecker::collectLastUses(const BlockStmt* body) {
                          semantic};
     walker.writableSpanIdentities =
         &writableSpanIdentities;
+    walker.paramBindingKeys = &paramBindingKeys;
     walker.block(body);
     carrierNameInfo.clear();
     for (const auto& [name, span] : lastUseByName) {
@@ -2179,6 +2240,16 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
     // conflicts), and a closure-mentioned root never
     // releases early: a captured root may be read when
     // the closure runs, after any later statement.
+    // Inside the storing frame itself the root may be a
+    // `ref mut` parameter (`self` in `arm`, an explicit
+    // `h: ref mut Holder`): no later slot use in this
+    // frame proves nothing, because the caller owns the
+    // root and may call the stored closure after return.
+    // The proof then counts function exit as a slot use,
+    // so only a kill of the slot (a whole-field
+    // replacement, a whole-binding rebind) on every path
+    // before exit releases the guard there
+    // (integrasi47 audit).
     if (haveStmtPos && hasSelfGuardTokens) {
         const auto pathsOverlap =
             [](const std::vector<std::string>& left,
@@ -2231,8 +2302,23 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                         continue;
                     }
                     if (event.kind ==
-                            CarrierEventKind::Kill ||
-                        event.usePath.empty() ||
+                        CarrierEventKind::Kill) {
+                        // A kill releases this guard only
+                        // when the place it kills contains
+                        // the slot: a whole-binding rebind
+                        // (empty path) or a whole-field
+                        // replacement above the slot.
+                        if (event.usePath.size() <=
+                                token.carrierAccessPath
+                                    ->size() &&
+                            pathsOverlap(
+                                event.usePath,
+                                *token.carrierAccessPath)) {
+                            filtered.push_back(event);
+                        }
+                        continue;
+                    }
+                    if (event.usePath.empty() ||
                         pathsOverlap(
                             event.usePath,
                             *token.carrierAccessPath)) {
@@ -2247,6 +2333,9 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                     cacheKey += segment;
                     cacheKey += '/';
                 }
+                const bool exitIsUse =
+                    state.isParameter &&
+                    state.type->viewKind == "ref mut";
                 if (ownership_detail::carrierNoUseBeforeKill(
                         filtered, carrierExits,
                         carrierContexts, carrierAltGroups,
@@ -2255,7 +2344,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                         flowSegmentCache[cacheKey],
                         flowSharedSegmentCache,
                         flowPrefixScratch,
-                        flowChainFailsClosed)) {
+                        flowChainFailsClosed, exitIsUse)) {
                     deadIds.push_back(token.borrowId);
                 }
             }
@@ -2300,6 +2389,14 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         std::vector<size_t> borrowIds;
         bool closureGuard = false;
         bool sharedWithOther = false;
+        // A `ref mut` parameter carrier: its ordinary
+        // tokens release at last use like any carrier's
+        // (a held-claim guard on `p: ref mut Pool` ends
+        // when `p` is last read), but a self-store guard
+        // tagged with it escapes to the caller and is
+        // kept out of this candidate's release set;
+        // phase 0 and the whole-field kill decide it.
+        bool keepSelfGuards = false;
     };
     std::vector<Candidate> candidates;
     for (auto& [name, state] : varStates) {
@@ -2370,6 +2467,9 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         const bool useEventAfterStmt =
             haveStmtPos && info && info->hasUseEvent &&
             info->lastUseSequence > *stmtSeq;
+        const bool escapingParamCarrier =
+            state.isParameter &&
+            state.type->viewKind == "ref mut";
         const bool textualDead =
             !outerCarrierInLoop && !useEventAfterStmt &&
             (!info || !info->hasLastUse ||
@@ -2499,6 +2599,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         candidate.closureGuard =
             info && (info->closureMentioned ||
                      (info->escaping && fnDeep()));
+        candidate.keepSelfGuards = escapingParamCarrier;
         if (candidate.lexicalToken.has_value() &&
             candidate.lexicalToken->borrowId != 0) {
             candidate.borrowIds.push_back(
@@ -2578,6 +2679,12 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                     while (found !=
                            std::numeric_limits<
                                size_t>::max()) {
+                        if (active.selfGuard &&
+                            candidates[found]
+                                .keepSelfGuards) {
+                            found = nextCandidate[found];
+                            continue;
+                        }
                         std::vector<size_t>& ids =
                             candidates[found].borrowIds;
                         if (std::find(

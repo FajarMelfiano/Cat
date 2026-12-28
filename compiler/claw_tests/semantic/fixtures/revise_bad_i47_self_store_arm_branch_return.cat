@@ -1,0 +1,33 @@
+// Integrasi47 audit: growing the sibling inside `arm`
+// stays CAT0202 even when every path returns right
+// after: the return itself hands the guarded slot back
+// to the caller.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+implements Holder {
+    fn arm(self: ref mut, flag: Bool) {
+        self.fs.push(make(ref self.xs))
+        grow(ref mut self.xs)
+        if flag {
+            return
+        }
+        return
+    }
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm(true)
+    println(h.fs[0]())
+    return 0
+}

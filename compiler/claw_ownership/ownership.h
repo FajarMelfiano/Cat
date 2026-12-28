@@ -1239,7 +1239,11 @@ struct CarrierLivenessEvent {
     // an empty path is a whole-root use. Only the
     // self-guard release reads it: a use disjoint from
     // the stored closure's slot does not keep that
-    // guard alive. Kill events carry no path.
+    // guard alive. A kill event carries the place it
+    // kills: empty for a whole-binding rebind, or a
+    // field path (`self.fs = vec[]`) for a whole-field
+    // replacement, which kills every closure stored
+    // under that field and nothing outside it.
     std::vector<std::string> usePath;
     // A builtin `len`/`is_empty`/`capacity` receiver
     // read: it reads the container header only, never
@@ -1425,6 +1429,13 @@ struct FlowSegmentKey {
     size_t hi = 0;
     size_t prefixLen = 0;
     const void* innermost = nullptr;
+    // A self-store guard on a `ref mut` parameter root
+    // escapes to the caller at every return/fallthrough,
+    // so the proof counts function exit as a use of the
+    // slot; segments evaluated under that rule differ
+    // from ordinary last-use segments and never share a
+    // cache entry with them.
+    bool exitIsUse = false;
     bool operator==(const FlowSegmentKey&) const = default;
 };
 
@@ -1434,6 +1445,7 @@ struct FlowSegmentKeyHash {
         hash = hash * 1000003u ^ key.prefixLen;
         hash = hash * 1000003u ^
             std::hash<const void*>{}(key.innermost);
+        hash = hash * 1000003u ^ (key.exitIsUse ? 1u : 0u);
         return hash;
     }
 };
@@ -1545,6 +1557,19 @@ private:
     // active tokens for the self-guard release in bodies
     // that have one. Cleared per body in collectLastUses.
     bool hasSelfGuardTokens = false;
+    // Synthetic binding keys for this body's `ref mut`
+    // parameters (`self` included), by parameter name.
+    // Sema gives
+    // parameters no backendBindingKey, so a store into a
+    // parameter place (`self.fs.push(make(ref self.xs))`)
+    // adopted no guard at all and the sibling could grow
+    // under the stored closure (integrasi47 audit). The
+    // parameter state and the liveness walker's events
+    // for keyless parameter idents share this key, so
+    // the guard, its slot uses, and its kills all name
+    // the same binding. Rebuilt per body in checkFnDecl.
+    std::unordered_map<std::string, std::string>
+        paramBindingKeys;
     std::vector<CarrierExitEvent> carrierExits;
     FlatMemoMap<const void*, CarrierContextInfo> carrierContexts;
     FlatMemoMap<const void*, CarrierAltGroup> carrierAltGroups;
@@ -1667,6 +1692,14 @@ private:
     std::unordered_map<std::string,
                        std::set<std::vector<std::string>>>
         pendingSelfGuardPaths;
+    // Self-store guard tokens retargeted by a whole-root
+    // move into a binding whose tracked state does not
+    // exist yet (`var h2 = h`): carrier key -> tokens
+    // with root/slot/access paths already spelled for
+    // the new root, identity filled by defineTrackedVar.
+    std::unordered_map<std::string,
+                       std::vector<BorrowToken>>
+        pendingSelfGuardTokens;
     void markAggregateTransfers(
         const std::vector<Expr*>& elements);
     // Plain maker move (`val m2 = m` / `m2 = m`) or wrap
@@ -1923,7 +1956,9 @@ private:
     // unproven on the recursive path).
     mutable std::set<std::string>
         writableSpanAnalysisStack;
-    void markSelfGuardedTransfer(Expr* value);
+    void markSelfGuardedTransfer(
+        Expr* value,
+        const std::string& adoptedCarrierKey = {});
     bool consumeAggregateTransfer(const Expr* ident);
     // Stamp a fn-deep aggregate binding with a self guard
     // (`envguard:<key>`, plus `aggregate:<key>` for a
@@ -2399,8 +2434,9 @@ private:
     // kills the previous closure's captures).
     void tagPendingClosureCaptures(const std::string& carrierKey,
                                    size_t frameDepth);
-    void duplicateClosureCaptureTokens(const Expr* source,
-                                       const std::string& carrierKey);
+    void duplicateClosureCaptureTokens(
+        const Expr* source, const std::string& carrierKey,
+        const std::string& carrierName = {});
     // Name the exact slot a just-stored closure landed
     // in on the guard tokens this store adopted
     // (`h.fs[0] = make(ref h.xs)`, `v[0] = ...` through

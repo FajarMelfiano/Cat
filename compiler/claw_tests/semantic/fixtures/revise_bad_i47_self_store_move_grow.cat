@@ -1,0 +1,30 @@
+// Integrasi47 audit: moving a self-guarded aggregate
+// whole into a fresh binding transfers the guard to
+// the new root: growing its sibling before the stored
+// closure's last call stays CAT0202.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+implements Holder {
+    fn arm(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+    }
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    var h2 = h
+    grow(ref mut h2.xs)
+    println(h2.fs[0]())
+    return 0
+}
