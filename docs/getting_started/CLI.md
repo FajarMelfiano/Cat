@@ -10,10 +10,11 @@ claw build [--release] <input> [output]
 claw run [--release] [input] [output]
 claw llvm [--release] <input>
 claw doc <source.cat>
+claw ast [--json] <input> [output]
 claw help [command]
 ```
 
-The optional output argument belongs to `build`/`run` only. Every command rejects unknown options and extra positional arguments with a named error plus its usage form on stderr, exit 1; an unknown command also gets a did-you-mean suggestion when a command name is close (`claw chek` suggests `claw check`). Redirect stdout when saving an IR or Markdown listing.
+The optional output argument belongs to `build`/`run` and `ast`. Every command rejects unknown options and extra positional arguments with a named error plus its usage form on stderr, exit 1; an unknown command also gets a did-you-mean suggestion when a command name is close (`claw chek` suggests `claw check`). Redirect stdout when saving an IR or Markdown listing.
 
 Help is one surface with three spellings, all printing the same text to stdout with exit 0: `claw --help` (`-h`, `help`) for global help, and `claw <command> --help` (`-h`) or `claw help <command>` for one command. On a color terminal the help is colored in the Claw palette (cyan headings, green commands, yellow options, silver descriptions); through a pipe, with `NO_COLOR` set, or with `TERM` unset, empty, or `dumb` the exact same text prints with no escape bytes; Windows is always plain text (no Windows color is claimed, and Windows CLI behavior is not live-proven). Usage errors follow the same rule on stderr. `claw --version` prints the compiler version and exits 0; `-V` and `version` are aliases. `--help`/`--version` must be the only argument. The version number has one source of truth — `project(claw VERSION ...)` in the root `CMakeLists.txt` — and the output names the build variant, for example:
 
@@ -21,7 +22,7 @@ Help is one surface with three spellings, all printing the same text to stdout w
 claw (C@ compiler) 0.3.0 (development build; language surface v0.1-v0.3; LLVM backend)
 ```
 
-A no-LLVM build prints the frontend-only variant instead of `LLVM backend`; it supports `check`/`fmt`/`doc`/`mir-check` and IR inspection, and rejects native `build`/`run` honestly (rebuild with the exact LLVM SDK 23.1.3). The number is a development version matching the documented v0.1–v0.3 language surface, not a tagged or stable release claim; see [implementation status](../compiler/STATUS.md). There is no implemented `test` or package-install command in this CLI. Mandatory commands: `build`, `build --release` (optimized, stripped; warnings are errors), `check`, `run`, `clean`, `fmt`, `doc`. Calling Claw without sufficient arguments, or with an unknown command, prints a named error plus usage to stderr and exits 1.
+A no-LLVM build prints the frontend-only variant instead of `LLVM backend`; it supports `check`/`fmt`/`doc`/`mir-check` and AST/IR inspection, and rejects native `build`/`run` honestly (rebuild with the exact LLVM SDK 23.1.3). The number is a development version matching the documented v0.1–v0.3 language surface, not a tagged or stable release claim; see [implementation status](../compiler/STATUS.md). There is no implemented `test` or package-install command in this CLI. Mandatory commands: `build`, `build --release` (optimized, stripped; warnings are errors), `check`, `run`, `clean`, `fmt`, `doc`. Calling Claw without sufficient arguments, or with an unknown command, prints a named error plus usage to stderr and exits 1.
 
 ## Commands and stages
 
@@ -29,6 +30,7 @@ A no-LLVM build prints the frontend-only variant instead of `LLVM backend`; it s
 | --- | --- | --- |
 | `check` | Load input/import graph; parse; analyze types and entry rules; check ownership and borrows; lower every unit to MIR and enforce the MIR gate (the same definite findings `build` rejects, e.g. a borrow of a temporary stored in a `Maybe`) | Success summary on stdout; diagnostics on stderr |
 | `validate` | Exactly the `check` stages, MIR gate included, plus a required valid entry point | Workspace graph summary on stdout; diagnostics on stderr |
+| `ast` | Load input/import graph and parse, then render the parsed AST exactly as parsed, before semantic analysis (a project entered through its root `main.cat` prints every loaded module; a module file or standalone file prints that one module) | AST text on stdout, colored only on a color terminal (pipe, `NO_COLOR`, or `TERM` unset/empty/`dumb` prints the exact same text plain); `--json` prints the same tree as JSON, never colored; an explicit `[output]` file receives the plain text or JSON, may replace the regular file it names (a symlink there is followed to its target, link preserved), but never a source/input file. Parse-stage only: not a semantic check, run `claw check` for that |
 | `hir` | Load and semantically analyze input, then render the entry module's analyzed representation | HIR text on stdout; **returns before ownership checking** |
 | `mir` | Run ownership checks and lower to MIR | Ownership-aware IR on stdout |
 | `lir` | Lower through MIR into backend-facing LIR | LIR on stdout |
@@ -43,7 +45,7 @@ A no-LLVM build prints the frontend-only variant instead of `LLVM backend`; it s
 
 ## Input forms
 
-One input rule covers every project command (`check`, `validate`, `build`, `run`, `llvm`, and the `hir`/`mir`/`lir`/`mir-check` inspection forms):
+One input rule covers every project command (`check`, `validate`, `build`, `run`, `llvm`, and the `ast`/`hir`/`mir`/`lir`/`mir-check` inspection forms):
 
 | Input | Meaning |
 | --- | --- |
@@ -60,11 +62,11 @@ A workspace's one `fn main` lives in root `main.cat`, declared as `entry = "main
 
 Cat source is UTF-8 text, comments and strings included: an invalid UTF-8 byte anywhere in a `.cat` file (a comment included) is `error[CAT0002]` with a re-save-as-UTF-8 tutor, and `fmt` leaves such a file unchanged; a leading byte-order mark is rejected by name the same way.
 
-Aliases are `emit-hir`, `emit-mir`, `emit-lir`, and `build-native`. They select the corresponding command above. `claw llvm` is the command that prints LLVM IR.
+Aliases are `emit-ast`, `emit-hir`, `emit-mir`, `emit-lir`, and `build-native`. They select the corresponding command above. `claw llvm` is the command that prints LLVM IR.
 
 `check` does not require a `main` in a standalone library source or a module file inside a project. A project's root entry is validated even by `check` when the project itself is the input; `validate` and `build` always require an entry point. `main` must take no parameters and return `Unit` or `Int32`.
 
-For a project entered through its root `main.cat`, MIR/LIR/LLVM output includes the loaded program graph; a module file inside a project and a standalone file render their narrower module context. These are internal inspection formats, not stable interchange APIs.
+For a project entered through its root `main.cat`, AST/MIR/LIR/LLVM output includes the loaded program graph; a module file inside a project and a standalone file render their narrower module context. These are internal inspection formats, not stable interchange APIs.
 
 ## Typical use
 
@@ -73,6 +75,8 @@ claw check ./hello.cat
 claw validate ./my-app
 claw build ./my-app ./out/my-app
 claw build --release ./my-app ./out/my-app-release
+claw ast ./hello.cat
+claw ast --json ./hello.cat ./hello.ast.json
 claw hir ./hello.cat > ./hello.hir
 claw mir ./hello.cat > ./hello.mir
 claw lir ./hello.cat > ./hello.lir
@@ -93,7 +97,7 @@ Native backend: there is exactly one, `llvm-direct-lld`, and no flag selects it 
 
 Before generating code, the backend verifies declared shape/choice layouts against the natural layout, CFG initialization/ownership state (double drop, use-after-drop, uninitialized use), mutability/address rules for stores, and finite size/depth caps on types; malformed LIR is rejected with a named diagnostic instead of reaching code generation. The foreign boundary is a `foreign c` signature declared in code with Int32/Int64/UInt32/UInt64/USize/Float32/Float64 scalar parameters and a scalar or Unit return, called inside `raw { }` behind a safe wrapper; symbols resolve against the default libc plus any validated bare names in `[link] libraries = [...]` (libm included), a borrowed `raw CStr` parameter from `as_c_str()` -> `Result[raw CStr, CStrError]` is confined to the foreign argument in `raw { }` (interior NUL / unterminated view are named `Fail` values, no allocation or copy), a `raw CStr` return/callback/variadic is rejected by name `CAT0115`, and `claw.toml` holds configuration and link libraries only — never signatures. Span index/store/scan are supported, and `Array.span()` constructs a `Span[Int32]`/`Span[UInt8]` from a borrowed fixed array, executed through `main` on the only backend; returning a Span of a local array is rejected and there is no implicit Array-to-Span coercion.
 
-A compiler built as the explicit no-LLVM variant (`-DCLAW_WITHOUT_LLVM=ON`, see [Building](BUILDING.md)) is frontend-only: `check`, `fmt`, `doc`, `mir-check`, and IR inspection work, while native `build`/`run` and `claw llvm` are rejected honestly with a diagnostic naming the rebuild with the exact LLVM SDK 23.1.3. It never falls back silently.
+A compiler built as the explicit no-LLVM variant (`-DCLAW_WITHOUT_LLVM=ON`, see [Building](BUILDING.md)) is frontend-only: `check`, `fmt`, `doc`, `mir-check`, and AST/IR inspection work, while native `build`/`run` and `claw llvm` are rejected honestly with a diagnostic naming the rebuild with the exact LLVM SDK 23.1.3. It never falls back silently.
 
 The only backend currently targets GNU/Linux x86_64 only, the only proven target. Windows has no native backend until a product Windows backend exists, and Windows CI stays parked disabled; no cross-compilation is exposed.
 
@@ -159,4 +163,4 @@ Only documented shared functions, shapes, and choices are rendered, in source or
 
 Compiler diagnostics carry a stage, source path/span, and message; warnings are non-fatal while iterating. Dead code is `warning[CAT0301]` in `check` and debug builds (amber on a color terminal): unreachable statements after `return`/`stop`/`skip` or after an `if`/`else`/`pick` whose every branch leaves the block, the dead branch of `if true`/`if false`, a `loop false` body, local `val`/`var` bindings that are never read, parameters (except the `self` receiver), closure parameters, and pattern/scan/try bindings that are never read, private functions unreachable from `main`, `share` functions, methods, or static initializers, unused imports and private declarations, and never-read fields and never-used variants of reachable private shapes/choices (constructing, `pick`-handling, and `is`-testing a variant are all uses). Writing through a `ref mut` carrier counts as using it, so a slot written through `get_mut`/`try_get_mut` is not unused. `share`, `main`, body-less foreign/contract declarations, and the `_` binding are exempt; an intentionally unused parameter or binding is renamed to exactly `_` (underscore-prefixed names such as `_other` are not legal Cat), and duplicate or covered `pick` branches remain semantic errors in every profile. In a `--release` build source warnings are errors: dead code prints as `error[CAT0301]` with an `error[CAT0008]` summary stating it must be fixed before release, and no executable is produced. The same promotion covers every other source warning — per-unit semantic warnings (`CAT0106` non-final expression value ignored, `CAT0118` deprecated call, including an imported `@deprecated` `share fn`), documentation warnings (`CAT0007`), and a `share` declaration in root `main.cat` that has no effect — each printed once, after any stage error, with the `CAT0008` summary last. Successful commands return `0`. Invalid usage, unresolved input, compilation rejection, and caught native-build failures return `1`. Admission and link failures are reported as Claw diagnostics with the same failure status.
 
-A `doc` parse success or an `hir` result is not equivalent to `check` success. Likewise, `check` success is not native backend certification. To demonstrate end-to-end support, include LLVM/native tests and execution evidence as described in [Testing](../compiler/TESTING.md).
+A `doc` parse success, an `ast` dump, or an `hir` result is not equivalent to `check` success. Likewise, `check` success is not native backend certification. To demonstrate end-to-end support, include LLVM/native tests and execution evidence as described in [Testing](../compiler/TESTING.md).

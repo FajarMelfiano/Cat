@@ -154,6 +154,25 @@ const std::vector<HelpCommand>& helpCommands() {
           "a folder is refused (workspace-wide documentation is not",
           "generated yet). This is not a semantic check; run",
           "`claw check` for that."}},
+        {"ast", "ast [--json] <input> [output]",
+         "Print the parsed AST (compiler inspection output)",
+         {{"--json", "Print the AST as JSON (never colored)"},
+          {"-h, --help", "Print this help"}},
+         {"Parse-stage inspection: the tree exactly as parsed, before",
+          "semantic analysis. This is not a semantic check; run",
+          "`claw check` for that. A project entered through its root",
+          "main.cat prints every loaded module; a module file or a",
+          "standalone file prints that one module.",
+          "Text is colored only on a color terminal stdout; through a",
+          "pipe, with NO_COLOR, or with TERM unset, empty, or dumb the",
+          "exact same text prints plain. --json and an [output] file",
+          "are always plain, with no escape bytes.",
+          "An explicit [output] path is used exactly as given and may",
+          "replace the regular file it names (a symlink there is",
+          "followed to its target file, link preserved), but never a",
+          "source/input file. Symlink handling here is proven on",
+          "POSIX (Linux); Windows symlink behavior is not live-proven",
+          "yet."}},
         {"hir", "hir <input>",
          "Print the analyzed HIR (compiler inspection output)",
          {{"-h, --help", "Print this help"}},
@@ -306,6 +325,7 @@ void printUsage(bool toStderr) {
           "  claw clean [--cache | --all] [path]",
           "  claw fmt [path] [--check]",
           "  claw doc <source.cat>",
+          "  claw ast [--json] <input> [output]",
           "  claw help [command]"}) {
         out << paintUsageLine(line, color) << '\n';
     }
@@ -336,6 +356,7 @@ void printUsage(bool toStderr) {
     }
     out << '\n'
         << paint("Aliases:", kHeading, color) << ' '
+        << paint("emit-ast", kCommand, color) << ", "
         << paint("emit-hir", kCommand, color) << ", "
         << paint("emit-mir", kCommand, color) << ", "
         << paint("emit-lir", kCommand, color) << ", "
@@ -376,6 +397,7 @@ void printCommandHelp(std::string_view topic, bool toStderr) {
 }
 
 std::string helpTopicForCommand(std::string_view rawCommand) {
+    if (rawCommand == "emit-ast") return "ast";
     if (rawCommand == "emit-hir") return "hir";
     if (rawCommand == "emit-mir") return "mir";
     if (rawCommand == "emit-lir") return "lir";
@@ -413,6 +435,9 @@ std::string canonicalizeCommand(std::string_view rawCommand) {
     }
     if (rawCommand == "validate") {
         return "validate";
+    }
+    if (rawCommand == "ast" || rawCommand == "emit-ast") {
+        return "ast";
     }
     if (rawCommand == "hir" || rawCommand == "emit-hir") {
         return "hir";

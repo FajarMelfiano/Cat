@@ -134,6 +134,7 @@ See [workspace and module rules](spec/SPEC.md#modules-and-workspaces) and the [C
 | `claw clean [--cache \| --all] [path]` | Remove build artifacts: by default `target/debug/`, `target/release/`, and legacy `build/`; `--cache` only `target/build/cache/`; `--all` all of `target/` plus legacy `build/`; the path must be a project folder containing `claw.toml` (a file, the filesystem root, the home folder, or a folder without `claw.toml` is refused with nothing removed) |
 | `claw fmt [path] [--check]` | Format `.cat` source (a `.cat` file, or a folder traversed recursively) |
 | `claw doc <source.cat>` | Emit Markdown for documented shared declarations |
+| `claw ast [--json] <input> [output]` | Inspect the parsed AST (colored on a color terminal, plain through a pipe/`NO_COLOR`; `--json` and an `[output]` file are always plain) |
 | `claw hir` / `claw mir` / `claw lir <input>` | Inspect HIR, ownership-aware MIR, backend-facing LIR |
 | `claw mir-check <input>` | Validate MIR invariants |
 
