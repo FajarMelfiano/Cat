@@ -4910,6 +4910,7 @@ run_check_fail "i47 assign arena reset" \
   "error[CAT0202]"
 run_check_fail "i47 assign push pop" \
   "$FIXTURE_DIR/revise_bad_i47_assign_push_pop.cat" \
+  "error[CAT0202]"
 # Integrasi47 audit: a self-store guard escapes the
 # storing frame with its root -- growing the sibling
 # inside `arm` (Vec and Map forms, branch-return
