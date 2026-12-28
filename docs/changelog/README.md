@@ -2,8 +2,11 @@
 
 Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. Changelog mendokumentasikan implementasi dan validasi yang terjadi; dokumen desain kanonis tetap berada di [`docs/design/`](../design/).
 
-Indeks ini digenerate dari nama berkas (425 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
+Indeks ini digenerate dari nama berkas (429 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
+- [`2026-12-28-docs-publik-nada-manusia.md`](./2026-12-28-docs-publik-nada-manusia.md) — Docs publik: CONTRIBUTING fokus manusia, disclosure AI proporsional — 28 Des 2026
+- [`2026-12-28-integrasi46-backend-depth.md`](./2026-12-28-integrasi46-backend-depth.md) — Integrasi46 backend: ledakan compile depth di admission — 28 Des 2026
+- [`2026-12-28-integrasi46-audit.md`](./2026-12-28-integrasi46-audit.md) — Integrasi46 audit: self-store helper generik exact — 28 Des 2026
 - [`2026-12-28-strip-release.md`](./2026-12-28-strip-release.md) — Strip release aktif: `--strip-all` + `.comment` dibuang in-process — 28 Des 2026
 - [`2026-12-28-integrasi45-tiga-lane.md`](./2026-12-28-integrasi45-tiga-lane.md) — Batch integrasi 45: tiga lane di atas integrasi 44 terkoreksi — 28 Des 2026
 - [`2026-12-28-integrasi45-perf-reject.md`](./2026-12-28-integrasi45-perf-reject.md) — Integrasi45 lane perf/false-reject — 28 Des 2026
@@ -17,6 +20,7 @@ Indeks ini digenerate dari nama berkas (425 entri, terbaru dulu; judul diambil d
 - [`2026-12-28-integrasi43-audit.md`](./2026-12-28-integrasi43-audit.md) — Integrasi43 audit: store lewat carrier dan dispatch terforward — 28 Des 2026
 - [`2026-12-28-integrasi43-false-reject.md`](./2026-12-28-integrasi43-false-reject.md) — Integrasi43 lane false-reject — 28 Des 2026
 - [`2026-12-28-integrasi43-perf.md`](./2026-12-28-integrasi43-perf.md) — Integrasi43 perf: carrier-per-level — 28 Des 2026
+- [`2026-12-28-i46-map-set-hybrid-hash.md`](./2026-12-28-i46-map-set-hybrid-hash.md) — i46: indeks hash hybrid Map/Set — 28 Des 2026
 - [`2026-12-27-integrasi42-empat-lane.md`](./2026-12-27-integrasi42-empat-lane.md) — Batch integrasi 42: empat lane di atas integrasi 41 — 27 Des 2026
 - [`2026-12-27-integrasi42-perf.md`](./2026-12-27-integrasi42-perf.md) — Integrasi42 perf: carrier-per-level — 27 Des 2026
 - [`2026-12-27-integrasi42-false-reject.md`](./2026-12-27-integrasi42-false-reject.md) — Integrasi42 lane false-reject — 27 Des 2026

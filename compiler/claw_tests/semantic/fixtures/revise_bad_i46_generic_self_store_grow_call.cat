@@ -1,0 +1,40 @@
+// Integrasi46 audit: a generic helper that stores the
+// self-borrowing closure and then grows the sibling it
+// borrows, before the stored closure's last call, stays
+// CAT0202; the exact generic keeping store does not
+// excuse the mutation.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+
+fn stash_grow[T](m: T, makers: ref mut Vec[T],
+                 xs: ref mut Vec[Int32]) {
+    makers.push(m)
+    grow(ref mut xs)
+}
+
+implements Holder {
+    fn arm(self: ref mut) {
+        stash_grow(make(ref self.xs), ref mut self.fs,
+                   ref mut self.xs)
+    }
+}
+
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    println(h.fs[0]())
+    return 0
+}

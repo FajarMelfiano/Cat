@@ -7961,7 +7961,18 @@ OwnershipChecker::acquireCarrierCandidateTokens(
     // borrowed place itself; every other candidate keeps
     // its source kind and nests under its source token.
     std::optional<BorrowToken> viewPlaceToken;
-    if (carrierType.isView() && typeContainsFnDeep(carrierType)) {
+    // The carrier spelling may be generic (`ref mut
+    // Vec[T]`) while the actual source value carries the
+    // fn element (`ref mut Vec[fn]`): the place/guard
+    // split below is a fact about the value being
+    // guarded, so the actual source type names it too.
+    // Reading only the generic spelling upgraded every
+    // candidate to `ref mut` of the whole owner and the
+    // exact generic self-store conflicted with itself
+    // (integrasi46 audit).
+    if (carrierType.isView() &&
+        (typeContainsFnDeep(carrierType) ||
+         typeContainsFnDeep(typeOfExpr(source)))) {
         const Expr* placeExpr = source;
         if (const auto* borrow =
                 dynamic_cast<const BorrowExpr*>(source)) {

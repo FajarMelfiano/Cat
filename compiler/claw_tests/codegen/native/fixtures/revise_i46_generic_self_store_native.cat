@@ -1,0 +1,61 @@
+// Integrasi46 audit: a self-store through a generic
+// keeping helper (`stash_generic(make(ref self.xs),
+// ref mut self.fs)` in `arm`, and the Arena `alloc`
+// form) is exact like the plain helper form: the stored closure is called, then the
+// sibling grows. The grow-before-call pairs
+// stay CAT0202 (bad fixtures). Exact debug and release.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+
+fn stash_generic[T](m: T, makers: ref mut Vec[T]) {
+    makers.push(m)
+}
+
+implements Holder {
+    fn arm(self: ref mut) {
+        stash_generic(make(ref self.xs), ref mut self.fs)
+    }
+}
+
+shape ArenaHolder {
+    fs: Arena[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+fn stash_alloc[T](m: T, makers: ref mut Arena[T]) {
+    val _ = makers.alloc(m)
+}
+
+implements ArenaHolder {
+    fn arm(self: ref mut) {
+        stash_alloc(make(ref self.xs), ref mut self.fs)
+    }
+}
+
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    println(h.fs[0]())
+    grow(ref mut h.xs)
+    println(h.xs.len())
+
+    var h3 = ArenaHolder {
+        fs: Arena[fn() -> Int32].new(), xs: vec[9] }
+    h3.arm()
+    grow(ref mut h3.xs)
+    println(h3.xs.len())
+    return 0
+}

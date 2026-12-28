@@ -4,9 +4,9 @@
 #include "claw_backend/codegen/direct/admission.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <utility>
-#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -58,7 +58,12 @@ struct FunctionContext {
     std::unordered_map<std::string, ScanStateInfo> scan_states;
     std::unordered_set<std::string> scan_binding_identities;
     std::vector<std::vector<std::size_t>> successor_edges;
-    std::vector<std::set<std::size_t>> dominators;
+    // Dominator sets as bitsets over block indices (one word per
+    // 64 blocks): the same fixpoint sets the std::set form held,
+    // without a tree node allocation per member per pass. The
+    // nested-scan depth workload made the set form quadratic in
+    // allocations before the ownership flow even started.
+    std::vector<std::vector<std::uint64_t>> dominators;
     std::vector<bool> reachable_blocks;
     std::string block_label;
     std::size_t block_index = 0;

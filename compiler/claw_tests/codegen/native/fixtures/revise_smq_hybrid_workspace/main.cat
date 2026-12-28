@@ -1,0 +1,53 @@
+import src.lib.{ Tag, make_tag }
+
+fn main() -> Int32 {
+    var table = Map[Tag, Int32].default()
+    scan i over 0..2000 {
+        val code = (i * 7919) % 2000
+        pick table.insert(make_tag(code), code + 1) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(table.len())
+    var total: Int64 = 0
+    scan i over 0..2000 {
+        val probe = make_tag(i)
+        pick table.get(ref probe) {
+            Some(value) { total = total + (value as Int64) }
+            None { total = total + 1 }
+        }
+    }
+    println(total)
+    scan i over 0..1000 {
+        val probe = make_tag(i * 2)
+        pick table.remove(ref probe) {
+            Some(value) {
+                if value != i * 2 + 1 {
+                    println(9001)
+                }
+            }
+            None { println(9002) }
+        }
+    }
+    println(table.len())
+    var order_sum: Int64 = 0
+    var position: Int64 = 1
+    scan entry over table {
+        order_sum = order_sum + position * (entry.0.code as Int64)
+        position = position + 1
+    }
+    println(order_sum)
+    var tags = Set[Tag].default()
+    scan i over 0..500 {
+        if tags.insert(make_tag(i)) == false {
+            println(9003)
+        }
+    }
+    println(tags.len())
+    val probe = make_tag(499)
+    println(tags.contains(ref probe))
+    println(tags.remove(ref probe))
+    println(tags.contains(ref probe))
+    return 0
+}
