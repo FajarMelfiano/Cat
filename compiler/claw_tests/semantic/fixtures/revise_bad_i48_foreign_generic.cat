@@ -1,0 +1,12 @@
+// Integrasi48 residual: a generic `foreign c`
+// signature names no concrete C function and is
+// rejected by name at parse (CAT0002), instead of
+// passing check and failing native admission.
+foreign c {
+    fn abs[T](value: Int32) -> Int32
+}
+
+fn main() -> Int32 {
+    println(abs[Int32](0 - 7))
+    return 0
+}

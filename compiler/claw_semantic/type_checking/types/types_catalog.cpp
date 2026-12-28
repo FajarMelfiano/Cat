@@ -386,7 +386,20 @@ ResolvedType TypeCatalog::resolveType(
     } else if (!isViewShape) {
         for (size_t i = 0; i < node->params.size(); ++i) {
             ResolvedType paramType = resolveType(node->params[i].get(), localTypeParams, diagnostics, target);
-            if (containsOwnedTupleValue(paramType) && diagnostics) {
+            // A direct `Anchor[(fn() -> R, ...)]` payload is
+            // exact, exactly as the inferred
+            // `Anchor.new((closure, ...))` form already was:
+            // the Anchor cell owns the tuple whole and drops
+            // it once, like an Array/Pool element. Only the
+            // direct payload is exempt; a tuple embedded
+            // deeper (`Anchor[Vec[(fn() -> R, ...)]]`) keeps
+            // the staged rejection below.
+            const bool anchorTuplePayload =
+                type.name == "Anchor" &&
+                paramType.name == "Tuple" &&
+                paramType.isOwned();
+            if (!anchorTuplePayload &&
+                containsOwnedTupleValue(paramType) && diagnostics) {
                 pushDiagnosticOnce(Diagnostic{
                     "semantic",
                     "Tuples with owned fields are supported only as direct tuple values; embedding them in another type is not supported yet. Hint: keep the tuple as a direct value, parameter, or return, or store its fields separately in a shape or container.",

@@ -3198,6 +3198,34 @@ OwnershipChecker::knownHarmlessPlacesOf(
                 into.insert(std::move(prefix));
                 return;
             }
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(node)) {
+                // A binding whose recorded places are
+                // known carries them into the literal
+                // (`vec[slot]` with `slot` a harmless
+                // literal, a whole container moved into
+                // a fresh binding): the places describe
+                // the value being moved, wherever it
+                // lands. An unknown binding contributes
+                // nothing.
+                const auto bindingIt =
+                    varStates.find(ident->name);
+                if (bindingIt != varStates.end() &&
+                    bindingIt->second.knownHarmlessPlaces
+                        .has_value()) {
+                    for (const auto& place :
+                         *bindingIt->second
+                              .knownHarmlessPlaces) {
+                        std::vector<std::string> landed =
+                            prefix;
+                        landed.insert(landed.end(),
+                                      place.begin(),
+                                      place.end());
+                        into.insert(std::move(landed));
+                    }
+                }
+                return;
+            }
             if (const auto* shape =
                     dynamic_cast<const ShapeInitExpr*>(node)) {
                 for (const ShapeInitField& field :
@@ -3244,7 +3272,89 @@ OwnershipChecker::knownHarmlessPlacesOf(
                         elementPlaces;
                     collect(array->elements[i].get(), next,
                             elementPlaces);
-                    if (elementPlaces.empty()) {
+                    // The element is harmless only when
+                    // it is wholly known for its shape:
+                    // a nested container holding an
+                    // unknown element still contributes
+                    // places (its `#len`, a harmless
+                    // sibling field), and reading mere
+                    // non-emptiness as harmless would
+                    // keep the every-element proof over
+                    // an unknown element.
+                    const std::function<bool(
+                        const Expr*,
+                        const std::vector<std::string>&)>
+                        wholly =
+                            [&](const Expr* node,
+                                const std::vector<
+                                    std::string>& path)
+                            -> bool {
+                        if (elementPlaces.count(path)) {
+                            return true;
+                        }
+                        if (dynamic_cast<
+                                const ArrayExpr*>(node)) {
+                            std::vector<std::string>
+                                element = path;
+                            element.push_back("[]");
+                            return elementPlaces.count(
+                                       element) != 0;
+                        }
+                        if (const auto* shape =
+                                dynamic_cast<
+                                    const ShapeInitExpr*>(
+                                    node)) {
+                            for (const auto& field :
+                                 shape->fields) {
+                                std::vector<std::string>
+                                    fieldPath = path;
+                                fieldPath.push_back(
+                                    field.name);
+                                if (!wholly(
+                                        field.value.get(),
+                                        fieldPath)) {
+                                    return false;
+                                }
+                            }
+                            return !shape->fields.empty();
+                        }
+                        if (const auto* tuple =
+                                dynamic_cast<
+                                    const TupleExpr*>(node)) {
+                            for (size_t j = 0;
+                                 j <
+                                 tuple->elements.size();
+                                 ++j) {
+                                std::vector<std::string>
+                                    element = path;
+                                element.push_back(
+                                    std::to_string(j));
+                                if (!wholly(
+                                        tuple->elements[j]
+                                            .get(),
+                                        element)) {
+                                    return false;
+                                }
+                            }
+                            return !tuple->elements.empty();
+                        }
+                        if (const auto* call =
+                                dynamic_cast<
+                                    const CallExpr*>(node)) {
+                            if (call->args.size() != 1) {
+                                return false;
+                            }
+                            std::vector<std::string>
+                                payload = path;
+                            payload.push_back("[]");
+                            return wholly(
+                                call->args.front().get(),
+                                payload);
+                        }
+                        return false;
+                    };
+                    if (!wholly(array->elements[i].get(),
+                                next)) {
                         allHarmless = false;
                     }
                     into.insert(elementPlaces.begin(),
@@ -3295,6 +3405,31 @@ OwnershipChecker::knownHarmlessPlacesOf(
                         }
                     }
                 }
+                // The known length of a Vec/Array literal,
+                // recorded as a `#len=N` place beside the
+                // element places: a later harmless `push`
+                // onto a container whose existing elements
+                // are only partly known harmless lands at
+                // exactly index N, so that index gains the
+                // harmless proof even though the
+                // every-element `[]` proof does not hold
+                // (see recordGrowthStoreHarmless). Map/Set
+                // literals record no length: duplicate
+                // keys/elements shrink them at
+                // construction. The `#len` segment never
+                // matches an assign place; branch joins
+                // intersect it like any other place, so a
+                // length that differs per branch is lost.
+                const std::string literalType =
+                    typeOfExpr(node).name;
+                if (literalType == "Vec" ||
+                    literalType == "Array") {
+                    std::vector<std::string> lengthPlace =
+                        prefix;
+                    lengthPlace.push_back(
+                        "#len=" + std::to_string(judged));
+                    into.insert(std::move(lengthPlace));
+                }
                 return;
             }
             if (const auto* call =
@@ -3315,6 +3450,31 @@ OwnershipChecker::knownHarmlessPlacesOf(
                     std::vector<std::string> next = prefix;
                     next.push_back("[]");
                     into.insert(std::move(next));
+                }
+                // A one-payload wrapper literal
+                // (`Some(x)` / `Ok(x)` / `Err(x)` /
+                // `Anchor.new(x)`): the payload sits at
+                // the element place, so a sibling assign
+                // replacing the whole wrapper can prove
+                // the old payload harmless exactly as a
+                // container element. Any other call
+                // result stays unknown.
+                const auto* calleeIdent =
+                    dynamic_cast<const IdentExpr*>(
+                        call->callee.get());
+                const bool wrapperCall =
+                    call->args.size() == 1 &&
+                    ((calleeIdent &&
+                      (calleeIdent->name == "Some" ||
+                       calleeIdent->name == "Ok" ||
+                       calleeIdent->name == "Err")) ||
+                     (member && member->member == "new" &&
+                      resultType.name == "Anchor"));
+                if (wrapperCall) {
+                    std::vector<std::string> next = prefix;
+                    next.push_back("[]");
+                    collect(call->args.front().get(),
+                            std::move(next), into);
                 }
                 return;
             }
@@ -3404,6 +3564,14 @@ parseHarmlessPlacePath(const std::string& placePath) {
                    placePath[j] != '.' &&
                    placePath[j] != '[') {
                 ++j;
+            }
+            if (j == i + 1) {
+                // A '.' with no field name after it
+                // (".[]"): not a spelling
+                // successorUltimatePlaces produces, and
+                // an empty segment would silently never
+                // match a recorded place.
+                return std::nullopt;
             }
             full.push_back(
                 placePath.substr(i + 1, j - i - 1));
@@ -3605,6 +3773,97 @@ void OwnershipChecker::recordGrowthStoreHarmless(
     }
     mayCall = mayCall || harmlessExprMayCall(stored);
     const bool harmless = valueKnownHarmless(stored);
+    // The stored value's own known places (a literal's,
+    // or a binding's recorded places): a harmless
+    // element landing at a known index records them
+    // under that index, so a later sibling assign into
+    // exactly that element -- or replacing the whole
+    // stored container/wrapper -- proves its old value
+    // harmless even when sibling elements of the outer
+    // container are unknown.
+    std::set<std::vector<std::string>> storedPlaces;
+    if (const auto* storedIdent =
+            dynamic_cast<const IdentExpr*>(stored)) {
+        const auto storedIt =
+            varStates.find(storedIdent->name);
+        if (storedIt != varStates.end() &&
+            storedIt->second.knownHarmlessPlaces
+                .has_value()) {
+            storedPlaces =
+                *storedIt->second.knownHarmlessPlaces;
+        }
+    } else if (const auto places =
+                   knownHarmlessPlacesOf(stored);
+               places.has_value()) {
+        storedPlaces = *places;
+    }
+    const bool storedPlacesKnown =
+        harmless || !storedPlaces.empty();
+    // The stored value is wholly known harmless for
+    // its shape (a container whose every element is
+    // known, a shape whose every field is, a wrapper
+    // whose payload is): storing it into a container
+    // whose every slot already carries that proof
+    // keeps the every-slot proof, recorded under the
+    // element place (`alloc(vec[move || false])` into
+    // an empty Arena, then `g = vec[m]` through
+    // `try_get_mut`).
+    const std::function<bool(
+        const Expr*, const std::vector<std::string>&)>
+        storedWholly =
+            [&](const Expr* node,
+                const std::vector<std::string>& path)
+            -> bool {
+        if (storedPlaces.count(path)) {
+            return true;
+        }
+        if (dynamic_cast<const ArrayExpr*>(node)) {
+            std::vector<std::string> element = path;
+            element.push_back("[]");
+            return storedPlaces.count(element) != 0;
+        }
+        if (const auto* shape =
+                dynamic_cast<const ShapeInitExpr*>(node)) {
+            for (const auto& field : shape->fields) {
+                std::vector<std::string> fieldPath = path;
+                fieldPath.push_back(field.name);
+                if (!storedWholly(field.value.get(),
+                                  fieldPath)) {
+                    return false;
+                }
+            }
+            return !shape->fields.empty();
+        }
+        if (const auto* tuple =
+                dynamic_cast<const TupleExpr*>(node)) {
+            for (size_t i = 0; i < tuple->elements.size();
+                 ++i) {
+                std::vector<std::string> element = path;
+                element.push_back(std::to_string(i));
+                if (!storedWholly(
+                        tuple->elements[i].get(),
+                        element)) {
+                    return false;
+                }
+            }
+            return !tuple->elements.empty();
+        }
+        if (const auto* call =
+                dynamic_cast<const CallExpr*>(node)) {
+            if (call->args.size() != 1) {
+                return false;
+            }
+            std::vector<std::string> payload = path;
+            payload.push_back("[]");
+            return storedWholly(
+                call->args.front().get(), payload);
+        }
+        return false;
+    };
+    const bool storedWhollyHarmless =
+        storedWholly(stored, {});
+    const bool pushLike =
+        name == "push" || name == "try_push";
     for (const auto& [targetName, targetPath] : targets) {
         const auto it = varStates.find(targetName);
         if (it == varStates.end() ||
@@ -3615,55 +3874,171 @@ void OwnershipChecker::recordGrowthStoreHarmless(
             it->second.knownHarmlessPlaces = std::nullopt;
             continue;
         }
-        if (harmless) {
-            // Growth/insert/replace of a known harmless element
-            // into a container whose every element is
-            // known harmless keeps that proof; existing
-            // literal-index places are untouched either
-            // way. Nothing is added: a container with
-            // only some known elements gains no
-            // every-element proof from one more.
-            continue;
+        // A place spelled with an every-element step
+        // (`makers[0].push(...)` through an index) does
+        // not name one container: its recorded length
+        // places mix every inner container's length, so
+        // no index proof is derived there.
+        const bool exactPlace =
+            std::find(targetPath.begin(), targetPath.end(),
+                      "[]") == targetPath.end();
+        std::optional<size_t> knownLength;
+        if (pushLike && exactPlace) {
+            for (const auto& place :
+                 *it->second.knownHarmlessPlaces) {
+                if (place.size() == targetPath.size() + 1 &&
+                    std::equal(targetPath.begin(),
+                               targetPath.end(),
+                               place.begin()) &&
+                    place.back().rfind("#len=", 0) == 0) {
+                    knownLength = static_cast<size_t>(
+                        std::stoul(place.back().substr(5)));
+                }
+            }
+        }
+        // The exact index a `replace` lands at, when it
+        // is a literal.
+        std::optional<std::string> replaceIndex;
+        if (replace && exactPlace && !call->args.empty()) {
+            if (const auto* literal =
+                    dynamic_cast<const IntExpr*>(
+                        call->args.front().get())) {
+                replaceIndex = "[" + literal->value + "]";
+            }
         }
         std::vector<std::string> elementPlace = targetPath;
         elementPlace.push_back("[]");
+        // Every existing slot already carries the
+        // aggregate proof (the element place itself for
+        // a plain element, or its element place for a
+        // container-valued slot) and the stored value
+        // is wholly harmless: the every-slot proof
+        // survives this store and gains the stored
+        // value's places under the element place. A
+        // container with an unknown slot has no such
+        // proof to preserve, and a slot-specific proof
+        // for the new slot alone is not recorded (the
+        // carrier place does not name the slot).
+        std::vector<std::string> slotElementPlace =
+            elementPlace;
+        slotElementPlace.push_back("[]");
+        const bool preserveEverySlot =
+            !replace && storedWhollyHarmless &&
+            (it->second.knownHarmlessPlaces->count(
+                 elementPlace) ||
+             it->second.knownHarmlessPlaces->count(
+                 slotElementPlace));
+        if (harmless && !knownLength.has_value() &&
+            !replaceIndex.has_value() &&
+            !preserveEverySlot) {
+            // Growth/insert/replace of a known harmless
+            // element into a container whose every
+            // element is known harmless keeps that
+            // proof; existing literal-index places are
+            // untouched either way. A container with
+            // only some known elements gains no
+            // every-element proof from one more -- the
+            // known-length index proof below is the
+            // exact form of that gain.
+            continue;
+        }
         auto& places =
             it->second.knownHarmlessPlaces.mut();
-        for (auto pit = places.begin();
-             pit != places.end();) {
-            bool erase = harmlessPlaceUnder(*pit,
-                                            elementPlace);
-            if (replace && !erase &&
-                pit->size() > targetPath.size() &&
-                harmlessPlaceUnder(
-                    std::vector<std::string>(
-                        pit->begin(),
-                        pit->begin() +
-                            static_cast<long>(
-                                targetPath.size())),
-                    targetPath)) {
-                // The replaced index is not named here
-                // (a literal index names it exactly):
-                // every literal-index place at this
-                // level may be the replaced element.
-                const std::string& step =
-                    (*pit)[targetPath.size()];
-                if (step.size() > 2 &&
-                    step.front() == '[') {
-                    const auto* literal =
-                        call->args.empty()
-                            ? nullptr
-                            : dynamic_cast<const IntExpr*>(
-                                  call->args.front()
-                                      .get());
-                    erase = !literal ||
-                        step == "[" + literal->value + "]";
+        if (preserveEverySlot) {
+            for (const auto& storedPlace : storedPlaces) {
+                std::vector<std::string> landed =
+                    elementPlace;
+                landed.insert(landed.end(),
+                              storedPlace.begin(),
+                              storedPlace.end());
+                places.insert(std::move(landed));
+            }
+        }
+        if (!harmless && !preserveEverySlot) {
+            // Storing an unknown element ends the
+            // every-element `[]` proof at this level:
+            // an assign at an unnamed index may now
+            // replace that unknown element. Literal-
+            // index places of existing elements survive
+            // growth (`push`/`alloc`/`insert` drop
+            // nothing already stored), and a `replace`
+            // ends only the replaced literal index (or
+            // every literal index when its index is not
+            // a literal). The `#len` place is updated
+            // separately below.
+            for (auto pit = places.begin();
+                 pit != places.end();) {
+                bool erase = false;
+                if (pit->size() > targetPath.size() &&
+                    harmlessPlaceUnder(
+                        std::vector<std::string>(
+                            pit->begin(),
+                            pit->begin() +
+                                static_cast<long>(
+                                    targetPath.size())),
+                        targetPath)) {
+                    const std::string& step =
+                        (*pit)[targetPath.size()];
+                    if (step == "[]") {
+                        erase = true;
+                    } else if (replace && step.size() > 2 &&
+                               step.front() == '[') {
+                        erase =
+                            !replaceIndex.has_value() ||
+                            step == *replaceIndex;
+                    }
+                }
+                if (erase) {
+                    pit = places.erase(pit);
+                } else {
+                    ++pit;
                 }
             }
-            if (erase) {
-                pit = places.erase(pit);
-            } else {
-                ++pit;
+        }
+        if (knownLength.has_value()) {
+            // The pushed element lands at exactly the
+            // known length. `try_push` may instead hand
+            // it back: the recorded index then names no
+            // element and an assign there bounds-panics
+            // dropping nothing, exactly the empty-
+            // literal argument; the length still
+            // advances in the proof so a second push's
+            // index stays the later one.
+            std::vector<std::string> oldLength = targetPath;
+            oldLength.push_back(
+                "#len=" + std::to_string(*knownLength));
+            places.erase(oldLength);
+            std::vector<std::string> newLength = targetPath;
+            newLength.push_back("#len=" +
+                                std::to_string(
+                                    *knownLength + 1));
+            places.insert(std::move(newLength));
+            if (storedPlacesKnown) {
+                const std::string index =
+                    "[" + std::to_string(*knownLength) +
+                    "]";
+                for (const auto& storedPlace :
+                     storedPlaces) {
+                    std::vector<std::string> landed =
+                        targetPath;
+                    landed.push_back(index);
+                    landed.insert(landed.end(),
+                                  storedPlace.begin(),
+                                  storedPlace.end());
+                    places.insert(std::move(landed));
+                }
+            }
+        }
+        if (replaceIndex.has_value() &&
+            storedPlacesKnown) {
+            for (const auto& storedPlace : storedPlaces) {
+                std::vector<std::string> landed =
+                    targetPath;
+                landed.push_back(*replaceIndex);
+                landed.insert(landed.end(),
+                              storedPlace.begin(),
+                              storedPlace.end());
+                places.insert(std::move(landed));
             }
         }
     }
@@ -3723,9 +4098,214 @@ bool OwnershipChecker::markAssignSiblingTransfer(
         harmlessAssignPreexistingGuards.erase(assign);
     }
     if (!assign || assign->op != "=" || !assign->value ||
-        !assign->target ||
-        !dynamic_cast<const IdentExpr*>(
-            assign->value.get())) {
+        !assign->target) {
+        return false;
+    }
+    // The stored value is the guarded sibling itself
+    // (`makers[0] = m`) or an aggregate literal wrapping
+    // it (`makers[0] = vec[m]`, `g = vec[m]` through a
+    // slot carrier, `outer.bag = Bag { f: m }`,
+    // `makers[0] = Some(m)`): the old value at the
+    // place must be wholly known harmless, and every
+    // guarded element the literal moves retargets its
+    // guard to the container exactly as the plain form
+    // does. A value shape outside that grammar (a call
+    // result, a projection, a capturing closure leaf)
+    // keeps the ordinary move conflict.
+    std::vector<Expr*> guardedElements;
+    bool valueShapeOk = true;
+    const std::function<void(Expr*)> collectValue =
+        [&](Expr* node) {
+            if (!node || !valueShapeOk) {
+                return;
+            }
+            if (auto* ident =
+                    dynamic_cast<IdentExpr*>(node)) {
+                const auto elementIt =
+                    varStates.find(ident->name);
+                if (elementIt != varStates.end() &&
+                    !elementIt->second.activeBorrows
+                         .empty()) {
+                    guardedElements.push_back(node);
+                }
+                return;
+            }
+            if (auto* array =
+                    dynamic_cast<ArrayExpr*>(node)) {
+                const size_t guardedBefore =
+                    guardedElements.size();
+                for (size_t i = 0;
+                     i < array->elements.size(); ++i) {
+                    if (array->isMap && i % 2 == 0) {
+                        // A map key is not a stored
+                        // sibling; it only must not call
+                        // user code while the guard
+                        // retargets.
+                        if (harmlessExprMayCall(
+                                array->elements[i]
+                                    .get())) {
+                            valueShapeOk = false;
+                        }
+                        continue;
+                    }
+                    collectValue(
+                        array->elements[i].get());
+                }
+                // A Map/Set literal drops a duplicate
+                // entry at construction: wrapping the
+                // guarded sibling in one whose keys are
+                // not proven distinct literals could
+                // drop the sibling itself before the
+                // store lands (the wrap-literal rule
+                // markPlainMakerTransfer already
+                // applies to binding targets).
+                if ((array->isMap || array->isSet) &&
+                    guardedElements.size() >
+                        guardedBefore) {
+                    const size_t stride =
+                        array->isMap ? 2 : 1;
+                    if (array->elements.size() > stride) {
+                        std::set<std::string> seen;
+                        for (size_t i = 0;
+                             i < array->elements.size();
+                             i += stride) {
+                            const Expr* key =
+                                array->elements[i].get();
+                            std::string spelling;
+                            if (const auto* boolean =
+                                    dynamic_cast<
+                                        const BoolExpr*>(
+                                        key)) {
+                                spelling =
+                                    boolean->value
+                                        ? "b:1"
+                                        : "b:0";
+                            } else if (
+                                const auto* text =
+                                    dynamic_cast<
+                                        const StringExpr*>(
+                                        key)) {
+                                spelling =
+                                    "s:" + text->value;
+                            } else if (
+                                const auto* ch =
+                                    dynamic_cast<
+                                        const CharExpr*>(
+                                        key)) {
+                                spelling =
+                                    "c:" +
+                                    std::to_string(
+                                        ch->value);
+                            } else {
+                                const IntExpr* integer =
+                                    dynamic_cast<
+                                        const IntExpr*>(
+                                        key);
+                                std::string sign;
+                                if (const auto* unary =
+                                        dynamic_cast<
+                                            const UnaryExpr*>(
+                                            key);
+                                    unary &&
+                                    unary->op == "-") {
+                                    integer = dynamic_cast<
+                                        const IntExpr*>(
+                                        unary->operand
+                                            .get());
+                                    sign = "-";
+                                }
+                                if (integer &&
+                                    !integer->value
+                                         .empty() &&
+                                    std::all_of(
+                                        integer->value
+                                            .begin(),
+                                        integer->value
+                                            .end(),
+                                        [](char c) {
+                                            return c >=
+                                                       '0' &&
+                                                c <= '9';
+                                        }) &&
+                                    !(integer->value
+                                              .size() >
+                                          1 &&
+                                      integer->value
+                                              .front() ==
+                                          '0')) {
+                                    spelling = "i:" + sign +
+                                               integer
+                                                   ->value;
+                                }
+                            }
+                            if (spelling.empty() ||
+                                !seen.insert(spelling)
+                                     .second) {
+                                valueShapeOk = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+            if (auto* shape =
+                    dynamic_cast<ShapeInitExpr*>(node)) {
+                for (auto& field : shape->fields) {
+                    collectValue(field.value.get());
+                }
+                return;
+            }
+            if (auto* tuple =
+                    dynamic_cast<TupleExpr*>(node)) {
+                for (auto& element : tuple->elements) {
+                    collectValue(element.get());
+                }
+                return;
+            }
+            if (auto* call =
+                    dynamic_cast<CallExpr*>(node)) {
+                const auto* calleeIdent =
+                    dynamic_cast<const IdentExpr*>(
+                        call->callee.get());
+                const auto* member =
+                    dynamic_cast<const MemberExpr*>(
+                        call->callee.get());
+                const bool wrapperCall =
+                    call->args.size() == 1 &&
+                    ((calleeIdent &&
+                      (calleeIdent->name == "Some" ||
+                       calleeIdent->name == "Ok" ||
+                       calleeIdent->name == "Err")) ||
+                     (member && member->member == "new" &&
+                      typeOfExpr(node).name ==
+                          "Anchor"));
+                if (wrapperCall) {
+                    collectValue(call->args.front().get());
+                    return;
+                }
+                valueShapeOk = false;
+                return;
+            }
+            if (const auto* closure =
+                    dynamic_cast<const ClosureExpr*>(
+                        node)) {
+                if (!closure->captures.empty()) {
+                    valueShapeOk = false;
+                }
+                return;
+            }
+            if (dynamic_cast<const BoolExpr*>(node) ||
+                dynamic_cast<const IntExpr*>(node) ||
+                dynamic_cast<const FloatExpr*>(node) ||
+                dynamic_cast<const CharExpr*>(node) ||
+                dynamic_cast<const StringExpr*>(node)) {
+                return;
+            }
+            valueShapeOk = false;
+        };
+    collectValue(assign->value.get());
+    if (!valueShapeOk) {
         return false;
     }
     // A write-through carrier binding target (`g = m`
@@ -3821,6 +4401,92 @@ bool OwnershipChecker::markAssignSiblingTransfer(
             }
             return false;
         };
+    // The old value at `fullPath` is wholly known
+    // harmless for the shape of the new value: the
+    // place itself is a known harmless element, or
+    // every element/field/payload the new value's
+    // shape names is. A container value needs the
+    // every-element proof (dropping the old container
+    // drops all of it, not only the index a literal
+    // names); a shape value needs each field; a
+    // wrapper value needs its payload place.
+    const std::function<bool(
+        const Expr*, const std::string&,
+        const std::vector<std::string>&)>
+        oldHarmless =
+            [&](const Expr* node, const std::string& name,
+                const std::vector<std::string>& fullPath)
+            -> bool {
+        if (harmlessAt(name, fullPath)) {
+            return true;
+        }
+        if (const auto* array =
+                dynamic_cast<const ArrayExpr*>(node)) {
+            (void)array;
+            std::vector<std::string> elementPlace =
+                fullPath;
+            elementPlace.push_back("[]");
+            return harmlessAt(name, elementPlace);
+        }
+        if (const auto* shape =
+                dynamic_cast<const ShapeInitExpr*>(node)) {
+            for (const auto& field : shape->fields) {
+                std::vector<std::string> fieldPlace =
+                    fullPath;
+                fieldPlace.push_back(field.name);
+                if (!oldHarmless(field.value.get(), name,
+                                 fieldPlace)) {
+                    return false;
+                }
+            }
+            return !shape->fields.empty();
+        }
+        if (const auto* tuple =
+                dynamic_cast<const TupleExpr*>(node)) {
+            for (size_t i = 0; i < tuple->elements.size();
+                 ++i) {
+                std::vector<std::string> elementPlace =
+                    fullPath;
+                elementPlace.push_back(std::to_string(i));
+                if (!oldHarmless(
+                        tuple->elements[i].get(), name,
+                        elementPlace)) {
+                    return false;
+                }
+            }
+            return !tuple->elements.empty();
+        }
+        if (const auto* call =
+                dynamic_cast<const CallExpr*>(node)) {
+            // Only the wrapper shapes collectValue
+            // admitted reach here.
+            if (call->args.size() != 1) {
+                return false;
+            }
+            std::vector<std::string> payloadPlace =
+                fullPath;
+            payloadPlace.push_back("[]");
+            return oldHarmless(call->args.front().get(),
+                               name, payloadPlace);
+        }
+        return false;
+    };
+    // Retarget every guarded element the value moves.
+    // No guarded element (a harmless literal assign
+    // into a known place) is exact by the exemption
+    // alone; a guarded element whose guard shape does
+    // not qualify keeps the move conflict.
+    const auto retargetAll = [&]() {
+        bool allRetargeted = true;
+        for (Expr* element : guardedElements) {
+            allRetargeted =
+                retargetSiblingGuards(element, rootIdent,
+                                      false, nullptr,
+                                      assign) &&
+                allRetargeted;
+        }
+        return allRetargeted;
+    };
     if (identCarrierTarget &&
         rootIt->second.type->viewKind != "ref mut") {
         // A plain rebind of an owned/view binding is
@@ -3833,7 +4499,8 @@ bool OwnershipChecker::markAssignSiblingTransfer(
         // `bag.f`): the old element must be known
         // harmless. A parameter root carries no known
         // places, so it keeps the conflict.
-        if (harmlessAt(rootIdent->name, path)) {
+        if (oldHarmless(assign->value.get(),
+                        rootIdent->name, path)) {
             // An earlier sibling store into a disjoint
             // known-harmless place froze this container
             // with its guard; replacing this place's
@@ -3871,9 +4538,7 @@ bool OwnershipChecker::markAssignSiblingTransfer(
                         {rootIdent, active.borrowId});
                 }
             }
-            return retargetSiblingGuards(
-                assign->value.get(), rootIdent, false,
-                nullptr, assign);
+            return retargetAll();
         }
         return false;
     }
@@ -3888,38 +4553,43 @@ bool OwnershipChecker::markAssignSiblingTransfer(
     }
     for (const auto& [key, name, placePath] : ultimates) {
         (void)key;
-        std::vector<std::string> full;
-        // Parse the ".fs[]" place spelling back into
-        // path segments.
-        for (size_t i = 0; i < placePath.size();) {
-            if (placePath.compare(i, 2, "[]") == 0) {
-                full.push_back("[]");
-                i += 2;
-            } else if (placePath[i] == '.') {
-                size_t j = i + 1;
-                while (j < placePath.size() &&
-                       placePath[j] != '.' &&
-                       placePath[j] != '[') {
-                    ++j;
-                }
-                full.push_back(
-                    placePath.substr(i + 1, j - i - 1));
-                i = j;
-            } else {
-                return false;
-            }
+        const auto parsed =
+            parseHarmlessPlacePath(placePath);
+        if (!parsed.has_value()) {
+            return false;
         }
+        std::vector<std::string> full = *parsed;
         full.insert(full.end(), path.begin(), path.end());
-        if (!harmlessAt(name, full)) {
+        // A slot carrier derivation (`get_mut` payload)
+        // may name the container without the element
+        // step, so an inner assign (`g[0] = m` over a
+        // Map slot holding a Vec) composes with the
+        // step inserted between the ultimate place and
+        // the assign path. Either composition proving
+        // the old value wholly harmless is exact: the
+        // inserted-step place is the every-slot proof
+        // for exactly that inner element.
+        std::vector<std::string> slotFull = *parsed;
+        slotFull.push_back("[]");
+        slotFull.insert(slotFull.end(), path.begin(),
+                        path.end());
+        if (!oldHarmless(assign->value.get(), name,
+                         full) &&
+            !oldHarmless(assign->value.get(), name,
+                         slotFull)) {
             // The carrier derivation (`try_get_mut` /
             // `get_mut` payload) names the container
             // place, not the element step: the slot's
             // old element is the every-element place
             // inside it. A whole-container alias
             // (`val g = ref mut makers; g = other`)
-            // replaces the container itself, keys and
-            // buffer included, so only a non-container
-            // pointee takes the element step.
+            // replacing the container with a plain
+            // binding takes no element step -- only a
+            // non-container pointee does -- while an
+            // aggregate literal value proves the old
+            // container wholly harmless element by
+            // element at the element place, which is
+            // exactly what dropping it needs.
             static const std::unordered_set<std::string>
                 containerPointees = {"Vec", "Array", "Map",
                                      "Set", "Queue",
@@ -3927,10 +4597,15 @@ bool OwnershipChecker::markAssignSiblingTransfer(
                                      "Span"};
             std::vector<std::string> elementPlace = full;
             elementPlace.push_back("[]");
+            const bool aggregateValue =
+                !dynamic_cast<const IdentExpr*>(
+                    assign->value.get());
             if (!identCarrierTarget ||
-                containerPointees.count(
-                    rootIt->second.type->name) ||
-                !harmlessAt(name, elementPlace)) {
+                (!aggregateValue &&
+                 containerPointees.count(
+                     rootIt->second.type->name)) ||
+                !oldHarmless(assign->value.get(), name,
+                             elementPlace)) {
                 return false;
             }
         }
@@ -3963,9 +4638,7 @@ bool OwnershipChecker::markAssignSiblingTransfer(
             }
         }
     }
-    return retargetSiblingGuards(assign->value.get(),
-                                 rootIdent, false,
-                                 nullptr, assign);
+    return retargetAll();
 }
 
 namespace {

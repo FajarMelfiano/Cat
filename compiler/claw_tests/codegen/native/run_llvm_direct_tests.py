@@ -1891,6 +1891,21 @@ ADMITTED = {
     "i47-residual-native": (
         FIXTURES / "revise_i47_residual_native.cat",
         "7\n65\n9\n65\n" + "true\ntrue\n0\n" * 7),
+    # Integrasi48 residual: aggregate-wrapped sibling
+    # assign into a wholly known-harmless slot (Map/
+    # Arena carrier and direct places), harmless push
+    # onto a partly-known Vec at its known length
+    # index, literal-index survival, literal replace,
+    # moved container, harmless binding element, and
+    # annotated Anchor tuple payload exact in both
+    # modes; the unknown-old and pop/second-assign
+    # pairs stay CAT0202 in the frontend suite.
+    "i48-residual-native": (
+        FIXTURES / "revise_i48_residual_native.cat",
+        "true\ntrue\n0\n" * 10
+        + "true\ntrue\ntrue\n0\n"
+        + "true\ntrue\n0\n" * 7
+        + "true\n7\n"),
     # Integrasi47 audit: the self-store guard transfers
     # and releases exactly -- call-then-grow at the
     # caller, whole-field replacement kill inside arm,

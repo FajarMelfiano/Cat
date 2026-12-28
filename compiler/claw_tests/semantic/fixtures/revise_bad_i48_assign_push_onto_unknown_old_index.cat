@@ -1,0 +1,24 @@
+// Integrasi48 residual: a harmless push onto a Vec
+// with an unknown element proves only the new index;
+// assigning the sibling into the unknown old index
+// stays CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn probe(p: (fn() -> fn() -> Bool, fn() -> Bool),
+         unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[unknown]
+    makers.push(move || || false)
+    makers[0] = m
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    return probe((m, f), move || || true)
+}

@@ -2000,6 +2000,79 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                     varStates.find(rootIdent->name);
                 if (it != varStates.end()) {
                     eraseOverlapping(it->second, "");
+                    // The assigned value's own known
+                    // places land at the assigned place:
+                    // `makers[0] = vec[move || false]`
+                    // then `makers[0] = vec[m]` proves
+                    // the second old value harmless
+                    // exactly as the literal-initialized
+                    // form does. Only an exact place
+                    // (no every-element step) records:
+                    // an unnamed index names no single
+                    // element. Places are positive proof
+                    // only, so recording them into a
+                    // previously unknown set claims
+                    // nothing about any other place.
+                    if (assign->op == "=" && assign->value &&
+                        pathKnown &&
+                        std::find(targetPath.begin(),
+                                  targetPath.end(),
+                                  "[]") ==
+                            targetPath.end() &&
+                        !it->second.type->isView() &&
+                        !isBorrowCarrierType(
+                            it->second.type)) {
+                        std::set<std::vector<std::string>>
+                            valuePlaces;
+                        if (const auto* valueIdent =
+                                dynamic_cast<
+                                    const IdentExpr*>(
+                                    assign->value.get())) {
+                            const auto valueIt =
+                                varStates.find(
+                                    valueIdent->name);
+                            if (valueIt !=
+                                    varStates.end() &&
+                                valueIt->second
+                                    .knownHarmlessPlaces
+                                    .has_value()) {
+                                valuePlaces =
+                                    *valueIt->second
+                                         .knownHarmlessPlaces;
+                            }
+                        } else if (const auto places =
+                                       knownHarmlessPlacesOf(
+                                           assign->value
+                                               .get());
+                                   places.has_value()) {
+                            valuePlaces = *places;
+                        }
+                        if (!valuePlaces.empty()) {
+                            if (!it->second
+                                     .knownHarmlessPlaces
+                                     .has_value()) {
+                                it->second
+                                    .knownHarmlessPlaces =
+                                    std::set<std::vector<
+                                        std::string>>{};
+                            }
+                            auto& places =
+                                it->second
+                                    .knownHarmlessPlaces
+                                    .mut();
+                            for (const auto& valuePlace :
+                                 valuePlaces) {
+                                std::vector<std::string>
+                                    landed = targetPath;
+                                landed.insert(
+                                    landed.end(),
+                                    valuePlace.begin(),
+                                    valuePlace.end());
+                                places.insert(
+                                    std::move(landed));
+                            }
+                        }
+                    }
                 }
             }
         }
