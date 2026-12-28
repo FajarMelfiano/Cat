@@ -248,50 +248,56 @@ void validate_function(const DirectProgram& program, const LirFunction& function
             }
         }
     }
-    context.dominators.assign(function.blocks.size(), {});
+    // Same iterative dominator equations and pass order as the
+    // std::set form, over bitsets: initial set is every reachable
+    // block (entry alone for block 0), each pass intersects the
+    // reachable predecessors' sets and adds the block itself.
+    const std::size_t dominator_words = (function.blocks.size() + 63) / 64;
+    context.dominators.assign(
+        function.blocks.size(), std::vector<std::uint64_t>(dominator_words, 0));
     for (std::size_t i = 0; i < function.blocks.size(); ++i) {
         if (!context.reachable_blocks[i]) {
             continue;
         }
         if (i == 0) {
-            context.dominators[i] = {0};
+            context.dominators[i][0] = 1ULL;
         } else {
             for (std::size_t j = 0; j < function.blocks.size(); ++j) {
                 if (context.reachable_blocks[j]) {
-                    context.dominators[i].insert(j);
+                    context.dominators[i][j / 64] |= 1ULL << (j % 64);
                 }
             }
         }
     }
     bool dominators_changed = true;
+    std::vector<std::uint64_t> next_dominators(dominator_words, 0);
     while (dominators_changed) {
         dominators_changed = false;
         for (std::size_t i = 1; i < function.blocks.size(); ++i) {
             if (!context.reachable_blocks[i]) {
                 continue;
             }
-            std::set<std::size_t> next;
             bool first_predecessor = true;
             for (const std::size_t predecessor : computed_predecessors[i]) {
                 if (!context.reachable_blocks[predecessor]) {
                     continue;
                 }
                 if (first_predecessor) {
-                    next = context.dominators[predecessor];
+                    next_dominators = context.dominators[predecessor];
                     first_predecessor = false;
                 } else {
-                    std::set<std::size_t> intersection;
-                    std::set_intersection(
-                        next.begin(), next.end(),
-                        context.dominators[predecessor].begin(),
-                        context.dominators[predecessor].end(),
-                        std::inserter(intersection, intersection.begin()));
-                    next = std::move(intersection);
+                    for (std::size_t word = 0; word < dominator_words; ++word) {
+                        next_dominators[word] &=
+                            context.dominators[predecessor][word];
+                    }
                 }
             }
-            next.insert(i);
-            if (next != context.dominators[i]) {
-                context.dominators[i] = std::move(next);
+            if (first_predecessor) {
+                std::fill(next_dominators.begin(), next_dominators.end(), 0ULL);
+            }
+            next_dominators[i / 64] |= 1ULL << (i % 64);
+            if (next_dominators != context.dominators[i]) {
+                context.dominators[i] = next_dominators;
                 dominators_changed = true;
             }
         }
