@@ -358,6 +358,20 @@ private:
     // (growth copies element headers, drops nothing),
     // never from a real view/Span borrow.
     int growthStoreDepth = 0;
+    // >0 while acquiring the receiver borrow of an
+    // extracting builtin (`pop`/`remove`/`replace`/
+    // `reset`): it drops a stored element, so it
+    // conflicts with a stored-element guard on the
+    // receiver even when the carrier encoding names
+    // the receiver borrow shared (a Map `get_mut`
+    // payload token is shared-kind, its writability
+    // proven separately, so the plain kind conflict
+    // never fired and popping a guarded sibling
+    // through the carrier dropped its environment
+    // under the carrier's last call). The guard a
+    // bound-result store itself retargeted stays
+    // exempt through boundStoreGuardExemptIds.
+    int extractingReceiverDepth = 0;
     // Borrow ids of stored-element guards retargeted
     // to a container by a bound-result store
     // (`Map.insert`/`replace`) whose deferred receiver

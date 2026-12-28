@@ -1,0 +1,19 @@
+// Integrasi49 residual pair: pushing an fn element
+// through the Arena slot carrier is exact, but the
+// carrier borrow still freezes the arena itself --
+// resetting it while the carrier is live stays
+// CAT0202.
+fn main() -> Int32 {
+    var arena: Arena[Vec[fn() -> Bool]] =
+        Arena[Vec[fn() -> Bool]].new()
+    val id = arena.alloc(vec[move || false])
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            g.push(move || true)
+            arena.reset()
+            println(g[1]())
+        }
+        Fail(_) { println(0) }
+    }
+    return 0
+}

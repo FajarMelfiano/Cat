@@ -4995,6 +4995,34 @@ run_check_fail "i48 assign try alloc arena reset" \
 run_check_fail "i48 assign try alloc pool reset" \
   "$FIXTURE_DIR/revise_bad_i48_assign_try_alloc_pool_reset.cat" \
   "error[CAT0202]"
+# Integrasi49 residual/audit: a storing builtin
+# with an fn-deep argument through an Arena/Pool
+# slot carrier (push/replace/insert, guarded
+# sibling push) is exact like the Map get_mut form
+# (native fixture), but the carrier borrow still
+# freezes the arena itself, changing the sibling
+# source before the carrier's last call stays
+# CAT0202, and popping/replacing the guarded
+# sibling through the storing carrier (Map and
+# Arena forms) stays CAT0202 exactly as the direct
+# container form.
+run_check_pass "i49 carrier store" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i49_carrier_store_native.cat"
+run_check_fail "i49 carrier push arena mutate" \
+  "$FIXTURE_DIR/revise_bad_i49_carrier_push_arena_mutate.cat" \
+  "error[CAT0202]"
+run_check_fail "i49 carrier push sibling grow" \
+  "$FIXTURE_DIR/revise_bad_i49_carrier_push_sibling_grow.cat" \
+  "error[CAT0202]"
+run_check_fail "i49 carrier pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i49_carrier_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i49 carrier replace sibling" \
+  "$FIXTURE_DIR/revise_bad_i49_carrier_replace_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i49 arena carrier pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i49_arena_carrier_pop_sibling.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a

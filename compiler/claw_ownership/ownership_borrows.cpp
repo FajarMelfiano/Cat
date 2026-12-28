@@ -962,12 +962,44 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
         // other active borrow still conflicts, and a
         // shared carrier upgraded to `ref mut` earned
         // no ancestor above, so it earns none here.
+        // The family is tagged with the carrier
+        // binding's own key as well as the lexical
+        // token's carrier key: an Arena/Pool
+        // `try_get_mut` payload's guard clone carries
+        // the payload binding's key and `ref mut`
+        // kind, so a Span derived from it conflicted
+        // with its own carrier family where the Map
+        // `get_mut` form (shared-kind clone) was
+        // exact. A stored-element guard is tagged
+        // with the sibling carrier, never either
+        // key, so it still conflicts.
+        std::vector<std::string> familyKeys{
+            sourceCarrierKey};
+        if (const auto* sourceIdent =
+                dynamic_cast<const IdentExpr*>(expr)) {
+            if (!sourceIdent->backendBindingKey.empty()) {
+                familyKeys.push_back(
+                    sourceIdent->backendBindingKey);
+            }
+            const auto sourceIt =
+                varStates.find(sourceIdent->name);
+            if (sourceIt != varStates.end() &&
+                !sourceIt->second.backendBindingKey
+                     .empty()) {
+                familyKeys.push_back(
+                    sourceIt->second.backendBindingKey
+                        .str());
+            }
+        }
         for (const auto& [ownerName, ownerState] : varStates) {
             (void)ownerName;
             for (const BorrowToken& active :
                  ownerState.activeBorrows) {
-                if (active.carrierBindingKey ==
-                        sourceCarrierKey &&
+                if (std::find(familyKeys.begin(),
+                              familyKeys.end(),
+                              active.carrierBindingKey) !=
+                        familyKeys.end() &&
+                    !active.storedElementGuard &&
                     active.borrowId != 0 &&
                     std::find(token->reborrowAncestorIds.begin(),
                               token->reborrowAncestorIds.end(),
@@ -1053,6 +1085,33 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
             siblingStoreGuardExemptions.count(
                 {node, active.borrowId})) {
             continue;
+        }
+        // An extracting builtin receiver (`pop`/
+        // `remove`/`replace`/`reset`) drops a stored
+        // element, so it conflicts with a
+        // stored-element guard on the receiver
+        // whatever kind the carrier encoding gave
+        // this token: a Map `get_mut` payload token
+        // is shared-kind (writability proven
+        // separately), so the kind conflict below
+        // never fired and popping a guarded sibling
+        // through the carrier dropped its environment
+        // under the carrier's last call, while the
+        // direct container form stayed CAT0202. The
+        // guard a bound-result store itself
+        // retargeted (`replace(1, m)` keeping the
+        // sibling, old element bound) stays exempt
+        // above; a guard an earlier store left does
+        // not.
+        if (extractingReceiverDepth > 0 &&
+            active.storedElementGuard &&
+            !boundStoreGuardExemptIds.count(
+                active.borrowId) &&
+            borrowPathsOverlap(active, token)) {
+            reportError(
+                node,
+                borrowConflictMessage(token, active));
+            return false;
         }
         if (borrowTokensConflict(active, token)) {
             // A plain-`fn` provenance alias recorded for
