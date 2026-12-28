@@ -2,6 +2,7 @@
 set(CLAW_DRIVER_SOURCES
     compiler/claw_driver/main.cpp
     compiler/claw_driver/driver_output.cpp
+    compiler/claw_driver/driver_ast.cpp
     compiler/claw_driver/driver_paths.cpp
     compiler/claw_driver/driver_entry.cpp
     compiler/claw_driver/driver_dead_code.cpp

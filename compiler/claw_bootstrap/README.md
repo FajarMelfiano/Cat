@@ -1,3 +1,3 @@
 # compiler/claw_bootstrap
 
-Bootstrap: compiler Claw saat ini ditulis C++20 dan menjadi tahap bootstrap. Folder ini disiapkan untuk tahap bootstrap berikutnya; menyesuaikan tahap awal.
+Bootstrap: the Claw compiler is currently written in C++20 and serves as the bootstrap stage. This folder is reserved for the next bootstrap stage, following the early stages.

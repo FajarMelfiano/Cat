@@ -1,3 +1,3 @@
 # compiler/claw_semantic/const_eval
 
-Staged: evaluasi konstanta saat ini di type_checking/numeric_literals.
+Staged: constant evaluation currently lives in type_checking/numeric_literals.

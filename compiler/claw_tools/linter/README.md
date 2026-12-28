@@ -1,3 +1,3 @@
 # compiler/claw_tools/linter
 
-Staged: linter belum ada.
+Staged: there is no linter yet.

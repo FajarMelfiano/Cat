@@ -1,9 +1,9 @@
 # hello_world
 
-Contoh publik dari README root; compile+run dari root repo:
+The public example from the root README; compile+run from the repository root:
 `claw build src/examples/hello_world/main.cat /tmp/hello && /tmp/hello`
 
-Output diharapkan (dijaga exact oleh ctest `public-examples-default`):
+Expected output (kept exact by the `public-examples-default` ctest):
 
 ```text
 Hello, Cat!

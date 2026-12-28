@@ -55,6 +55,10 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_semantic/type_checking/sema/sema_calls.cpp
     compiler/claw_semantic/type_checking/sema/sema_typepath_calls.cpp
     compiler/claw_semantic/type_checking/sema/sema_bare_names.cpp
+    compiler/claw_semantic/type_checking/sema/sema_bare_deferred.cpp
+    compiler/claw_semantic/type_checking/sema/sema_bare_scrutinee.cpp
+    compiler/claw_semantic/type_checking/sema/sema_bare_candidates.cpp
+    compiler/claw_semantic/type_checking/sema/sema_bare_contexts.cpp
     compiler/claw_semantic/type_checking/sema/sema_contracts.cpp
     compiler/claw_semantic/type_checking/sema/sema_derive.cpp
     compiler/claw_semantic/type_checking/sema/sema_generic_calls.cpp
@@ -67,7 +71,20 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_ownership/ownership_calls.cpp
     compiler/claw_ownership/ownership_scopes.cpp
     compiler/claw_ownership/ownership_borrows.cpp
+    compiler/claw_ownership/ownership_borrow_candidates.cpp
+    compiler/claw_ownership/ownership_borrow_transfers.cpp
+    compiler/claw_ownership/ownership_borrow_harmless.cpp
+    compiler/claw_ownership/ownership_borrow_sibling_transfers.cpp
+    compiler/claw_ownership/ownership_borrow_tuple.cpp
+    compiler/claw_ownership/ownership_borrow_span.cpp
+    compiler/claw_ownership/ownership_closure_captures.cpp
+    compiler/claw_ownership/ownership_borrow_escape.cpp
     compiler/claw_ownership/ownership_claims.cpp
+    compiler/claw_ownership/ownership_claim_events.cpp
+    compiler/claw_ownership/ownership_claim_summary.cpp
+    compiler/claw_ownership/ownership_claim_env.cpp
+    compiler/claw_ownership/ownership_claim_fixpoint.cpp
+    compiler/claw_ownership/ownership_claim_effects.cpp
     compiler/claw_ownership/ownership_provparam.cpp
     compiler/claw_ownership/ownership_liveness.cpp
     compiler/claw_ownership/ownership_borrow_flow.cpp
@@ -77,6 +94,15 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_driver/workspace/workspace_module.cpp
     compiler/claw_driver/workspace/workspace_exports.cpp
     compiler/claw_driver/workspace/workspace_borrow_provenance.cpp
+    compiler/claw_driver/workspace/workspace_provenance_claims.cpp
+    compiler/claw_driver/workspace/workspace_provenance_body.cpp
+    compiler/claw_driver/workspace/workspace_provenance_patterns.cpp
+    compiler/claw_driver/workspace/workspace_provenance_stores.cpp
+    compiler/claw_driver/workspace/workspace_provenance_classify.cpp
+    compiler/claw_driver/workspace/workspace_provenance_calls.cpp
+    compiler/claw_driver/workspace/workspace_provenance_block.cpp
+    compiler/claw_driver/workspace/workspace_exported_walk.cpp
+    compiler/claw_driver/workspace/workspace_exported_tuple.cpp
     compiler/claw_driver/workspace/workspace_imports.cpp
     compiler/claw_driver/workspace/workspace_load.cpp
     compiler/claw_driver/workspace/config.cpp

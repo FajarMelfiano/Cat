@@ -386,7 +386,8 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                         methodSignature->isBuiltin &&
                         (methodSignature->name == "push" ||
                          methodSignature->name == "try_push" ||
-                         methodSignature->name == "alloc");
+                         methodSignature->name == "alloc" ||
+                         methodSignature->name == "try_alloc");
                     if (growthStore) {
                         ++growthStoreDepth;
                     }
@@ -1134,18 +1135,19 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 unavailableValueMessage(rootIt->second.storageState,
                                         deferredReceiverRoot));
         } else {
-            // Growth (`push`/`try_push`/`alloc`) drops
-            // nothing and copies heap-stable element
-            // headers, so its receiver borrow is exempt
-            // from a stored-element guard on the
-            // container; a real view/Span borrow still
-            // conflicts.
+            // Growth (`push`/`try_push`/`alloc`/
+            // `try_alloc`) drops no stored element and
+            // copies heap-stable element headers, so
+            // its receiver borrow is exempt from a
+            // stored-element guard on the container; a
+            // real view/Span borrow still conflicts.
             const bool growthStore =
                 methodSignature.has_value() &&
                 methodSignature->isBuiltin &&
                 (methodSignature->name == "push" ||
                  methodSignature->name == "try_push" ||
-                 methodSignature->name == "alloc");
+                 methodSignature->name == "alloc" ||
+                 methodSignature->name == "try_alloc");
             if (growthStore) {
                 ++growthStoreDepth;
             }

@@ -339,6 +339,15 @@ void appendInst(FunctionLoweringContext& context, size_t blockIndex, MirInst ins
 }
 
 bool hasOwnedTupleField(const ResolvedType& type) {
+    // A view of a tuple (`ref Tuple[fn() -> Bool, Int32]`
+    // from `Anchor.get()` on an annotated
+    // `Anchor[(fn() -> Bool, Int32)]`) owns no field:
+    // scheduling a temporary-owner drop for it emitted
+    // `drop %t : ref Tuple[...]` and native admission
+    // rejected a program the inferred form ran.
+    if (type.isView()) {
+        return false;
+    }
     if (type.name == "Tuple") {
         return std::any_of(type.params.begin(), type.params.end(), hasOwnedTupleField);
     }

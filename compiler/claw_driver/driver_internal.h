@@ -292,6 +292,16 @@ void validateEntryPoint(
 
 std::string renderDocumentation(const claw::frontend::ModuleDecl& module);
 
+// `claw ast [--json] <input> [output]` (driver_ast.cpp): the
+// parse-stage inspection dump. Colored text only on a color
+// terminal stdout; pipe/NO_COLOR/dumb TERM, --json, and an
+// [output] file are always plain. The output file may replace
+// the regular file it names, never a source/input file.
+int runAstCommand(const claw::workspace::LoadedProject& project,
+                  bool json, const std::string& outputArg,
+                  const std::string& diagnosticPath,
+                  const std::string& source);
+
 void printUsage(bool toStderr = false);
 
 // Per-command help (`claw <command> --help`, `claw help <command>`),

@@ -190,12 +190,15 @@ int runClawMain(int argc, char** argv) {
     // build, run, and every other verb alike -- is the generic
     // unknown-option error below, tutoring the one usage form.
     const bool releaseAllowed = command == "build" || command == "llvm";
+    const bool jsonAllowed = command == "ast";
     const std::string usageForm =
         isRun ? "claw run [--release] [input] [output]"
               : command == "build"
                     ? "claw build [--release] <input> [output]"
                     : command == "llvm" ? "claw llvm [--release] <input>"
-                                        : "claw " + topic + " <input>";
+                    : command == "ast"
+                          ? "claw ast [--json] <input> [output]"
+                          : "claw " + topic + " <input>";
     const auto usageError = [&](const std::string& message) {
         if (command == "build") {
             printBuildError(message);
@@ -208,9 +211,16 @@ int runClawMain(int argc, char** argv) {
     };
     std::vector<std::string> positional;
     bool releaseFlagSeen = false;
+    bool jsonFlagSeen = false;
     for (int i = 2; i < argc; ++i) {
         const std::string_view arg(argv[i]);
-        if (releaseAllowed && arg == "--release") {
+        if (jsonAllowed && arg == "--json") {
+            if (jsonFlagSeen) {
+                return usageError(
+                    "option --json was given more than once");
+            }
+            jsonFlagSeen = true;
+        } else if (releaseAllowed && arg == "--release") {
             if (releaseFlagSeen) {
                 const int rc = usageError(
                     "option --release was given more than once");
@@ -236,7 +246,8 @@ int runClawMain(int argc, char** argv) {
             positional.emplace_back(arg);
         }
     }
-    const size_t maxPositional = command == "build" ? 2 : 1;
+    const size_t maxPositional =
+        command == "build" || command == "ast" ? 2 : 1;
     if ((!isRun && positional.empty()) ||
         positional.size() > maxPositional) {
         const std::string message =
@@ -271,7 +282,7 @@ int runClawMain(int argc, char** argv) {
     if (command == "build") {
         // Frontend-only variant: reject build/run early, after
         // command-line parsing and before progress or semantic
-        // analysis. Check/fmt/doc/mir-check/validate/hir/mir/lir/
+        // analysis. Check/fmt/doc/mir-check/validate/ast/hir/mir/lir/
         // init/clean keep working in this build; claw llvm does
         // not (Fase 4: IR inspection uses the direct builder).
         printFrontendOnlyBuildRejection();
@@ -485,6 +496,15 @@ int runClawMain(int argc, char** argv) {
             buildProgress.setPackage(projectName, project.config.has_value() && !project.config->version.empty() ? project.config->version : "0.1.0");
             buildProgress.setTotal(2 * project.units.size() + 4);
             buildProgress.setContext(buildUnitContext(project, project.units[project.entryIndex], projectName));
+        }
+        if (command == "ast") {
+            // Parse-stage inspection: dump the tree exactly as
+            // parsed, before entry validation, dead-code
+            // collection, or semantic analysis can rewrite or
+            // reject it. A parse error still fails in the loader
+            // above, before any output file is touched.
+            return runAstCommand(project, jsonFlagSeen, outputArg,
+                                 diagnosticPath, source);
         }
         // A module file inside a project loads in project
         // context so check and the inspection verbs can work

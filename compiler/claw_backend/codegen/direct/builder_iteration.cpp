@@ -91,7 +91,22 @@ void FunctionBuilder::build_scan_init(const LirScanInitInst& init) {
     if (!is_range) {
         // Array/Span/Str scans reset their index on every entry; the item
         // and visible-index slots are rewritten before the body reads them.
-        store_to_align(state.index_slot, "USize", 8, builder.getInt64(0));
+        // A Set/Map scan starts at first_live (dense berlubang,
+        // i48) so taking the first entry repeatedly never
+        // rescans a hole prefix; iter_next skips interior holes.
+        const std::string stripped =
+            strip_direct_ref(normalize_direct_type(init.iterable.type));
+        const DirectTypeInfo iterable_info = type_info(stripped);
+        if (iterable_info.kind == DirectTypeKind::Set ||
+            iterable_info.kind == DirectTypeKind::Map) {
+            llvm::Value* iterable =
+                materialize_value(init.iterable, init.iterable.type);
+            llvm::Value* first_live = builder.CreateExtractValue(
+                iterable, {4}, temp_name("iter.first_live"));
+            store_to_align(state.index_slot, "USize", 8, first_live);
+        } else {
+            store_to_align(state.index_slot, "USize", 8, builder.getInt64(0));
+        }
         if (state.visible_index_slot != nullptr) {
             store_to_align(state.visible_index_slot, "USize", 8, builder.getInt64(0));
         }
@@ -148,9 +163,10 @@ void FunctionBuilder::materialize_iter_binding(const PendingIterBinding& binding
             builder.CreateExtractValue(iterable, {0}, temp_name("str.ptr"));
         if (iterable_info.kind == DirectTypeKind::Set ||
             iterable_info.kind == DirectTypeKind::Map) {
-            // Set/Map slots carry the trailing stored hash; the
-            // element/pair still sits at the slot base, in
-            // insertion order.
+            // Set/Map slots carry the trailing stored hash / hole
+            // marker; iter_next already advanced the index to a
+            // live slot, and the element/pair sits at its base,
+            // in insertion order.
             const DirectTypeInfo slot = type_info(iterable_info.element_type);
             llvm::Value* offset = builder.CreateMul(
                 index,
@@ -267,6 +283,58 @@ void FunctionBuilder::build_iter_next(const LirIterNextInst& iter, std::string_v
     llvm::Value* length = nullptr;
     if (iterable_info.kind == DirectTypeKind::Array) {
         length = builder.getInt64(iterable_info.array_length);
+    } else if (iterable_info.kind == DirectTypeKind::Set ||
+               iterable_info.kind == DirectTypeKind::Map) {
+        // Dense berlubang scan (i48): walk [first_live, used),
+        // skipping holes (trailing stored hash == 0) in
+        // insertion order. Mutation during the scan is
+        // rejected in check (the scan borrow blocks the
+        // exclusive owner), so used/data cannot move under the
+        // walk and compaction is never deferred or observed
+        // mid-scan. holes <= live at every operation boundary,
+        // so the walk is O(live).
+        llvm::Value* iterable = materialize_value(iter.iterable, iter.iterable.type);
+        llvm::Value* data =
+            builder.CreateExtractValue(iterable, {0}, temp_name("iter.data"));
+        length = builder.CreateExtractValue(iterable, {3}, temp_name("iter.used"));
+        const DirectTypeInfo slot = type_info(iterable_info.element_type);
+        const std::size_t stride = direct_hash_slot_stride(slot);
+        const std::size_t hash_offset = direct_hash_slot_offset(slot);
+        llvm::BasicBlock* skip_cond = inline_block("iter.skip.cond");
+        llvm::BasicBlock* skip_body = inline_block("iter.skip.body");
+        llvm::BasicBlock* skip_done = inline_block("iter.skip.done");
+        builder.CreateBr(skip_cond);
+        builder.SetInsertPoint(skip_cond);
+        llvm::Value* cursor =
+            load_from_align(state.index_slot, "USize", 8, temp_name("iter.index"));
+        builder.CreateCondBr(
+            builder.CreateICmpULT(cursor, length, temp_name("iter.within")),
+            skip_body, skip_done);
+        builder.SetInsertPoint(skip_body);
+        llvm::Value* hash_ptr = builder.CreateInBoundsGEP(
+            llvm::Type::getInt8Ty(module_builder.context), data,
+            {builder.CreateAdd(
+                builder.CreateMul(
+                    cursor,
+                    builder.getInt64(static_cast<std::int64_t>(stride)),
+                    temp_name("iter.slot.offset")),
+                builder.getInt64(static_cast<std::int64_t>(hash_offset)),
+                temp_name("iter.hash.offset"))},
+            temp_name("iter.hash.ptr"));
+        llvm::LoadInst* stored_hash = builder.CreateLoad(
+            builder.getInt64Ty(), hash_ptr, temp_name("iter.stored.hash"));
+        stored_hash->setAlignment(llvm::Align(8));
+        llvm::Value* live_slot = builder.CreateICmpSLT(
+            stored_hash, builder.getInt64(0), temp_name("iter.live"));
+        llvm::BasicBlock* skip_next = inline_block("iter.skip.next");
+        builder.CreateCondBr(live_slot, skip_done, skip_next);
+        builder.SetInsertPoint(skip_next);
+        store_to_align(
+            state.index_slot, "USize", 8,
+            builder.CreateAdd(cursor, builder.getInt64(1),
+                              temp_name("iter.skip.index")));
+        builder.CreateBr(skip_cond);
+        builder.SetInsertPoint(skip_done);
     } else {
         llvm::Value* iterable = materialize_value(iter.iterable, iter.iterable.type);
         length = builder.CreateExtractValue(iterable, {1}, temp_name("str.len"));

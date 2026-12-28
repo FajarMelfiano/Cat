@@ -23,7 +23,8 @@ llvm::Value* fieldPtr(RuntimeIr& rt, llvm::Value* buffer, unsigned index) {
 } // namespace
 
 // Buffer growth (Vec ratified 2026-12-19, PRD section 2;
-// Set/Map/Queue share the header since 2026-12-24). The buffer header
+// Queue shares the header; Set/Map have their own hashed
+// header in runtime_smq.cpp since i48). The buffer header
 // {ptr, len, cap} lives in the owner's slot; reserve/try_reserve
 // grow it geometrically (cap 0 -> 4, else cap * 2) and return the
 // slot for the next element, commit publishes it (len += 1) after

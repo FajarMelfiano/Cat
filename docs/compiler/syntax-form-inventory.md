@@ -216,9 +216,9 @@ these items are stopped at classification. This inventory does not
 resolve them, invent a third design, or simplify them away.
 
 - **[closed 2026-12-24] `foreign c` vs `claw.toml` signatures.**
-  PRD section 15: "`foreign c`: jadi bentuk resmi deklarasi fungsi
-  C" and "`claw.toml` hanya menyimpan opsi link (pustaka, path),
-  bukan signature." the author decided the point (PRD section 22 item
+  PRD section 15 (in Indonesian): "`foreign c` becomes the official
+  form of a C function declaration" and "`claw.toml` only stores link
+  options (libraries, paths), not signatures." The author decided the point (PRD section 22 item
   6, 2026-12-19); `foreign c` parses, tracks through the
   frontend, and its scalar slice lowers natively against the
   default libc. The `claw.toml` signature entries were removed

@@ -1,0 +1,48 @@
+// Cross-module dense-holes key (i48): a shared shape with a
+// hand-written Hash/Equal keys a Map/Set whose removals leave
+// holes and compact; the shared helpers build and drain the
+// container across the module boundary, so the hashed header
+// layout and compaction agree on both sides.
+share shape Tag {
+    share code: Int32
+    share label: String
+}
+
+implements Tag with Hash {
+    fn hash(self: ref) -> UInt64 {
+        return (self.code as UInt64) * 2654435761
+    }
+}
+
+implements Tag with Equal {
+    fn equal(self: ref, other: ref Tag) -> Bool {
+        return self.code == other.code
+    }
+}
+
+share fn make_tag(code: Int32) -> Tag {
+    return Tag { code: code, label: f"t{code}" }
+}
+
+share fn build_table(count: Int32) -> Map[Tag, Int32] {
+    var table = Map[Tag, Int32].default()
+    scan i over 0..count {
+        pick table.insert(make_tag(i), i + 1) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    return table
+}
+
+share fn drain_front(table: ref mut Map[Tag, Int32], count: Int32) -> Int64 {
+    var total: Int64 = 0
+    scan i over 0..count {
+        val probe = make_tag(i)
+        pick table.remove(ref probe) {
+            Some(value) { total = total + (value as Int64) }
+            None { total = total + 1 }
+        }
+    }
+    return total
+}

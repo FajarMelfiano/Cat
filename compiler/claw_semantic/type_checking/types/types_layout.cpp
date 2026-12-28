@@ -441,21 +441,30 @@ private:
         }
         if (type.name == "Vec" || type.name == "Set" ||
             type.name == "Map" || type.name == "Queue") {
-            // Set/Map/Queue share the Vec {ptr, len, cap} buffer
-            // header (insertion-order storage, 24 Des 2026), so a
-            // shape field of those types lays out exactly like a
-            // Vec field instead of an 8-byte opaque handle.
+            // Vec/Queue share the {ptr, len, cap} buffer header;
+            // Set/Map carry the hashed header {ptr, live, cap,
+            // used, first_live} over dense berlubang slots
+            // (insertion-order storage 24 Des 2026, holes +
+            // proportional compaction 28 Des 2026), so a shape
+            // field of those types lays out as its real header
+            // instead of an 8-byte opaque handle. This mirrors
+            // the backend admission sizes (24 / 40 bytes).
+            const bool hashed = type.name == "Set" || type.name == "Map";
             TypeLayoutInfo layout;
             layout.typeName = type.describe();
-            layout.repr = "claw-buffer";
+            layout.repr = hashed ? "claw-hashed-buffer" : "claw-buffer";
             layout.abi = "claw";
             layout.kind = TypeLayoutKind::Buffer;
             layout.ffiStable = false;
             layout.alignBytes = pointerSizeBytes(target);
-            layout.sizeBytes = pointerSizeBytes(target) * 3;
+            layout.sizeBytes = pointerSizeBytes(target) * (hashed ? 5 : 3);
             layout.fields.push_back(LayoutFieldInfo{"data", makeUnknownType("RawPtr"), 0, pointerSizeBytes(target), pointerSizeBytes(target)});
             layout.fields.push_back(LayoutFieldInfo{"len", makeUnknownType("USize"), pointerSizeBytes(target), pointerSizeBytes(target), pointerSizeBytes(target)});
             layout.fields.push_back(LayoutFieldInfo{"cap", makeUnknownType("USize"), pointerSizeBytes(target) * 2, pointerSizeBytes(target), pointerSizeBytes(target)});
+            if (hashed) {
+                layout.fields.push_back(LayoutFieldInfo{"used", makeUnknownType("USize"), pointerSizeBytes(target) * 3, pointerSizeBytes(target), pointerSizeBytes(target)});
+                layout.fields.push_back(LayoutFieldInfo{"first_live", makeUnknownType("USize"), pointerSizeBytes(target) * 4, pointerSizeBytes(target), pointerSizeBytes(target)});
+            }
             layout.passKind = classifyAggregatePass(layout);
             return layout;
         }

@@ -1,6 +1,6 @@
 # Roadmap Next
 
-> Catatan lama (workstream receiver-first sudah dilewati sejarah). Urutan kerja yang berlaku ada di `docs/design/`; status implementasi di [STATUS.md](STATUS.md).
+> Old notes (the receiver-first workstream has been overtaken by history). The work order in force is in `docs/design/`; implementation status is in [STATUS.md](STATUS.md).
 
 ## Current Position
 

@@ -1,19 +1,5 @@
 # compiler/claw_ir/mir/analysis/drop_analysis
 
-Slice awal nyata (18 Des 2026): `mir_drop_analysis.{h,cpp}` — dataflow
-keadaan drop per binding (`bindingKey`) di atas CFG MIR
-(`compiler/claw_ir/mir/analysis/mir_cfg.{h,cpp}`: successor/predecessor,
-reachability, reverse postorder, immediate dominator). Temuan definite
-(double-drop, use-after-drop, drop/use-of-uninitialized) memblokir
-pipeline di batas MIR -> LIR; temuan "maybe" hanya catatan di
-`claw mir-check`.
+First real slice (2026-12-18): `mir_drop_analysis.{h,cpp}` — per-binding (`bindingKey`) drop-state dataflow over the MIR CFG (`compiler/claw_ir/mir/analysis/mir_cfg.{h,cpp}`: successors/predecessors, reachability, reverse postorder, immediate dominators). Definite findings (double-drop, use-after-drop, drop/use-of-uninitialized) block the pipeline at the MIR -> LIR boundary; "maybe" findings are only notes in `claw mir-check`.
 
-Batas jujur kini: operand MIR membawa penanda kategori tempat/pemakaian
-dan provenance carrier (termasuk temporary anonim ber-root slotnya
-sendiri), move-state dan borrow-conflict dataflow berjalan di gerbang
-yang sama (`analysis/move_analysis/`, `analysis/borrow_check/`), dan
-sumber tanpa stamp provenance yang bisa diikuti dihitung eksplisit di
-laporan `claw mir-check` sebagai residual untracked. Checker utama
-dengan diagnostik tutor tetap di `compiler/claw_ownership/` atas
-AST/sema; MIR adalah gerbang kedua, belum checker utama. Error ke
-pemakai tanpa istilah lifetime.
+Honest boundaries now: MIR operands carry place/use category markers and carrier provenance (including anonymous temporaries rooted at their own slot), move-state and borrow-conflict dataflow run at the same gate (`analysis/move_analysis/`, `analysis/borrow_check/`), and sources without followable provenance stamps are counted explicitly in the `claw mir-check` report as untracked residual. The main checker with tutor diagnostics remains in `compiler/claw_ownership/` over AST/sema; MIR is the second gate, not yet the main checker. User errors carry no lifetime terminology.

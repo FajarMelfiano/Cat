@@ -34,6 +34,8 @@ RuntimeIr::RuntimeIr(llvm::Module& moduleRef)
     ptrTy = llvm::PointerType::get(context, 0);
     sliceTy = llvm::StructType::create(context, {ptrTy, i64Ty}, "claw.slice");
     bufferTy = llvm::StructType::create(context, {ptrTy, i64Ty, i64Ty}, "claw.buffer");
+    hashedBufferTy = llvm::StructType::create(
+        context, {ptrTy, i64Ty, i64Ty, i64Ty, i64Ty}, "claw.hashed_buffer");
     arenaTy = llvm::StructType::create(
         context, {ptrTy, i64Ty, i64Ty, i64Ty, i64Ty, i64Ty, i64Ty, i64Ty}, "claw.arena");
 
