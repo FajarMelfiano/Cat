@@ -445,6 +445,11 @@ bool FnClaimSummary::operator==(const FnClaimSummary& other) const {
     return compareSummary(*this, other, 0) == 0;
 }
 
+bool FnClaimSummary::DispatchTerm::operator==(
+    const DispatchTerm& other) const {
+    return compareDispatch(*this, other, 0) == 0;
+}
+
 namespace {
 
 // The effect key's old string form ordered Dispatch
