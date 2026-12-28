@@ -1,0 +1,21 @@
+// Integrasi45 audit: A bound T.default() runs the
+// instantiation Default implementation; claiming
+// there beside a live handle is CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Bag { id: Int32 }
+implements Bag with Default {
+    fn default() -> Bag {
+        val n = claim_len()
+        return Bag { id: n as Int32 }
+    }
+}
+fn make[T]() -> T with T: Default { return T.default() }
+fn main() -> Int32 {
+    var h = pool.take()
+    val bag: Bag = make[Bag]()
+    println(bag.id)
+    println(h.len())
+    return 0
+}

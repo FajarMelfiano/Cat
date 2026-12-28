@@ -1791,6 +1791,23 @@ ADMITTED = {
         "revise_implicit_dispatch_claim_legal_native.cat",
         "true\n1\n0\n1\ntrue\n"
         "OuterE { bag: 0 }\ntrue\n42\ntrue\n0\n"),
+    # Integrasi45 audit legal pairs: synthesized
+    # Default claiming exactly once (derived field,
+    # bound generic, Array element), a different
+    # Pool beside a live handle, and claim-free
+    # scalar/container/derived defaults beside the
+    # handle; exact both modes.
+    # Integrasi45 audit legal pairs: two-layer
+    # helper and generic fn-parameter helper each
+    # claim exactly once; exact both modes.
+    "nested-claim-legal-native": (
+        FIXTURES / "revise_nested_claim_legal_native.cat",
+        "0\n0\n"),
+    "default-dispatch-claim-legal-native": (
+        FIXTURES /
+        "revise_default_dispatch_claim_legal_native.cat",
+        "1\n2\n3\n4\n0\n0\n7\n0\n0\n0\n"
+        "0\nfalse\n0\n0\n"),
     # Integrasi43 false-reject: own-field Arena/Pool
     # reset, two-layer generic dispatch forwarding,
     # call-then-push sibling growth after arm (header
@@ -1812,6 +1829,14 @@ ADMITTED = {
         "true\ntrue\n0\n" * 7
         + "7\n65\n" * 6
         + "0\n"),
+    # Integrasi45 false-reject: second guarded sibling
+    # assign into a disjoint known-harmless field / Vec
+    # element / writable Span element (two-element
+    # literal) exact in both modes; same-place and loop
+    # forms stay CAT0202 in the frontend suite.
+    "i45-false-reject-native": (
+        FIXTURES / "revise_i45_false_reject_native.cat",
+        "true\ntrue\ntrue\ntrue\n0\n" * 3),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

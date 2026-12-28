@@ -992,6 +992,91 @@ inline std::string operator+(
     return left.str() + right;
 }
 
+// Known-harmless places, shared copy-on-write: a
+// baseline snapshot copies every binding per nesting
+// level, and the place set (a tree node and a path
+// vector per place) deep-copied with it. Copies share
+// the set; the one mutating site (an assign erasing
+// the places it overlaps) detaches first. Nullopt
+// (unknown) stays distinct from a known empty set.
+class SharedHarmlessPlaces {
+    std::shared_ptr<
+        const std::set<std::vector<std::string>>>
+        places_;
+
+public:
+    SharedHarmlessPlaces() = default;
+    SharedHarmlessPlaces(std::nullopt_t) {}
+    SharedHarmlessPlaces(
+        std::set<std::vector<std::string>> places)
+        : places_(std::make_shared<
+                  const std::set<
+                      std::vector<std::string>>>(
+              std::move(places))) {}
+    SharedHarmlessPlaces(
+        const std::optional<
+            std::set<std::vector<std::string>>>& places) {
+        if (places.has_value()) {
+            *this = SharedHarmlessPlaces(*places);
+        }
+    }
+    SharedHarmlessPlaces& operator=(std::nullopt_t) {
+        places_.reset();
+        return *this;
+    }
+    SharedHarmlessPlaces& operator=(
+        std::set<std::vector<std::string>> places) {
+        *this = SharedHarmlessPlaces(std::move(places));
+        return *this;
+    }
+    SharedHarmlessPlaces& operator=(
+        const std::optional<
+            std::set<std::vector<std::string>>>& places) {
+        if (!places.has_value()) {
+            places_.reset();
+        } else {
+            *this = SharedHarmlessPlaces(*places);
+        }
+        return *this;
+    }
+    bool has_value() const { return places_ != nullptr; }
+    const std::set<std::vector<std::string>>& operator*()
+        const {
+        return *places_;
+    }
+    const std::set<std::vector<std::string>>* operator->()
+        const {
+        return places_.get();
+    }
+    // Mutable access, detaching from any snapshot
+    // sharing the set.
+    std::set<std::vector<std::string>>& mut() {
+        if (!places_ || places_.use_count() > 1) {
+            places_ = std::make_shared<
+                const std::set<std::vector<std::string>>>(
+                places_
+                    ? *places_
+                    : std::set<std::vector<std::string>>{});
+        }
+        return const_cast<
+            std::set<std::vector<std::string>>&>(*places_);
+    }
+    bool operator==(
+        const SharedHarmlessPlaces& other) const {
+        if (places_ == other.places_) {
+            return true;
+        }
+        if (!places_ || !other.places_) {
+            return false;
+        }
+        return *places_ == *other.places_;
+    }
+    bool operator!=(
+        const SharedHarmlessPlaces& other) const {
+        return !(*this == other);
+    }
+};
+
 struct TrackedVar {
     SharedResolvedType type;
     bool isMutableStorage = false;
@@ -1083,8 +1168,7 @@ struct TrackedVar {
     // ref-mut/owned hand-off of the root); branch joins
     // intersect. A place is a path of field names and
     // "[]" element steps from this binding.
-    std::optional<std::set<std::vector<std::string>>>
-        knownHarmlessPlaces;
+    SharedHarmlessPlaces knownHarmlessPlaces;
 };
 
 struct ScopeBinding {
@@ -1735,6 +1819,22 @@ private:
     // conflicts with the guard.
     std::set<std::pair<const void*, size_t>>
         siblingStoreGuardExemptions;
+    // A known-harmless assign store (`bag.g = n` after
+    // `bag.f = m`) and the stored-element guard ids
+    // already on its root when the store was marked:
+    // adopting the stored value clones its guard onto
+    // the root after marking, and that clone (a guard
+    // id absent from this set, for this assign node
+    // only) must not conflict with the very store that
+    // created it -- the replaced element is the known
+    // harmless literal, exactly the disjoint-place
+    // argument the pre-existing guards are exempt by.
+    // Re-marking the same assign (a loop second pass
+    // where the place is no longer harmless) erases
+    // the entry, so a stale proof never exempts.
+    std::unordered_map<const void*,
+                       std::unordered_set<size_t>>
+        harmlessAssignPreexistingGuards;
     // Proven-independent tuple elements (see
     // TrackedVar::provenIndependentTuple): a literal
     // whose elements do not derive from or share a

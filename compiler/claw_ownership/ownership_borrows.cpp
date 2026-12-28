@@ -3109,10 +3109,20 @@ OwnershipChecker::knownHarmlessPlacesOf(
         return std::nullopt;
     }
     std::set<std::vector<std::string>> places;
-    const std::function<void(const Expr*,
-                             std::vector<std::string>)>
-        collect = [&](const Expr* node,
-                      std::vector<std::string> prefix) {
+    // Collect into an explicit set: an array literal
+    // judges each element by the places that element
+    // itself contributes, and two harmless elements
+    // contribute the same `[]` place -- reading the
+    // shared set's growth mistook the second element
+    // for unknown and poisoned the place, so a
+    // sibling assign into a two-element literal
+    // rejected where the one-element form was exact.
+    const std::function<void(
+        const Expr*, std::vector<std::string>,
+        std::set<std::vector<std::string>>&)> collect =
+        [&](const Expr* node,
+            std::vector<std::string> prefix,
+            std::set<std::vector<std::string>>& into) {
             if (!node) {
                 return;
             }
@@ -3122,7 +3132,7 @@ OwnershipChecker::knownHarmlessPlacesOf(
                 // environment a sibling could borrow;
                 // dropping it frees nothing tracked.
                 if (closure->captures.empty()) {
-                    places.insert(std::move(prefix));
+                    into.insert(std::move(prefix));
                 }
                 return;
             }
@@ -3131,7 +3141,7 @@ OwnershipChecker::knownHarmlessPlacesOf(
                 dynamic_cast<const FloatExpr*>(node) ||
                 dynamic_cast<const CharExpr*>(node) ||
                 dynamic_cast<const StringExpr*>(node)) {
-                places.insert(std::move(prefix));
+                into.insert(std::move(prefix));
                 return;
             }
             if (const auto* shape =
@@ -3141,7 +3151,7 @@ OwnershipChecker::knownHarmlessPlacesOf(
                     std::vector<std::string> next = prefix;
                     next.push_back(field.name);
                     collect(field.value.get(),
-                            std::move(next));
+                            std::move(next), into);
                 }
                 return;
             }
@@ -3152,7 +3162,7 @@ OwnershipChecker::knownHarmlessPlacesOf(
                     std::vector<std::string> next = prefix;
                     next.push_back(std::to_string(i));
                     collect(tuple->elements[i].get(),
-                            std::move(next));
+                            std::move(next), into);
                 }
                 return;
             }
@@ -3168,41 +3178,54 @@ OwnershipChecker::knownHarmlessPlacesOf(
                 // value an assign replaces.
                 std::vector<std::string> next = prefix;
                 next.push_back("[]");
-                std::set<std::vector<std::string>> before =
-                    places;
                 bool allHarmless = true;
+                size_t judged = 0;
                 for (size_t i = 0;
                      i < array->elements.size(); ++i) {
                     if (array->isMap && i % 2 == 0) {
                         continue;
                     }
-                    const size_t mark = places.size();
-                    collect(array->elements[i].get(), next);
-                    bool added = false;
-                    for (const auto& place : places) {
-                        if (!before.count(place) &&
-                            place.size() >= next.size() &&
-                            std::equal(next.begin(),
-                                       next.end(),
-                                       place.begin())) {
-                            added = true;
-                        }
-                    }
-                    (void)mark;
-                    if (!added) {
+                    ++judged;
+                    std::set<std::vector<std::string>>
+                        elementPlaces;
+                    collect(array->elements[i].get(), next,
+                            elementPlaces);
+                    if (elementPlaces.empty()) {
                         allHarmless = false;
                     }
-                    before = places;
+                    into.insert(elementPlaces.begin(),
+                                elementPlaces.end());
+                    if (!array->isMap) {
+                        // The literal-index place too:
+                        // replacing element 0 ends the
+                        // every-element `[]` proof, but
+                        // element 1 still holds its known
+                        // literal, and a second sibling
+                        // assign there is exact. A poisoned
+                        // sibling element likewise leaves
+                        // this index's proof standing.
+                        for (const auto& place :
+                             elementPlaces) {
+                            std::vector<std::string>
+                                indexed = place;
+                            indexed[prefix.size()] =
+                                "[" + std::to_string(i) +
+                                "]";
+                            into.insert(std::move(indexed));
+                        }
+                    }
                 }
-                if (!allHarmless ||
-                    array->elements.empty()) {
-                    for (auto it = places.begin();
-                         it != places.end();) {
+                if (!allHarmless || judged == 0) {
+                    // Only the every-element place is
+                    // poisoned; literal-index places of
+                    // harmless elements survive.
+                    for (auto it = into.begin();
+                         it != into.end();) {
                         if (it->size() >= next.size() &&
                             std::equal(next.begin(),
                                        next.end(),
                                        it->begin())) {
-                            it = places.erase(it);
+                            it = into.erase(it);
                         } else {
                             ++it;
                         }
@@ -3214,12 +3237,18 @@ OwnershipChecker::knownHarmlessPlacesOf(
             // a projection) contributes no known place:
             // its elements are unknown, never guessed.
         };
-    collect(value, {});
+    collect(value, {}, places);
     return places;
 }
 
 void OwnershipChecker::markAssignSiblingTransfer(
     AssignStmt* assign) {
+    if (assign) {
+        // A re-marked assign (loop second pass) must
+        // re-prove the harmless place; drop any proof
+        // an earlier pass recorded for this node.
+        harmlessAssignPreexistingGuards.erase(assign);
+    }
     if (!assign || assign->op != "=" || !assign->value ||
         !assign->target ||
         !dynamic_cast<const IdentExpr*>(
@@ -3243,7 +3272,20 @@ void OwnershipChecker::markAssignSiblingTransfer(
         } else if (const auto* index =
                        dynamic_cast<const IndexExpr*>(
                            place)) {
-            path.insert(path.begin(), "[]");
+            // A literal index names its exact element
+            // place (`[1]`), so a second assign there
+            // keeps the first element's guard; any
+            // other index is the every-element place.
+            if (const auto* literal =
+                    dynamic_cast<const IntExpr*>(
+                        index->index.get())) {
+                path.insert(path.begin(),
+                            "[" +
+                                literal->value +
+                                "]");
+            } else {
+                path.insert(path.begin(), "[]");
+            }
             place = index->object.get();
         } else if (const auto* borrow =
                        dynamic_cast<const BorrowExpr*>(
@@ -3266,10 +3308,34 @@ void OwnershipChecker::markAssignSiblingTransfer(
         [&](const std::string& name,
             const std::vector<std::string>& fullPath) {
             const auto it = varStates.find(name);
-            return it != varStates.end() &&
-                it->second.knownHarmlessPlaces.has_value() &&
-                it->second.knownHarmlessPlaces->count(
-                    fullPath) != 0;
+            if (it == varStates.end() ||
+                !it->second.knownHarmlessPlaces
+                     .has_value()) {
+                return false;
+            }
+            // A literal-index place matches its exact
+            // proof or the every-element `[]` proof.
+            for (const auto& place :
+                 *it->second.knownHarmlessPlaces) {
+                if (place.size() != fullPath.size()) {
+                    continue;
+                }
+                bool matches = true;
+                for (size_t i = 0; i < place.size();
+                     ++i) {
+                    if (place[i] != fullPath[i] &&
+                        !(place[i] == "[]" &&
+                          fullPath[i].size() > 2 &&
+                          fullPath[i].front() == '[')) {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (matches) {
+                    return true;
+                }
+            }
+            return false;
         };
     if (!rootIt->second.type->isView() &&
         !isBorrowCarrierType(rootIt->second.type)) {
@@ -3286,8 +3352,13 @@ void OwnershipChecker::markAssignSiblingTransfer(
             // that guard (a later change still
             // conflicts), whether or not the new value
             // itself carries a guard to retarget.
+            auto& preexisting =
+                harmlessAssignPreexistingGuards[assign];
             for (const BorrowToken& active :
                  rootIt->second.activeBorrows) {
+                if (active.storedElementGuard) {
+                    preexisting.insert(active.borrowId);
+                }
                 // The stored-element guard, and the
                 // capture-guard clone tagged with the
                 // container itself for a closure an
@@ -3353,6 +3424,8 @@ void OwnershipChecker::markAssignSiblingTransfer(
             return;
         }
     }
+    auto& preexisting =
+        harmlessAssignPreexistingGuards[assign];
     for (const auto& [key, name, placePath] : ultimates) {
         (void)placePath;
         const auto it = varStates.find(name);
@@ -3361,6 +3434,9 @@ void OwnershipChecker::markAssignSiblingTransfer(
         }
         for (const BorrowToken& active :
              it->second.activeBorrows) {
+            if (active.storedElementGuard) {
+                preexisting.insert(active.borrowId);
+            }
             if (active.storedElementGuard ||
                 (active.viewKind == "ref" &&
                  !active.reservedPlace &&

@@ -1,0 +1,42 @@
+// Integrasi45: repeating the disjoint sibling assigns
+// in a loop drops the first iteration's siblings on
+// the second iteration while their carriers are still
+// live: CAT0202. The harmless-place proof does not
+// survive the back edge.
+shape Bag {
+    f: fn() -> fn() -> Bool
+    g: fn() -> fn() -> Bool
+}
+
+fn assign_loop(
+    p: (fn() -> fn() -> Bool, fn() -> fn() -> Bool,
+        fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, n, f, h) = p
+    var bag = Bag { f: move || || false,
+                    g: move || || false }
+    var i = 0
+    loop {
+        bag.f = m
+        bag.g = n
+        i += 1
+        if i > 1 { stop }
+    }
+    println(f())
+    println(h())
+    return 0
+}
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var text2 = "abcd".to_string()
+    val n = move || make_show(ref text2)
+    val h = n()
+    println(assign_loop((m, n, f, h)))
+    return 0
+}

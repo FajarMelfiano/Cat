@@ -1772,7 +1772,18 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                                        dynamic_cast<
                                            const IndexExpr*>(
                                            node)) {
-                            reversed.push_back("[]");
+                            if (const auto* literal =
+                                    dynamic_cast<
+                                        const IntExpr*>(
+                                        index->index
+                                            .get())) {
+                                reversed.push_back(
+                                    "[" +
+                                    literal->value +
+                                    "]");
+                            } else {
+                                reversed.push_back("[]");
+                            }
                             node = index->object.get();
                         } else if (const auto* borrow =
                                        dynamic_cast<
@@ -1827,7 +1838,8 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                                     targetPath.begin(),
                                     targetPath.end());
                         auto& places =
-                            *state.knownHarmlessPlaces;
+                            state.knownHarmlessPlaces
+                                .mut();
                         for (auto it = places.begin();
                              it != places.end();) {
                             const auto& place = *it;
@@ -1837,7 +1849,21 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                             bool overlap = true;
                             for (size_t i = 0;
                                  i < shared; ++i) {
-                                if (place[i] != full[i]) {
+                                // `[]` is the
+                                // every-element place: it
+                                // overlaps a literal-index
+                                // assign and is ended by
+                                // it, while a disjoint
+                                // literal index survives.
+                                const bool wildcard =
+                                    (place[i] == "[]" ||
+                                     full[i] == "[]") &&
+                                    place[i].size() >= 2 &&
+                                    full[i].size() >= 2 &&
+                                    place[i].front() == '[' &&
+                                    full[i].front() == '[';
+                                if (place[i] != full[i] &&
+                                    !wildcard) {
                                     overlap = false;
                                 }
                             }
@@ -2176,6 +2202,28 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 if (siblingStoreGuardExemptions.count(
                         {assign, active.borrowId})) {
                     continue;
+                }
+                // The guard clone adopting this store's
+                // value created on the root after the
+                // harmless place was marked (a second
+                // sibling assign to a disjoint field):
+                // it guards the element this store just
+                // placed, so this store cannot stale it.
+                // Pre-existing guards keep their exact
+                // per-id exemption above; a guard from
+                // any other store is pre-existing here
+                // or was never marked harmless.
+                if (active.storedElementGuard) {
+                    const auto harmless =
+                        harmlessAssignPreexistingGuards
+                            .find(assign);
+                    if (harmless !=
+                            harmlessAssignPreexistingGuards
+                                .end() &&
+                        !harmless->second.count(
+                            active.borrowId)) {
+                        continue;
+                    }
                 }
                 if (!spanCarrierKey.empty() &&
                     active.carrierBindingKey == spanCarrierKey &&

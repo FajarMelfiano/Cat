@@ -742,6 +742,27 @@ Summary claimSummaryAtPath(const Summary& source,
         } else if (pathHasPrefix(candidate, path)) {
             result.callDeps[suffixAfter(candidate, path)] =
                 byDepth;
+        } else if (candidate.empty() ||
+                   pathHasPrefix(path, candidate)) {
+            // The call dependency sits above the place,
+            // exactly as the parameter dependency above:
+            // extracting `x.f` from a closure parameter
+            // seed for the whole `x` selects the `.f`
+            // subplace of the call argument. Dropping
+            // it lost the claim through an accessor
+            // closure (`|x| x.f()`) and through a
+            // generic helper invoking its `fn`
+            // parameter with it (integrasi45 audit,
+            // Koda integrasi40 residual).
+            const std::string remainder =
+                path.substr(candidate.size());
+            for (const auto& [depth, deps] : byDepth) {
+                for (auto dep : deps) {
+                    dep.path += remainder;
+                    result.callDeps[""][depth].insert(
+                        std::move(dep));
+                }
+            }
         }
     }
     for (DispatchTerm term : source.dispatches) {
@@ -959,32 +980,114 @@ Summary applyClaimSummary(
     // dependency re-derives them at every claim depth
     // otherwise, and copies of the dependency share
     // the list, so its address names it.
-    std::map<const std::vector<Summary>*, std::vector<Summary>>
+    // The substituted list plus its shared form: a
+    // wildcard dependency reuses both at every claim
+    // depth instead of copying the vector (and, when
+    // recording it on an inner dependency, copying
+    // every argument summary into a fresh shared
+    // list) 256 times.
+    struct InvocationArgs {
+        std::vector<Summary> args;
+        Summary::SharedClaimArgs shared;
+    };
+    std::map<const std::vector<Summary>*, InvocationArgs>
         invocationCache;
+    // Composed call dependencies, cached per
+    // (input, input path, delta, wildcard, shifted
+    // depth, invocation list): a wildcard dependency
+    // whose actual call dependencies sit at depth 0
+    // composes the identical summary at every claim
+    // depth, and rebuilding the dependency set plus
+    // re-composing it per depth was allocation and
+    // comparison traffic of its own. Nullopt caches
+    // the empty composition.
+    std::map<std::tuple<size_t, std::string, int, bool,
+                        size_t,
+                        const std::vector<Summary>*>,
+             std::optional<Summary>>
+        composedCache;
+    // Result by-depth maps by full result path: a
+    // wildcard depth reuses the map instead of
+    // re-walking the ordered result map (and its
+    // string comparisons) 256 times. Result map
+    // nodes are stable across inserts, and the short
+    // path keys stay in small-string storage.
+    using ClaimsByDepth =
+        std::map<size_t, std::set<std::string>>;
+    using DepsByDepth =
+        std::map<size_t, std::set<Summary::ClaimDep>>;
+    std::unordered_map<std::string, ClaimsByDepth*>
+        claimsTargetCache;
+    std::unordered_map<std::string, DepsByDepth*>
+        paramDepsTargetCache;
+    std::unordered_map<std::string, DepsByDepth*>
+        callDepsTargetCache;
+    const auto claimsTarget =
+        [&](const std::string& base,
+            const std::string& suffix) -> ClaimsByDepth& {
+        std::string full = base + suffix;
+        const auto found = claimsTargetCache.find(full);
+        if (found != claimsTargetCache.end()) {
+            return *found->second;
+        }
+        ClaimsByDepth& target = result.claims[full];
+        claimsTargetCache.emplace(std::move(full), &target);
+        return target;
+    };
+    const auto depsTarget =
+        [&](std::map<std::string, DepsByDepth>& into,
+            std::unordered_map<std::string, DepsByDepth*>&
+                cache,
+            const std::string& base,
+            const std::string& suffix) -> DepsByDepth& {
+        std::string full = base + suffix;
+        const auto found = cache.find(full);
+        if (found != cache.end()) {
+            return *found->second;
+        }
+        DepsByDepth& target = into[full];
+        cache.emplace(std::move(full), &target);
+        return target;
+    };
     // How the returned value claims through its own
     // call arguments does not depend on the maker's
     // inputs; it rides through unchanged.
     result.callDeps = callee.callDeps;
     for (const auto& [path, byDepth] : callee.paramDeps) {
+        // The wildcard dependency set is the same at
+        // every depth; building its ordered map (a
+        // ClaimDep copy and a tree node per dependency)
+        // once per depth was quadratic allocation
+        // traffic on a saturated summary. A depth with
+        // its own dependencies merges into a copy,
+        // exactly the old union (wildcard wins).
+        std::map<Summary::ClaimDep, bool> wildcardDeps;
+        if (const auto all = byDepth.find(0);
+            all != byDepth.end()) {
+            for (const auto& dep : all->second) {
+                wildcardDeps[dep] = true;
+            }
+        }
         for (size_t depth = 1; depth <= kMaxClaimDepth; ++depth) {
-            if (!byDepth.contains(depth) &&
-                !byDepth.contains(0)) {
+            const auto at = byDepth.find(depth);
+            if (at == byDepth.end() &&
+                wildcardDeps.empty()) {
                 continue;
             }
-            std::map<Summary::ClaimDep, bool> deps;
-            if (const auto at = byDepth.find(depth);
-                at != byDepth.end()) {
+            std::map<Summary::ClaimDep, bool> mergedDeps;
+            const std::map<Summary::ClaimDep, bool>* depsPtr =
+                &wildcardDeps;
+            if (at != byDepth.end()) {
                 for (const auto& dep : at->second) {
-                    deps[dep] = false;
+                    mergedDeps[dep] = false;
                 }
-            }
-            if (const auto all = byDepth.find(0);
-                all != byDepth.end()) {
-                for (const auto& dep : all->second) {
-                    deps[dep] = true;
+                for (const auto& [dep, wildcard] :
+                     wildcardDeps) {
+                    mergedDeps[dep] = wildcard;
                 }
+                depsPtr = &mergedDeps;
             }
-            for (const auto& [dep, wildcard] : deps) {
+            for (const auto& [dep, wildcard] : *depsPtr) {
                 const std::string& inputPath = dep.path;
                 const size_t input = dep.input;
                 const int delta = dep.delta;
@@ -1018,22 +1121,32 @@ Summary applyClaimSummary(
                 // symbolic actual (the input is itself a
                 // parameter seed) records them on its
                 // identity dependency.
-                std::vector<Summary> invocationArgs;
+                static const std::vector<Summary>
+                    noInvocationArgs;
+                const std::vector<Summary>* invocationArgs =
+                    &noInvocationArgs;
+                const Summary::SharedClaimArgs*
+                    invocationShared = nullptr;
                 if (!dep.args.empty()) {
-                    const auto cached =
+                    auto cached =
                         invocationCache.find(&dep.args.vec());
-                    if (cached != invocationCache.end()) {
-                        invocationArgs = cached->second;
-                    } else {
+                    if (cached == invocationCache.end()) {
+                        InvocationArgs built;
                         for (const Summary& arg : dep.args) {
-                            invocationArgs.push_back(
+                            built.args.push_back(
                                 applyClaimSummary(
                                     arg, inputs,
                                     typeBindings));
                         }
-                        invocationCache.emplace(
-                            &dep.args.vec(), invocationArgs);
+                        built.shared = built.args;
+                        cached = invocationCache
+                                     .emplace(&dep.args.vec(),
+                                              std::move(built))
+                                     .first;
                     }
+                    invocationArgs = &cached->second.args;
+                    invocationShared =
+                        &cached->second.shared;
                 }
                 // Every subpath of the input value flows
                 // under the result path: an identity or
@@ -1055,38 +1168,69 @@ Summary applyClaimSummary(
                     const auto depthIt = actualByDepth.find(
                         static_cast<size_t>(shifted));
                     if (depthIt != actualByDepth.end()) {
-                        result.claims[path + suffix][depth].insert(
-                            depthIt->second.begin(),
-                            depthIt->second.end());
+                        claimsTarget(path, suffix)[depth]
+                            .insert(depthIt->second.begin(),
+                                    depthIt->second.end());
                     }
                 }
                 for (const auto& [actualPath, actualByDepth] :
                      actual.paramDeps) {
                     std::string suffix;
+                    std::string depPathAppend;
                     if (actualPath == inputPath) {
                         suffix.clear();
                     } else if (pathHasPrefix(actualPath,
                                              inputPath)) {
                         suffix =
                             suffixAfter(actualPath, inputPath);
+                    } else if (pathHasPrefix(inputPath,
+                                             actualPath)) {
+                        // The dependency sits above the
+                        // selected place: the actual is a
+                        // parameter seed for the whole
+                        // input value (`outer(h)` forwarding
+                        // to `inner(ref h)`, whose event
+                        // selects the `.f` field of its
+                        // input), so the composed
+                        // dependency selects that subplace
+                        // of the seed's input. Dropping it
+                        // lost the claim across the second
+                        // helper layer and a second live
+                        // claim passed `check` to panic at
+                        // runtime (integrasi45 audit, Koda
+                        // integrasi40 residual).
+                        depPathAppend =
+                            inputPath.substr(actualPath.size());
                     } else {
                         continue;
                     }
-                    std::set<Summary::ClaimDep> actualDeps;
-                    if (const auto at = actualByDepth.find(
-                            static_cast<size_t>(shifted));
-                        at != actualByDepth.end()) {
-                        actualDeps.insert(at->second.begin(),
-                                          at->second.end());
-                    }
-                    if (const auto all = actualByDepth.find(0);
-                        all != actualByDepth.end()) {
-                        actualDeps.insert(all->second.begin(),
-                                          all->second.end());
-                    }
-                    for (auto innerDep : actualDeps) {
+                    // The shifted-depth and wildcard
+                    // dependency sets feed the result set
+                    // directly: building their union set
+                    // first (a tree node and a ClaimDep
+                    // copy per dependency, per depth)
+                    // only deduplicated what the result
+                    // set deduplicates anyway.
+                    const auto atDeps = actualByDepth.find(
+                        static_cast<size_t>(shifted));
+                    const auto allDeps =
+                        actualByDepth.find(0);
+                    const std::set<Summary::ClaimDep>*
+                        depSets[2] = {
+                            atDeps != actualByDepth.end()
+                                ? &atDeps->second
+                                : nullptr,
+                            allDeps != actualByDepth.end()
+                                ? &allDeps->second
+                                : nullptr};
+                    for (const auto* depSet : depSets) {
+                      if (!depSet) {
+                        continue;
+                      }
+                      for (auto innerDep : *depSet) {
                         innerDep.delta += delta;
-                        if (!invocationArgs.empty() &&
+                        innerDep.path += depPathAppend;
+                        if (!invocationArgs->empty() &&
                             innerDep.args.empty() &&
                             innerDep.identityPlaceholder) {
                             // The actual is a parameter
@@ -1106,10 +1250,13 @@ Summary applyClaimSummary(
                             // claim through the claiming
                             // argument vanished inside a
                             // closure summary.
-                            innerDep.args = invocationArgs;
+                            innerDep.args = *invocationShared;
                         }
-                        result.paramDeps[path + suffix][depth]
+                        depsTarget(result.paramDeps,
+                                   paramDepsTargetCache, path,
+                                   suffix)[depth]
                             .insert(std::move(innerDep));
+                      }
                     }
                 }
                 // When the dependency records the
@@ -1141,7 +1288,9 @@ Summary applyClaimSummary(
                     const auto depthIt = actualByDepth.find(
                         static_cast<size_t>(shifted));
                     if (depthIt != actualByDepth.end()) {
-                        result.callDeps[path + suffix][depth]
+                        depsTarget(result.callDeps,
+                                   callDepsTargetCache, path,
+                                   suffix)[depth]
                             .insert(depthIt->second.begin(),
                                     depthIt->second.end());
                     }
@@ -1149,13 +1298,46 @@ Summary applyClaimSummary(
                         if (const auto all =
                                 actualByDepth.find(0);
                             all != actualByDepth.end()) {
-                            result.callDeps[path + suffix][depth]
+                            depsTarget(result.callDeps,
+                                       callDepsTargetCache,
+                                       path, suffix)[depth]
                                 .insert(all->second.begin(),
                                         all->second.end());
                         }
                     }
                 }
                 if (!dep.args.empty()) {
+                    // Only the actual call dependencies
+                    // at exactly the input path compose
+                    // (a longer path leaves a suffix and
+                    // is skipped below), so the shifted
+                    // depth matters only when that map
+                    // carries it; otherwise every
+                    // wildcard depth composes the same
+                    // depth-0 set and the cache hits.
+                    size_t effectiveShifted = 0;
+                    if (const auto callDepsAt =
+                            actual.callDeps.find(inputPath);
+                        callDepsAt != actual.callDeps.end() &&
+                        callDepsAt->second.contains(
+                            static_cast<size_t>(shifted))) {
+                        effectiveShifted =
+                            static_cast<size_t>(shifted);
+                    }
+                    const auto composedKey = std::tuple{
+                        input, inputPath, delta, wildcard,
+                        effectiveShifted, &dep.args.vec()};
+                    const auto cachedComposed =
+                        composedCache.find(composedKey);
+                    const Summary* composedPtr = nullptr;
+                    if (cachedComposed !=
+                        composedCache.end()) {
+                        if (cachedComposed->second
+                                .has_value()) {
+                            composedPtr =
+                                &*cachedComposed->second;
+                        }
+                    } else {
                     std::set<Summary::ClaimDep> actualCallDeps;
                     for (const auto& [actualPath,
                                       actualByDepth] :
@@ -1203,10 +1385,22 @@ Summary applyClaimSummary(
                         // the caller's namespace and the
                         // claim vanishes inside a closure
                         // summary.
-                        const Summary composed =
-                            applyClaimCallDeps(
-                                actualCallDeps,
-                                invocationArgs);
+                        composedPtr =
+                            &*composedCache
+                                  .emplace(
+                                      composedKey,
+                                      applyClaimCallDeps(
+                                          actualCallDeps,
+                                          *invocationArgs))
+                                  .first->second;
+                    } else {
+                        composedCache.emplace(composedKey,
+                                              std::nullopt);
+                    }
+                    }
+                    if (composedPtr) {
+                        const Summary& composed =
+                            *composedPtr;
                         if (composed.unknown) {
                             result.unknown = true;
                         }
@@ -1216,8 +1410,9 @@ Summary applyClaimSummary(
                             if (const auto depthIt =
                                     byDepth.find(1);
                                 depthIt != byDepth.end()) {
-                                result.claims[path +
-                                              composedPath][depth]
+                                claimsTarget(path,
+                                             composedPath)
+                                        [depth]
                                     .insert(depthIt->second.begin(),
                                             depthIt->second.end());
                             }
@@ -1228,9 +1423,10 @@ Summary applyClaimSummary(
                             if (const auto depthIt =
                                     byDepth.find(1);
                                 depthIt != byDepth.end()) {
-                                result.paramDeps[path +
-                                                 composedPath]
-                                                [depth]
+                                depsTarget(
+                                    result.paramDeps,
+                                    paramDepsTargetCache, path,
+                                    composedPath)[depth]
                                     .insert(depthIt->second.begin(),
                                             depthIt->second.end());
                             }
@@ -1241,8 +1437,10 @@ Summary applyClaimSummary(
                             if (const auto depthIt =
                                     byDepth.find(1);
                                 depthIt != byDepth.end()) {
-                                result.callDeps[path +
-                                                composedPath][depth]
+                                depsTarget(
+                                    result.callDeps,
+                                    callDepsTargetCache, path,
+                                    composedPath)[depth]
                                     .insert(depthIt->second.begin(),
                                             depthIt->second.end());
                             }

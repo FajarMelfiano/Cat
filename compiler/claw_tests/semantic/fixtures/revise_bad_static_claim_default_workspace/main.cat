@@ -1,0 +1,8 @@
+import src.lib.{ Bag, Outer, outer_id, take_handle }
+fn main() -> Int32 {
+    val handle = take_handle()
+    val outer = Outer.default()
+    println(outer_id(ref outer))
+    println(handle.len())
+    return 0
+}
