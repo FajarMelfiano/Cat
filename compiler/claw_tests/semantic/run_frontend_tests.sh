@@ -5023,6 +5023,35 @@ run_check_fail "i49 carrier replace sibling" \
 run_check_fail "i49 arena carrier pop sibling" \
   "$FIXTURE_DIR/revise_bad_i49_arena_carrier_pop_sibling.cat" \
   "error[CAT0202]"
+# Integrasi50 audit: a place rooted at an Arena/Pool
+# slot carrier (g.fs.push/span, bound field alias,
+# nested/Queue/Map field) is exact like the Map
+# get_mut and direct forms (native fixture), but
+# popping or assigning over the guarded sibling
+# through the field, resetting the arena under a
+# live field Span, and resetting it after a field
+# sibling push before the carrier's last call stay
+# CAT0202.
+run_check_pass "i50 carrier field" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i50_carrier_field_native.cat"
+run_check_fail "i50 carrier field pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i50_carrier_field_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i50 carrier field assign sibling" \
+  "$FIXTURE_DIR/revise_bad_i50_carrier_field_assign_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i50 carrier field span reset" \
+  "$FIXTURE_DIR/revise_bad_i50_carrier_field_span_reset.cat" \
+  "error[CAT0202]"
+run_check_fail "i50 carrier field push sibling reset" \
+  "$FIXTURE_DIR/revise_bad_i50_carrier_field_push_sibling_reset.cat" \
+  "error[CAT0202]"
+run_check_fail "i50 map carrier field assign sibling" \
+  "$FIXTURE_DIR/revise_bad_i50_map_carrier_field_assign_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i50 arena carrier whole assign sibling" \
+  "$FIXTURE_DIR/revise_bad_i50_arena_carrier_whole_assign_sibling.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a

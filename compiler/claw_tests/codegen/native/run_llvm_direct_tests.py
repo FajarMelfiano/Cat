@@ -1966,6 +1966,21 @@ ADMITTED = {
         "false\ntrue\n0\ntrue\n0\n"
         "true\n0\n"
         "true\ntrue\n0\ntrue\ntrue\n0\n"),
+    # Integrasi50 audit: places rooted at an
+    # Arena/Pool slot carrier (field push/span/pop/
+    # replace/len, bound field alias, nested/Queue/
+    # Map field sibling stores) exact in both modes
+    # like the Map get_mut form; field pop/assign of
+    # the guarded sibling and arena reset under a
+    # field Span or after a field sibling push stay
+    # CAT0202 in the frontend suite.
+    "i50-carrier-field-native": (
+        FIXTURES / "revise_i50_carrier_field_native.cat",
+        "true\ntrue\n0\ntrue\ntrue\n0\n"
+        "2\ntrue\ntrue\ntrue\nfalse\n0\n"
+        "true\ntrue\n0\ntrue\ntrue\n0\n"
+        "true\nfalse\ntrue\n0\n"
+        "true\n0\ntrue\n0\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

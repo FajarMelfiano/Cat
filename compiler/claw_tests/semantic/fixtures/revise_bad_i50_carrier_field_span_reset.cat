@@ -1,0 +1,32 @@
+// Integrasi50 audit: a Span derived through the
+// field of an Arena slot carrier still freezes
+// the arena; resetting it while the Span is live
+// stays CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag { fs: Vec[fn() -> Bool] }
+fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Bag] = Arena[Bag].new()
+    val id = arena.alloc(Bag { fs: vec[move || true] })
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            val v = g.fs.span()
+            arena.reset()
+            println(v[0]())
+        }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(run((m, f)))
+    return 0
+}
