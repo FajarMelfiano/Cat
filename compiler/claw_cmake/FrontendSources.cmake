@@ -12,6 +12,8 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_ir/mir/mir_seal.cpp
     compiler/claw_ir/mir/mir_blocks.cpp
     compiler/claw_ir/mir/mir_expressions.cpp
+    compiler/claw_ir/mir/mir_operator_expressions.cpp
+    compiler/claw_ir/mir/mir_call_expressions.cpp
     compiler/claw_ir/mir/mir_closure.cpp
     compiler/claw_ir/mir/mir_statements.cpp
     compiler/claw_ir/mir/mir_termination.cpp
@@ -22,7 +24,13 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_ir/mir/analysis/drop_analysis/mir_drop_analysis.cpp
     compiler/claw_ir/mir/analysis/move_analysis/mir_move_analysis.cpp
     compiler/claw_ir/mir/analysis/borrow_check/mir_borrow_check.cpp
+    compiler/claw_ir/mir/analysis/borrow_check/mir_borrow_liveness.cpp
+    compiler/claw_ir/mir/analysis/borrow_check/mir_borrow_flow.cpp
+    compiler/claw_ir/mir/analysis/borrow_check/mir_borrow_flow_join.cpp
+    compiler/claw_ir/mir/analysis/borrow_check/mir_borrow_conflicts.cpp
     compiler/claw_ir/mir/analysis/closure_escape/mir_closure_escape.cpp
+    compiler/claw_ir/mir/analysis/closure_escape/mir_closure_escape_instances.cpp
+    compiler/claw_ir/mir/analysis/closure_escape/mir_closure_escape_derived.cpp
     compiler/claw_ir/mir/validation/mir_validation.cpp
     compiler/claw_ir/mir/validation/mir_check.cpp
     compiler/claw_ir/lir/lir_helpers.cpp
@@ -50,9 +58,13 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_semantic/type_checking/sema/sema_blocks.cpp
     compiler/claw_semantic/type_checking/sema/sema_statements.cpp
     compiler/claw_semantic/type_checking/sema/sema_expressions.cpp
+    compiler/claw_semantic/type_checking/sema/sema_operator_expressions.cpp
+    compiler/claw_semantic/type_checking/sema/sema_member_expressions.cpp
     compiler/claw_semantic/type_checking/sema/sema_control_expressions.cpp
     compiler/claw_semantic/type_checking/sema/sema_pick_patterns.cpp
     compiler/claw_semantic/type_checking/sema/sema_calls.cpp
+    compiler/claw_semantic/type_checking/sema/sema_ident_calls.cpp
+    compiler/claw_semantic/type_checking/sema/sema_resolved_calls.cpp
     compiler/claw_semantic/type_checking/sema/sema_typepath_calls.cpp
     compiler/claw_semantic/type_checking/sema/sema_bare_names.cpp
     compiler/claw_semantic/type_checking/sema/sema_bare_deferred.cpp
@@ -64,9 +76,16 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_semantic/type_checking/sema/sema_generic_calls.cpp
     compiler/claw_semantic/type_checking/sema/sema_closure_fstring.cpp
     compiler/claw_semantic/type_checking/sema/sema_borrow_checks.cpp
+    compiler/claw_semantic/type_checking/sema/sema_provenance_stores.cpp
+    compiler/claw_semantic/type_checking/sema/sema_view_summaries.cpp
+    compiler/claw_semantic/type_checking/sema/sema_borrow_predicates.cpp
     compiler/claw_ownership/ownership_helpers.cpp
     compiler/claw_ownership/ownership_core.cpp
     compiler/claw_ownership/ownership_statements.cpp
+    compiler/claw_ownership/ownership_binding_statements.cpp
+    compiler/claw_ownership/ownership_assign_statements.cpp
+    compiler/claw_ownership/ownership_place_assign_statements.cpp
+    compiler/claw_ownership/ownership_control_statements.cpp
     compiler/claw_ownership/ownership_expressions.cpp
     compiler/claw_ownership/ownership_calls.cpp
     compiler/claw_ownership/ownership_scopes.cpp
@@ -86,7 +105,11 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_ownership/ownership_claim_fixpoint.cpp
     compiler/claw_ownership/ownership_claim_effects.cpp
     compiler/claw_ownership/ownership_provparam.cpp
+    compiler/claw_ownership/ownership_provparam_checks.cpp
     compiler/claw_ownership/ownership_liveness.cpp
+    compiler/claw_ownership/ownership_liveness_alias.cpp
+    compiler/claw_ownership/ownership_liveness_walk.cpp
+    compiler/claw_ownership/ownership_liveness_release.cpp
     compiler/claw_ownership/ownership_borrow_flow.cpp
     compiler/claw_ownership/ownership_state.cpp
     compiler/claw_driver/workspace/workspace_helpers.cpp

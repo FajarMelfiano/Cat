@@ -2,6 +2,7 @@
 
 #include "claw_semantic/name_resolution/scope.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -104,6 +105,10 @@ struct DeferredBareCaseExpr {
     // categories of its own branch, not the merged ones.
     FnCategoryState fnCategories;
 };
+
+namespace sema_detail {
+struct CallResolutionState;
+} // namespace sema_detail
 
 class SemanticAnalyzer {
 public:
@@ -925,6 +930,22 @@ private:
     // Mengembalikan true bila cabang call mengambil early-return analyzeExpr
     // (tanpa mencatat exprTypes), persis perilaku sebelum split.
     bool analyzeCallExpr(CallExpr* call, const ResolvedType* expectedType, ResolvedType& type);
+    // Ident-callee classification half of analyzeCallExpr
+    // (sema_ident_calls.cpp): a returned value is the
+    // early-return result, std::nullopt falls through to the
+    // resolved-signature check.
+    std::optional<bool> analyzeIdentCall(
+        CallExpr* call, const ResolvedType* expectedType, ResolvedType& type,
+        sema_detail::CallResolutionState& state,
+        const std::function<bool(const ResolvedType&)>& finishClosureCall,
+        bool statementCall);
+    // Resolved-signature argument/result check half of
+    // analyzeCallExpr (sema_resolved_calls.cpp).
+    void analyzeResolvedCall(CallExpr* call, const ResolvedType* expectedType,
+                             ResolvedType& type,
+                             sema_detail::CallResolutionState& state,
+                             bool statementCall, bool isBuiltinPrint,
+                             const IdentExpr* calleeIdent);
     ResolvedType resolveTypeNode(const TypeNode* node, const std::unordered_set<std::string>& localTypeParams);
     std::unordered_map<std::string, ResolvedType> buildTypeBindingsChecked(
         const std::vector<std::string>& paramNames,
