@@ -201,6 +201,39 @@ check("deep nested Pair copy Show Send check",
       "{ println(w.show()) val x = w return send_it(x) }\n"
       + MAIN.format("return 0"),
       0)
+# The implicit-claim resolution behind a derived Show
+# synthesizes one dispatch term per field; identical
+# field terms must deduplicate or a branching shape
+# expands 2^depth (3^depth for Triple) terms and the
+# Pair case above times out (integrasi44 CI, both
+# builds). The f-string, generic-bound, and derived
+# Hash routes reach the same resolution.
+check("deep nested Triple Show checks",
+      "@derive(Show)\nshape Triple[T] { a: T\n b: T\n c: T }\n"
+      f"fn take(w: {_nest(24, 'Triple')}) -> Int32 "
+      "{ println(w.show()) return 1 }\n"
+      + MAIN.format("return 0"),
+      0)
+check("deep nested Pair f-string Show checks",
+      "@derive(Show)\nshape Pair[T] { a: T\n b: T }\n"
+      f"fn take(w: {_nest(32, 'Pair')}) -> Int32 "
+      '{ println(f"{w}") return 1 }\n'
+      + MAIN.format("return 0"),
+      0)
+check("deep nested Pair generic Show checks",
+      "@derive(Show)\nshape Pair[T] { a: T\n b: T }\n"
+      "fn show_it[T](v: T) -> Int32 with T: Show "
+      "{ println(v.show()) return 1 }\n"
+      f"fn take(w: {_nest(32, 'Pair')}) -> Int32 "
+      "{ return show_it(w) }\n"
+      + MAIN.format("return 0"),
+      0)
+check("deep nested Pair derived Hash checks",
+      "@derive(Hash, Equal)\nshape Pair[T] { a: T\n b: T }\n"
+      f"fn take(w: {_nest(32, 'Pair')}) -> Int32 "
+      "{ println(w.hash()) return 1 }\n"
+      + MAIN.format("return 0"),
+      0)
 check("deep nested choice pick checks",
       "choice C[T] { node(T), leaf }\n"
       f"fn take(w: {_nest(32, 'C')}) -> Int32 "

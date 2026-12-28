@@ -672,6 +672,20 @@ Summary OwnershipChecker::resolveClaimDispatches(
     result.claims = summary.claims;
     result.paramDeps = summary.paramDeps;
     result.callDeps = summary.callDeps;
+    // Substitute first, then drop duplicate terms:
+    // resolving one term and unioning its result is
+    // idempotent, so a duplicate contributes nothing
+    // the first copy did not. Without this a derived
+    // implementation over a branching shape
+    // (`Pair[T] { a: T, b: T }` deriving Show)
+    // synthesizes two identical field terms per
+    // nesting level and resolution expands 2^depth
+    // terms -- depth 32 timed out the robustness
+    // suite in both CI builds (integrasi44), while
+    // the distinct terms are one per level. Summary
+    // union already deduplicates dispatch terms;
+    // the synthesized terms below bypassed it.
+    std::vector<Summary::DispatchTerm> terms;
     for (auto term : summary.dispatches) {
         term.receiverType =
             substituteType(term.receiverType, claimTypeBindings);
@@ -682,6 +696,13 @@ Summary OwnershipChecker::resolveClaimDispatches(
             input = substituteClaimSummaryTypes(
                 std::move(input), claimTypeBindings);
         }
+        if (std::find(terms.begin(), terms.end(), term) ==
+            terms.end()) {
+            terms.push_back(std::move(term));
+        }
+    }
+    for (auto& termRef : terms) {
+        auto term = std::move(termRef);
         if (term.receiverType.isGeneric ||
             term.receiverType.isUnknown()) {
             result.dispatches.push_back(std::move(term));

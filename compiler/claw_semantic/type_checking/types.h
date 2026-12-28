@@ -525,6 +525,12 @@ struct FnClaimSummary {
         // invocation argument entirely.
         std::optional<std::vector<FnClaimSummary>>
             callArgs;
+        // Structural equality, the same equivalence
+        // summary dispatch deduplication uses.
+        bool operator==(const DispatchTerm& other) const;
+        bool operator!=(const DispatchTerm& other) const {
+            return !(*this == other);
+        }
     };
     // One symbolic claim dependency: the value claims
     // what the subvalue at `path` of input `input`
