@@ -68,6 +68,19 @@ void FunctionBuilder::emit_default_into(
             temp_name(std::string(prefix) + ".buffer"));
         store_to_align(address, target, info.align_bytes, buffer);
     };
+    // Empty Queue header {data, len=0, cap=0, head=0} (i50).
+    const auto store_queue_buffer = [&](llvm::Value* data,
+                                        const char* prefix) {
+        llvm::Value* value = builder.CreateInsertValue(
+            llvm::PoisonValue::get(module_builder.queue_buffer_type), data,
+            {0}, temp_name(std::string(prefix) + ".first"));
+        for (unsigned field = 1; field < 4; ++field) {
+            value = builder.CreateInsertValue(
+                value, builder.getInt64(0), {field},
+                temp_name(std::string(prefix) + ".field"));
+        }
+        store_to_align(address, target, info.align_bytes, value);
+    };
     // Empty Set/Map hashed header {data, live=0, cap=0, used=0,
     // first_live=0} (dense berlubang, i48).
     const auto store_hashed_buffer = [&](llvm::Value* data,
@@ -124,6 +137,8 @@ void FunctionBuilder::emit_default_into(
         if (info.kind == DirectTypeKind::Set ||
             info.kind == DirectTypeKind::Map) {
             store_hashed_buffer(data, "default.hashed");
+        } else if (info.kind == DirectTypeKind::Queue) {
+            store_queue_buffer(data, "default.queue");
         } else {
             store_buffer(data, 0, 0, "default.vec");
         }

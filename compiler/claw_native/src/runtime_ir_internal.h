@@ -32,6 +32,9 @@ struct RuntimeIr {
     // Set/Map hashed header {ptr, live, cap, used, first_live}
     // (dense berlubang, i48; runtime_smq.cpp owns the layout).
     llvm::StructType* hashedBufferTy;
+    // Queue header {ptr, len, cap, head} (i50 head offset;
+    // runtime_vec.cpp owns the layout).
+    llvm::StructType* queueBufferTy;
     llvm::StructType* arenaTy;  // {ptr blocks, i64 len, cap, generation, tag, stride, alignment, block_slots}
 
     llvm::Function* mallocFn;

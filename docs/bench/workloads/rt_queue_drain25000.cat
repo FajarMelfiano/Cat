@@ -1,0 +1,11 @@
+fn main() -> Int32 {
+    var q: Queue[Int32] = Queue[Int32].default()
+    scan i over 0..25000 { q.push(i) }
+    var total: Int64 = 0
+    scan _ over 0..25000 {
+        pick q.pop() { Some(x) { total = total + (x as Int64) } None { total = total + 1 } }
+    }
+    println(total)
+    println(q.len())
+    return 0
+}

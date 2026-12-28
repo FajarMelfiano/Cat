@@ -117,7 +117,8 @@ enum class DirectTypeKind {
     // Set/Map: owned hashed header {ptr, live, cap, used,
     // first_live} over dense berlubang slots (i48); Set[T]
     // stores T elements, Map[K, V] stores Tuple[K, V] pairs.
-    // Queue[T]: owned heap buffer {ptr, len, cap} like Vec.
+    // Queue[T]: owned heap buffer {ptr, len, cap, head}
+    // (i50 head offset, live range [head, head + len)).
     // All in insertion order.
     Set,
     Map,

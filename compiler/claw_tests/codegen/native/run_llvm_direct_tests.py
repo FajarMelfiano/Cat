@@ -1112,6 +1112,48 @@ ADMITTED = {
         FIXTURES / "revise_smq_dense_holes_workspace" / "main.cat",
         "4000\n4501500\n1000\n1834833000\n3500500\n"
         "1100\n99\n500\n229541500\n"),
+    # Queue head offset + threshold compaction (i50): pop
+    # advances head, compaction only when head > len on pop
+    # or head >= len at a full tail on push. Large drain,
+    # steady churn, small-queue growth, try_push after pops,
+    # owned String/Vec elements, shape field, Array of
+    # queues, returned queue, Unit/zero-size elements, scan
+    # with a nonzero head. Exact debug+release; also in the
+    # default-matrix sanitizer subset.
+    "queue-head-native": (
+        FIXTURES / "revise_queue_head_native.cat",
+        "12000\n40495500\n3000\n49513499000\n12000\n179994000\n"
+        "0\ntrue\n-1\n54950\n199990000\n5000\n"
+        "291716665000\n36\n14384\n744\n17955\n200\n"
+        "210\n7296380\n890\n50\nw250\nw251\n"
+        "w252\nw253\nw254\nw255\nw256\nw257\n"
+        "w258\nw259\nw260\nw261\nw262\nw263\n"
+        "w264\nw265\nw266\nw267\nw268\nw269\n"
+        "w270\nw271\nw272\nw273\nw274\nw275\n"
+        "w276\nw277\nw278\nw279\nw280\nw281\n"
+        "w282\nw283\nw284\nw285\nw286\nw287\n"
+        "w288\nw289\nw290\nw291\nw292\nw293\n"
+        "w294\nw295\nw296\nw297\nw298\nw299\n"
+        "240\n30\nfirst\nsecond\nthird\n7\n"
+        "3\n1495503\n2997\n200\n0\n200\n"
+        "0\n2500\n208333000\n250\ns50\ns51\n"
+        "s52\ns53\ns54\ns55\ns56\ns57\n"
+        "s58\ns59\ns60\ns61\ns62\ns63\n"
+        "s64\ns65\ns66\ns67\ns68\ns69\n"
+        "s70\ns71\ns72\ns73\ns74\ns75\n"
+        "s76\ns77\ns78\ns79\ns80\ns81\n"
+        "s82\ns83\ns84\ns85\ns86\ns87\n"
+        "s88\ns89\ns90\ns91\ns92\ns93\n"
+        "s94\ns95\ns96\ns97\ns98\ns99\n"
+        "s0\ns1\ns2\ns3\ns4\ns5\n"
+        "s6\ns7\ns8\ns9\ns10\ns11\n"
+        "s12\ns13\ns14\ns15\ns16\ns17\n"
+        "s18\ns19\ns20\ns21\ns22\ns23\n"
+        "s24\ns25\ns26\ns27\ns28\ns29\n"
+        "s30\ns31\ns32\ns33\ns34\ns35\n"
+        "s36\ns37\ns38\ns39\ns40\ns41\n"
+        "s42\ns43\ns44\ns45\ns46\ns47\n"
+        "s48\ns49\n"),
     "span-owned-elements": (
         FIXTURES / "revise_span_owned_elements.cat",
         "4\n2\n4\n9\n5\n3\nfalse\n3\n5\n-1\n1\n3\n3\n4\n1\n-2\n"),
