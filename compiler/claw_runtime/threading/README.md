@@ -1,3 +1,3 @@
 # compiler/claw_runtime/threading
 
-Staged: threading belum ada.
+Staged: there is no threading yet.

@@ -1,6 +1,6 @@
 # src/examples/lifetimes
 
-Tidak ada lifetime di permukaan C@: folder ini penanda filosofi —
-compiler yang menangani, pemakai tidak menulis lifetime, dan pesan
-error tidak membahas lifetime. Contoh yang jalan ada di
+There are no lifetimes on the C@ surface: this folder is a philosophy marker —
+the compiler handles them, the user writes no lifetimes, and error
+messages never discuss lifetimes. A working example is in
 [`../borrowing/`](../borrowing/README.md) (`ref`/`ref mut`).

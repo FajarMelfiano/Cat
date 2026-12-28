@@ -1,3 +1,3 @@
 # compiler/claw_runtime/memory/allocator
 
-Staged: allocator runtime masa depan. Runtime produk saat ini diemisi compiler sebagai LLVM IR; runtime C pensiun Fase 3 (20 Des 2026) bersama jalur legacy clang (tidak ada flag pemilih backend).
+Staged: future runtime allocator. The product runtime is currently emitted by the compiler as LLVM IR; the C runtime was retired in Phase 3 (2026-12-20) together with the legacy clang path (there is no backend-selection flag).

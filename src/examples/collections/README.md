@@ -1,17 +1,17 @@
 # collections
 
-`Vec` (`push`/`try_push`/`pop`), `Array` ukuran tetap, `Span`
-sebagai jendela pinjaman (`span`/`try_span`), `replace` untuk
-elemen owned, dan `Pool[T, N]` dengan handle `Id[T]`
+`Vec` (`push`/`try_push`/`pop`), fixed-size `Array`, `Span`
+as a borrowed window (`span`/`try_span`), `replace` for
+owned elements, and `Pool[T, N]` with `Id[T]` handles
 (`alloc`/`get`/`get_mut`/`try_alloc`/`try_get`/`reset`).
-Diadaptasi dari fixture native `revise_vec_push_pop.cat`,
-`revise_span_range.cat`, `revise_replace_owned.cat`, dan
-`revise_pool_native.cat`. `Set`/`Map`/`Queue` masih staged.
+Adapted from the native fixtures `revise_vec_push_pop.cat`,
+`revise_span_range.cat`, `revise_replace_owned.cat`, and
+`revise_pool_native.cat`. `Set`/`Map`/`Queue` are still staged.
 
-Compile+run dari root repo:
+Compile+run from the repository root:
 `claw build src/examples/collections/main.cat /tmp/collections && /tmp/collections`
 
-Output diharapkan (dijaga exact oleh ctest `public-examples-default`):
+Expected output (kept exact by the `public-examples-default` ctest):
 
 ```text
 0

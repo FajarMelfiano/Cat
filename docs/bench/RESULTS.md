@@ -1,174 +1,85 @@
-# Benchmark compile + runtime Claw — basis i44/i45-perf
+# Claw compile + runtime benchmark — i44/i45-perf basis
 
-Tujuan efisiensi (28 Des 2026): compile time + kecepatan runtime diuji
-keras saat bahasa siap, termasuk pengujian independen. Ini baseline
-terukur pertama; tidak ada safety/semantik yang dikorbankan untuk angka.
+Efficiency goal (2026-12-28): compile time + runtime speed are tested hard once the language is ready, including independent testing. This is the first measured baseline; no safety/semantics were sacrificed for the numbers.
 
-- Basis ukur: `2a5bc9af` (lane i45-perf di atas integrasi44 `23892fa9`), binary
-  `cat-i45-perf-wt/build-i45/claw`. Union integrasi45 dibangun di atas
-  `49beb57e` (tree `3be9b4fa`, identik main resmi sesudah PR #150); angka di
-  bawah belum diukur ulang pada binary union, jadi baseline lane, bukan
-  gate union.
-- Mesin: VM 4 CPU, RAM 8 GB, lane lain berjalan paralel (kontensi ada; angka
-  depth200 `llvm` pernah >180 dtk saat kontensi berat vs 41 dtk normal).
-- Metode: `CLAW=<claw> python3 docs/bench/bench.py --reps 5`. Cold = run pertama,
-  warm = median 5 (depth: 1 warm karena mahal). Cold di sini bukan page-cache
-  cold (tidak drop_caches). Fase didekati selisih subcommand:
-  `check`≈parse+sema+ownership, `llvm−mir`≈LIR+LLVM IR, `build−llvm`≈opt+objek+LLD.
-- Baseline C++: `g++ -O2` program setara (vector/unordered_map/lambda/abs),
-  satu run, mesin sama.
+- Measurement basis: `2a5bc9af` (the i45-perf lane on top of integrasi44 `23892fa9`), binary `cat-i45-perf-wt/build-i45/claw`. The integrasi45 union was built on top of `49beb57e` (tree `3be9b4fa`, identical to official main after PR #150); the numbers below have not been re-measured on the union binary, so this is a lane baseline, not a union gate.
+- Machine: 4-CPU VM, 8 GB RAM, other lanes running in parallel (contention exists; the depth200 `llvm` figure once exceeded 180 s under heavy contention vs 41 s normally).
+- Method: `CLAW=<claw> python3 docs/bench/bench.py --reps 5`. Cold = first run, warm = median of 5 (depth: 1 warm because it is expensive). Cold here is not page-cache cold (no drop_caches). Phases are approximated by subcommand differences: `check` ≈ parse+sema+ownership, `llvm−mir` ≈ LIR+LLVM IR, `build−llvm` ≈ opt+object+LLD.
+- C++ baseline: `g++ -O2` on equivalent programs (vector/unordered_map/lambda/abs), one run, same machine.
 
-## Compile (detik, warm median; cold dalam kurung)
+## Compile (seconds, warm median; cold in parentheses)
 
 | workload | check | hir | mir | llvm | build | build --release |
 |---|---|---|---|---|---|---|
-| hello | 0,007 (0,008) | 0,007 | 0,007 | 0,008 | 0,031 | 0,031 (0,030) |
-| repr200 (200 fn generik+shape berantai) | 0,048 (0,051) | 0,025 | 0,046 | 0,091 | 0,142 | 0,139 (0,155) |
-| depth50 (scan+span bersarang) | 0,031 | 0,012 | 0,025 | 0,633 | 1,208 | 1,298 |
-| depth100 | 0,070 | 0,019 | 0,051 | 5,069 | 9,781 | 10,087 |
-| depth200 | 0,190 | 0,034 | 0,140 | 41,108 | 82,873 | 83,470 |
+| hello | 0.007 (0.008) | 0.007 | 0.007 | 0.008 | 0.031 | 0.031 (0.030) |
+| repr200 (200 chained generic fns+shapes) | 0.048 (0.051) | 0.025 | 0.046 | 0.091 | 0.142 | 0.139 (0.155) |
+| depth50 (nested scan+span) | 0.031 | 0.012 | 0.025 | 0.633 | 1.208 | 1.298 |
+| depth100 | 0.070 | 0.019 | 0.051 | 5.069 | 9.781 | 10.087 |
+| depth200 | 0.190 | 0.034 | 0.140 | 41.108 | 82.873 | 83.470 |
 
-Temuan compile:
-1. Frontend sehat & nyaris linear: depth200 `check` 0,19 dtk, repr200 0,05 dtk.
-   Kerja perf i43–i45 terbukti di sini.
-2. Ledakan ada di fase LLVM/backend, super-kuadratik terhadap kedalaman
-   sarang: depth 50→100→200, `llvm` 0,63→5,07→41,1 dtk (≈8× per
-   penggandaan, ~kubik), `build` ≈2× `llvm` (opt+objek+LLD ikut meledak,
-   bukan hanya IR emission). Ini target regresi nomor satu compile time.
-3. Program representatif kecil sangat cepat: build release repr200 0,14 dtk,
-   hello 0,03 dtk. Link LLD in-process bukan bottleneck di skala ini
-   (`build−llvm` hello ≈0,023 dtk).
-4. Cold≈warm (selisih <10%): tidak ada cache antar-run yang berarti;
-   incremental compile belum ada/belum terasa — catat sebagai ruang masa depan,
-   bukan regresi.
+Compile findings:
+1. The frontend is healthy and near-linear: depth200 `check` 0.19 s, repr200 0.05 s. The i43–i45 perf work is proven here.
+2. The explosion is in the LLVM/backend phase, super-quadratic in nesting depth: depth 50→100→200, `llvm` 0.63→5.07→41.1 s (≈8× per doubling, ~cubic), `build` ≈2× `llvm` (opt+object+LLD explode too, not only IR emission). This is the number-one compile-time regression target.
+3. Small representative programs are very fast: repr200 release build 0.14 s, hello 0.03 s. In-process LLD linking is not a bottleneck at this scale (hello `build−llvm` ≈0.023 s).
+4. Cold≈warm (difference <10%): there is no meaningful cross-run cache; incremental compilation does not exist / is not felt yet — record it as future room, not a regression.
 
-## Runtime (release, median; stdout terverifikasi)
+## Runtime (release, median; stdout verified)
 
-| workload | C@ | C++ -O2 setara | catatan |
+| workload | C@ | equivalent C++ -O2 | note |
 |---|---|---|---|
-| startup hello | 0,0013 dtk, exe 7.904 B | — | exe C++ baseline 18.184 B |
-| Vec push+sum 10 jt | 0,058 | 0,177 (wall, sys tinggi) | C@ kompetitif |
-| Map insert+get 10 rb | 0,039 | — | |
-| Map insert+get 30 rb | 0,333 | — | 8,5× untuk 3× data |
-| Map insert+get 100 rb | 3,860 | 0,013 (unordered_map) | ~290× lebih lambat, kuadratik |
-| closure 100 jt (rekurensi anti-closed-form) | 0,457 | 0,579 | C@ lebih cepat |
-| generik `ident[T]` 100 jt | 0,468 | — | setara closure |
-| foreign `abs` via raw wrapper 100 jt | 0,486 | 0,551 | overhead FFI tak terasa |
-| f-string 1 jt | 0,039 | — | |
+| startup hello | 0.0013 s, exe 7,904 B | — | C++ baseline exe 18,184 B |
+| Vec push+sum 10M | 0.058 | 0.177 (wall, high sys) | C@ competitive |
+| Map insert+get 10k | 0.039 | — | |
+| Map insert+get 30k | 0.333 | — | 8.5× for 3× the data |
+| Map insert+get 100k | 3.860 | 0.013 (unordered_map) | ~290× slower, quadratic |
+| closure 100M (anti-closed-form recurrence) | 0.457 | 0.579 | C@ faster |
+| generic `ident[T]` 100M | 0.468 | — | on par with closure |
+| foreign `abs` via raw wrapper 100M | 0.486 | 0.551 | FFI overhead not felt |
+| f-string 1M | 0.039 | — | |
 
-Temuan runtime:
-1. Map/Set pencarian linear terfilter hash (PRD sendiri mencatat "belum
-   dibenchmark") kini terukur kuadratik: 10rb→30rb→100rb =
-   0,039→0,333→3,86 dtk. Ini utang runtime terbesar; tabel hash hybrid yang
-   sudah tercatat terbuka adalah jalur perbaikannya, tanpa mengubah semantik
-   urutan iterasi penyisipan.
-2. Di luar Map, runtime sehat: Vec/closure/generik/foreign/string semua
-   setara atau lebih cepat dari C++ -O2 pada beban ini; startup 1,3 ms;
-   exe 7,9–9,6 KB.
-3. Overflow panic & ownership tidak menunjukkan biaya terukur pada beban
-   skalar ini (closure/generik/foreign dalam ±5% satu sama lain).
+Runtime findings:
+1. The Map/Set hash-filtered linear search (the PRD itself noted "not yet benchmarked") is now measured quadratic: 10k→30k→100k = 0.039→0.333→3.86 s. This is the largest runtime debt; the already-recorded open hybrid hash table is its repair path, without changing insertion-order iteration semantics.
+2. Outside Map, runtime is healthy: Vec/closure/generic/foreign/string are all on par with or faster than C++ -O2 on these workloads; startup 1.3 ms; exe 7.9–9.6 KB.
+3. Overflow panic & ownership show no measurable cost on these scalar workloads (closure/generic/foreign within ±5% of each other).
 
-## Target regresi terukur (usulan gate, bukan keputusan)
+## Measured regression targets (proposed gate, not a decision)
 
-- `check` repr200 ≤0,10 dtk, depth200 ≤0,40 dtk (2× baseline).
-- `build --release` repr200 ≤0,30 dtk; depth100 ≤20 dtk sampai backend
-  diperbaiki, lalu turunkan target mengikuti perbaikan (depth200 build
-  ≤10 dtk sebagai target perbaikan backend, dari 83 dtk).
-- Runtime Map 100 rb insert+get ≤0,10 dtk sesudah tabel hash (dari 3,86);
-  sebelum itu, larang regresi >10% per skala.
-- Startup ≤5 ms, exe hello ≤16 KB.
+- `check` repr200 ≤0.10 s, depth200 ≤0.40 s (2× baseline).
+- `build --release` repr200 ≤0.30 s; depth100 ≤20 s until the backend is fixed, then lower the target following the fix (depth200 build ≤10 s as the backend-fix target, from 83 s).
+- Runtime Map 100k insert+get ≤0.10 s after the hash table (from 3.86); before that, forbid >10% regression per scale.
+- Startup ≤5 ms, hello exe ≤16 KB.
 
-## Pengujian independen lanjutan (sesudah basis siap, materi publik saja)
+## Further independent testing (after the basis is ready, public material only)
 
-Pengujian independen berikutnya: (1) reproduksi harness ini di mesin
-bersih dan laporkan deviasi; (2) workload adversarial compile sendiri
-(kedalaman, lebar generik, rantai contract) mencari bentuk superlinear lain
-di backend; (3) runtime koleksi skala 1 jt (Map/Set/Queue/Arena/Pool) +
-string/closure campuran; (4) bandingkan Rust/C++ setara dengan metodologi
-yang sama. Setiap klaim eksternal divalidasi mandiri sebelum dipakai.
+Next independent testing: (1) reproduce this harness on a clean machine and report deviations; (2) adversarial compile workloads of your own (depth, generic width, contract chains) hunting other superlinear forms in the backend; (3) 1M-scale collection runtime (Map/Set/Queue/Arena/Pool) + mixed string/closure; (4) compare equivalent Rust/C++ with the same methodology. Every external claim is independently validated before use.
 
-## i46: indeks hash hybrid Map/Set (28 Des 2026)
+## i46: hybrid Map/Set hash index (2026-12-28)
 
-Pencarian linear diganti indeks open-addressing di belakang buffer
-padat urutan insertion (alokasi yang sama, header `{ptr,len,cap}`
-tetap; 2*cap entri bertag hash, load factor ≤1/2, remove rebuild
-tanpa tombstone). Semantik tak berubah: scan urutan insertion,
-duplikat kunci+posisi pertama, Equal memutuskan collision.
+Linear search was replaced with an open-addressing index behind the dense insertion-order buffer (same allocation, the `{ptr,len,cap}` header unchanged; 2*cap hash-tagged entries, load factor ≤1/2, remove rebuilds without tombstones). Semantics unchanged: insertion-order scan, duplicate key+first position, Equal decides collisions.
 
-Metode exact: binary sebelum = build release `714d8888`, binary
-sesudah = lane i46 di atasnya, workload `rt_map{10000,30000,100000}`
-`build --release`, 5 run per skala diselang-seling sebelum/sesudah
-pada mesin yang sama, median, stdout terverifikasi
-(`n*(n-1)`). Mesin sedang kontensi lane paralel: angka sebelum
-100 rb (15,80 dtk) jauh di atas baseline i45 (3,86 dtk) dan run
-sesudah bimodal (min 0,010 dtk), jadi rasio selang-seling yang
-dibaca, bukan angka absolutnya.
+Exact method: before binary = release build `714d8888`, after binary = the i46 lane on top of it, workloads `rt_map{10000,30000,100000}` `build --release`, 5 runs per scale interleaved before/after on the same machine, median, stdout verified (`n*(n-1)`). The machine was under parallel-lane contention: the before figure at 100k (15.80 s) is far above the i45 baseline (3.86 s) and the after runs are bimodal (min 0.010 s), so the interleaved ratio is what should be read, not the absolute figures.
 
-| workload | sebelum (median) | sesudah (median) | rasio |
+| workload | before (median) | after (median) | ratio |
 |---|---|---|---|
-| Map insert+get 10 rb | 0,2016 dtk | 0,0074 dtk | 27× |
-| Map insert+get 30 rb | 1,8666 dtk | 0,0090 dtk | 207× |
-| Map insert+get 100 rb | 15,7990 dtk | 0,0702 dtk | 225× |
+| Map insert+get 10k | 0.2016 s | 0.0074 s | 27× |
+| Map insert+get 30k | 1.8666 s | 0.0090 s | 207× |
+| Map insert+get 100k | 15.7990 s | 0.0702 s | 225× |
 
-Biaya jujur: alokasi Set/Map menjadi `cap*(stride+16)` byte
-(indeks 16 byte per satuan cap; Map[Int32,Int32] stride 16 →
-32 byte/entri cap, 2× sebelumnya) dan exe rt_map 7.568 → 8.088
-byte. Target "Map 100 rb ≤0,10 dtk sesudah tabel hash" tercapai
-pada median kontensi ini (0,070 dtk) dan jauh di bawahnya pada
-run tanpa kontensi (min 0,010 dtk); ukur ulang di mesin bersih
-sebelum menjadikannya gate keras.
+Honest cost: Set/Map allocation becomes `cap*(stride+16)` bytes (a 16-byte index per unit of cap; Map[Int32,Int32] stride 16 → 32 bytes per cap entry, 2× before) and the rt_map exe goes 7,568 → 8,088 bytes. The "Map 100k ≤0.10 s after the hash table" target is met on this contended median (0.070 s) and far below it on an uncontended run (min 0.010 s); re-measure on a clean machine before making it a hard gate.
 
-## i47: remove Set/Map incremental (28 Des 2026)
+## i47: incremental Set/Map remove (2026-12-28)
 
-Remove lama menggeser slot dense satu-satu lalu membangun
-ulang seluruh indeks hash (`reindex` O(cap + len)) pada
-setiap remove — remove slot terakhir pun O(n). i47
-menggantinya dengan `smq.remove_at`: entri indeks dihapus
-in-place dengan backward-shift (tanpa tombstone, urutan
-cluster dan probe kandidat hash-sama = urutan insertion
-tetap), slot dense digeser dengan satu `memmove`, lalu
-entri indeks slot yang bergeser diturunkan satu — per-slot
-probe bila sedikit yang bergeser (`shifted * 16 <= cap`),
-satu scan branchless tervektorisasi atas 2*cap entri bila
-banyak. Queue `pop` ikut memmove. Semantik tidak berubah:
-scan urutan insertion, remove mempertahankan urutan
-sisanya, reinsert menempel di akhir, drop tepat sekali.
-Fixture exact debug+release `revise_smq_remove_native.cat`
-(last-slot/front/near-end/strided/kluster hash-konstan/
-String Set/Queue, checksum urutan + get sweep tiap fase).
+The old remove shifted dense slots one by one and then rebuilt the whole hash index (`reindex` O(cap + len)) on every remove — even removing the last slot was O(n). i47 replaced it with `smq.remove_at`: the index entry is deleted in place with backward-shift (no tombstones, cluster order and same-hash candidate probe order = insertion order preserved), dense slots are shifted with one `memmove`, then the index entries of shifted slots are decremented by one — a per-slot probe when few shifted (`shifted * 16 <= cap`), one branchless vectorized scan over 2*cap entries when many did. Queue `pop` also memmoves. Semantics unchanged: insertion-order scan, remove preserves the order of the rest, reinsert appends at the end, drop exactly once. Exact debug+release fixture `revise_smq_remove_native.cat` (last-slot/front/near-end/strided/constant-hash cluster/String Set/Queue, order checksum + get sweep each phase).
 
-Metode exact: binary sebelum = build release `765f5bcf`
-(integrasi46), sesudah = lane i47 di atasnya, workload
-`rt_map_rm_*` baru di `bench.py`, `build --release`, 5 run
-diselang-seling sebelum/sesudah, median, stdout identik
-terverifikasi. Mesin kontensi berat (load ±5, lane paralel):
-angka absolut mengembang ±2–3× dari run i47 yang lebih sepi
-(front 0,94 dtk, even min 4,97 dtk), jadi rasio
-selang-seling yang dibaca.
+Exact method: before binary = release build `765f5bcf` (integrasi46), after = the i47 lane on top of it, new `rt_map_rm_*` workloads in `bench.py`, `build --release`, 5 runs interleaved before/after, median, identical stdout verified. The machine was under heavy contention (load ±5, parallel lanes): absolute figures inflated ±2–3× over quieter i47 runs (front 0.94 s, even min 4.97 s), so the interleaved ratio is what should be read.
 
-| workload | sebelum (median) | sesudah (median) | rasio |
+| workload | before (median) | after (median) | ratio |
 |---|---|---|---|
-| Map insert+get 100 rb | 0,0084 dtk | 0,0084 dtk | 1,0× (tanpa regresi) |
-| Map remove belakang 100 rb (slot terakhir terus) | 40,01 dtk | 0,0175 dtk | ±2.300× |
-| Map remove depan 30 rb (slot pertama terus) | 3,01 dtk | 2,39 dtk | 1,3× |
-| Map remove genap 50 rb dari 100 rb + scan sisa | 45,04 dtk | 14,11 dtk | 3,2× |
+| Map insert+get 100k | 0.0084 s | 0.0084 s | 1.0× (no regression) |
+| Map remove from back 100k (always the last slot) | 40.01 s | 0.0175 s | ±2,300× |
+| Map remove from front 30k (always the first slot) | 3.01 s | 2.39 s | 1.3× |
+| Map remove even 50k of 100k + scan the rest | 45.04 s | 14.11 s | 3.2× |
 
-Jujur sisanya: remove depan/tengah tetap kuadratik total.
-Buffer dense padat urutan insertion memaksa memmove
-O(n) per remove dan penurunan entri indeks O(n) per
-remove (scan 2*cap atau probe per slot bergeser); yang
-hilang adalah rebuild indeks penuh dan loop geser
-per-slot, bukan orde asimtotiknya. Menghapusnya butuh
-representasi dense berlubang + kompaksi (seperti dict
-Python; indexmap Rust pun `shift_remove` O(n)) — perubahan
-representasi material yang belum diputuskan, bukan
-dilakukan diam-diam di lane perf ini.
+Honest remainder: front/middle remove remains quadratic in total. The dense insertion-order buffer forces an O(n) memmove per remove and an O(n) index-entry decrement per remove (a 2*cap scan or a per-shifted-slot probe); what disappeared is the full index rebuild and the per-slot shift loop, not the asymptotic order. Removing it needs a holed dense representation + compaction (like Python's dict; even Rust indexmap's `shift_remove` is O(n)) — a material representation change that has not been decided, not something done silently in this perf lane.
 
-Biaya binary: exe workload remove 8.600 → 9.232 byte
-(+632, `remove_at` tertahan); `rt_map100000` tetap 8.088
-byte dan hello tetap 6.104 byte (remove tidak dipakai,
-ter-DCE). Compile depth200 pada binary i47 (wall, kontensi
-sama): `check` 0,20–0,25 dtk, `llvm` 0,55–0,65 dtk,
-`build` 0,87–0,94 dtk, `build --release` 2,3–3,3 dtk —
-tidak regresi dari i46 (±0,79 dtk build di mesin lebih
-sepi); sisa release adalah pipeline opt LLVM.
+Binary cost: the remove-workload exe goes 8,600 → 9,232 bytes (+632, `remove_at` retained); `rt_map100000` stays 8,088 bytes and hello stays 6,104 bytes (remove unused, DCE'd). Depth200 compile on the i47 binary (wall, same contention): `check` 0.20–0.25 s, `llvm` 0.55–0.65 s, `build` 0.87–0.94 s, `build --release` 2.3–3.3 s — no regression from i46 (±0.79 s build on a quieter machine); the release remainder is the LLVM opt pipeline.

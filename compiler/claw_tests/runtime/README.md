@@ -1,3 +1,3 @@
 # compiler/claw_tests/runtime
 
-Staged: tes runtime saat ini di compiler/claw_tests/codegen/native.
+Staged: the current runtime tests live in compiler/claw_tests/codegen/native.

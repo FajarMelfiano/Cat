@@ -1,45 +1,45 @@
-# Design — Acuan Utama Bahasa C@
+# Design — the main C@ language reference
 
-**Status:** sumber acuan desain yang disetujui penulis, 11 Oktober 2026.
+**Status:** the author's approved design reference source, 2026-10-11.
 
-Folder ini adalah rumah dokumen utama pembuatan bahasa C@: `prd/` untuk PRD dan rencana perubahannya, `roadmap/` untuk arah pasca-v1, `archive/` untuk PRD lama, dan ledger G2 (`FEATURE-STATUS.md` beserta manifest JSON-nya) serta `GLOBAL-EXAMPLES.md` di root folder ini. Ketiga dokumen keputusan yang diberikan dipertahankan di sini; isi sumber disalin tanpa mengubah keputusan atau contoh di dalamnya.
+This folder is the home of the main C@ language documents: `prd/` for the PRD and its change plan, `roadmap/` for the post-v1 direction, `archive/` for the old PRDs, and the G2 ledger (`FEATURE-STATUS.md` with its JSON manifest) plus `GLOBAL-EXAMPLES.md` at this folder's root. The three decision documents provided are preserved here; source contents are copied without changing the decisions or examples in them.
 
-## Dokumen utama
+## Main documents
 
-1. [`PRD.md`](./prd/PRD.md) — paket keputusan desain bahasa; acuan untuk sintaks, semantik, dan prinsip desain.
-2. [`PRD-CHANGES-v0.1-to-v1.0.md`](./prd/PRD-CHANGES-v0.1-to-v1.0.md) — daftar perubahan PRD, versi compiler, milestone v0.1–v1.0, dan bukti penerimaan.
-3. [`ROADMAP-v1-plus.md`](./roadmap/ROADMAP-v1-plus.md) — arah setelah v1, termasuk fitur yang sengaja ditunda dan gerbang sebelum dikerjakan; penempatan self-hosting di dalamnya (v1.1/v1.2) superseded keputusan desain teratifikasi 23 Des 2026 — self-hosting mulai 0.5 dan self-hosted penuh menuju 1.0, acuan di [`PRD.md`](./prd/PRD.md#keputusan-self-hosting-23-des-2026-mulai-05-penuh-menuju-10).
+1. [`PRD.md`](./prd/PRD.md) — the language design decision package; the reference for syntax, semantics, and design principles.
+2. [`PRD-CHANGES-v0.1-to-v1.0.md`](./prd/PRD-CHANGES-v0.1-to-v1.0.md) — the PRD change list, compiler versions, v0.1–v1.0 milestones, and acceptance evidence.
+3. [`ROADMAP-v1-plus.md`](./roadmap/ROADMAP-v1-plus.md) — the direction after v1, including deliberately deferred features and the gates before working on them; its self-hosting placement (v1.1/v1.2) is superseded by the ratified design decision of 2026-12-23 — self-hosting starts at 0.5 and is fully self-hosted toward 1.0, referenced in [`PRD.md`](./prd/PRD.md#keputusan-self-hosting-23-des-2026-mulai-05-penuh-menuju-10).
 
-**Ratifikasi:** pada 11 Oktober 2026, penulis secara eksplisit meratifikasi seluruh keputusan pada tabel PRD, termasuk entri yang semula bertanda 🟦. Tanda itu hanya jejak status saat dokumen disusun, bukan isu terbuka. Ratifikasi tidak mengubah batas versi dan staging pada roadmap.
+**Ratification:** on 2026-10-11, the author explicitly ratified every decision in the PRD table, including entries originally marked 🟦. That mark is only a status trace from when the document was drafted, not an open issue. Ratification does not change the version boundaries and staging in the roadmap.
 
-Gunakan ketiganya bersama-sama: PRD menetapkan rancangan, rencana perubahan mengatur pekerjaan sampai v1, dan roadmap menetapkan batas serta urutan pasca-v1. Pertahankan penanda status dan batas versi sebagaimana tertulis; item yang ditempatkan setelah v1 bukan persyaratan implementasi v1.
+Use the three together: the PRD sets the design, the change plan governs the work up to v1, and the roadmap sets the post-v1 boundaries and order. Preserve the status markers and version boundaries as written; an item placed after v1 is not a v1 implementation requirement.
 
-## Urutan kewenangan
+## Order of authority
 
-- Dokumen di folder ini mencerminkan keputusan desain terbaru dan mengungguli rancangan lama yang bertentangan.
-- [`archive/`](./archive/) menyimpan dua PRD lama untuk riwayat dan perbandingan saja; isinya bukan sumber keputusan terbaru.
-- Folder `docs/archive/ideas/` di root repository hanya arsip latar belakang. Beberapa berkasnya memakai sintaks dan keputusan lama yang bertentangan, sehingga jangan gunakan sebagai spesifikasi aktif.
-- Persetujuan desain tidak otomatis berarti fitur sudah tersedia di compiler. Status implementasi harus dibuktikan dari kode, suite tes, dan [`docs/changelog/`](../changelog); jangan menganggap label `[sudah]` pada PRD lama sebagai bukti implementasi saat ini.
+- Documents in this folder reflect the latest design decisions and override conflicting old designs.
+- [`archive/`](./archive/) holds two old PRDs for history and comparison only; its contents are not the latest decision source.
+- The `docs/archive/ideas/` folder at the repository root is only a background archive. Some of its files use old syntax and decisions that conflict, so do not use it as the active specification.
+- Design approval does not automatically mean a feature is available in the compiler. Implementation status must be proven from code, the test suite, and [`docs/changelog/`](../changelog); do not treat a `[sudah]` ("done") label in an old PRD as proof of current implementation.
 
-## Sumber keputusan
+## Decision sources
 
-`PRD.md` berasal dari `cat-paket-solusi.md`, rencana perubahan dari `cat-perubahan-prd-v0.md`, dan roadmap dari `cat-roadmap-v1-plus.md`. Nama dokumen di sini menegaskan perannya sebagai acuan proyek.
+`PRD.md` comes from `cat-paket-solusi.md`, the change plan from `cat-perubahan-prd-v0.md`, and the roadmap from `cat-roadmap-v1-plus.md`. The document names here state their role as the project reference.
 
-## Ringkasan otomatis (G7)
+## Automatic summary (G7)
 
-[`PRD-RINGKAS.md`](./prd/PRD-RINGKAS.md) adalah keluaran turunan, bukan PRD otoritatif kedua. Sumber ringkasannya hanya baris yang ditulis manusia dalam [`PRD.md`](./prd/PRD.md): tepat satu `Ringkas: <teks tidak kosong>` pada baris nonkosong pertama setelah **setiap heading tingkat dua (`##`) di luar fence kode**, termasuk tabel Ringkasan dan bagian bernomor 0–22. Judul dokumen, pengantar, dan subbagian `###` atau lebih dalam tidak membutuhkan marker sendiri. Marker harus satu baris, tanpa indentasi atau whitespace di ujung; ejaan `Ringkas: ` bersifat exact. Marker di dalam fence bukan sumber ringkasan. Marker tambahan, salah format, salah posisi, atau bagian tanpa marker menggagalkan generator.
+[`PRD-RINGKAS.md`](./prd/PRD-RINGKAS.md) is a derived output, not a second authoritative PRD. Its summary source is only human-written lines in [`PRD.md`](./prd/PRD.md): exactly one `Ringkas: <non-empty text>` on the first non-empty line after **every level-two heading (`##`) outside a code fence**, including the summary table and numbered sections 0–22. The document title, introduction, and `###` or deeper subsections need no marker of their own. The marker must be one line, with no indentation or trailing whitespace; the spelling `Ringkas: ` is exact. A marker inside a fence is not a summary source. An extra, malformed, or misplaced marker, or a section without a marker, fails the generator.
 
-Jalankan dari root repository (Python 3, standard library saja):
+Run from the repository root (Python 3, standard library only):
 
 ```bash
 python3 compiler/claw_tools/documentation/generate_prd_summary.py
 python3 compiler/claw_tools/documentation/generate_prd_summary.py --check
 ```
 
-Commit sumber marker dan hasil regenerasi bersama-sama; jangan menyunting keluaran langsung. Generator menyalin heading dan isi marker sesuai urutan sumber, tanpa merangkum paragraf lain, mengambil teks legacy, atau mengubah status keputusan. Header/provenance keluaran tetap berasal dari template generator. Jika bagian/marker dihapus atau diubah, regenerasi membangun ulang seluruh keluaran sehingga teks lama tidak tersisa.
+Commit the marker source and the regenerated output together; do not edit the output directly. The generator copies headings and marker contents in source order, without summarizing other paragraphs, taking legacy text, or changing decision status. The output header/provenance still comes from the generator template. If a section/marker is deleted or changed, regeneration rebuilds the whole output so no old text remains.
 
-I/O menggunakan byte dan decode UTF-8 ketat: sumber tidak pernah ditulis ulang, tidak ada normalisasi Unicode atau perbaikan mojibake otomatis. Sumber LF maupun CRLF diterima; keluaran selalu UTF-8 tanpa BOM dengan LF dan tepat satu newline terakhir, termasuk di Windows. Ini adalah default tooling yang dapat diubah melalui review, bukan keputusan desain bahasa.
+I/O uses bytes and strict UTF-8 decoding: the source is never rewritten, and there is no Unicode normalization or automatic mojibake repair. LF and CRLF sources are accepted; the output is always UTF-8 without a BOM, with LF and exactly one final newline, including on Windows. This is a tooling default that can be changed through review, not a language design decision.
 
-Mode `--check` hanya membaca dan membandingkan byte exact, gagal bila hasil hilang atau usang. [`compiler/claw_tests/docs/run_doc_tests.sh`](../../compiler/claw_tests/docs/run_doc_tests.sh) menjalankan check ini, regresi generator, dan pemeriksaan UTF-8 ketat atas keenam dokumen sumber/arsip yang sudah ada di folder ini. Runner tersebut dipanggil suite penuh dan CI Linux serta Windows UCRT64; CI tidak memperbaiki atau meregenerasi file diam-diam.
+`--check` mode only reads and compares exact bytes, failing if the output is missing or stale. [`compiler/claw_tests/docs/run_doc_tests.sh`](../../compiler/claw_tests/docs/run_doc_tests.sh) runs this check, the generator regressions, and strict UTF-8 checks over the six existing source/archive documents in this folder. That runner is called by the full suite and Linux and Windows UCRT64 CI; CI does not silently fix or regenerate files.
 
-Gate inventarisasi, klasifikasi, dan bukti G2 sudah ditutup di `main`, sebagaimana dicatat dalam [changelog penutupan G2](../changelog/2026-10-19-g2-inventory-gate-closure.md). Penutupan gate tersebut bukan klaim kelengkapan compiler atau penerimaan seluruh v0.1; penyelesaian G7 juga tidak memberikan penerimaan versi. Tidak ada perubahan pada Arena, fitur bahasa, staging v0.4+, versi, atau kebijakan rilis.
+The G2 inventory, classification, and evidence gate is closed on `main`, as recorded in the [G2 closure changelog](../changelog/2026-10-19-g2-inventory-gate-closure.md). Closing that gate is not a claim of compiler completeness or acceptance of all of v0.1; completing G7 likewise grants no version acceptance. There is no change to Arena, language features, v0.4+ staging, versions, or release policy.

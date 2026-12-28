@@ -83,3 +83,24 @@ locally. The PRD doc-test runner targets the canonical PRD and distinguishes
 accepted examples, expected errors, and skipped proposals; it does not scan
 every public guide. See [Testing](compiler/TESTING.md) for the exact runner
 boundaries.
+## Documentation language
+
+Repository documentation is written in English: the README, these guides,
+`spec/`, and compiler directory notes. Two bounded exceptions remain, and
+neither is a second documentation language:
+
+- Dated files under `docs/changelog/` are historical evidence written at the
+  time; they are not silently rewritten. New changelog entries are written
+  in English.
+- Machine-read markers keep their exact spelling because tools validate
+  them: the G2 ledger labels `[diusulkan]` / `[diputuskan]` /
+  `[diterima compiler]` ("proposed" / "decided" / "accepted by the
+  compiler") and the PRD summary marker `Ringkas:`. Renaming them is a
+  coordinated ledger/validator change, not a documentation edit. Link
+  anchors into not-yet-translated design documents likewise keep their
+  current slugs until those documents are translated.
+
+Large internal design documents that predate this policy are being
+translated in slices; until a document's slice lands, its Indonesian text
+remains the ratified record and must not be quoted as if it were already
+the English text.

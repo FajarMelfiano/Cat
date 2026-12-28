@@ -1,3 +1,3 @@
 # compiler/claw_tests/parser
 
-Staged pemisahan: fixture parser saat ini di compiler/claw_tests/semantic.
+Staged split: parser fixtures currently live in compiler/claw_tests/semantic.
