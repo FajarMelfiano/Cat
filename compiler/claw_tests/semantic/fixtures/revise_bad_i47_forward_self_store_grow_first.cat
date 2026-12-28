@@ -1,0 +1,43 @@
+// Integrasi47 residual: growing the sibling before
+// the stored closure's last call stays CAT0202 even
+// when the self-store went through the exact
+// forwarding keeping helper.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+
+fn stash(m: fn() -> Int32,
+         makers: ref mut Vec[fn() -> Int32]) {
+    makers.push(m)
+}
+
+fn stash_forward(m: fn() -> Int32,
+                 makers: ref mut Vec[fn() -> Int32]) {
+    stash(m, ref mut makers)
+}
+
+implements Holder {
+    fn arm(self: ref mut) {
+        stash_forward(make(ref self.xs), ref mut self.fs)
+    }
+}
+
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    grow(ref mut h.xs)
+    println(h.fs[0]())
+    return 0
+}

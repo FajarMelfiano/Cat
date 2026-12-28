@@ -2575,8 +2575,24 @@ void SemanticAnalyzer::recordCallStoreEffects(
             const Expr* target = inputExpr(i);
             const ResolvedType* targetType =
                 target ? lookupExprType(target) : nullptr;
+            // A method receiver is an implicit `ref mut`
+            // input (parameter 0): the receiver expression
+            // itself spells the owned place (`h.arm()`),
+            // so its type carries no view kind even
+            // though the callee may store into it exactly
+            // as through an explicit `ref mut` argument.
+            // Skipping it lost the forwarding for a
+            // self-storing method, so a builder returning
+            // the armed local carried no self-guard to
+            // its caller (integrasi47 audit).
+            const bool implicitReceiver =
+                isMethod && i == 0 &&
+                methodSignature.has_value() &&
+                methodSignature->receiverType.viewKind ==
+                    "ref mut";
             if (!targetType ||
-                targetType->viewKind != "ref mut" ||
+                (targetType->viewKind != "ref mut" &&
+                 !implicitReceiver) ||
                 (!typeContainsFnNominal(*targetType) &&
                  !targetType->isGeneric)) {
                 // A generic `ref mut T` receiver may be a

@@ -69,6 +69,28 @@ def gen():
     return 0
 }}
 """
+    # Map removal patterns (i47): back = remove last dense
+    # slot repeatedly, front = remove first repeatedly
+    # (insertion order preserved, so the dense shift and the
+    # shifted index entries are O(n) per removal), even =
+    # remove half the keys ascending, then scan the rest.
+    for name, n, body in [
+        ("rt_map_rm_back100000", 100000,
+         "scan j over 0..100000 { val i = 99999 - j\n"
+         "        pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }"),
+        ("rt_map_rm_front30000", 30000,
+         "scan i over 0..30000 { pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }"),
+        ("rt_map_rm_even100000", 100000,
+         "scan j over 0..50000 { val i = j * 2\n"
+         "        pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }\n"
+         "    scan entry over m { total = total + (entry.0 as Int64) }"),
+    ]:
+        w[name] = ("fn main() -> Int32 {\n"
+                   "    var m: Map[Int32, Int32] = map{}\n"
+                   f"    scan i over 0..{n} {{ val _ = m.insert(i, i * 2) }}\n"
+                   "    var total: Int64 = 0\n    " + body + "\n"
+                   "    println(total)\n    println(m.len())\n"
+                   "    return 0\n}\n")
     w["rt_closure"] = """fn main() -> Int32 {
     val base = 3
     val f = |n: Int32| n * base + 1

@@ -177,6 +177,37 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
     closureReturnClaimsByKey.clear();
     closureReturnClaimUnknownKeys.clear();
     closureEnvKnowledgeByKey.clear();
+    paramBindingKeys.clear();
+    const FunctionSignature* signature =
+        semantic->lookupFunctionSignature(fn);
+    if (fn && signature) {
+        // Only a `ref mut` parameter can be stored into
+        // (an owned parameter is immutable, a `ref`
+        // parameter read-only), so only it needs the
+        // synthetic key. Keying an owned parameter made
+        // it a release candidate at its textual last
+        // use, dropping a scan borrow an alias local
+        // still held (`var local = entries; scan entry
+        // over local { val moved = local }`).
+        size_t nonSelfParamIdx = 0;
+        for (const FnParam& param : fn->params) {
+            const ResolvedType type = substituteType(
+                param.isSelf
+                    ? (signature->receiverType.has_value()
+                           ? *signature->receiverType
+                           : makeUnknownType())
+                    : (nonSelfParamIdx <
+                               signature->paramTypes.size()
+                           ? signature->paramTypes
+                                 [nonSelfParamIdx++]
+                           : makeUnknownType()),
+                claimTypeBindings);
+            if (type.viewKind == "ref mut") {
+                paramBindingKeys[param.name] =
+                    "$param.binding." + param.name;
+            }
+        }
+    }
     collectLastUses(fn ? fn->body.get() : nullptr);
     // Seed static Pool roots outside every scope frame: the
     // state exists only so `take()` handles borrow a tracked
@@ -217,7 +248,6 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
     }
     enterScope(fn ? fn->body.get() : nullptr, ScopeKind::FunctionBoundary);
 
-    const FunctionSignature* signature = semantic->lookupFunctionSignature(fn);
     if (signature) {
         size_t nonSelfParamIdx = 0;
         for (size_t i = 0; i < fn->params.size(); ++i) {
@@ -240,6 +270,11 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
             paramState.type = type;
             paramState.storageState = StorageState::Initialized;
             paramState.isParameter = true;
+            if (const auto keyIt = paramBindingKeys.find(
+                    fn->params[i].name);
+                keyIt != paramBindingKeys.end()) {
+                paramState.backendBindingKey = keyIt->second;
+            }
             defineTrackedVar(fn->params[i].name, paramState);
         }
     }

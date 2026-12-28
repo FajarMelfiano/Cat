@@ -69,6 +69,11 @@ struct BorrowFlowProof {
     // per query was the same quadratic term one level up.
     std::vector<const void*>& prefix;
     FlatMemoMap<const void*, bool>& chainFailsClosed;
+    // Function exit reads the carrier (a self-store
+    // guard on a `ref mut` parameter root escapes to
+    // the caller): a return/fallthrough with the borrow
+    // live is a use, not a kill.
+    bool exitIsUse = false;
 
     BorrowFlowProof(const std::vector<CarrierLivenessEvent>& eventStream,
                     const std::vector<CarrierExitEvent>& exitStream,
@@ -81,14 +86,16 @@ struct BorrowFlowProof {
                                 FlowSegmentKeyHash>& sharedCache,
                     std::vector<const void*>& prefixScratch,
                     FlatMemoMap<const void*, bool>&
-                        failsClosedMemo)
+                        failsClosedMemo,
+                    bool exitReadsCarrier = false)
         : events(eventStream), exits(exitStream),
           contexts(contextMap), altGroups(groupMap),
           bindingKey(key), segmentCache(cache.segments),
           sharedSegmentCache(sharedCache),
           crossingCache(cache.crossings),
           prefix(prefixScratch),
-          chainFailsClosed(failsClosedMemo) {}
+          chainFailsClosed(failsClosedMemo),
+          exitIsUse(exitReadsCarrier) {}
 
     // First entry at or after a sequence position. The
     // proof's answers depend on positions only through
@@ -152,7 +159,8 @@ struct BorrowFlowProof {
             const FlowSegmentKey key{
                 lo, hi, prefixLen,
                 prefixLen == 0 ? nullptr
-                               : prefix[prefixLen - 1]};
+                               : prefix[prefixLen - 1],
+                exitIsUse};
             if (const auto* found =
                     sharedSegmentCache.find(key)) {
                 return *found;
@@ -163,7 +171,8 @@ struct BorrowFlowProof {
         }
         const FlowSegmentKey key{
             entryIndexAt(lo), entryIndexAt(hi), prefixLen,
-            prefixLen == 0 ? nullptr : prefix[prefixLen - 1]};
+            prefixLen == 0 ? nullptr : prefix[prefixLen - 1],
+            exitIsUse};
         if (const auto* found = segmentCache.find(key)) {
             return *found;
         }
@@ -245,6 +254,15 @@ struct BorrowFlowProof {
             if (entry.context->size() == prefixLen) {
                 // A leaf use/kill/exit with the borrow live.
                 if (entry.isExit) {
+                    if (exitIsUse &&
+                        entry.exitKind ==
+                            CarrierExitKind::Return) {
+                        // The guard escapes to the caller
+                        // with the borrow live: the caller
+                        // may read the slot after return.
+                        result.mayUse = true;
+                        return result;
+                    }
                     if (entry.exitKind == CarrierExitKind::Stop) {
                         result.stopLive = true;
                     } else if (entry.exitKind == CarrierExitKind::Skip) {
@@ -504,7 +522,15 @@ struct BorrowFlowProof {
             // them as live paths into the rest.
             const Segment rest = segment(
                 0, pos, std::numeric_limits<size_t>::max());
-            return !rest.mayUse;
+            if (rest.mayUse) {
+                return false;
+            }
+            // Falling off the end with the borrow live
+            // escapes exactly like a return when the
+            // caller owns the root.
+            return !exitIsUse ||
+                   (!rest.outgoingLive && !rest.stopLive &&
+                    !rest.skipLive);
         }
         const void* child = prefix[contextLen - 1];
         const CarrierContextInfo* info = contextInfo(child);
@@ -622,11 +648,12 @@ bool carrierNoUseBeforeKill(
     FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
                 FlowSegmentKeyHash>& sharedSegmentCache,
     std::vector<const void*>& prefixScratch,
-    FlatMemoMap<const void*, bool>& chainFailsClosed) {
+    FlatMemoMap<const void*, bool>& chainFailsClosed,
+    bool exitIsUse) {
     BorrowFlowProof proof(events, exits, contexts, altGroups,
                           bindingKey, carrierCache,
                           sharedSegmentCache, prefixScratch,
-                          chainFailsClosed);
+                          chainFailsClosed, exitIsUse);
     return proof.noUseBeforeKill(stmtSequence, stmtContext);
 }
 

@@ -1,0 +1,31 @@
+// Integrasi47 audit: a method that stores a closure
+// borrowing its own sibling and then grows that
+// sibling in the same frame stays CAT0202: the caller
+// owns the root and may call the stored closure after
+// `arm` returns, so no later slot use inside `arm`
+// releases the guard.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+implements Holder {
+    fn arm(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+        grow(ref mut self.xs)
+    }
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    println(h.fs[0]())
+    return 0
+}

@@ -1,0 +1,34 @@
+// Integrasi47 audit: a builder that arms a local
+// through a self-storing method and returns it carries
+// the self-guard to the caller exactly like the
+// direct-push builder: growing the sibling before the
+// stored closure's last call stays CAT0202.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+implements Holder {
+    fn arm(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+    }
+}
+fn build() -> Holder {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    return h
+}
+fn main() -> Int32 {
+    var h = build()
+    grow(ref mut h.xs)
+    println(h.fs[0]())
+    return 0
+}

@@ -679,6 +679,7 @@ OwnershipChecker::provParamScanCall(
                                   inputs[m].place->accessPath)) {
                     continue;
                 }
+                BorrowToken effectiveCandidate = candidate;
                 if (s == m &&
                     candidate.accessPath ==
                         inputs[m].place->accessPath) {
@@ -687,11 +688,62 @@ OwnershipChecker::provParamScanCall(
                     // its guard token, not a pair, protects
                     // the owner. A closure stored inside a
                     // changed place (candidate path strictly
-                    // inside) is a pair.
-                    continue;
+                    // inside) is a pair. One exception: a
+                    // live guard token at exactly this
+                    // place (the seeded pair guard inside
+                    // a forwarding helper's recheck, a
+                    // stored-element guard on the
+                    // container) names a closure the
+                    // callee may change the container
+                    // under: record the alias with that
+                    // guard so the `ref mut` view
+                    // creation defers to the pair check,
+                    // which rechecks the callee body
+                    // (`stash(m, ref mut makers)` inside
+                    // `stash_forward` is exact exactly as
+                    // the direct `makers.push(m)` is).
+                    std::optional<BorrowToken> guard;
+                    for (const auto& [ownerName, ownerState] :
+                         varStates) {
+                        (void)ownerName;
+                        for (const BorrowToken& active :
+                             ownerState.activeBorrows) {
+                            if (active.rootBindingIdentity ==
+                                    candidate
+                                        .rootBindingIdentity &&
+                                active.accessPath ==
+                                    candidate.accessPath &&
+                                active.viewKind == "ref" &&
+                                active.borrowId != 0 &&
+                                !active.carrierBindingKey
+                                     .empty() &&
+                                !active.reservedPlace &&
+                                !active.heldClaimGuard &&
+                                // Only the seeded pair
+                                // guard and a stored-
+                                // element guard: a live
+                                // Span/view guard at this
+                                // place keeps its ordinary
+                                // conflict with the
+                                // `ref mut` view (the
+                                // callee may reallocate
+                                // under the Span), it is
+                                // not a pair the recheck
+                                // can decide exact.
+                                (active.borrowId ==
+                                     activeProvParamSeedBorrowId ||
+                                 active.storedElementGuard)) {
+                                guard = active;
+                            }
+                        }
+                    }
+                    if (!guard.has_value()) {
+                        continue;
+                    }
+                    effectiveCandidate = *guard;
                 }
                 ProvParamAlias alias;
-                alias.candidate = candidate;
+                alias.candidate = effectiveCandidate;
                 alias.mutatedPlace = *inputs[m].place;
                 alias.sourceInput = s;
                 alias.mutatedInput = m;
@@ -702,7 +754,7 @@ OwnershipChecker::provParamScanCall(
                         (existing.sourceInput == s &&
                          existing.mutatedInput == m &&
                          existing.candidate.accessPath ==
-                             candidate.accessPath &&
+                             effectiveCandidate.accessPath &&
                          existing.mutatedPlace.accessPath ==
                              inputs[m].place->accessPath);
                 }
@@ -1875,10 +1927,6 @@ bool OwnershipChecker::provParamRecheck(
     activeProvParamSeedBorrowId = savedActiveBorrowId;
     pendingProvParamSeed.reset();
 
-    for (const std::string& d : seeded) {
-    }
-    for (const std::string& d : baseline) {
-    }
     const std::unordered_set<std::string> baselineSet(
         baseline.begin(), baseline.end());
     for (const std::string& diagnostic : seeded) {
