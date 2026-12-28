@@ -1837,6 +1837,15 @@ ADMITTED = {
     "i45-false-reject-native": (
         FIXTURES / "revise_i45_false_reject_native.cat",
         "true\ntrue\ntrue\ntrue\n0\n" * 3),
+    # Integrasi46 audit: self-store through a generic
+    # keeping helper (push and Arena alloc)
+    # exact like the plain form: call the stored
+    # closure, then grow the sibling; the
+    # grow-before-call pairs stay CAT0202 in the
+    # frontend suite.
+    "i46-generic-self-store-native": (
+        FIXTURES / "revise_i46_generic_self_store_native.cat",
+        "7\n65\n65\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

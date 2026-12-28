@@ -224,11 +224,18 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
             // FunctionSignature stores the method receiver separately from
             // ordinary parameters. Keeping self out of paramTypes is also
             // what MIR lowering does, so ownership must use the same shape.
-            const ResolvedType type = fn->params[i].isSelf
-                ? (signature->receiverType.has_value() ? *signature->receiverType : makeUnknownType())
-                : (nonSelfParamIdx < signature->paramTypes.size()
-                    ? signature->paramTypes[nonSelfParamIdx++]
-                    : makeUnknownType());
+            // At an instantiation recheck the parameters
+            // carry the concrete instantiated types (see
+            // typeOfExpr, integrasi46 audit); the
+            // definition check has no bindings and keeps
+            // the generic spellings.
+            const ResolvedType type = substituteType(
+                fn->params[i].isSelf
+                    ? (signature->receiverType.has_value() ? *signature->receiverType : makeUnknownType())
+                    : (nonSelfParamIdx < signature->paramTypes.size()
+                        ? signature->paramTypes[nonSelfParamIdx++]
+                        : makeUnknownType()),
+                claimTypeBindings);
             TrackedVar paramState;
             paramState.type = type;
             paramState.storageState = StorageState::Initialized;

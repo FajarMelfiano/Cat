@@ -254,8 +254,16 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             const ResolvedType argType = typeOfExpr(arg);
             if (isBorrowCarrierType(paramType) ||
                 isBorrowCarrierType(argType)) {
+                // Guard by the actual type when the
+                // parameter spelling does not name the fn
+                // element the argument carries (see the
+                // signature path below, integrasi46 audit).
                 const ResolvedType guardType =
-                    isBorrowCarrierType(paramType) ? paramType : argType;
+                    isBorrowCarrierType(paramType) &&
+                            !(typeContainsFnDeep(argType) &&
+                              !typeContainsFnDeep(paramType))
+                        ? paramType
+                        : argType;
                 checkExpr(arg, false);
                 acquireView(arg, guardType);
                 heldArgs.push_back({arg, guardType});
@@ -313,7 +321,9 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 // declared receiver kind: report that conflict
                 // once, in the result's kind, instead of a shared
                 // receiver error plus the carrier's exclusive one.
-                ResolvedType receiverViewType = methodSignature->receiverType;
+                ResolvedType receiverViewType = substituteType(
+                    methodSignature->receiverType,
+                    claimTypeBindings);
                 if (methodSignature->viewReturnFromReceiver &&
                     methodSignature->function.returnType.viewKind ==
                         "ref mut" &&
@@ -381,7 +391,21 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
     const size_t closureFrameDepth = pendingClosureCaptureFrames.size();
 
     for (size_t i = 0; i < call->args.size(); ++i) {
-        const ResolvedType paramType = i < signature->paramTypes.size() ? signature->paramTypes[i] : makeUnknownType();
+        // An instantiation recheck decides this body at the
+        // concrete type bindings it was seeded with, so a
+        // generic parameter spelling (`T`, `Vec[T]`) reads
+        // as the instantiated type here exactly as the
+        // plain spelling does in the definition check
+        // (integrasi46 audit: the generic keeping helper
+        // `stash_generic[T](m, ref mut Vec[T])` rechecked
+        // with `T` still generic, so its `makers.push(m)`
+        // never took the stored-sibling path the plain
+        // helper's push takes).
+        const ResolvedType paramType = substituteType(
+            i < signature->paramTypes.size()
+                ? signature->paramTypes[i]
+                : makeUnknownType(),
+            claimTypeBindings);
         Expr* arg = call->args[i].get();
 
         // The parameter spelling may be a generic `T` the
@@ -391,11 +415,25 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
         // the parameter type does not name the carrier
         // (`gpair[Maybe[Span[Int32]]](merge, ref mut b)`
         // passed `check` and build before adversarial audit (integration batch 26)).
+        // The same holds one level in: a `ref mut Vec[T]`
+        // parameter is a carrier spelling that does not
+        // name the fn element the actual `ref mut Vec[fn]`
+        // argument carries, and guarding by the generic
+        // spelling upgraded every candidate guard to
+        // `ref mut` of the whole owner, so the exact
+        // generic self-store `stash_generic(make(ref
+        // self.xs), ref mut self.fs)` conflicted with
+        // itself where the plain form is exact
+        // (integrasi46 audit).
         const ResolvedType argType = typeOfExpr(arg);
         if (isBorrowCarrierType(paramType) ||
             isBorrowCarrierType(argType)) {
             const ResolvedType guardType =
-                isBorrowCarrierType(paramType) ? paramType : argType;
+                isBorrowCarrierType(paramType) &&
+                        !(typeContainsFnDeep(argType) &&
+                          !typeContainsFnDeep(paramType))
+                    ? paramType
+                    : argType;
             // Evaluate the argument first, then acquire its
             // borrow: the argument value (and the borrow it
             // carries) only exists once evaluation finishes.
