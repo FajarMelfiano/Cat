@@ -1,0 +1,57 @@
+#pragma once
+
+// Helper internal borrow checker, dipakai bersama file
+// ownership_borrow_*.cpp (pecahan ownership_borrows.cpp):
+// kandidat token pinjaman dan bukti tempat harmless yang
+// dipakai lintas modul borrow.
+#include "claw_ownership/ownership_internal.h"
+
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace claw::frontend {
+
+struct CallExpr;
+struct Expr;
+
+namespace ownership_detail {
+
+// Candidate identity is the owner binding plus access path
+// (see the definition in ownership_borrows.cpp).
+void addBorrowCandidate(std::vector<BorrowToken>& candidates,
+                        const BorrowToken& token);
+bool borrowCandidatesUsable(
+    const std::vector<BorrowToken>& candidates);
+void addStaticClaimCandidates(
+    std::vector<BorrowToken>& candidates,
+    const FunctionSignature* signature);
+
+// Input expressions a call result may borrow from when the
+// callee summary is exact (see ownership_borrows.cpp).
+struct CallSourceInput {
+    Expr* expr = nullptr;
+    std::optional<std::set<std::vector<std::string>>> paths;
+};
+std::optional<std::vector<CallSourceInput>> callSourceInputExprs(
+    CallExpr* call, const FunctionSignature* signature,
+    const std::optional<MethodSignature>& methodSignature);
+
+// Harmless-place proofs (ownership_borrow_harmless.cpp),
+// also read by the sibling-transfer marking.
+std::optional<std::pair<std::string, std::vector<std::string>>>
+harmlessPlaceRootAndPath(const Expr* place);
+std::optional<std::vector<std::string>>
+parseHarmlessPlacePath(const std::string& placePath);
+bool harmlessSegmentMatches(const std::string& place,
+                            const std::string& step);
+bool harmlessPlaceUnder(
+    const std::vector<std::string>& place,
+    const std::vector<std::string>& prefix);
+bool harmlessExprMayCall(const Expr* expr);
+
+} // namespace ownership_detail
+
+} // namespace claw::frontend
