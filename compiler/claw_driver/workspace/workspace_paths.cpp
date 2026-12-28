@@ -16,7 +16,19 @@ using namespace workspace_detail;
 std::filesystem::path ProjectLoader::normalizePath(const std::filesystem::path& path) const {
     std::error_code ec;
     const auto absolute = std::filesystem::absolute(path, ec);
-    return (ec ? path : absolute).lexically_normal();
+    auto normalized = (ec ? path : absolute).lexically_normal();
+    // The default workspace input "." absolutizes with a
+    // trailing separator (`/work/app/.` -> `/work/app/`), and
+    // an explicitly named folder may carry one too; both name
+    // the same folder, so diagnostics and tutors spell it the
+    // one way, without the trailing separator (the filesystem
+    // root keeps its own).
+    while (normalized.filename().empty() &&
+           normalized.parent_path() != normalized &&
+           !normalized.parent_path().empty()) {
+        normalized = normalized.parent_path();
+    }
+    return normalized;
 }
 
 // A project is exactly a folder containing claw.toml. There

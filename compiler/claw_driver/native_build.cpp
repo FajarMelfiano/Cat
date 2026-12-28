@@ -676,7 +676,7 @@ NativeBuildResult buildNativeExecutable(
     // no runtime C source is located or compiled at user build time.
     // A build writes the executable and its implicit <output>.cat.o
     // object only -- no .ll file, and no verified-IR string is
-    // materialized. IR is on demand: `claw llvm [--release] <input>`.
+    // materialized. IR is on demand: `claw llvm [--release] [input]`.
     const auto absoluteOutput = std::filesystem::absolute(outputPath);
     auto nativeInputPath = absoluteOutput;
     nativeInputPath += ".cat.o";

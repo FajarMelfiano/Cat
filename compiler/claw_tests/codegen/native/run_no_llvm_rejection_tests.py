@@ -10,7 +10,7 @@ Registered as ctest only in the explicit no-LLVM build
   byte-identical.
 - There is no backend-selection flag: every value of the retired
   flag is the generic unknown-build-option error tutoring
-  `claw build [--release] <input> [output]`, on this variant too.
+  `claw build [--release] [input] [output]`, on this variant too.
 - `claw llvm` (and `--release`) is rejected honestly (IR
   inspection uses the direct builder); help still works; an
   unknown command is the generic unknown-command error plus usage
@@ -122,7 +122,7 @@ def main() -> int:
         assert needle in result.stderr, (
             f"unknown-backend diagnostic does not pin {needle!r}: "
             f"{result.stderr}")
-        assert "use 'claw build [--release] <input> [output]'" in result.stderr, (
+        assert "use 'claw build [--release] [input] [output]'" in result.stderr, (
             f"unknown-backend diagnostic must tutor the one form: "
             f"{result.stderr}")
         assert_sentinels_intact(sentinels, token)
@@ -194,6 +194,41 @@ def main() -> int:
     mir = run([str(claw), "mir-check", str(source)], artifacts)
     assert mir.returncode == 0 and "mir-check result=ok" in mir.stdout, (
         f"frontend-only mir-check failed: {mir.stdout}{mir.stderr}")
+
+    # Bare workspace forms (batch 50): no [input] means the
+    # current folder on every project verb, this variant too.
+    # build/build --release/run/llvm reject honestly naming the
+    # folder; check/validate/ast/mir-check work bare in the root.
+    project = artifacts / "bare-workspace"
+    project.mkdir(exist_ok=True)
+    (project / "claw.toml").write_text(
+        '[project]\nname = "bare-workspace"\nversion = "0.1.0"\n'
+        'edition = "2025"\nentry = "main.cat"\n\n[dependencies]\n',
+        encoding="utf-8")
+    (project / "main.cat").write_text(SOURCE, encoding="utf-8")
+    for argv in (["build"], ["build", "--release"], ["run"]):
+        result = run([str(claw), *argv], project)
+        assert result.returncode == 1 and result.stdout == "" \
+            and "frontend-only build without LLVM" in result.stderr \
+            and "error: build failed for `bare-workspace`" \
+            in result.stderr and "<input>" not in result.stderr \
+            and "Completed" not in result.stderr, (
+                f"frontend-only bare {argv} rejection wrong: "
+                f"{result!r}")
+    result = run([str(claw), "llvm"], project)
+    assert result.returncode == 1 and result.stdout == "" \
+        and "'claw llvm' is unavailable" in result.stderr, (
+            f"frontend-only bare llvm rejection wrong: {result!r}")
+    for argv, needle in ((["check"], "Check passed"),
+                         (["validate"], "Workspace graph validated"),
+                         (["ast"], 'name="main"'),
+                         (["mir-check"], "mir-check result=ok")):
+        result = run([str(claw), *argv], project)
+        assert result.returncode == 0 and needle in result.stdout, (
+            f"frontend-only bare {argv} in a project root failed: "
+            f"{result.stdout}{result.stderr}")
+    assert not (project / "target").exists(), (
+        "frontend-only bare build created target/")
 
     print("[no-llvm/pass] frontend-only: build/run/default rejected "
           "honest with sentinels intact, unknown backend/command "

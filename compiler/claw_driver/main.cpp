@@ -191,14 +191,29 @@ int runClawMain(int argc, char** argv) {
     // unknown-option error below, tutoring the one usage form.
     const bool releaseAllowed = command == "build" || command == "llvm";
     const bool jsonAllowed = command == "ast";
+    // One default-input rule for every project verb (build, run,
+    // check, validate, ast, hir, mir, mir-check, lir, llvm): with
+    // no [input] the current folder is the input, so it must be a
+    // project root (claw.toml) -- exactly what `claw run` already
+    // meant, now shared by `claw build [--release]` and the rest
+    // instead of each verb inventing its own requirement. A
+    // folder without claw.toml (a lone .cat file included) is
+    // rejected by the loader with the init/single-file tutor,
+    // never searched for an entry. `claw doc` is the one
+    // exception: it renders one .cat file and workspace-wide
+    // documentation is not generated yet, so its file stays
+    // required. fmt/clean/init already default to the current
+    // folder in their own commands above.
+    const bool inputRequired = command == "doc";
     const std::string usageForm =
         isRun ? "claw run [--release] [input] [output]"
               : command == "build"
-                    ? "claw build [--release] <input> [output]"
-                    : command == "llvm" ? "claw llvm [--release] <input>"
+                    ? "claw build [--release] [input] [output]"
+                    : command == "llvm" ? "claw llvm [--release] [input]"
                     : command == "ast"
-                          ? "claw ast [--json] <input> [output]"
-                          : "claw " + topic + " <input>";
+                          ? "claw ast [--json] [input] [output]"
+                          : command == "doc" ? "claw doc <source.cat>"
+                                             : "claw " + topic + " [input]";
     const auto usageError = [&](const std::string& message) {
         if (command == "build") {
             printBuildError(message);
@@ -210,6 +225,21 @@ int runClawMain(int argc, char** argv) {
         return 1;
     };
     std::vector<std::string> positional;
+    // Name a build failure before the project loads (usage
+    // error, frontend-only rejection, folder without claw.toml):
+    // the explicit input as given, or the current folder's own
+    // name for the default workspace input -- never the
+    // placeholder `<input>` or a bare `.`. Once the project
+    // loads, buildName becomes the manifest project name below.
+    const auto preLoadBuildName = [&positional]() {
+        if (!positional.empty()) return positional[0];
+        std::error_code ec;
+        const std::filesystem::path cwd =
+            std::filesystem::current_path(ec);
+        const std::string name =
+            ec ? std::string{} : cwd.filename().string();
+        return name.empty() ? std::string(".") : name;
+    };
     bool releaseFlagSeen = false;
     bool jsonFlagSeen = false;
     for (int i = 2; i < argc; ++i) {
@@ -225,8 +255,7 @@ int runClawMain(int argc, char** argv) {
                 const int rc = usageError(
                     "option --release was given more than once");
                 if (command == "build") {
-                    printBuildFailure(positional.empty() ? "<input>"
-                                                        : positional[0]);
+                    printBuildFailure(preLoadBuildName());
                 }
                 return rc;
             }
@@ -238,8 +267,7 @@ int runClawMain(int argc, char** argv) {
                                                : "unknown option ") +
                 std::string(arg) + " for 'claw " + topic + "'");
             if (command == "build") {
-                printBuildFailure(positional.empty() ? "<input>"
-                                                    : positional[0]);
+                printBuildFailure(preLoadBuildName());
             }
             return rc;
         } else {
@@ -248,17 +276,17 @@ int runClawMain(int argc, char** argv) {
     }
     const size_t maxPositional =
         command == "build" || command == "ast" ? 2 : 1;
-    if ((!isRun && positional.empty()) ||
+    if ((inputRequired && positional.empty()) ||
         positional.size() > maxPositional) {
         const std::string message =
             positional.empty()
-                ? "missing <input> for 'claw " + topic + "'"
+                ? "missing <source.cat> for 'claw doc'"
                 : "unexpected extra argument '" +
                       positional[maxPositional] + "' for 'claw " + topic +
                       "'";
         const int rc = usageError(message);
         if (command == "build") {
-            printBuildFailure(positional.empty() ? "<input>" : positional[0]);
+            printBuildFailure(preLoadBuildName());
         }
         return rc;
     }
@@ -286,7 +314,7 @@ int runClawMain(int argc, char** argv) {
         // init/clean keep working in this build; claw llvm does
         // not (Fase 4: IR inspection uses the direct builder).
         printFrontendOnlyBuildRejection();
-        printBuildFailure(positional.empty() ? "<input>" : positional[0]);
+        printBuildFailure(preLoadBuildName());
         return 1;
     }
     if (command == "llvm") {
@@ -294,27 +322,30 @@ int runClawMain(int argc, char** argv) {
         return 1;
     }
 #endif
-    // One input rule for run and every other project verb,
-    // enforced by ProjectLoader::load: a project folder
-    // (claw.toml, entry root main.cat), its claw.toml or root
-    // main.cat, a module file inside a project, or a
-    // standalone single .cat file. `claw run` with no input
-    // means the current folder, which must therefore be a
-    // project root; a folder without claw.toml is rejected
-    // with the same init/single-file tutor check and build
-    // give, never searched recursively for a lone .cat file.
+    // One input rule for every project verb, enforced by
+    // ProjectLoader::load: a project folder (claw.toml, entry
+    // root main.cat), its claw.toml or root main.cat, a module
+    // file inside a project, or a standalone single .cat file.
+    // With no [input] the input is the current folder, which
+    // must therefore be a project root; a folder without
+    // claw.toml is rejected with the same init/single-file
+    // tutor on every verb, never searched recursively for a
+    // lone .cat file. The first positional is always the
+    // input, so [output] is never guessed from a lone name.
     const std::string filepath = positional.empty() ? "." : positional[0];
     const std::string outputArg = positional.size() == 2 ? positional[1] : std::string{};
 
     const auto buildStarted = std::chrono::steady_clock::now();
-    buildProgress.setContext(std::filesystem::path(filepath).stem().string() + "::main");
+    std::string buildName = positional.empty()
+        ? preLoadBuildName()
+        : std::filesystem::path(filepath).stem().string();
+    buildProgress.setContext(buildName + "::main");
     buildProgress.begin();
 
     std::filesystem::path openedPath;
     std::vector<std::filesystem::path> triedPaths;
     std::string source;
     std::string diagnosticPath;
-    std::string buildName = std::filesystem::path(filepath).stem().string();
     // Warnings are collected but emitted late, exactly once: after
     // the primary diagnostics when a later stage rejects the
     // program, or just before the success output when nothing does.

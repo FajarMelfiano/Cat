@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Black-box tests for `claw ast [--json] <input> [output]`.
+"""Black-box tests for `claw ast [--json] [input] [output]`.
 
 The AST dump is parse-stage inspection: colored text only on a
 color terminal stdout, exact plain text through a pipe, under
@@ -374,10 +374,26 @@ def main() -> int:
             fail("ast output in missing folder must error", no_parent)
         print("[ast/pass] output guards: source, folder, missing parent")
 
-        # Usage errors exact: missing input, extra positional,
-        # unknown option, duplicate --json, --release not for ast.
+        # No [input] means the current folder (batch 50): bare
+        # ast in the project root dumps every module exactly
+        # like the explicit folder, and bare ast in a folder
+        # without claw.toml rejects with the tutor instead of a
+        # missing-input usage error.
+        bare = run("ast", "--json", cwd=project)
+        if bare.returncode != 0 or bare.stderr \
+                or bare.stdout != workspace.stdout:
+            fail("bare claw ast in a project root must match the "
+                 "explicit folder form exactly", bare)
+        bare_single = run("ast", cwd=root)
+        if bare_single.returncode != 1 or bare_single.stdout \
+                or b"has no claw.toml" not in bare_single.stderr \
+                or b"claw init" not in bare_single.stderr:
+            fail("bare claw ast without claw.toml must tutor",
+                 bare_single)
+
+        # Usage errors exact: extra positional, unknown option,
+        # duplicate --json, --release not for ast.
         for argv, needle in (
-                (("ast",), b"missing <input> for 'claw ast'"),
                 (("ast", "a.cat", "b.ast", "c.ast"),
                  b"unexpected extra argument 'c.ast' for 'claw ast'"),
                 (("ast", "--bogus", "a.cat"),
@@ -389,7 +405,7 @@ def main() -> int:
             result = run(*argv, cwd=root)
             if result.returncode != 1 or result.stdout \
                     or needle not in result.stderr \
-                    or b"claw ast [--json] <input> [output]" not in result.stderr:
+                    or b"claw ast [--json] [input] [output]" not in result.stderr:
                 fail(f"claw {' '.join(argv)} usage error wrong", result)
         print("[ast/pass] usage errors named with the one usage form")
 
@@ -402,13 +418,13 @@ def main() -> int:
                     or result.stdout != helps[0].stdout \
                     or b"\x1b" in result.stdout:
                 fail("ast help spellings must agree, plain, exit 0", result)
-        for needle in (b"claw ast [--json] <input> [output]", b"--json",
+        for needle in (b"claw ast [--json] [input] [output]", b"--json",
                        b"not a semantic check", b"never a",
                        b"source/input file"):
             if needle not in helps[0].stdout:
                 fail(f"ast help missing {needle!r}", helps[0])
         global_help = run("--help", cwd=root)
-        if b"claw ast [--json] <input> [output]" not in global_help.stdout \
+        if b"claw ast [--json] [input] [output]" not in global_help.stdout \
                 or b"emit-ast" not in global_help.stdout:
             fail("global help must list ast and emit-ast", global_help)
         print("[ast/pass] help spellings and global listing")
