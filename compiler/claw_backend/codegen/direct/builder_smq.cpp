@@ -138,6 +138,74 @@ llvm::Value* reserve_append_slot(
         fb.temp_name("smq.reserve.slot"));
 }
 
+// Reserve the append slot of a Set/Map through the hybrid
+// index runtime: same geometric growth and OOM abort as
+// Vec.push, but the allocation also carries the open-
+// addressing index behind the dense slots and growth rebuilds
+// it from the stored hashes (runtime_smq.cpp). The caller
+// stores the element/pair and its hash, commits, then
+// publishes the slot with index_insert_hashed_slot.
+llvm::Value* reserve_hashed_slot(
+    FunctionBuilder& fb, llvm::Value* header,
+    const DirectTypeInfo& slot) {
+    auto* pointer_type =
+        llvm::PointerType::getUnqual(fb.module_builder.context);
+    auto* i64_type = llvm::Type::getInt64Ty(fb.module_builder.context);
+    return fb.builder.CreateCall(
+        fb.module_builder.runtime_function(
+            "claw.runtime.smq.reserve", pointer_type,
+            {pointer_type, i64_type, i64_type, i64_type}),
+        {header,
+         fb.builder.getInt64(
+             static_cast<std::int64_t>(direct_hash_slot_stride(slot))),
+         fb.builder.getInt64(
+             static_cast<std::int64_t>(direct_hash_slot_align(slot))),
+         fb.builder.getInt64(
+             static_cast<std::int64_t>(direct_hash_slot_offset(slot)))},
+        fb.temp_name("smq.reserve.slot"));
+}
+
+void index_insert_hashed_slot(
+    FunctionBuilder& fb, llvm::Value* header,
+    const DirectTypeInfo& slot, llvm::Value* dense_index,
+    llvm::Value* key_hash) {
+    auto* pointer_type =
+        llvm::PointerType::getUnqual(fb.module_builder.context);
+    auto* i64_type = llvm::Type::getInt64Ty(fb.module_builder.context);
+    fb.builder.CreateCall(
+        fb.module_builder.runtime_function(
+            "claw.runtime.smq.index_insert",
+            llvm::Type::getVoidTy(fb.module_builder.context),
+            {pointer_type, i64_type, i64_type, i64_type}),
+        {header,
+         fb.builder.getInt64(
+             static_cast<std::int64_t>(direct_hash_slot_stride(slot))),
+         dense_index, key_hash});
+}
+
+// Rebuild the hybrid index after a shift-remove moved dense
+// slots down: indices changed, so the runtime reinserts every
+// live slot by its stored hash in insertion order. Removal
+// already shifts O(n) dense slots; the rebuild is the same
+// order and leaves no tombstones.
+void reindex_hashed_buffer(
+    FunctionBuilder& fb, llvm::Value* header,
+    const DirectTypeInfo& slot) {
+    auto* pointer_type =
+        llvm::PointerType::getUnqual(fb.module_builder.context);
+    auto* i64_type = llvm::Type::getInt64Ty(fb.module_builder.context);
+    fb.builder.CreateCall(
+        fb.module_builder.runtime_function(
+            "claw.runtime.smq.reindex",
+            llvm::Type::getVoidTy(fb.module_builder.context),
+            {pointer_type, i64_type, i64_type}),
+        {header,
+         fb.builder.getInt64(
+             static_cast<std::int64_t>(direct_hash_slot_stride(slot))),
+         fb.builder.getInt64(
+             static_cast<std::int64_t>(direct_hash_slot_offset(slot)))});
+}
+
 void commit_append(FunctionBuilder& fb, llvm::Value* header) {
     auto* pointer_type =
         llvm::PointerType::getUnqual(fb.module_builder.context);
@@ -192,21 +260,23 @@ llvm::Value* load_stored_hash(
 // Append one Set/Map slot: reserve at the hashed stride (OOM
 // aborts before anything is stored, exactly like Vec.push),
 // store the element/pair at the slot base and its key hash in
-// the trailing bytes, then commit publishes both together.
+// the trailing bytes, commit publishes both together, and the
+// hybrid index entry is published last, so the index never
+// names a slot whose element/hash are not yet stored.
 void append_hashed_slot(
     FunctionBuilder& fb, llvm::Value* header,
     const std::string& slot_type, llvm::Value* incoming,
     llvm::Value* key_hash) {
     const DirectTypeInfo slot = fb.type_info(slot_type);
-    llvm::Value* destination = reserve_append_slot(
-        fb, header, direct_hash_slot_stride(slot),
-        direct_hash_slot_align(slot));
+    llvm::Value* destination = reserve_hashed_slot(fb, header, slot);
+    llvm::Value* dense_index = buffer_len(fb, header);
     llvm::Value* value = fb.load_from_align(
         incoming, slot_type, slot.align_bytes,
         fb.temp_name("smq.append.value"));
     fb.store_to_align(destination, slot_type, slot.align_bytes, value);
     store_stored_hash(fb, destination, slot, key_hash);
     commit_append(fb, header);
+    index_insert_hashed_slot(fb, header, slot, dense_index, key_hash);
 }
 
 // Remove the slot at `index` by shifting every later slot down
@@ -214,9 +284,10 @@ void append_hashed_slot(
 // has already moved out or dropped the removed slot's owned
 // parts exactly once; the duplicated bits left beyond the new
 // len are never dropped. Caller proves index < len. Set/Map
-// slots (`hashed_slots`) shift at the hashed stride and the
-// stored hash moves with its element/pair; Queue slots keep
-// the plain element stride.
+// slots (`hashed_slots`) shift at the hashed stride, the
+// stored hash moves with its element/pair, and the hybrid
+// index is rebuilt over the shifted dense order; Queue slots
+// keep the plain element stride and have no index.
 void shift_remove(
     FunctionBuilder& fb, llvm::Value* header,
     const std::string& slot_type, llvm::Value* index, bool hashed_slots) {
@@ -259,6 +330,9 @@ void shift_remove(
         fb, header,
         fb.builder.CreateSub(
             length, fb.builder.getInt64(1), fb.temp_name("smq.shift.len")));
+    if (hashed_slots) {
+        reindex_hashed_buffer(fb, header, slot);
+    }
 }
 
 struct SearchOutcome {
@@ -266,17 +340,23 @@ struct SearchOutcome {
     llvm::Value* index = nullptr; // i64, valid when found
 };
 
-// Linear insertion-order search: each slot's stored hash
-// (written at insertion, never recomputed from the stored key)
-// filters candidates and equality decides, so a hash collision
-// can never produce a false hit and equal keys are found even
-// when a hand-written Hash is constant. The key sits at the
-// slot base (the element for Set, the pair's first field for
-// Map). The loop carries only the index: the first hash match
-// that equality confirms exits straight to done, so the
-// per-candidate path is one stored-hash load, one compare, and
-// one well-predicted branch. Borrows the container and the
-// key; drops nothing.
+// Hybrid-index search (i46): probe the open-addressing index
+// behind the dense slots (runtime_smq.cpp layout) instead of
+// scanning insertion order. An entry's tag (the stored hash's
+// high 32 bits) filters most candidates without touching the
+// dense slot, the full stored hash -- written at insertion,
+// never recomputed from the stored key -- filters the rest,
+// and equality decides, so a hash collision can never produce
+// a false hit and equal keys are found even when a
+// hand-written Hash is constant (one long cluster, probed in
+// first-insertion order because every index rebuild inserts
+// in dense order). The key sits at the slot base (the element
+// for Set, the pair's first field for Map). Load factor is at
+// most 1/2 by construction (2*cap entries, len <= cap), so an
+// empty entry always ends the probe; the probe count is still
+// bounded by the table size so a broken invariant degrades to
+// "absent", never to an endless loop. Borrows the container
+// and the key; drops nothing.
 SearchOutcome search_buffer(
     FunctionBuilder& fb, llvm::Value* header,
     const std::string& slot_type, const std::string& key_type,
@@ -287,31 +367,85 @@ SearchOutcome search_buffer(
     auto* i1_type = llvm::Type::getInt1Ty(fb.module_builder.context);
     llvm::Value* data = buffer_data(fb, header);
     llvm::Value* length = buffer_len(fb, header);
-    llvm::Value* index_slot =
-        fb.create_entry_alloca(i64_type, 8, fb.temp_name("smq.search.index.addr"));
+    llvm::Value* capacity = load_header_field(
+        fb, header, 2, i64_type, "smq.cap");
+    llvm::Value* index_base = fb.builder.CreateInBoundsGEP(
+        llvm::Type::getInt8Ty(fb.module_builder.context), data,
+        {fb.builder.CreateMul(
+            capacity,
+            fb.builder.getInt64(static_cast<std::int64_t>(stride)),
+            fb.temp_name("smq.index.offset"))},
+        fb.temp_name("smq.index.base"));
+    llvm::Value* index_capacity = fb.builder.CreateMul(
+        capacity, fb.builder.getInt64(2), fb.temp_name("smq.index.cap"));
+    llvm::Value* mask = fb.builder.CreateSub(
+        index_capacity, fb.builder.getInt64(1),
+        fb.temp_name("smq.index.mask"));
+    llvm::Value* bucket_slot =
+        fb.create_entry_alloca(i64_type, 8, fb.temp_name("smq.search.bucket.addr"));
+    llvm::Value* probes_slot =
+        fb.create_entry_alloca(i64_type, 8, fb.temp_name("smq.search.probes.addr"));
     llvm::Value* found_slot =
         fb.create_entry_alloca(i1_type, 1, fb.temp_name("smq.search.found.addr"));
     llvm::Value* result_slot =
         fb.create_entry_alloca(i64_type, 8, fb.temp_name("smq.search.result.addr"));
-    fb.builder.CreateStore(fb.builder.getInt64(0), index_slot);
+    fb.builder.CreateStore(
+        fb.builder.CreateAnd(key_hash, mask, fb.temp_name("smq.search.bucket")),
+        bucket_slot);
+    fb.builder.CreateStore(fb.builder.getInt64(0), probes_slot);
     fb.builder.CreateStore(fb.builder.getFalse(), found_slot);
     fb.builder.CreateStore(fb.builder.getInt64(0), result_slot);
     llvm::BasicBlock* cond_block = fb.inline_block("smq.search.cond");
     llvm::BasicBlock* body_block = fb.inline_block("smq.search.body");
+    llvm::BasicBlock* hash_block = fb.inline_block("smq.search.hash");
     llvm::BasicBlock* equal_block = fb.inline_block("smq.search.equal");
     llvm::BasicBlock* found_block = fb.inline_block("smq.search.found");
     llvm::BasicBlock* next_block = fb.inline_block("smq.search.next");
     llvm::BasicBlock* done_block = fb.inline_block("smq.search.done");
-    fb.builder.CreateBr(cond_block);
-    fb.builder.SetInsertPoint(cond_block);
-    llvm::Value* index =
-        fb.builder.CreateLoad(i64_type, index_slot, fb.temp_name("smq.search.index"));
+    // An empty container may have cap 0 and no index at all.
     fb.builder.CreateCondBr(
-        fb.builder.CreateICmpSLT(index, length, fb.temp_name("smq.search.within")),
+        fb.builder.CreateICmpSGT(
+            length, fb.builder.getInt64(0), fb.temp_name("smq.search.nonempty")),
+        cond_block, done_block);
+    fb.builder.SetInsertPoint(cond_block);
+    llvm::Value* probes =
+        fb.builder.CreateLoad(i64_type, probes_slot, fb.temp_name("smq.search.probes"));
+    fb.builder.CreateCondBr(
+        fb.builder.CreateICmpSLT(
+            probes, index_capacity, fb.temp_name("smq.search.within")),
         body_block, done_block);
     fb.builder.SetInsertPoint(body_block);
+    llvm::Value* bucket =
+        fb.builder.CreateLoad(i64_type, bucket_slot, fb.temp_name("smq.search.bucket.value"));
+    llvm::Value* entry_ptr = fb.builder.CreateInBoundsGEP(
+        i64_type, index_base, {bucket}, fb.temp_name("smq.search.entry.ptr"));
+    llvm::LoadInst* entry_load = fb.builder.CreateLoad(
+        i64_type, entry_ptr, fb.temp_name("smq.search.entry"));
+    entry_load->setAlignment(llvm::Align(8));
+    llvm::Value* entry = entry_load;
+    llvm::BasicBlock* tag_block = fb.inline_block("smq.search.tag");
+    fb.builder.CreateCondBr(
+        fb.builder.CreateICmpEQ(
+            entry, fb.builder.getInt64(0), fb.temp_name("smq.search.empty")),
+        done_block, tag_block);
+    fb.builder.SetInsertPoint(tag_block);
+    llvm::Value* entry_tag = fb.builder.CreateLShr(
+        entry, fb.builder.getInt64(32), fb.temp_name("smq.search.entry.tag"));
+    llvm::Value* key_tag = fb.builder.CreateLShr(
+        key_hash, fb.builder.getInt64(32), fb.temp_name("smq.search.key.tag"));
+    fb.builder.CreateCondBr(
+        fb.builder.CreateICmpEQ(
+            entry_tag, key_tag, fb.temp_name("smq.search.tag.eq")),
+        hash_block, next_block);
+    fb.builder.SetInsertPoint(hash_block);
+    llvm::Value* candidate_index = fb.builder.CreateSub(
+        fb.builder.CreateAnd(
+            entry, fb.builder.getInt64(0xffffffffLL),
+            fb.temp_name("smq.search.candidate.plus")),
+        fb.builder.getInt64(1), fb.temp_name("smq.search.candidate"));
+    fb.builder.CreateStore(candidate_index, result_slot);
     llvm::Value* candidate_key =
-        slot_at(fb, data, index, stride, "smq.search.slot");
+        slot_at(fb, data, candidate_index, stride, "smq.search.slot");
     llvm::Value* candidate_hash =
         load_stored_hash(fb, candidate_key, slot);
     fb.builder.CreateCondBr(
@@ -324,17 +458,24 @@ SearchOutcome search_buffer(
     fb.builder.CreateCondBr(equal, found_block, next_block);
     fb.builder.SetInsertPoint(found_block);
     fb.builder.CreateStore(fb.builder.getTrue(), found_slot);
-    llvm::Value* found_index =
-        fb.builder.CreateLoad(i64_type, index_slot, fb.temp_name("smq.search.found.index"));
-    fb.builder.CreateStore(found_index, result_slot);
     fb.builder.CreateBr(done_block);
     fb.builder.SetInsertPoint(next_block);
-    llvm::Value* current =
-        fb.builder.CreateLoad(i64_type, index_slot, fb.temp_name("smq.search.current"));
+    llvm::Value* current_bucket =
+        fb.builder.CreateLoad(i64_type, bucket_slot, fb.temp_name("smq.search.current.bucket"));
+    fb.builder.CreateStore(
+        fb.builder.CreateAnd(
+            fb.builder.CreateAdd(
+                current_bucket, fb.builder.getInt64(1),
+                fb.temp_name("smq.search.next.bucket.raw")),
+            mask, fb.temp_name("smq.search.next.bucket")),
+        bucket_slot);
+    llvm::Value* current_probes =
+        fb.builder.CreateLoad(i64_type, probes_slot, fb.temp_name("smq.search.current.probes"));
     fb.builder.CreateStore(
         fb.builder.CreateAdd(
-            current, fb.builder.getInt64(1), fb.temp_name("smq.search.next.index")),
-        index_slot);
+            current_probes, fb.builder.getInt64(1),
+            fb.temp_name("smq.search.next.probes")),
+        probes_slot);
     fb.builder.CreateBr(cond_block);
     fb.builder.SetInsertPoint(done_block);
     SearchOutcome outcome;

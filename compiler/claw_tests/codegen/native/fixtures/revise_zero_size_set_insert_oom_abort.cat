@@ -1,7 +1,8 @@
 // Infallible Set[Empty].insert allocation failure aborts:
-// the first insert grows cap 0 -> 4 hashed slots (one-byte
-// dummy element + trailing stored hash at stride 16), a
-// 64-byte realloc, which the runner fails.
+// the first insert grows cap 0 -> 4: 4 hashed slots (one-byte
+// dummy element + trailing stored hash at stride 16) plus
+// the 8-entry hybrid index behind them, a 128-byte realloc,
+// which the runner fails.
 @derive(Hash, Equal)
 shape Empty {}
 

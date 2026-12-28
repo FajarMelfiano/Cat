@@ -78,6 +78,9 @@ void addPrintDefinitions(RuntimeIr& rt);
 void addShowDefinitions(RuntimeIr& rt);
 void addMemoryDefinitions(RuntimeIr& rt);
 void addVecDefinitions(RuntimeIr& rt);
+// Set/Map hybrid hash index behind the dense insertion-order
+// buffer (runtime_smq.cpp): smq.reserve/reindex/index_insert.
+void addSmqDefinitions(RuntimeIr& rt);
 void addStringDefinitions(RuntimeIr& rt);
 // claw.runtime.stack_guard.install(): SIGSEGV handler on an
 // alternate signal stack turning main-thread stack exhaustion

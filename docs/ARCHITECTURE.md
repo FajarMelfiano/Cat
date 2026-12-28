@@ -127,7 +127,7 @@ The following boundaries are intentional and should remain visible in architectu
 ## Useful entry points
 
 - [`README.md`](../README.md) — user-facing status and language overview.
-- [`AGENTS.md`](../AGENTS.md) — repository rules and verification commands.
+- [`CONTRIBUTING.md`](../CONTRIBUTING.md) — how to build, test, and propose a change.
 - [`compiler/README.md`](../compiler/README.md) — compiler directory map.
 - [`docs/compiler/STATUS.md`](compiler/STATUS.md) — implementation status and boundaries.
 - [`docs/compiler/frontend-safety-status.md`](compiler/frontend-safety-status.md) — safety verification notes.

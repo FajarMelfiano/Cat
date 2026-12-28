@@ -187,7 +187,7 @@ export CLAW_EXE="$PWD/build-product/claw"
 bash compiler/claw_tests/run_all_tests.sh
 ```
 
-Contributions should follow the approved design, add positive and negative evidence for their supported slice, and include a separate Markdown file in `docs/changelog/` for every individual repository change. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+Contributions should follow the approved design, add positive and negative evidence for their supported slice, and include a separate Markdown file in `docs/changelog/` for every individual repository change. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Authorship
 

@@ -1,0 +1,24 @@
+// Cross-module hybrid-index key (i46): a shared shape with a
+// hand-written Hash/Equal travels across the module boundary
+// and keys a large Map/Set; the index probes by the stored
+// hash and Equal decides, exactly as in one module.
+share shape Tag {
+    share code: Int32
+    share label: String
+}
+
+implements Tag with Hash {
+    fn hash(self: ref) -> UInt64 {
+        return (self.code as UInt64) * 2654435761
+    }
+}
+
+implements Tag with Equal {
+    fn equal(self: ref, other: ref Tag) -> Bool {
+        return self.code == other.code
+    }
+}
+
+share fn make_tag(code: Int32) -> Tag {
+    return Tag { code: code, label: f"t{code}" }
+}

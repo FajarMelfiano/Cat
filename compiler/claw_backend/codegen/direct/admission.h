@@ -240,17 +240,23 @@ inline std::size_t direct_slot_stride(const DirectTypeInfo& info) {
     return direct_is_zero_size(info) ? std::size_t{1} : info.size_bytes;
 }
 
-// Set/Map slot layout (2026-12-24): the element/pair sits at
-// offset 0 exactly as in a Vec slot, and the key's UInt64 hash
-// -- computed once from the incoming key at insertion -- is
-// stored in the trailing eight bytes, so search filters on the
-// stored hash and never recomputes a stored key's hash (a
-// hand-written Hash runs once per operation, on the probe or
-// incoming key only). The hash offset rounds the element size
-// up to eight; the stride rounds offset + 8 up to the slot
-// alignment (at least eight), so every slot keeps the element
-// alignment and the hash stays eight-aligned. Queue slots keep
-// the plain direct_slot_stride: no key, no hash. Admission,
+// Set/Map slot layout (2026-12-24, hybrid index i46): the
+// element/pair sits at offset 0 exactly as in a Vec slot, in
+// first-insertion order, and the key's UInt64 hash -- computed
+// once from the incoming key at insertion -- is stored in the
+// trailing eight bytes, so search filters on the stored hash
+// and never recomputes a stored key's hash (a hand-written
+// Hash runs once per operation, on the probe or incoming key
+// only). Behind the dense slots, in the same allocation, the
+// runtime keeps an open-addressing index of 2*cap tagged
+// entries naming dense indices (runtime_smq.cpp); scan, drop
+// glue, and iteration read only the dense slots, so insertion
+// order and reverse-order drop are untouched by the index.
+// The hash offset rounds the element size up to eight; the
+// stride rounds offset + 8 up to the slot alignment (at least
+// eight), so every slot keeps the element alignment and the
+// hash stays eight-aligned. Queue slots keep the plain
+// direct_slot_stride: no key, no hash, no index. Admission,
 // builder, drop glue, and scan share these three definitions.
 inline std::size_t direct_hash_slot_align(const DirectTypeInfo& info) {
     return info.align_bytes < 8 ? std::size_t{8} : info.align_bytes;

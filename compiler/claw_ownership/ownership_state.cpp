@@ -12,7 +12,22 @@ using namespace ownership_detail;
 
 ResolvedType OwnershipChecker::typeOfExpr(const Expr* expr) const {
     const ResolvedType* type = semantic->lookupExprType(expr);
-    return type ? *type : makeUnknownType();
+    if (!type) {
+        return makeUnknownType();
+    }
+    // An instantiation recheck (claim/provenance pair)
+    // decides the body at the concrete type bindings it
+    // was seeded with: a generic spelling in the body
+    // (`T`, `Vec[T]`) reads as the instantiated type, so
+    // the recheck takes exactly the paths the plain
+    // spelling takes in the definition check. The
+    // definition check itself carries no bindings and
+    // stays generic for every instantiation
+    // (integrasi46 audit).
+    if (claimTypeBindings.empty()) {
+        return *type;
+    }
+    return substituteType(*type, claimTypeBindings);
 }
 
 namespace {

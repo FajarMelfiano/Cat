@@ -1,0 +1,37 @@
+// Integrasi46 audit: growing the sibling before the
+// stored closure's last call stays CAT0202 even when
+// the self-store went through the exact generic
+// keeping helper.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+
+fn stash_generic[T](m: T, makers: ref mut Vec[T]) {
+    makers.push(m)
+}
+
+implements Holder {
+    fn arm(self: ref mut) {
+        stash_generic(make(ref self.xs), ref mut self.fs)
+    }
+}
+
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    grow(ref mut h.xs)
+    println(h.fs[0]())
+    return 0
+}

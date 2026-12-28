@@ -4865,6 +4865,20 @@ run_check_fail "i45 assign same place" \
 run_check_fail "i45 assign loop" \
   "$FIXTURE_DIR/revise_bad_i45_assign_loop.cat" \
   "error[CAT0202]"
+# Integrasi46 audit: a self-store through a generic
+# keeping helper (push and Arena alloc) is
+# exact like the plain form (native fixture); a generic
+# helper that grows the sibling before the stored
+# closure's last call, or growing it in the caller
+# first, stays CAT0202.
+run_check_pass "i46 generic self store" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i46_generic_self_store_native.cat"
+run_check_fail "i46 generic self store grow call" \
+  "$FIXTURE_DIR/revise_bad_i46_generic_self_store_grow_call.cat" \
+  "error[CAT0202]"
+run_check_fail "i46 generic self store grow first" \
+  "$FIXTURE_DIR/revise_bad_i46_generic_self_store_grow_first.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a

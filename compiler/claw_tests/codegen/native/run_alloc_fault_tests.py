@@ -95,13 +95,13 @@ ABORT_CASES = (
     (
         "set-insert",
         FIXTURES / "revise_set_insert_oom_abort.cat",
-        "realloc:128",
+        "realloc:256",
         "fatal: collection allocation failed.\n",
     ),
     (
         "map-insert",
         FIXTURES / "revise_map_insert_oom_abort.cat",
-        "realloc:128",
+        "realloc:256",
         "fatal: collection allocation failed.\n",
     ),
     (
@@ -125,13 +125,13 @@ ABORT_CASES = (
     (
         "set-insert-zero-size",
         FIXTURES / "revise_zero_size_set_insert_oom_abort.cat",
-        "realloc:64",
+        "realloc:128",
         "fatal: collection allocation failed.\n",
     ),
     (
         "map-insert-zero-size",
         FIXTURES / "revise_zero_size_map_insert_oom_abort.cat",
-        "realloc:64",
+        "realloc:128",
         "fatal: collection allocation failed.\n",
     ),
     (

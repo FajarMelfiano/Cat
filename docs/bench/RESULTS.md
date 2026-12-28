@@ -1,8 +1,8 @@
 # Benchmark compile + runtime Claw — basis i44/i45-perf
 
-Goal Setya (28 Des 2026): efisiensi compile time + kecepatan runtime diuji keras
-saat bahasa siap; Koda boleh menguji. Ini baseline terukur pertama; tidak ada
-safety/semantik yang dikorbankan untuk angka.
+Tujuan efisiensi (28 Des 2026): compile time + kecepatan runtime diuji
+keras saat bahasa siap, termasuk pengujian independen. Ini baseline
+terukur pertama; tidak ada safety/semantik yang dikorbankan untuk angka.
 
 - Basis ukur: `2a5bc9af` (lane i45-perf di atas integrasi44 `23892fa9`), binary
   `cat-i45-perf-wt/build-i45/claw`. Union integrasi45 dibangun di atas
@@ -78,11 +78,42 @@ Temuan runtime:
   sebelum itu, larang regresi >10% per skala.
 - Startup ≤5 ms, exe hello ≤16 KB.
 
-## Rekomendasi task Koda (sesudah basis siap, materi publik saja)
+## Pengujian independen lanjutan (sesudah basis siap, materi publik saja)
 
-Koda menguji keras secara independen: (1) reproduksi harness ini di mesin
+Pengujian independen berikutnya: (1) reproduksi harness ini di mesin
 bersih dan laporkan deviasi; (2) workload adversarial compile sendiri
 (kedalaman, lebar generik, rantai contract) mencari bentuk superlinear lain
 di backend; (3) runtime koleksi skala 1 jt (Map/Set/Queue/Arena/Pool) +
 string/closure campuran; (4) bandingkan Rust/C++ setara dengan metodologi
-yang sama. Yujin memvalidasi mandiri setiap klaim Koda sebelum dipakai.
+yang sama. Setiap klaim eksternal divalidasi mandiri sebelum dipakai.
+
+## i46: indeks hash hybrid Map/Set (28 Des 2026)
+
+Pencarian linear diganti indeks open-addressing di belakang buffer
+padat urutan insertion (alokasi yang sama, header `{ptr,len,cap}`
+tetap; 2*cap entri bertag hash, load factor ≤1/2, remove rebuild
+tanpa tombstone). Semantik tak berubah: scan urutan insertion,
+duplikat kunci+posisi pertama, Equal memutuskan collision.
+
+Metode exact: binary sebelum = build release `714d8888`, binary
+sesudah = lane i46 di atasnya, workload `rt_map{10000,30000,100000}`
+`build --release`, 5 run per skala diselang-seling sebelum/sesudah
+pada mesin yang sama, median, stdout terverifikasi
+(`n*(n-1)`). Mesin sedang kontensi lane paralel: angka sebelum
+100 rb (15,80 dtk) jauh di atas baseline i45 (3,86 dtk) dan run
+sesudah bimodal (min 0,010 dtk), jadi rasio selang-seling yang
+dibaca, bukan angka absolutnya.
+
+| workload | sebelum (median) | sesudah (median) | rasio |
+|---|---|---|---|
+| Map insert+get 10 rb | 0,2016 dtk | 0,0074 dtk | 27× |
+| Map insert+get 30 rb | 1,8666 dtk | 0,0090 dtk | 207× |
+| Map insert+get 100 rb | 15,7990 dtk | 0,0702 dtk | 225× |
+
+Biaya jujur: alokasi Set/Map menjadi `cap*(stride+16)` byte
+(indeks 16 byte per satuan cap; Map[Int32,Int32] stride 16 →
+32 byte/entri cap, 2× sebelumnya) dan exe rt_map 7.568 → 8.088
+byte. Target "Map 100 rb ≤0,10 dtk sesudah tabel hash" tercapai
+pada median kontensi ini (0,070 dtk) dan jauh di bawahnya pada
+run tanpa kontensi (min 0,010 dtk); ukur ulang di mesin bersih
+sebelum menjadikannya gate keras.

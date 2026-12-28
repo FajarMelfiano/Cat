@@ -58,9 +58,12 @@ struct ModuleBuilder {
     std::unordered_map<std::string, llvm::Function*> arena_drop_functions;
     std::unordered_map<std::string, llvm::Function*> anchor_drop_functions;
     std::unordered_map<std::string, llvm::Function*> vec_drop_functions;
-    // Set/Map buffers: same reverse-order element drop as Vec,
-    // but slots carry the trailing stored hash, so the stride
-    // is direct_hash_slot_stride, not the element stride.
+    // Set/Map buffers: same reverse-order element drop as Vec
+    // over the dense insertion-order slots, but slots carry
+    // the trailing stored hash, so the stride is
+    // direct_hash_slot_stride, not the element stride. The
+    // hybrid index behind the dense slots holds no owned
+    // values and is freed with the one allocation.
     std::unordered_map<std::string, llvm::Function*> hashed_drop_functions;
     std::vector<std::pair<DropGlueKind, std::string>> drop_function_queue;
 

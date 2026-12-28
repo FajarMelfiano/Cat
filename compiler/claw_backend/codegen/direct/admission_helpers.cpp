@@ -243,7 +243,9 @@ bool definition_dominates_use(const FunctionContext& context, const Definition& 
              : definition.inst_index < context.inst_index);
     const bool dominated = context.reachable_blocks[context.block_index] &&
         context.reachable_blocks[definition.block_index] &&
-        context.dominators[context.block_index].contains(definition.block_index) &&
+        ((context.dominators[context.block_index][definition.block_index / 64] >>
+          (definition.block_index % 64)) &
+         1ULL) != 0 &&
         (definition.block_index != context.block_index || same_block_before);
     return dominated || same_block_before;
 }
