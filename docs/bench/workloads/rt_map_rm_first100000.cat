@@ -1,0 +1,13 @@
+fn main() -> Int32 {
+    var m: Map[Int32, Int32] = map{}
+    scan i over 0..100000 { val _ = m.insert(i, i * 2) }
+    var total: Int64 = 0
+    scan _ over 0..100000 {
+        var first_key = 0 - 1
+        scan entry over m { first_key = entry.0
+            stop }
+        pick m.remove(ref first_key) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }
+    println(total)
+    println(m.len())
+    return 0
+}

@@ -1,3 +1,3 @@
 # compiler/claw_backend/target
 
-Staged: target saat ini x86_64 GNU/Linux terbukti; platform lain belum.
+Staged: the current proven target is x86_64 GNU/Linux; other platforms are not proven yet.

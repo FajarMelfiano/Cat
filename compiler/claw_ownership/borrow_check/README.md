@@ -1,3 +1,3 @@
 # compiler/claw_ownership/borrow_check
 
-Staged penanda: cek borrow saat ini di compiler/claw_ownership/*.cpp. Error tidak membahas lifetime; error menunjuk masalah + tutor cara benar.
+Staged marker: borrow checking currently lives in compiler/claw_ownership/*.cpp. Errors never discuss lifetimes; an error points at the problem and tutors the correct way.

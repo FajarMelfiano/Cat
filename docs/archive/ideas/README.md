@@ -1,5 +1,5 @@
-# Arsip ide lama C@
+# Archive of old C@ ideas
 
-Berkas-berkas di folder ini telah ditinjau pada 11 Oktober 2026. Isinya masih dapat berguna sebagai konteks historis, tetapi banyak yang menggunakan sintaks dan keputusan lama yang bertentangan dengan keputusan terbaru.
+The files in this folder were reviewed on 2026-10-11. Their contents can still be useful as historical context, but much of it uses old syntax and decisions that conflict with the latest decisions.
 
-**Jangan gunakan folder ini sebagai spesifikasi aktif.** Acuan desain yang berlaku berada di [`docs/design/`](../../design/). Berkas lama dipertahankan apa adanya sebagai arsip; tidak ada isi ide yang dipromosikan menjadi keputusan baru.
+**Do not use this folder as the active specification.** The design reference in force lives in [`docs/design/`](../../design/). Old files are preserved as-is as an archive; no idea content is promoted into a new decision.

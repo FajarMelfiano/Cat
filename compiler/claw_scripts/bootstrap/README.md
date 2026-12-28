@@ -1,3 +1,3 @@
 # compiler/claw_scripts/bootstrap
 
-Staged: bootstrap menyesuaikan tahap awal.
+Staged: bootstrap work follows the early stages.

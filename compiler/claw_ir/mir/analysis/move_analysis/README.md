@@ -1,27 +1,7 @@
 # compiler/claw_ir/mir/analysis/move_analysis
 
-Dataflow keadaan move per binding di atas CFG MIR (`mir_move_analysis.{h,cpp}`,
-19 Des 2026): keadaan may {Uninitialized, Live, Moved, Dropped} per
-bindingKey, join = union, temuan definite hanya bila singleton.
-Menangkap use-after-move dan drop-after-move sebagai gate pipeline di
-batas MIR -> LIR dan mode internal `claw mir-check`; temuan "maybe"
-hanya catatan.
+Per-binding move-state dataflow over the MIR CFG (`mir_move_analysis.{h,cpp}`, 2026-12-19): may-state {Uninitialized, Live, Moved, Dropped} per bindingKey, join = union, definite findings only on a singleton. It catches use-after-move and drop-after-move as a pipeline gate at the MIR -> LIR boundary and in the internal `claw mir-check` mode; "maybe" findings are only notes.
 
-Prasyarat yang dulu belum ada sekarang ada: operand MIR membawa
-penanda kategori tempat (`MirPlaceKind` di `compiler/claw_ir/mir/mir.h`,
-di-stamp saat lowering dari tipe teresolusi) dan penanda pemakaian
-eksplisit (`MirUseKind` untuk `ref`/`ref mut`). Klasifikasi operand
-per instruksi ada di `compiler/claw_ir/mir/analysis/mir_uses.{h,cpp}`:
-posisi konsumtif (init binding, nilai store, return, payload choice)
-mem-move tempat owned; argumen call dan receiver builtin mengikuti
-kategori parameter yang di-stamp lowering dari signature teresolusi
-(builtin/foreign/closure/print/user sama), scrutinee pick/try yang
-mengonsumsi mem-move tempat owned-nya (drop pembuangan wildcard
-bukan drop-after-move), dan scan meminjam pemilik iterable selama
-body (23 Des 2026).
+Prerequisites that once did not exist now do: MIR operands carry place-category markers (`MirPlaceKind` in `compiler/claw_ir/mir/mir.h`, stamped at lowering from the resolved type) and explicit use markers (`MirUseKind` for `ref`/`ref mut`). Per-instruction operand classification lives in `compiler/claw_ir/mir/analysis/mir_uses.{h,cpp}`: consuming positions (binding init, store value, return, choice payload) move an owned place; call arguments and builtin receivers follow the parameter category stamped at lowering from the resolved signature (builtin/foreign/closure/print/user alike), a consuming pick/try scrutinee moves its owned place (a wildcard discard drop is not a drop-after-move), and scan borrows the iterable owner for the body (2026-12-23).
 
-Batas jujur irisan ini: kategori parameter yang tidak bisa di-stamp
-dihitung untracked dan tidak diinfer move-nya; partial move tidak
-ada di level MIR. Pengecekan move utama dengan diagnostik tutor tetap di
-`compiler/claw_ownership` (AST/sema); temuan definite di sini adalah bug
-compiler, bukan error pemakai.
+Honest boundaries of this slice: a parameter category that cannot be stamped is counted untracked and its move is not inferred; there is no partial move at the MIR level. The main move checking with tutor diagnostics remains in `compiler/claw_ownership` (AST/sema); a definite finding here is a compiler bug, not a user error.

@@ -1,0 +1,479 @@
+// Set/Map dense berlubang + kompaksi ambang (i48): remove
+// leaves a hole in the insertion-order dense buffer instead
+// of memmoving every later slot; when holes > live (checked
+// on remove, and on an append that finds the buffer full)
+// the live slots compact down in insertion order, the index
+// rebuilds from the stored hashes, and an oversized capacity
+// shrinks. first_live tracks the first live slot so taking
+// the first entry repeatedly never rescans a hole prefix.
+// Semantics are the ratified ones, unchanged: scan is
+// first-insertion order skipping holes, remove drops the
+// key/value directly exactly once, drop skips holes in
+// reverse live order, reinsertion appends at the end, a
+// constant hand-written Hash still separates by Equal, and
+// get/get_mut after compaction name the moved slot. A stale
+// hole marker, a lost first_live, or a compaction that
+// clones/drops changes a checksum below (or leaks/double
+// frees under the sanitizer relink).
+shape Collide {
+    code: Int32
+    label: String
+}
+
+implements Collide with Hash {
+    fn hash(self: ref) -> UInt64 {
+        return 7
+    }
+}
+
+implements Collide with Equal {
+    fn equal(self: ref, other: ref Collide) -> Bool {
+        return self.code == other.code
+    }
+}
+
+@derive(Hash, Equal)
+shape Empty {
+}
+
+// Recursive shape through Array[Map[Int32, Graph], 1]: the
+// hashed header is 40 bytes in the array element layout and
+// in the recursive placeholder alike.
+shape Graph {
+    tables: Array[Map[Int32, Graph], 1]
+    value: Int32
+}
+
+fn bump[K](table: ref mut Map[K, Int32], key: ref K, delta: Int32) -> Bool
+    with K: Hash, K: Equal {
+    pick table.get_mut(key) {
+        Some(value) {
+            value = value + delta
+            return true
+        }
+        None { return false }
+    }
+}
+
+fn drain_first(table: ref mut Map[Int32, Int32], count: Int32) -> Int64 {
+    var total: Int64 = 0
+    scan _ over 0..count {
+        var first_key = 0 - 1
+        scan entry over table {
+            first_key = entry.0
+            stop
+        }
+        pick table.remove(ref first_key) {
+            Some(value) { total = total + (value as Int64) }
+            None { total = total + 1 }
+        }
+    }
+    return total
+}
+
+fn main() -> Int32 {
+    // Front removal past the holes > live threshold several
+    // times over (compaction + shrink), then order checksum,
+    // get sweep, get_mut on a moved slot, reinsert at end.
+    var front = Map[Int32, Int32].default()
+    scan i over 0..12000 {
+        pick front.insert(i, i + 1) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(front.len())
+    var front_total: Int64 = 0
+    scan i over 0..9000 {
+        pick front.remove(ref i) {
+            Some(value) { front_total = front_total + (value as Int64) }
+            None { println(9201) }
+        }
+    }
+    println(front_total)
+    println(front.len())
+    var order_sum: Int64 = 0
+    var position: Int64 = 1
+    scan entry over front {
+        order_sum = order_sum + position * (entry.0 as Int64)
+        position = position + 1
+    }
+    println(order_sum)
+    var get_sum: Int64 = 0
+    scan i over 0..12000 {
+        pick front.get(ref i) {
+            Some(value) { get_sum = get_sum + (value as Int64) }
+            None {}
+        }
+    }
+    println(get_sum)
+    val moved_key = 11999
+    println(bump(ref mut front, ref moved_key, 100000))
+    pick front.get(ref moved_key) {
+        Some(value) { println(value) }
+        None { println(9202) }
+    }
+    scan i over 0..100 {
+        pick front.insert(i, i) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(front.len())
+    var tail_key = 0
+    scan entry over front {
+        tail_key = entry.0
+    }
+    println(tail_key)
+    // Take-first repeatedly through scan + stop: first_live
+    // keeps each take O(1) amortized over the hole prefix.
+    println(drain_first(ref mut front, 1000))
+    println(front.len())
+    order_sum = 0
+    position = 1
+    scan entry over front {
+        order_sum = order_sum + position * (entry.0 as Int64)
+        position = position + 1
+    }
+    println(order_sum)
+
+    // Middle/even holes without compaction (holes == live at
+    // the boundary), scan skips holes in insertion order,
+    // then one more remove crosses the threshold.
+    var middle = Map[Int32, Int32].default()
+    scan i over 0..6000 {
+        pick middle.insert(i, i * 2) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    scan j over 0..3000 {
+        val key = j * 2
+        pick middle.remove(ref key) {
+            Some(value) {
+                if value != key * 2 {
+                    println(9203)
+                }
+            }
+            None { println(9204) }
+        }
+    }
+    println(middle.len())
+    order_sum = 0
+    position = 1
+    scan entry over middle {
+        order_sum = order_sum + position * (entry.0 as Int64)
+        position = position + 1
+    }
+    println(order_sum)
+    val crossing = 1
+    pick middle.remove(ref crossing) {
+        Some(value) { println(value) }
+        None { println(9205) }
+    }
+    println(middle.len())
+    order_sum = 0
+    position = 1
+    scan entry over middle {
+        order_sum = order_sum + position * (entry.0 as Int64)
+        position = position + 1
+    }
+    println(order_sum)
+    // Duplicate insert after compaction replaces in place and
+    // keeps the first position; the old value comes back.
+    val dup_key = 5999
+    pick middle.insert(dup_key, 424242) {
+        Some(old) { println(old) }
+        None { println(9206) }
+    }
+    var head_key = 0 - 1
+    scan entry over middle {
+        if head_key < 0 {
+            head_key = entry.0
+        }
+    }
+    println(head_key)
+    pick middle.get(ref dup_key) {
+        Some(value) { println(value) }
+        None { println(9207) }
+    }
+
+    // Constant-hash cluster: holes and compaction inside one
+    // cluster; Equal decides, probe order stays insertion.
+    var collide = Map[Collide, Int32].default()
+    scan i over 0..800 {
+        pick collide.insert(
+            Collide { code: i, label: f"c{i}" }, i * 2) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    scan j over 0..600 {
+        val probe = Collide { code: j, label: "probe".to_string() }
+        pick collide.remove(ref probe) {
+            Some(value) { order_sum = order_sum + (value as Int64) }
+            None { println(9208) }
+        }
+    }
+    println(collide.len())
+    var collide_order: Int64 = 0
+    position = 1
+    scan entry over collide {
+        collide_order = collide_order + position * (entry.0.code as Int64)
+            + (entry.0.label.len() as Int64)
+        position = position + 1
+    }
+    println(collide_order)
+    var collide_get: Int64 = 0
+    scan i over 0..800 {
+        val probe = Collide { code: i, label: "probe".to_string() }
+        pick collide.get(ref probe) {
+            Some(value) { collide_get = collide_get + (value as Int64) }
+            None {}
+        }
+    }
+    println(collide_get)
+
+    // Owned String keys/values and closure values move
+    // bitwise through compaction: no clone, no drop; remove
+    // drops the key directly and moves the value out; the
+    // remaining live entries drop exactly once at scope exit
+    // and holes are skipped.
+    var words = Map[String, Vec[String]].default()
+    scan i over 0..3000 {
+        val word_old = words.insert(f"k{i}", vec[f"v{i}", f"w{i}"])
+        pick word_old {
+            Some(old) { println(old.len()) }
+            None {}
+        }
+    }
+    scan i over 0..2000 {
+        val key = f"k{i}"
+        val word_removed = words.remove(ref key)
+        pick word_removed {
+            Some(value) {
+                if value.len() != 2 {
+                    println(9209)
+                }
+            }
+            None { println(9210) }
+        }
+    }
+    println(words.len())
+    var word_chars: Int64 = 0
+    scan entry over words {
+        word_chars = word_chars + (entry.0.len() as Int64)
+            + (entry.1.len() as Int64)
+    }
+    println(word_chars)
+    val kept = "k2999".to_string()
+    println(words.contains(ref kept))
+    val gone = "k0".to_string()
+    println(words.contains(ref gone))
+
+    var callbacks = Map[Int32, fn(Int32) -> Int32].default()
+    scan i over 0..2000 {
+        val base = i
+        val callback_old = callbacks.insert(i, move |x: Int32| x + base)
+        pick callback_old {
+            Some(old) { println(old(0)) }
+            None {}
+        }
+    }
+    scan i over 0..1500 {
+        val callback_removed = callbacks.remove(ref i)
+        pick callback_removed {
+            Some(f) {
+                if f(1) != i + 1 {
+                    println(9211)
+                }
+            }
+            None { println(9212) }
+        }
+    }
+    println(callbacks.len())
+    var callback_sum: Int64 = 0
+    scan i over 1500..2000 {
+        pick callbacks.get(ref i) {
+            Some(f) { callback_sum = callback_sum + (f(10) as Int64) }
+            None { println(9224) }
+        }
+    }
+    println(callback_sum)
+
+    // Set[String] front churn: insert/remove cycles crossing
+    // the threshold repeatedly at a small live size after a
+    // large peak (shrink keeps the cycle O(live)).
+    var tags = Set[String].default()
+    scan i over 0..4000 {
+        if tags.insert(f"t{i}") == false {
+            println(9213)
+        }
+    }
+    scan i over 0..3900 {
+        val key = f"t{i}"
+        if tags.remove(ref key) == false {
+            println(9214)
+        }
+    }
+    println(tags.len())
+    scan round over 0..50 {
+        scan i over 0..100 {
+            if tags.insert(f"r{round}-{i}") == false {
+                println(9215)
+            }
+        }
+        scan i over 0..100 {
+            val key = f"r{round}-{i}"
+            if tags.remove(ref key) == false {
+                println(9216)
+            }
+        }
+    }
+    println(tags.len())
+    var tag_chars: Int64 = 0
+    scan tag over tags {
+        tag_chars = tag_chars + (tag.len() as Int64)
+    }
+    println(tag_chars)
+
+    // Zero-size key/value/element: the hole marker lives in
+    // the trailing stored hash, never in the dummy slot.
+    var empty_key = Map[Empty, Int32].default()
+    pick empty_key.insert(Empty {}, 11) {
+        Some(old) { println(old) }
+        None {}
+    }
+    pick empty_key.insert(Empty {}, 22) {
+        Some(old) { println(old) }
+        None { println(9217) }
+    }
+    println(empty_key.len())
+    val empty_probe = Empty {}
+    pick empty_key.remove(ref empty_probe) {
+        Some(value) { println(value) }
+        None { println(9218) }
+    }
+    println(empty_key.len())
+    println(empty_key.is_empty())
+    pick empty_key.insert(Empty {}, 33) {
+        Some(old) { println(old) }
+        None {}
+    }
+    scan entry over empty_key {
+        println(entry.1)
+    }
+    var empty_value = Map[Int32, Empty].default()
+    scan i over 0..100 {
+        val inserted = empty_value.insert(i, Empty {})
+        pick inserted {
+            Some(_) { println(9219) }
+            None {}
+        }
+    }
+    scan i over 0..90 {
+        val removed = empty_value.remove(ref i)
+        pick removed {
+            Some(_) {}
+            None { println(9220) }
+        }
+    }
+    println(empty_value.len())
+    var empty_set = Set[Empty].default()
+    println(empty_set.insert(Empty {}))
+    println(empty_set.insert(Empty {}))
+    println(empty_set.remove(ref empty_probe))
+    println(empty_set.len())
+    println(empty_set.insert(Empty {}))
+    println(empty_set.len())
+
+    // Empty after removing everything: used compacts to 0,
+    // reinsertion starts a fresh insertion order.
+    var churn = Map[Int32, Int32].default()
+    scan round over 0..20 {
+        scan i over 0..500 {
+            pick churn.insert(i, i + round) {
+                Some(old) { println(old) }
+                None {}
+            }
+        }
+        scan i over 0..500 {
+            pick churn.remove(ref i) {
+                Some(_) {}
+                None { println(9221) }
+            }
+        }
+        if churn.len() != 0 {
+            println(9222)
+        }
+        if churn.is_empty() == false {
+            println(9223)
+        }
+    }
+    println(churn.len())
+
+    // Hashed headers inside a fixed array and a recursive
+    // shape: compaction in an element, nested drop exact.
+    var pair: Array[Map[Int32, Int32], 2] =
+        [Map[Int32, Int32].default(), Map[Int32, Int32].default()]
+    scan i over 0..100 {
+        val _ = pair[0].insert(i, i + 1)
+        val _ = pair[1].insert(i, i + 2)
+    }
+    scan i over 0..90 {
+        pick pair[0].remove(ref i) {
+            Some(_) {}
+            None { println(9225) }
+        }
+    }
+    println(pair[0].len())
+    println(pair[1].len())
+    var pair_sum: Int64 = 0
+    scan entry over pair[0] {
+        pair_sum = pair_sum + (entry.1 as Int64)
+    }
+    println(pair_sum)
+    var graph = Graph {
+        tables: [Map[Int32, Graph].default()],
+        value: 5
+    }
+    scan i over 0..50 {
+        val leaf = Graph {
+            tables: [Map[Int32, Graph].default()],
+            value: i
+        }
+        val graph_old = graph.tables[0].insert(i, leaf)
+        pick graph_old {
+            Some(_) { println(9226) }
+            None {}
+        }
+    }
+    scan i over 0..40 {
+        val graph_removed = graph.tables[0].remove(ref i)
+        pick graph_removed {
+            Some(leaf) {
+                if leaf.value != i {
+                    println(9227)
+                }
+            }
+            None { println(9228) }
+        }
+    }
+    println(graph.tables[0].len())
+    println(graph.value)
+    var graph_sum: Int64 = 0
+    scan entry over graph.tables[0] {
+        graph_sum = graph_sum + (entry.1.value as Int64)
+    }
+    println(graph_sum)
+
+    pick churn.insert(7, 70) {
+        Some(old) { println(old) }
+        None {}
+    }
+    scan entry over churn {
+        println(entry.0)
+        println(entry.1)
+    }
+    return 0
+}

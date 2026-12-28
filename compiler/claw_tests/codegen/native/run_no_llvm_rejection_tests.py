@@ -41,7 +41,7 @@ FRONTEND_ONLY_HELP = (
     "rebuild Claw with LLVM SDK 23.1.3 (the CMake default, "
     "via CLAW_LLVM_CONFIG) to use the only backend, "
     "'llvm-direct-lld' (no external clang); "
-    "check/fmt/doc and hir/mir/lir inspection still work "
+    "check/fmt/doc and ast/hir/mir/lir inspection still work "
     "in this frontend-only build"
 )
 def run(argv: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -156,7 +156,7 @@ def main() -> int:
     assert result.returncode == 1 and result.stdout == "", (
         f"frontend-only claw llvm must fail on stderr only: {result!r}")
     for needle in ("'claw llvm' is unavailable", "frontend-only",
-                   "hir/mir/lir"):
+                   "ast/hir/mir/lir"):
         assert needle in result.stderr, (
             f"frontend-only claw llvm diagnostic does not pin "
             f"{needle!r}: {result.stderr}")

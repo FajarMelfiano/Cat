@@ -1,16 +1,16 @@
 # borrowing
 
-Pinjaman `ref` (baca) dan `ref mut` (tulis, tembus ke pemilik),
-termasuk pinjaman field. Tidak ada sintaks lifetime yang ditulis
-pemakai; compiler yang memeriksa pinjaman tidak hidup lebih lama
-dari pemiliknya, dan pesan error tidak membahas lifetime.
-Diadaptasi dari fixture native `revise_ref_scalar_borrow.cat` dan
+`ref` (read) and `ref mut` (write, through to the owner) borrows,
+including field borrows. There is no lifetime syntax written by the
+user; the compiler checks that a borrow does not live longer than
+its owner, and error messages never discuss lifetimes.
+Adapted from the native fixtures `revise_ref_scalar_borrow.cat` and
 `revise_ref_mut_scalar_write_through.cat`.
 
-Compile+run dari root repo:
+Compile+run from the repository root:
 `claw build src/examples/borrowing/main.cat /tmp/borrowing && /tmp/borrowing`
 
-Output diharapkan (dijaga exact oleh ctest `public-examples-default`):
+Expected output (kept exact by the `public-examples-default` ctest):
 
 ```text
 41

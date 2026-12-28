@@ -1,3 +1,3 @@
 # compiler/claw_ir/mir/builder
 
-Staged penanda: builder MIR (MIR) saat ini di compiler/claw_ir/mir/mir_*.cpp.
+Staged marker: the MIR builder currently lives in compiler/claw_ir/mir/mir_*.cpp.

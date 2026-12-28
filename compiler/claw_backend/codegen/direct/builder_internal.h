@@ -39,6 +39,9 @@ struct ModuleBuilder {
     std::unique_ptr<llvm::Module> module;
     llvm::StructType* slice_type = nullptr;
     llvm::StructType* buffer_type = nullptr;
+    // Set/Map hashed header {ptr, live, cap, used, first_live}
+    // (dense berlubang, i48; runtime_smq.cpp owns the layout).
+    llvm::StructType* hashed_buffer_type = nullptr;
     std::unordered_map<std::string, llvm::Function*> functions_by_symbol;
     std::unordered_map<std::string, llvm::GlobalVariable*> statics_by_symbol;
     // One atomic taken-flag per static Pool, keyed by the static's
@@ -58,12 +61,13 @@ struct ModuleBuilder {
     std::unordered_map<std::string, llvm::Function*> arena_drop_functions;
     std::unordered_map<std::string, llvm::Function*> anchor_drop_functions;
     std::unordered_map<std::string, llvm::Function*> vec_drop_functions;
-    // Set/Map buffers: same reverse-order element drop as Vec
-    // over the dense insertion-order slots, but slots carry
-    // the trailing stored hash, so the stride is
-    // direct_hash_slot_stride, not the element stride. The
-    // hybrid index behind the dense slots holds no owned
-    // values and is freed with the one allocation.
+    // Set/Map buffers: reverse live-order element drop over
+    // the dense berlubang insertion-order slots (holes
+    // skipped, i48), slots carry the trailing stored hash /
+    // hole marker, so the stride is direct_hash_slot_stride,
+    // not the element stride. The hybrid index behind the
+    // dense slots holds no owned values and is freed with the
+    // one allocation.
     std::unordered_map<std::string, llvm::Function*> hashed_drop_functions;
     std::vector<std::pair<DropGlueKind, std::string>> drop_function_queue;
 

@@ -1,6 +1,6 @@
 # Frontend Safety Status
 
-> Catatan keselamatan frontend; status implementasi keseluruhan di [STATUS.md](STATUS.md). Verifikasi historis di dokumen ini sebagian dari era MSYS2; jalur runner dan catatan di bawah sudah disamakan dengan tree saat ini (Linux-first, Windows CI parkir nonaktif).
+> Frontend safety notes; overall implementation status is in [STATUS.md](STATUS.md). The historical verification in this document is partly from the MSYS2 era; runner paths and the notes below have been aligned with the current tree (Linux-first, Windows CI parked disabled).
 
 ## Current Safety Coverage
 

@@ -1,3 +1,3 @@
 # stdlib/prelude
 
-Staged: `prelude.cat` ditulis dalam Cat sebagai bagian stdlib prasyarat 0.4 self-hosting (keputusan desain teratifikasi, 23 Des 2026). Belum ada file .cat pura-pura.
+Staged: `prelude.cat` will be written in Cat as part of the standard library that is the 0.4 prerequisite for self-hosting (ratified design decision, 2026-12-23). There is no pretend .cat file yet.

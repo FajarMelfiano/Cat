@@ -91,7 +91,7 @@ void printFrontendOnlyLlvmRejection() {
                  "inspection uses the direct builder\n"
               << (color ? "\033[36m = help:\033[0m " : " = help: ")
               << "rebuild Claw with LLVM SDK 23.1.3 (the CMake default, "
-                 "via CLAW_LLVM_CONFIG); check/fmt/doc and hir/mir/lir "
+                 "via CLAW_LLVM_CONFIG); check/fmt/doc and ast/hir/mir/lir "
                  "inspection still work in this frontend-only build\n";
 }
 
@@ -99,7 +99,7 @@ void printFrontendOnlyBuildRejection() {
     // Frontend-only (CLAW_WITHOUT_LLVM=ON) variant: no native backend
     // is included, so build/run are rejected early and honestly,
     // before progress or semantic analysis. Check, fmt, doc and
-    // hir/mir/lir inspection keep working in this build.
+    // ast/hir/mir/lir inspection keep working in this build.
     const bool color = diagnosticColorEnabled();
     std::cerr << (color ? "\033[1;31merror:\033[0m " : "error: ")
               << "native backend 'llvm-direct-lld"
@@ -110,7 +110,7 @@ void printFrontendOnlyBuildRejection() {
               << "rebuild Claw with LLVM SDK 23.1.3 (the CMake default, "
                  "via CLAW_LLVM_CONFIG) to use the only backend, "
                  "'llvm-direct-lld' (no external clang); "
-                 "check/fmt/doc and hir/mir/lir inspection still work "
+                 "check/fmt/doc and ast/hir/mir/lir inspection still work "
                  "in this frontend-only build\n";
 }
 

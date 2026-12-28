@@ -1,13 +1,13 @@
 # ownership
 
-Kepemilikan `String`: satu pemilik, pindah saat diteruskan/dikembalikan,
-`clone()` untuk salinan mandiri, `Str` sebagai view pinjaman.
-Diadaptasi dari fixture native `revise_string_owner.cat`.
+`String` ownership: one owner, moved when passed/returned,
+`clone()` for an independent copy, `Str` as a borrowed view.
+Adapted from the native fixture `revise_string_owner.cat`.
 
-Compile+run dari root repo:
+Compile+run from the repository root:
 `claw build src/examples/ownership/main.cat /tmp/ownership && /tmp/ownership`
 
-Output diharapkan (dijaga exact oleh ctest `public-examples-default`):
+Expected output (kept exact by the `public-examples-default` ctest):
 
 ```text
 static literal

@@ -114,9 +114,11 @@ enum class DirectTypeKind {
     Array,
     Span,
     Vec,
-    // Owned heap buffer {ptr, len, cap} like Vec: Set[T] stores
-    // T elements, Map[K, V] stores Tuple[K, V] pairs, Queue[T]
-    // stores T elements, all in insertion order.
+    // Set/Map: owned hashed header {ptr, live, cap, used,
+    // first_live} over dense berlubang slots (i48); Set[T]
+    // stores T elements, Map[K, V] stores Tuple[K, V] pairs.
+    // Queue[T]: owned heap buffer {ptr, len, cap} like Vec.
+    // All in insertion order.
     Set,
     Map,
     Queue,
@@ -240,20 +242,26 @@ inline std::size_t direct_slot_stride(const DirectTypeInfo& info) {
     return direct_is_zero_size(info) ? std::size_t{1} : info.size_bytes;
 }
 
-// Set/Map slot layout (2026-12-24, hybrid index i46): the
-// element/pair sits at offset 0 exactly as in a Vec slot, in
-// first-insertion order, and the key's UInt64 hash -- computed
-// once from the incoming key at insertion -- is stored in the
-// trailing eight bytes, so search filters on the stored hash
-// and never recomputes a stored key's hash (a hand-written
-// Hash runs once per operation, on the probe or incoming key
-// only). Behind the dense slots, in the same allocation, the
-// runtime keeps an open-addressing index of 2*cap tagged
-// entries naming dense indices (runtime_smq.cpp); scan, drop
-// glue, and iteration read only the dense slots, so insertion
-// order and reverse-order drop are untouched by the index.
-// The hash offset rounds the element size up to eight; the
-// stride rounds offset + 8 up to the slot alignment (at least
+// Set/Map slot layout (2026-12-24, hybrid index i46; dense
+// berlubang i48): the element/pair sits at offset 0 exactly
+// as in a Vec slot, in first-insertion order, and the key's
+// UInt64 hash -- computed once from the incoming key at
+// insertion, sign bit forced -- is stored in the trailing
+// eight bytes, so search filters on the stored hash and
+// never recomputes a stored key's hash (a hand-written Hash
+// runs once per operation, on the probe or incoming key
+// only). The forced sign bit doubles as the live marker: a
+// removed slot is a hole whose trailing hash is 0, and scan
+// and drop glue skip holes (runtime_smq.cpp owns the header
+// {ptr, live, cap, used, first_live}, the holes > live
+// compaction threshold, and the amortized argument). Behind
+// the dense slots, in the same allocation, the runtime
+// keeps an open-addressing index of 2*cap tagged entries
+// naming live dense indices; scan, drop glue, and iteration
+// read only the dense slots, so insertion order and reverse
+// live-order drop are untouched by the index. The hash
+// offset rounds the element size up to eight; the stride
+// rounds offset + 8 up to the slot alignment (at least
 // eight), so every slot keeps the element alignment and the
 // hash stays eight-aligned. Queue slots keep the plain
 // direct_slot_stride: no key, no hash, no index. Admission,

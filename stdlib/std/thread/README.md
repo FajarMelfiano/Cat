@@ -1,3 +1,3 @@
 # stdlib/std/thread
 
-Staged: stdlib ditulis dengan Cat itu sendiri sebagai prasyarat 0.4 self-hosting (keputusan desain teratifikasi, 23 Des 2026; menggantikan staging 18 Des). Belum ada implementasi; jangan mengarang API di sini.
+Staged: the standard library will be written in Cat itself as the 0.4 prerequisite for self-hosting (ratified design decision, 2026-12-23; replacing the 2026-12-18 staging). There is no implementation yet; do not invent an API here.

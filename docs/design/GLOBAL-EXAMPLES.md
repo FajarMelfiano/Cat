@@ -1,12 +1,12 @@
-# Contoh migrasi global G3–G8
+# G3–G8 global migration examples
 
-Dokumen pendamping [PRD](prd/PRD.md) ini memperlihatkan penggantian sintaks, bukan penerimaan compiler atau pengganti seluruh bab historis. Sumber kewajiban tetap [PRD-CHANGES §2–3](prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd). Arsip `docs/design/archive/` tidak diubah dan tidak digunakan sebagai contoh aktif. Fence `cat proposal` diperiksa validator leksikal, tetapi tidak dikompilasi oleh doc-test.
+This companion document to the [PRD](prd/PRD.md) shows syntax replacements, not compiler acceptance or a replacement for whole historical chapters. The obligation source remains [PRD-CHANGES sections 2–3](prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd). The `docs/design/archive/` archive is not changed and is not used as an active example. `cat proposal` fences are checked by the lexical validator but are not compiled by the doc tests.
 
-## Config — shape/choice dan identitas
+## Config — shape/choice and identity
 
-> **Superseded sebagian (19 Des 2026):** contoh `r1 is r2` di bawah memakai arti identitas `ref` lama. PRD §22 butir 9 menetapkan `is` hanya menguji varian `choice`; contoh ini dipertahankan sebagai arsip migrasi dan tidak ditulis ulang — acuan berlaku [PRD §21–22](prd/PRD.md#21-arena-final-arenat-dan-idt).
+> **Partly superseded (2026-12-19):** the `r1 is r2` example below uses the old `ref` identity meaning. PRD section 22 point 9 establishes that `is` only tests a `choice` variant; this example is preserved as a migration archive and is not rewritten — the reference in force is [PRD sections 21–22](prd/PRD.md#21-arena-final-arenat-dan-idt).
 
-[PRD §1](prd/PRD.md#1-konstruksi-shape-dan-named-arguments) sudah menampilkan `Config.new` yang mengembalikan `Result` serta literal `Config { ... }` dalam modul pendefinisi. Pengganti contoh identitas historis §22 berikut memakai constructor yang sama, bukan menganggap hasil `Result` langsung sebagai `Config`. Kontrak `Equal` dan matriks error identitas tetap bukan bagian pembuktian sintaks ini.
+[PRD section 1](prd/PRD.md#1-konstruksi-shape-dan-named-arguments) already shows `Config.new` returning a `Result` and the `Config { ... }` literal in the defining module. The replacement for the historical section 22 identity example below uses the same constructor, rather than treating a `Result` result directly as a `Config`. The `Equal` contract and the identity error matrix remain outside this syntax proof.
 
 ```cat proposal
 val a = try Config.new("localhost", 8080) else err { return Fail(err) }
@@ -18,9 +18,9 @@ val same = r1 is r2
 val different = r1 is r3
 ```
 
-## Buffer dan Circle — modul pendefinisi
+## Buffer and Circle — defining module
 
-Pengganti ekspresi constructor historis §14 mempertahankan field dan argumen posisional. Literal lokal di bawah sengaja tidak diganti menjadi pemanggilan `new` rekursif. Konstruktor koleksi historis diganti literal `vec[]` dengan tipe dari field `data`. Cuplikan ini tidak mengklaim seluruh metode/kontrak Buffer dan Circle sudah dimigrasikan atau diuji compiler.
+The replacement for the historical section 14 constructor expression preserves fields and positional arguments. The local literal below is deliberately not replaced with a recursive `new` call. The historical collection constructor is replaced with the `vec[]` literal typed from the `data` field. This snippet does not claim that every Buffer and Circle method/contract has been migrated or compiler-tested.
 
 ```cat proposal
 shape Buffer {
@@ -46,9 +46,9 @@ implements Circle {
 val circle = Circle.new(0.0, 0.0, 1.0)
 ```
 
-## Vector2 — pemanggilan dari contoh operator
+## Vector2 — call from the operator example
 
-Pengganti ekspresi historis §15 berikut mengasumsikan `Vector2.new(x, y)` tersedia dari modul tipe. Definisi tipe, implementasi `Add`/`Equal`/`Mul`, dan diagnostik operator tidak dibuktikan oleh cuplikan ini. Di implementasi `add`, hasil lama dengan field bernama diganti `Vector2.new(self.x + other.x, self.y + other.y)`; tidak menambah aturan operator.
+The replacement for the historical section 15 expression below assumes `Vector2.new(x, y)` is available from the type's module. The type definition, the `Add`/`Equal`/`Mul` implementations, and operator diagnostics are not proven by this snippet. In the `add` implementation, the old named-field result is replaced with `Vector2.new(self.x + other.x, self.y + other.y)`; it adds no operator rule.
 
 ```cat proposal
 implements Vector2 with Add[Vector2] {
@@ -61,11 +61,11 @@ val v2 = Vector2.new(3.0, 4.0)
 val v3 = v1 + v2
 ```
 
-## Node dan Cache — migrasi sintaks, bukan acceptance Arena
+## Node and Cache — syntax migration, not Arena acceptance
 
-> **Superseded (19–21 Des 2026):** pernyataan "Arena tetap eksperimental" dan bentuk `arena.alloc(...)` yang mengembalikan ref di bawah sudah digantikan kontrak final `Arena[T]`/`Id[T]` (PRD §21) dan revisi `Pool[T, N]` (PRD §22 butir 14), keduanya diterima dan terimplementasi di backend default. Contoh dipertahankan apa adanya sebagai arsip migrasi, bukan permukaan berlaku — acuan [PRD §21–22](prd/PRD.md#21-arena-final-arenat-dan-idt).
+> **Superseded (2026-12-19 to 2026-12-21):** the statement "Arena remains experimental" and the ref-returning `arena.alloc(...)` form below have been replaced by the final `Arena[T]`/`Id[T]` contract (PRD section 21) and the `Pool[T, N]` revision (PRD section 22 point 14), both accepted and implemented on the default backend. The example is preserved as-is as a migration archive, not the surface in force — reference [PRD sections 21–22](prd/PRD.md#21-arena-final-arenat-dan-idt).
 
-Pengganti panggilan historis §11 berikut hanya mendemonstrasikan argumen posisional. `Node.new` dan `Cache.new` diasumsikan disediakan modul pendefinisi. `Maybe[ref Node]` memakai `Some`/`None`; borrowed storage, lifetime, dan rekursi bukan klaim dukungan compiler. Arena tetap eksperimental, di luar gerbang v1; migrasi doubly linked/graph ke `vec` + indeks dan audit safety tetap residual terpisah. `Cache` memakai owned `String` sesuai PRD §12, bukan klaim historis bahwa `Str` adalah owned.
+The replacement for the historical section 11 calls below only demonstrates positional arguments. `Node.new` and `Cache.new` are assumed to be provided by the defining module. `Maybe[ref Node]` uses `Some`/`None`; borrowed storage, lifetimes, and recursion are not compiler-support claims. Arena remains experimental, outside the v1 gate; doubly-linked/graph migration to `vec` + indices and the safety audit remain separate residuals. `Cache` uses an owned `String` per PRD section 12, not the historical claim that `Str` is owned.
 
 ```cat proposal
 val n1 = arena.alloc(Node.new(1, None))
@@ -74,6 +74,6 @@ val n3 = arena.alloc(Node.new(3, Some(ref n2)))
 val cache = Cache.new(Anchor.new("hello".to_string()))
 ```
 
-## Batas bukti
+## Evidence boundaries
 
-Contoh di sini memperbaiki kekosongan artefak migrasi, bukan membuktikan semua konteks negatif/positif arsip sudah diganti. Validasi locality literal, resolusi constructor, kontrak, ownership, dan seluruh bab memerlukan bukti lanjutan. [Ledger](FEATURE-STATUS.md) mempertahankan sisa per artefak; tidak ada promosi label compiler atau penutupan G2.
+The examples here repair gaps in the migration artifacts; they do not prove that every negative/positive archive context has been replaced. Literal locality validation, constructor resolution, contracts, ownership, and whole chapters require further evidence. The [ledger](FEATURE-STATUS.md) preserves the remainder per artifact; there is no compiler-label promotion or G2 closure.

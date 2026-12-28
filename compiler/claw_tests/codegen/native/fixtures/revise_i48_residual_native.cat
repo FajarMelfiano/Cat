@@ -1,0 +1,391 @@
+// Integrasi48 residual: a guarded sibling stores by
+// assign wrapped in an aggregate literal (Vec/Map/
+// shape/Some/Anchor) into a slot whose old value is
+// wholly known harmless, through a Map/Arena slot
+// carrier and at direct places; a harmless element
+// pushed onto a partly-known Vec lands at its known
+// length index and that index (and a literal-index
+// element that survives an unknown push, and a
+// literal `replace` index) takes a sibling assign.
+// An annotated Anchor tuple payload is exact like the
+// inferred form. Exact debug and release; the
+// unknown-old-element and pop-before-call pairs stay
+// CAT0202 (bad fixtures).
+shape Bag {
+    f: fn() -> fn() -> Bool
+}
+
+shape Outer {
+    bag: Bag
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn assign_map_vec(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Map[Int32, Vec[fn() -> fn() -> Bool]] =
+        map { 1: vec[move || || false] }
+    val k = 1
+    pick makers.get_mut(ref k) {
+        Some(g) { g = vec[m] }
+        None { println(0) }
+    }
+    println(f())
+    pick makers.get(ref k) {
+        Some(g) { println(g[0]()()) }
+        None { println(0) }
+    }
+    return 0
+}
+
+fn assign_arena_vec(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Vec[fn() -> fn() -> Bool]] =
+        Arena[Vec[fn() -> fn() -> Bool]].new()
+    val id = arena.alloc(vec[move || || false])
+    pick arena.try_get_mut(id) {
+        Ok(g) { g = vec[m] }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    pick arena.try_get(id) {
+        Ok(g) { println(g[0]()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn assign_vec_vec(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[Vec[fn() -> fn() -> Bool]] =
+        vec[vec[move || || false]]
+    makers[0] = vec[m]
+    println(f())
+    println(makers[0][0]()())
+    return 0
+}
+
+fn assign_shape_field_vec(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var outer = Outer {
+        bag: Bag { f: move || || false },
+        fs: vec[move || || false]
+    }
+    outer.fs = vec[m]
+    println(f())
+    println(outer.fs[0]()())
+    return 0
+}
+
+fn assign_shape_value(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var outer = Outer {
+        bag: Bag { f: move || || false },
+        fs: vec[]
+    }
+    outer.bag = Bag { f: m }
+    println(f())
+    println(outer.bag.f()())
+    return 0
+}
+
+fn assign_map_value(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[Map[Int32, fn() -> fn() -> Bool]] =
+        vec[map { 1: move || || false }]
+    makers[0] = map { 1: m }
+    println(f())
+    val k = 1
+    pick makers[0].get(ref k) {
+        Some(g) { println(g()()) }
+        None { println(0) }
+    }
+    return 0
+}
+
+fn assign_some_value(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Map[Int32, Maybe[fn() -> fn() -> Bool]] =
+        map { 1: Some(move || || false) }
+    val k = 1
+    pick makers.get_mut(ref k) {
+        Some(g) { g = Some(m) }
+        None { println(0) }
+    }
+    println(f())
+    pick makers.get(ref k) {
+        Some(g) {
+            pick g {
+                Some(h) { println(h()()) }
+                None { println(0) }
+            }
+        }
+        None { println(0) }
+    }
+    return 0
+}
+
+fn assign_anchor_value(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[Anchor[fn() -> fn() -> Bool]] =
+        vec[Anchor.new(move || || false)]
+    makers[0] = Anchor.new(m)
+    println(f())
+    println(makers[0].get()()())
+    return 0
+}
+
+fn assign_push_onto_unknown(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[unknown]
+    makers.push(move || || false)
+    makers[1] = m
+    println(f())
+    println(makers[1]()())
+    return 0
+}
+
+fn assign_push_unknown_old(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] =
+        vec[move || || false]
+    makers.push(unknown)
+    makers[0] = m
+    println(f())
+    println(makers[0]()())
+    return 0
+}
+
+fn assign_replace_harmless(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] =
+        vec[unknown, move || || true]
+    val old = makers.replace(1, move || || false)
+    println(old()())
+    makers[1] = m
+    println(f())
+    println(makers[1]()())
+    return 0
+}
+
+fn assign_branch_join_push(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[unknown]
+    val flag = true
+    if flag {
+        makers.push(move || || false)
+    } else {
+        makers.push(move || || true)
+    }
+    makers[1] = m
+    println(f())
+    println(makers[1]()())
+    return 0
+}
+
+fn assign_recorded_place(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[Vec[fn() -> fn() -> Bool]] =
+        vec[vec[unknown]]
+    makers[0] = vec[move || || false]
+    makers[0] = vec[m]
+    println(f())
+    println(makers[0][0]()())
+    return 0
+}
+
+fn assign_push_vec_onto_unknown(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[Vec[fn() -> fn() -> Bool]] =
+        vec[vec[unknown]]
+    makers.push(vec[move || || false])
+    makers[1] = vec[m]
+    println(f())
+    println(makers[1][0]()())
+    return 0
+}
+
+fn assign_field_push_onto_unknown(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var outer = Outer {
+        bag: Bag { f: move || || false },
+        fs: vec[unknown]
+    }
+    outer.fs.push(move || || false)
+    outer.fs[1] = m
+    println(f())
+    println(outer.fs[1]()())
+    return 0
+}
+
+fn assign_move_container(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] =
+        vec[move || || false]
+    var makers2 = makers
+    makers2[0] = m
+    println(f())
+    println(makers2[0]()())
+    return 0
+}
+
+fn assign_harmless_binding_elem(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    val slot: fn() -> fn() -> Bool = move || || false
+    var makers: Vec[fn() -> fn() -> Bool] = vec[slot]
+    makers[0] = m
+    println(f())
+    println(makers[0]()())
+    return 0
+}
+
+fn assign_map_vec_inner(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Map[Int32, Vec[fn() -> fn() -> Bool]] =
+        map { 1: vec[move || || false] }
+    val k = 1
+    pick makers.get_mut(ref k) {
+        Some(g) { g[0] = m }
+        None { println(0) }
+    }
+    println(f())
+    pick makers.get(ref k) {
+        Some(g) { println(g[0]()()) }
+        None { println(0) }
+    }
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m1 = move || make_show(ref text)
+    val f1 = m1()
+    println(assign_map_vec((m1, f1)))
+
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(assign_arena_vec((m2, f2)))
+
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(assign_vec_vec((m3, f3)))
+
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    println(assign_shape_field_vec((m4, f4)))
+
+    text = "abcd".to_string()
+    val m5 = move || make_show(ref text)
+    val f5 = m5()
+    println(assign_shape_value((m5, f5)))
+
+    text = "abcd".to_string()
+    val m6 = move || make_show(ref text)
+    val f6 = m6()
+    println(assign_map_value((m6, f6)))
+
+    text = "abcd".to_string()
+    val m7 = move || make_show(ref text)
+    val f7 = m7()
+    println(assign_some_value((m7, f7)))
+
+    text = "abcd".to_string()
+    val m8 = move || make_show(ref text)
+    val f8 = m8()
+    println(assign_anchor_value((m8, f8)))
+
+    text = "abcd".to_string()
+    val m9 = move || make_show(ref text)
+    val f9 = m9()
+    println(assign_push_onto_unknown(
+        (m9, f9), move || || true))
+
+    text = "abcd".to_string()
+    val m10 = move || make_show(ref text)
+    val f10 = m10()
+    println(assign_push_unknown_old(
+        (m10, f10), move || || true))
+
+    text = "abcd".to_string()
+    val m11 = move || make_show(ref text)
+    val f11 = m11()
+    println(assign_replace_harmless(
+        (m11, f11), move || || true))
+
+    text = "abcd".to_string()
+    val m12 = move || make_show(ref text)
+    val f12 = m12()
+    println(assign_branch_join_push(
+        (m12, f12), move || || true))
+
+    text = "abcd".to_string()
+    val m13 = move || make_show(ref text)
+    val f13 = m13()
+    println(assign_recorded_place(
+        (m13, f13), move || || true))
+
+    text = "abcd".to_string()
+    val m14 = move || make_show(ref text)
+    val f14 = m14()
+    println(assign_push_vec_onto_unknown(
+        (m14, f14), move || || true))
+
+    text = "abcd".to_string()
+    val m15 = move || make_show(ref text)
+    val f15 = m15()
+    println(assign_field_push_onto_unknown(
+        (m15, f15), move || || true))
+
+    text = "abcd".to_string()
+    val m16 = move || make_show(ref text)
+    val f16 = m16()
+    println(assign_move_container((m16, f16)))
+
+    text = "abcd".to_string()
+    val m17 = move || make_show(ref text)
+    val f17 = m17()
+    println(assign_harmless_binding_elem((m17, f17)))
+
+    text = "abcd".to_string()
+    val m18 = move || make_show(ref text)
+    val f18 = m18()
+    println(assign_map_vec_inner((m18, f18)))
+
+    text = "abcd".to_string()
+    var pair: Anchor[(fn() -> Bool, Int32)] =
+        Anchor.new((move || text.as_str() == "abcd", 7))
+    println(pair.get().0())
+    println(pair.get().1)
+    return 0
+}

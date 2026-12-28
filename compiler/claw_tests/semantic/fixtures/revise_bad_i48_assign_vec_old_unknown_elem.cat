@@ -1,0 +1,24 @@
+// Integrasi48 residual: replacing a Vec slot whose
+// old Vec holds an unknown element beside a harmless
+// one with `vec[m]` drops the unknown element, so it
+// stays CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn probe(p: (fn() -> fn() -> Bool, fn() -> Bool),
+         unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[Vec[fn() -> fn() -> Bool]] =
+        vec[vec[move || || false, unknown]]
+    makers[0] = vec[m]
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    return probe((m, f), move || || true)
+}

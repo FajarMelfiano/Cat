@@ -1,27 +1,10 @@
-# spec/ownership — kontrak
+# spec/ownership — contract
 
-Kontrak ownership C@ (keputusan desain teratifikasi, 18 Des 2026). Dokumen ini penanda
-kontrak di pohon `spec/`; otoritas desain tetap
-[`docs/design/prd/PRD.md`](../../docs/design/prd/PRD.md) dan permukaan yang
-terimplementasi tetap [`SPEC.md`](../../spec/SPEC.md). Bila ketiganya berbeda,
-PRD menang untuk desain dan SPEC/status menang untuk keadaan hari ini.
+The C@ ownership contract (ratified design decision, 2026-12-18). This document is the contract marker in the `spec/` tree; design authority remains [`docs/design/prd/PRD.md`](../../docs/design/prd/PRD.md) and the implemented surface remains [`SPEC.md`](../../spec/SPEC.md). Where the three differ, the PRD wins for design and SPEC/status win for today's state.
 
-1. **Lifetime tidak muncul di permukaan.** Tidak ada parameter, anotasi,
-   atau sintaks lifetime yang ditulis pemakai. Compiler yang membuktikan
-   borrow tidak melebihi umur pemiliknya.
-2. **Lifetime tidak muncul di pesan error.** Diagnostik ownership/borrow
-   wajib menyebut masalah konkret dalam istilah program pemakai (nilai
-   sudah dipindah, borrow masih aktif saat mutasi, referensi ke nilai yang
-   akan hilang) dan menunjukkan cara yang benar memperbaikinya. Menyarankan
-   pemakai mengubah lifetime adalah pelanggaran kontrak, karena konsep itu
-   tidak tersedia untuk diubah.
-3. **Ownership tetap eksplisit.** Pemilik, move, `ref` vs `ref mut`
-   eksklusif, batas `scope`, dan `raw` auditable adalah permukaan bahasa;
-   yang dihilangkan hanya lifetime, bukan kepemilikan atau biaya.
-4. **Penolakan harus bisa ditindaklanjuti.** Setiap penolakan ownership
-   pada jalur yang didukung membawa span sumber dan, bila ada perbaikan
-   lokal yang jelas, petunjuk perbaikan itu. Penolakan tanpa jalan keluar
-   yang bisa dipahami pemakai adalah bug diagnostik, bukan gaya.
+1. **Lifetimes do not appear on the surface.** There are no lifetime parameters, annotations, or syntax written by the user. The compiler proves that a borrow does not outlive its owner.
+2. **Lifetimes do not appear in error messages.** Ownership/borrow diagnostics must name the concrete problem in terms of the user's own program (a value already moved, a borrow still active during mutation, a reference to a value that will disappear) and show the correct way to fix it. Suggesting that the user change a lifetime violates the contract, because that concept is not available to change.
+3. **Ownership stays explicit.** The owner, moves, exclusive `ref` vs `ref mut`, `scope` boundaries, and auditable `raw` are the language surface; only lifetimes are removed, not ownership or cost.
+4. **Rejections must be actionable.** Every ownership rejection on a supported path carries a source span and, where a clear local fix exists, a hint for that fix. A rejection with no way out that the user can understand is a diagnostic bug, not a style.
 
-Penjelasan untuk pemakai: [`docs/ownership/`](../../docs/ownership/README.md).
-Batas checker saat ini: [`docs/compiler/STATUS.md`](../../docs/compiler/STATUS.md).
+User-facing explanation: [`docs/ownership/`](../../docs/ownership/README.md). Current checker boundaries: [`docs/compiler/STATUS.md`](../../docs/compiler/STATUS.md).

@@ -1,3 +1,3 @@
 # compiler/claw_runtime/unwind
 
-Staged: belum ada unwinding.
+Staged: there is no unwinding yet.

@@ -172,3 +172,108 @@ sama): `check` 0,20–0,25 dtk, `llvm` 0,55–0,65 dtk,
 `build` 0,87–0,94 dtk, `build --release` 2,3–3,3 dtk —
 tidak regresi dari i46 (±0,79 dtk build di mesin lebih
 sepi); sisa release adalah pipeline opt LLVM.
+
+## i48: Set/Map dense berlubang + kompaksi ambang (28 Des 2026)
+
+Keputusan representasi Setya 28 Des 2026 menutup sisa
+kuadratik i47: slot dense urutan insertion sekarang
+berlubang. Header hashed `{ptr, live, cap, used,
+first_live}` (40 byte, layout frontend + admission sama;
+Vec/Queue/String tetap 24 byte), hash tersimpan slot hidup
+dipaksa bit tanda sebagai penanda hidup dan lubang
+menyimpan 0 (tanpa byte penanda tambahan, slot dummy
+zero-size tidak dipakai). `remove` menghapus entri indeks
+backward-shift (tanpa tombstone indeks), men-drop
+key/value langsung tepat sekali, meninggalkan lubang, dan
+memajukan `first_live` melewati awalan lubang (tiap slot
+dilewati sekali antar-kompaksi, ambil-pertama berulang
+tidak kuadratik). Kompaksi hanya saat lubang > hidup,
+dicek saat `remove` dan saat append menemukan
+`used == cap`: slot hidup pindah turun urutan insertion
+bitwise tanpa clone/drop, `used = live`, `first_live = 0`,
+kapasitas `cap > 4*live` menyusut ke pangkat dua terkecil
+`>= max(4, 2*live)` (gagal shrink mempertahankan alokasi
+lama, tetap benar), indeks dibangun ulang dari hash
+tersimpan. Invariant batas operasi lubang <= hidup, jadi
+scan/drop berjalan paling banyak ±2×live slot dan melewati
+lubang (drop urutan hidup terbalik). Insert selalu append
+di `used` (lubang tidak dipakai ulang), jadi insert ulang
+selalu di akhir. Mutasi selama iterasi tetap dilarang
+borrow checker, jadi kompaksi tidak teramati pinjaman
+scan/get/get_mut yang hidup dan tidak ada `ref` hidup
+melewati kompaksi.
+
+Klaim jujur: `remove` amortized O(1) untuk hash sehat;
+`remove` pemicu kompaksi O(n); hash konstan tulisan tangan
+tetap benar lewat `Equal` tetapi probe bisa O(n) per
+operasi. Antar-kompaksi lubang harus mengakumulasi melewati
+hidup, dan growth hanya saat `used == cap` dengan
+lubang <= hidup (hidup >= cap/2), jadi kompaksi, rebuild,
+shrink, dan growth semuanya amortized O(1) per
+insert/remove dan `cap` tetap O(live).
+
+Metode exact: binary sebelum = build release basis
+`1b03283e` (integrasi48 awal), sesudah = lane i48 di
+atasnya; workload `rt_map_rm_*` di `bench.py` (baru:
+front/mid/first/mixed 100 rb; lama back/even 100 rb dan
+front 30 rb dipertahankan), `build --release`, stdout
+sebelum/sesudah identik terverifikasi semua pola/skala.
+Mesin kontensi lane paralel (load ±3–9): angka sesudah =
+median/min 15 run selang-seling pada jendela lebih sepi
+(load ±2,8), angka sebelum kuadratik = satu run per
+pola/skala pada kontensi lebih berat (median 15 run tidak
+masuk akal untuk run puluhan detik), jadi rasio adalah
+orde besaran, bukan presisi; scaling sesudah yang dibaca
+untuk linearitas.
+
+| workload 100 rb | sebelum (1 run) | sesudah (median/min 15) | rasio orde |
+|---|---:|---:|---:|
+| Map insert+get (kontrol) | 0,0100 dtk median | 0,0096/0,0083 dtk | 1,0× (tanpa regresi) |
+| remove depan (slot pertama terus) | 61,53 dtk | 0,0140/0,0117 dtk | ±4.400× |
+| remove tengah (median keluar) | 51,88 dtk | 0,0160/0,0119 dtk | ±3.200× |
+| remove genap 50 rb + scan sisa | 14,96 dtk | 0,0116/0,0103 dtk | ±1.300× |
+| remove belakang (slot terakhir terus) | 0,0120 dtk median | 0,0141/0,0114 dtk | ±1,0× (sudah linear i47) |
+| ambil-pertama (scan+stop, remove) | 48,30 dtk | 0,0164/0,0138 dtk | ±2.900× |
+| campuran (4 ronde churn+scan) | 154,93 dtk | 0,0784/0,0450 dtk | ±2.000× |
+
+Scaling sesudah (min 15 run, ms; rasio per penggandaan
+mendekati 2× = linear), sebelum dalam kurung (detik,
+1 run kontensi, rasio jauh di atas 2× = kuadratik):
+
+| pola | 25 rb | 50 rb | 100 rb | rasio min sesudah |
+|---|---:|---:|---:|---|
+| depan | 3,5 (2,39) | 5,8 (7,48) | 11,7 (61,53) | 1,7× / 2,0× |
+| tengah | 3,2 (1,50) | 5,9 (5,19) | 10,7 (51,88) | 1,8× / 1,8× |
+| belakang | 3,3 | 5,2 | 10,9 | 1,6× / 2,1× |
+| campuran | 9,0 (8,90) | 18,9 (53,42) | 40,6 (154,93) | 2,1× / 2,1× |
+| genap | 3,4 (0,70) | 5,6 (4,12) | 9,9 (14,96) | 1,6× / 1,8× |
+| ambil-pertama | 4,2 (2,52) | 6,8 (10,47) | 15,1 (48,30) | 1,6× / 2,2× |
+
+Biaya binary/memori: exe release workload remove menyusut
+(depan/tengah 9.216 → 9.016/9.048 byte, genap 9.232 →
+9.128, belakang 9.232 → 9.032, ambil-pertama 9.168 →
+9.128, campuran 10.896 → 10.088; kode memmove/penurunan
+entri i47 hilang lebih besar dari kompaksi yang masuk);
+`rt_map100000` (insert+get saja) 8.088 → 8.440 byte
+(+352, jalur append menahan reserve/kompaksi/commit baru),
+hello tetap 6.104 byte. RSS puncak workload 100 rb sama
+pada granularitas halaman (7.480 KB depan/genap/insert+get
+sebelum dan sesudah; campuran sesudah 9.516 KB); header
+kontainer +16 byte di stack/field, alokasi dense+indeks
+tetap satu alokasi `cap*(stride+16)` dengan `cap` O(live)
+dan lubang <= hidup di batas operasi.
+
+Exactness: fixture `revise_smq_dense_holes_native.cat`
+(depan 9 rb/12 rb, ambil-pertama 1 rb, genap sampai
+lubang == hidup lalu melewati ambang, get_mut generik
+sesudah kompaksi, duplikat sesudah kompaksi, kluster hash
+konstan owned, `Map[String, Vec[String]]`, closure value,
+`Set[String]` churn sesudah peak/shrink, zero-size
+key/value/elemen, churn kosong, `Array[Map]` dan shape
+rekursif `Array[Map[Int32, Graph], 1]`) dan workspace
+(shared manual Hash/Equal, drain depan 3 rb/4 rb) exact
+debug+release; fuzz model naif `run_smq_dense_fuzz_tests.py`
+3 seed × 20 rb operasi campuran Map+Set exact debug+release
+terhadap `OrderedDict` Python; fixture masuk subset
+sanitizer default-matrix (ASan/UBSan/LSan exact, stderr
+kosong).

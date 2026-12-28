@@ -29,6 +29,9 @@ struct RuntimeIr {
     llvm::PointerType* ptrTy;
     llvm::StructType* sliceTy;  // {ptr, i64}
     llvm::StructType* bufferTy; // {ptr, i64, i64}
+    // Set/Map hashed header {ptr, live, cap, used, first_live}
+    // (dense berlubang, i48; runtime_smq.cpp owns the layout).
+    llvm::StructType* hashedBufferTy;
     llvm::StructType* arenaTy;  // {ptr blocks, i64 len, cap, generation, tag, stride, alignment, block_slots}
 
     llvm::Function* mallocFn;
@@ -78,8 +81,9 @@ void addPrintDefinitions(RuntimeIr& rt);
 void addShowDefinitions(RuntimeIr& rt);
 void addMemoryDefinitions(RuntimeIr& rt);
 void addVecDefinitions(RuntimeIr& rt);
-// Set/Map hybrid hash index behind the dense insertion-order
-// buffer (runtime_smq.cpp): smq.reserve/reindex/index_insert/remove_at.
+// Set/Map hybrid hash index behind the dense berlubang
+// insertion-order buffer (runtime_smq.cpp):
+// smq.reserve/commit/reindex/index_insert/remove_at.
 void addSmqDefinitions(RuntimeIr& rt);
 void addStringDefinitions(RuntimeIr& rt);
 // claw.runtime.stack_guard.install(): SIGSEGV handler on an
