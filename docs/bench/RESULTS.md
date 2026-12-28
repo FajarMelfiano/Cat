@@ -1,8 +1,8 @@
 # Benchmark compile + runtime Claw — basis i44/i45-perf
 
-Goal Setya (28 Des 2026): efisiensi compile time + kecepatan runtime diuji keras
-saat bahasa siap; Koda boleh menguji. Ini baseline terukur pertama; tidak ada
-safety/semantik yang dikorbankan untuk angka.
+Tujuan efisiensi (28 Des 2026): compile time + kecepatan runtime diuji
+keras saat bahasa siap, termasuk pengujian independen. Ini baseline
+terukur pertama; tidak ada safety/semantik yang dikorbankan untuk angka.
 
 - Basis ukur: `2a5bc9af` (lane i45-perf di atas integrasi44 `23892fa9`), binary
   `cat-i45-perf-wt/build-i45/claw`. Union integrasi45 dibangun di atas
@@ -78,11 +78,11 @@ Temuan runtime:
   sebelum itu, larang regresi >10% per skala.
 - Startup ≤5 ms, exe hello ≤16 KB.
 
-## Rekomendasi task Koda (sesudah basis siap, materi publik saja)
+## Pengujian independen lanjutan (sesudah basis siap, materi publik saja)
 
-Koda menguji keras secara independen: (1) reproduksi harness ini di mesin
+Pengujian independen berikutnya: (1) reproduksi harness ini di mesin
 bersih dan laporkan deviasi; (2) workload adversarial compile sendiri
 (kedalaman, lebar generik, rantai contract) mencari bentuk superlinear lain
 di backend; (3) runtime koleksi skala 1 jt (Map/Set/Queue/Arena/Pool) +
 string/closure campuran; (4) bandingkan Rust/C++ setara dengan metodologi
-yang sama. Yujin memvalidasi mandiri setiap klaim Koda sebelum dipakai.
+yang sama. Setiap klaim eksternal divalidasi mandiri sebelum dipakai.

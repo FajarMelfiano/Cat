@@ -2,8 +2,9 @@
 
 Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. Changelog mendokumentasikan implementasi dan validasi yang terjadi; dokumen desain kanonis tetap berada di [`docs/design/`](../design/).
 
-Indeks ini digenerate dari nama berkas (425 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
+Indeks ini digenerate dari nama berkas (426 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
+- [`2026-12-28-docs-publik-nada-manusia.md`](./2026-12-28-docs-publik-nada-manusia.md) — Docs publik: CONTRIBUTING fokus manusia, disclosure AI proporsional — 28 Des 2026
 - [`2026-12-28-strip-release.md`](./2026-12-28-strip-release.md) — Strip release aktif: `--strip-all` + `.comment` dibuang in-process — 28 Des 2026
 - [`2026-12-28-integrasi45-tiga-lane.md`](./2026-12-28-integrasi45-tiga-lane.md) — Batch integrasi 45: tiga lane di atas integrasi 44 terkoreksi — 28 Des 2026
 - [`2026-12-28-integrasi45-perf-reject.md`](./2026-12-28-integrasi45-perf-reject.md) — Integrasi45 lane perf/false-reject — 28 Des 2026
