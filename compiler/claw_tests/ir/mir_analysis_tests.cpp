@@ -5,7 +5,8 @@
 // AST pass cannot always see. The shell suite
 // (run_mir_check_tests.sh) covers real programs through
 // `claw mir-check` and the pipeline gate. Borrow-conflict tests
-// live in mir_borrow_analysis_tests.cpp.
+// live in mir_borrow_analysis_tests.cpp and the two
+// mir_*_provenance_tests.cpp suites.
 
 #include "mir_analysis_test_helpers.h"
 

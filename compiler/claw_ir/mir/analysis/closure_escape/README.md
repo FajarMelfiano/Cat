@@ -1,98 +1,93 @@
 # compiler/claw_ir/mir/analysis/closure_escape
 
-Ringkasan param-escape closure pinjam di atas program MIR utuh
-(`mir_closure_escape.{h,cpp}`, 24 Des 2026): tipe `fn(A) -> R`
-tidak membedakan tangkapan pinjam/milik, jadi apakah closure
-tangkap-pinjam yang diteruskan ke parameter lolos dari owner-nya
-bergantung pada pemakaian parameter itu di callee. Analisis ini
-menghitung ringkasan per parameter **per instansiasi** sebagai
-fixpoint atas instansiasi yang terjangkau — fungsi bebas, method
-(receiver adalah parameter 0), template generik pada argumen tipe
-yang diberikan call site terjangkau (parameter tipe bisa
-terinstansiasi tipe closure, jadi semua parameter diringkas),
-method generic-impl pada substitusi yang di-unify receiver-nya,
-badan closure ter-outline di bawah substitusi pembuatnya, dan
-fungsi `share` lintas modul yang teresolusi lewat simbol callee
-berkualifikasi modul — lalu melaporkan setiap kreasi
-`Closure.create` bertangkapan yang nilai turunannya lolos di
-instansiasi pembuatnya mana pun (satu temuan per situs kreasi).
+Param-escape summary for borrow closures over the whole MIR program
+(`mir_closure_escape.{h,cpp}`, 2026-12-24): the type `fn(A) -> R`
+does not distinguish borrow captures from owned captures, so whether a
+borrow-capture closure passed to a parameter escapes its owner depends
+on how that parameter is used in the callee. This analysis computes a
+per-parameter summary **per instantiation** as a fixpoint over the
+reachable instantiations — free functions, methods (the receiver is
+parameter 0), generic templates at the type arguments given by
+reachable call sites (a type parameter can be instantiated with a
+closure type, so every parameter is summarized), generic-impl methods
+under the substitution unified from their receiver, outlined closure
+bodies under their creator's substitution, and cross-module `share`
+functions resolved through the module-qualified callee symbol — then
+reports every capturing `Closure.create` whose derived value escapes
+in any instantiation of its creator (one finding per creation site).
 
-Sensitif-instansiasi adalah yang menutup dispatch bound-contract:
+Instantiation sensitivity is what closes bound-contract dispatch:
 `run_bound[T](v: ref mut T, f) with T: Runner { return v.run(f) }`
-tidak menyebut implementasi di badan template, tetapi instansiasi
-`run_bound[Stash]` memilih implementasi penyimpan dan
-`run_bound[Caller]` yang hanya memanggil, dalam program yang
-sama. Dispatch bound yang belum teresolusi (`Generic.method`
-tanpa callee) diresolusi per instansiasi dengan resolusi receiver
-monomorphization sendiri — kandidat method dari base tail
-receiver + member + identitas kontrak + arity, simbol
-berkualifikasi modul persis lebih dulu, kandidat tunggal selain itu, substitusi
-generic-impl di-unify dari pola `self` — jadi ringkasan menilai
-implementasi yang sama dengan yang akan diinstansiasi
-monomorphization, termasuk lintas modul/`share`, generik
-bersarang, kontrak generik, dan kreasi di dalam template.
-Identitas kontrak adalah modul pendefinisinya
-(`src.lib::Runner`) yang dibawa MIR/LIR dari sema, bukan ejaan
-di modul pemakai: alias impor (`Runner as Handler`) di sisi
-bound maupun implementasi adalah kontrak yang sama, dan
-kontrak berejaan sama dari modul lain adalah kontrak berbeda.
+names no implementation in the template body, but the instantiation
+`run_bound[Stash]` selects the storing implementation and
+`run_bound[Caller]` the call-only one, in the same program. An
+unresolved bound dispatch (`Generic.method` with no callee) is
+resolved per instantiation with monomorphization's own receiver
+resolution — method candidates from the receiver base tail + member +
+contract identity + arity, an exact module-qualified symbol first,
+otherwise a single candidate, the generic-impl substitution unified
+from the `self` pattern — so the summary judges the same
+implementation monomorphization will instantiate, including
+cross-module/`share`, nested generics, generic contracts, and
+creations inside templates. Contract identity is its defining module
+(`src.lib::Runner`) carried through MIR/LIR from sema, not the
+spelling in the using module: an import alias (`Runner as Handler`)
+on the bound side or the implementation side is the same contract,
+and a same-spelled contract from another module is a different
+contract.
 
-Klasifikasi pemakaian meniru bukti escape admission native
-(`admission_closure.cpp`) instruksi demi instruksi: nilai turunan
-boleh dipanggil, di-drop/discard, disimpan ke slot lokal, atau
-diteruskan ke parameter instansiasi yang terbukti tidak
-meloloskan; pemakaian lain adalah escape. Pelacakan nilai
-turunan flow-sensitive per literal (25 Des 2026): may-set di
-atas CFG, digenerate di instruksi kreasi (atau entry untuk
-ringkasan parameter), dipropagasi lewat initializer binding dan
-store slot lokal, dan di-kill saat slot direbind ke nilai yang
-bukan turunan. Dua literal yang berbagi satu slot berurutan —
-literal pinjam yang hanya dipanggil dan literal `move` yang
-disimpan, urutan mana pun — tidak saling meracuni atau saling
-meloloskan; merge cabang mengunion may-set (satu cabang yang
-mempertahankan literal pinjam membuktikan escape di store
-merge, dua cabang rebind ke `move` bersih), back-edge loop
-membawanya ke iterasi berikutnya, alias yang diambil sebelum
-rebind mempertahankan identitasnya sendiri, dan blok yang tidak
-terjangkau jalur CFG tidak dinilai. Sema menstamp provenance
-per-literal yang sama sebagai kategori Fn slot (View/Owned/
-Plain, di-join di merge), jadi push/index-assign/return langsung
-atas nilai hasil rebind adalah CAT0114 persis saat slot mungkin
-memegang literal pinjam, dan bukti LIR admission melacak flow
-yang sama (input phi dinilai per edge predecessor). Berjalan di gerbang MIR
-yang sama untuk `claw check` dan build, temuan definite-nya
-menjadi diagnostik `CAT0202` yang sama dengan admission,
-sehingga escape lewat parameter/method/generik/`share`/dispatch
-bound kini ditolak `check`, bukan hanya build. Admission tetap
-backstop-nya, termasuk bukti closure tidak dipanggil sesudah
-owner tangkapan drop — reachability yang tidak direstatement
-ringkasan ini.
+Use classification mirrors the native admission escape proof
+(`admission_closure.cpp`) instruction by instruction: a derived value
+may be called, dropped/discarded, stored into a local slot, or
+forwarded to a parameter of an instantiation proven not to let it
+escape; any other use is an escape. Derived-value tracking is
+flow-sensitive per literal (2026-12-25): a may-set over the CFG,
+generated at the creation instruction (or at entry for a parameter
+summary), propagated through binding initializers and local slot
+stores, and killed when the slot is rebound to a non-derived value.
+Two literals sharing one slot in sequence — a borrow literal that is
+only called and a `move` literal that is stored, in either order — do
+not poison or release each other; a branch merge unions the may-set
+(one branch keeping the borrow literal proves an escape at the merge
+store, two branches rebinding to `move` are clean), a loop back-edge
+carries it to the next iteration, an alias taken before the rebind
+keeps its own identity, and blocks unreachable on CFG paths are not
+judged. Sema stamps the same per-literal provenance as the slot's Fn
+category (View/Owned/Plain, joined at merges), so a direct
+push/index-assign/return of a rebound value is CAT0114 exactly when
+the slot may hold a borrow literal, and the LIR admission proof tracks
+the same flow (phi inputs judged per predecessor edge). Running at the
+same MIR gate for `claw check` and build, its definite findings become
+the same `CAT0202` diagnostic as admission, so escape through a
+parameter/method/generic/`share`/bound dispatch is now rejected at
+`check`, not only at build. Admission remains the backstop, including
+the proof that a closure is not called after a capture owner drops —
+reachability this summary does not restate.
 
-Batas jujur: instansiasi hanya ditemukan dari kode terjangkau
-(fungsi biasa adalah root dipanggil atau tidak, seperti admission
-memvalidasi setiap fungsi yang diterima; template/method
-generic-impl/implementasi bound/badan ter-outline hanya lewat
-call terjangkau yang menginstansiasinya, meniru monomorphization
-membuang yang tak terinstansiasi sebelum admission). Dispatch
-bound yang tidak menyebut satu implementasi (receiver masih
-abstrak di fallback substitusi identitas, ambigu lintas modul,
-tanpa kandidat, atau receiver bukan instansiasi pola `self`
-kandidat tunggal) dinilai terhadap setiap implementasi yang
-mungkin terpilih: escape terbukti hanya bila semuanya menyimpan,
-dan satu kandidat call-only membuat ringkasan optimistis karena
-instansiasi bisa memilih yang itu. Kreasi di dalam kandidat
-summary-only tidak dilaporkan kecuali call terjangkau benar-benar
-memilihnya. Penemuan instansiasi generik dibatasi lebar jauh di
-atas program yang bisa dielaborasi (8192; escape terbukti tidak
-boleh terlolos hanya karena ratusan instansiasi mendahului yang
-berbahaya — terprobe di cap lama 256) dan kedalaman substitusi
-64, supaya rekursi polimorfik `poly[T]` -> `poly[Vec[T]]` tidak
-mengembang tanpa batas; forwarding melewati batas mana pun
-optimistis dan monomorphization menolak program itu bernama di
-build (cap-nya sendiri 128 instansiasi berbeda). Fixpoint
-parameter berbentuk worklist, jadi rantai forwarding sepanjang
-apa pun berbiaya satu evaluasi ulang per flip, bukan rescan per
-hop.
-Panggilan yang callee-nya tidak teresolusi di dalam program
-(builtin/foreign/print) adalah escape bagi argumen turunan, sama
-seperti admission.
+Honest limits: instantiations are found only from reachable code
+(ordinary functions are roots, called or not, as admission validates
+every accepted function; templates/generic-impl methods/bound
+implementations/outlined bodies only through a reachable call that
+instantiates them, mirroring monomorphization discarding the
+uninstantiated before admission). A bound dispatch that names no
+single implementation (receiver still abstract in the identity-
+substitution fallback, ambiguous across modules, no candidate, or a
+receiver that is not an instantiation of the single candidate's `self`
+pattern) is judged against every implementation that could be
+selected: an escape is proven only if all of them store, and one
+call-only candidate makes the summary optimistic because an
+instantiation could select that one. Creations inside a summary-only
+candidate are not reported unless a reachable call actually selects
+it. Generic instantiation discovery is capped in width far above
+programs that can be elaborated (8192; a proven escape must not slip
+through merely because hundreds of instantiations precede the
+dangerous one — probed at the old cap of 256) and in substitution
+depth at 64, so polymorphic recursion `poly[T]` -> `poly[Vec[T]]` does
+not expand without bound; forwarding past either cap is optimistic
+and monomorphization rejects that program by name at build (its own
+cap is 128 distinct instantiations). The parameter fixpoint is a
+worklist, so a forwarding chain of any length costs one re-evaluation
+per flip, not a rescan per hop.
+A call whose callee does not resolve inside the program
+(builtin/foreign/print) is an escape for a derived argument, exactly
+as in admission.

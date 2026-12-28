@@ -1,117 +1,117 @@
-# Perubahan PRD C@ — v0.1 sampai v1.0
+# C@ PRD changes — v0.1 to v1.0
 
-Dokumen ini adalah daftar kerja: bagian PRD mana yang diubah, apa isinya, kapan, dan bagaimana membuktikannya selesai. Dasar keputusan: *Paket Solusi C@ (final)*. Hal-hal setelah v1 ada di dokumen terpisah: *Roadmap C@ setelah v1*.
+This document is the work list: which PRD sections change, what they contain, when, and how completion is proven. Decision basis: *Paket Solusi C@ (final)*. Post-v1 items live in a separate document: *Roadmap C@ setelah v1*.
 
 ---
 
-## 1. Doc-test: bukti nyata bahwa PRD cocok dengan compiler
+## 1. Doc-tests: real evidence that the PRD matches the compiler
 
-**Cakupan PRD utama saat ini** (`docs/design/prd/PRD.md`):
+**Current main PRD coverage** (`docs/design/prd/PRD.md`):
 
-| Kategori fence | Jumlah | Perilaku |
+| Fence category | Count | Behavior |
 | --- | ---: | --- |
-| `cat` | 3 | Wajib lolos `claw check` |
-| `cat error: <potongan pesan>` | 1 | Wajib ditolak dan keluaran compiler wajib memuat potongan diagnostik |
-| `cat proposal` | 13 | Sintaks belum didukung compiler saat ini; dilewati dan dilaporkan dengan nomor baris |
-| `text` | 2 | Diagnostik target dan grammar ilustratif, bukan program C@; dilewati dan dilaporkan |
-| Tanpa label / label tak dikenal | 0 | Menggagalkan runner sampai klasifikasinya diperbaiki |
+| `cat` | 3 | Must pass `claw check` |
+| `cat error: <message fragment>` | 1 | Must be rejected and the compiler output must contain the diagnostic fragment |
+| `cat proposal` | 13 | Syntax not yet supported by the current compiler; skipped and reported with its line number |
+| `text` | 2 | Target diagnostics and illustrative grammar, not a C@ program; skipped and reported |
+| Unlabeled / unknown label | 0 | Fails the runner until its classification is fixed |
 
-Tag fence menyatakan **cakupan test terhadap compiler**, bukan apakah keputusan desain telah diratifikasi. Karena itu `cat proposal` tidak menurunkan status keputusan desain, tetapi juga tidak menjadi bukti implementasi.
+A fence tag states **test coverage against the compiler**, not whether a design decision has been ratified. So `cat proposal` does not lower a design decision's status, but it is also not implementation evidence.
 
-Runner berada di `compiler/claw_tests/docs/run_doc_tests.py`, dipanggil melalui `compiler/claw_tests/docs/run_doc_tests.sh` dan suite penuh. Ia mengekstrak fence Markdown, menjalankan blok `cat`/`cat error:` dengan `claw check`, memeriksa kode keluar serta potongan diagnostik, dan mencetak jumlah serta baris semua blok yang dilewati. Fence tanpa label atau dengan label yang tak dikenal adalah kegagalan, bukan pengecualian diam-diam.
+The runner is `compiler/claw_tests/docs/run_doc_tests.py`, invoked through `compiler/claw_tests/docs/run_doc_tests.sh` and the full suite. It extracts Markdown fences, runs `cat`/`cat error:` blocks with `claw check`, checks the exit code and diagnostic fragment, and prints the count and lines of every skipped block. An unlabeled fence or an unknown label is a failure, not a silent exception.
 
-**Validasi irisan ini:** empat blok executable diperiksa (tiga lolos dan satu ditolak dengan diagnostik yang diharapkan); 13 contoh sintaks proposal dan dua blok non-program tercatat terlewati. Ini bukan bukti bahwa seluruh fitur v0.1 atau PRD sudah terimplementasi.
+**Validation of this slice:** four executable blocks are checked (three pass and one is rejected with the expected diagnostic); 13 proposal-syntax examples and two non-program blocks are recorded as skipped. This is not proof that every v0.1 or PRD feature is implemented.
 
 ---
 
-## 2. Perubahan global (berlaku di seluruh PRD)
+## 2. Global changes (apply across the whole PRD)
 
-**G2:** [FEATURE-STATUS.md](../FEATURE-STATUS.md) adalah rumah kanonik status per irisan yang dapat diuji mandiri. Keputusan semantik, lingkup implementasi, bukti penerimaan, sisa, dan dimensi non-compiler memiliki kolom terpisah. Satu label kanonik tidak menggantikan kolom tersebut. G2 belum ditutup hanya karena ledger/validator tersedia; perlu audit cakupan, review independen, dan CI Linux serta Windows UCRT64 pada head PR yang sama.
+**G2:** [FEATURE-STATUS.md](../FEATURE-STATUS.md) is the canonical home of status per independently testable slice. Semantic decision, implementation scope, acceptance evidence, remainder, and non-compiler dimensions have separate columns. One canonical label does not replace those columns. G2 is not closed merely because the ledger/validator exists; it needs a coverage audit, independent review, and Linux plus Windows UCRT64 CI on the same PR head.
 
-| # | Perubahan | Versi |
+| # | Change | Version |
 | --- | --- | --- |
-| G1 | Tag semua blok kode (`cat`, `cat error:`, `cat proposal`, `text`) | v0.1 |
-| G2 | Tiap fitur diberi satu label status: `[diterima compiler]`, `[diusulkan]`, `[diputuskan]` | v0.1 |
-| G3 | Tulis ulang semua `Tipe(field: ...)` menjadi `Tipe.new(...)` (di dalam modul pendefinisi boleh literal `Tipe { ... }`) | v0.1 |
-| G4 | Terapkan aturan huruf: kapital hanya nama tipe + `Ok/Fail/Some/None`; varian buatan pengguna huruf kecil | v0.1 |
-| G5 | `Maybe[T]` dengan varian `Some`/`None` sudah dipakai PRD (contoh `Maybe[ref Node]`); pastikan tidak ada sisa nama `Option` | v0.1 |
-| G6 | Satu contoh `main` kanonis: `fn main() -> Int32` dengan `return 0`; `fn main() {}` ditandai varian sah | v0.1 |
-| G7 | Normalisasi encoding dokumen ringkas ke UTF-8; dokumen ringkas dibuat otomatis dari baris `Ringkas:` | v0.1 |
-| G8 | Tidak ada `modules.cat`, `pub`, atau `realm` di contoh mana pun | v0.1 |
+| G1 | Tag every code block (`cat`, `cat error:`, `cat proposal`, `text`) | v0.1 |
+| G2 | Give every feature one status label: `[diterima compiler]`, `[diusulkan]`, `[diputuskan]` | v0.1 |
+| G3 | Rewrite every `Tipe(field: ...)` to `Tipe.new(...)` (inside the defining module a `Tipe { ... }` literal is allowed) | v0.1 |
+| G4 | Apply the casing rule: capitals only for type names + `Ok/Fail/Some/None`; user-made variants lowercase | v0.1 |
+| G5 | `Maybe[T]` with `Some`/`None` variants is already used by the PRD (e.g. `Maybe[ref Node]`); make sure no `Option` name remains | v0.1 |
+| G6 | One canonical `main` example: `fn main() -> Int32` with `return 0`; `fn main() {}` marked as a valid variant | v0.1 |
+| G7 | Normalize the summary document's encoding to UTF-8; the summary document is generated automatically from `Ringkas:` lines | v0.1 |
+| G8 | No `modules.cat`, `pub`, or `realm` in any example | v0.1 |
 
 ---
 
-## 3. Perubahan per bagian PRD
+## 3. Changes per PRD section
 
-Kolom **Versi** dibagi dua: *D* = target perubahan teks PRD, *K* = target implementasi compiler, bukan bukti bahwa pekerjaan selesai. Nomor § pada tabel ini berasal dari struktur PRD terdahulu; pemetaan heading PRD aktif dan bukti atomiknya berada di [ledger G2](../FEATURE-STATUS.md). Simbol keputusan historis dan metadata parsial tidak menjadi label G2 kedua.
+The **Version** column splits in two: *D* = target for the PRD text change, *K* = target for compiler implementation, not proof that the work is done. The section numbers in this table come from the earlier PRD structure; the mapping to active PRD headings and their atomic evidence is in the [G2 ledger](../FEATURE-STATUS.md). Historical decision symbols and partial metadata do not become a second G2 label.
 
-| § | Topik | Perubahan | Versi | Tes penerimaan |
+| § | Topic | Change | Version | Acceptance test |
 | --- | --- | --- | --- | --- |
-| 3 | Tipe bawaan | `Char` = Unicode scalar; `Float128` literal; nama `Maybe` | D v0.1, K v0.4 | blok `cat` lolos |
-| 4 | Literal dan tipe | Literal baru `[]`, `vec[]`, `set()`, `map{}`; hapus `Vec[1,2,3]`, `Set[...]`, `Map{...}` lama; `Array[T, N]`; tuple lengkap; aturan huruf | D v0.1, K v0.3 | literal kosong tanpa tipe → error |
-| 5 | `try` | Hanya sebagai initializer `val`; error type identik; blok `else` bertipe `Never` | D v0.1, K v0.2 | `var x = try` → error; `return try f()` → error |
-| 6 | Modul dan import | Hapus `modules.cat`/`pub`; satu file = satu modul; namespace import; `super` untuk folder yang sama; siklus = error; tipe privat tidak bocor lewat `share` | D v0.1, K v0.1 | tes modul: siklus, bocor, nama ganda |
-| 7 | Kondisional | `if`/`pick` sebagai nilai; `else if` langsung | D v0.1, K v0.2 | `val x = if c { 1 } else { 2 }` lolos; tanpa `else` → error |
-| 8 | Shape/choice | Contoh `Config` ditulis ulang; varian lowercase; `new` di `implements` | D v0.1 | contoh lolos |
-| 9 | Lifetime/borrow | Rumusan dataflow; elision; `ref[s]` saat ambigu; `ref mut[s]` ditolak | D v0.1, K v0.7 | suite tes negatif Safe |
-| 10 | `foreign c` / `raw` | `foreign c` jadi bentuk resmi; `claw.toml` hanya opsi link; panggilan hanya di `raw` | D v0.1, K v0.6 | panggil di luar `raw` → error |
-| 11 | `Anchor`, `scope`, Arena | Contoh `Node(...)` dan `Cache(stored: ...)` ditulis ulang ke `.new(...)`; Arena diberi label `[eksperimental]` dan dikeluarkan dari gerbang v1; contoh siklus (doubly linked, graph) diganti `vec` + indeks | D v0.1, K v0.9 (audit) | contoh lolos; audit tertulis |
-| 12 | `Str` | Tambah escape `\n \t \\ \" \u{..}` | D v0.1, K v0.4 | string berisi `"` lolos |
-| 13 | Entry point | Satu contoh kanonis (G6) | D v0.1 | contoh lolos |
-| 14 | Contract / implements | `T with Kontrak`; aturan orphan; contoh `Buffer`, `Circle` ditulis ulang | D v0.1, K v0.5 | `implements` di modul ketiga → error |
-| 15 | Operator overloading | Tabel operator dan presedensi; contoh `Vector2` ditulis ulang | D v0.1, K v0.2 dan v0.5 | tes tabel presedensi |
-| 16 | Interpolasi | Grammar f-string, `{{ }}`, multiline | D v0.1, K v0.4 | `f"{{x}}"` → teks literal |
-| 18 | Cast `as` | Tambah aturan penyempitan | D v0.1, K v0.5 | tes tabel konversi |
-| 19 | Defect | Bedakan debug dan release untuk overflow | D v0.1, K v0.8 | tes debug menangkap, tes release membungkus |
-| 20 | Komentar | `///` jadi data dokumentasi; peringatan di item non-`share` | D v0.1, K v0.4 | `claw doc` menghasilkan keluaran |
-| 21 | Literal numerik | `_` pemisah, radix, suffix (aturan "nama tipe persis") | D v0.1, K v0.4 | `0xAB_CD`, `0xFF_UInt8`, `1_000` |
-| 22 | `is` / identitas | Hanya untuk `ref`; contoh `Config` ditulis ulang | D v0.1, K v0.5 | `1 is 1` → error |
-| 23 | Overflow `UInt` | Tambah `checked_*`, `wrapping_*`, `saturating_*` | D v0.1, K v0.8 | tes tabel |
-| 24 | Inisialisasi | Hapus klaim nol otomatis; contoh `var x: Int32 = 0` | D v0.1 | baca sebelum isi → error |
-| 25 | Destructuring | Grammar pattern penuh; `_` | D v0.1, K v0.3 | tes tuple bersarang |
-| 26 | Range | `Range[T]`; `..` eksklusif, `..=` inklusif; `in` | D v0.1, K v0.3 | `0..=255_UInt8` selesai |
-| 27 | `scan item, i` | `i: USize` dari 0 | D v0.1, K v0.3 | iterasi range dan array |
-| 28 | Chaining | Satu `try` = satu `Result` | D v0.1 | contoh lolos |
-| 31 | Built-in | Indexing range + `get` sebagai satu bentuk sub-view publik; literal koleksi sebagai satu bentuk konstruksi | D v0.1, K v0.3 | `text[2..5]`, `get` lolos |
-| 33 | Implicit return | Hanya ekspresi terakhir blok | D v0.1, K v0.2 | ekspresi di tengah blok → peringatan |
-| 34 | `if`/`pick` ekspresi | Aturan tipe cabang, `Never` | D v0.1, K v0.2 | cabang tipe berbeda → error |
-| 35 | Bitwise | Presedensi di atas perbandingan; hanya integer | D v0.1, K v0.5 | `a & b == c` terbaca `(a & b) == c` |
-| 36 | Compound assign | Sisi kiri dievaluasi sekali | D v0.1, K v0.2 | `a[f()] += 1` memanggil `f` sekali |
-| 37 | `rewrite` | Label `[diusulkan]`, dipindah ke dokumen roadmap v1+ | D v0.1 | tidak ada contoh `cat` di bagian ini |
-| 38 | Annotation | Hanya bawaan: `@constructor`, `@test`, `@deprecated`; sisanya roadmap | D v0.1, K v0.5 | `@constructor` membuat `new` |
-| baru | Closure | Bagian baru di PRD: bentuk pendek dan bentuk blok; capture default meminjam, `move` untuk mengambil kepemilikan; tipe parameter `fn(A) -> R` | D v0.1, K v0.5 | closure yang mengubah variabel terpinjam → error |
+| 3 | Built-in types | `Char` = Unicode scalar; `Float128` literal; the name `Maybe` | D v0.1, K v0.4 | `cat` block passes |
+| 4 | Literals and types | New literals `[]`, `vec[]`, `set()`, `map{}`; remove old `Vec[1,2,3]`, `Set[...]`, `Map{...}`; `Array[T, N]`; complete tuples; casing rule | D v0.1, K v0.3 | untyped empty literal → error |
+| 5 | `try` | Only as a `val` initializer; identical error type; `else` block typed `Never` | D v0.1, K v0.2 | `var x = try` → error; `return try f()` → error |
+| 6 | Modules and imports | Remove `modules.cat`/`pub`; one file = one module; import namespace; `super` for the same folder; cycle = error; private types do not leak through `share` | D v0.1, K v0.1 | module tests: cycle, leak, duplicate name |
+| 7 | Conditionals | `if`/`pick` as values; direct `else if` | D v0.1, K v0.2 | `val x = if c { 1 } else { 2 }` passes; without `else` → error |
+| 8 | Shape/choice | `Config` example rewritten; lowercase variants; `new` in `implements` | D v0.1 | example passes |
+| 9 | Lifetime/borrow | Dataflow formulation; elision; `ref[s]` when ambiguous; `ref mut[s]` rejected | D v0.1, K v0.7 | Safe negative test suite |
+| 10 | `foreign c` / `raw` | `foreign c` becomes the official form; `claw.toml` holds link options only; calls only inside `raw` | D v0.1, K v0.6 | call outside `raw` → error |
+| 11 | `Anchor`, `scope`, Arena | `Node(...)` and `Cache(stored: ...)` examples rewritten to `.new(...)`; Arena labeled `[eksperimental]` and removed from the v1 gate; cycle examples (doubly linked, graph) replaced with `vec` + index | D v0.1, K v0.9 (audit) | examples pass; written audit |
+| 12 | `Str` | Add escapes `\\n \\t \\\\ \\\" \\u{..}` | D v0.1, K v0.4 | string containing `\"` passes |
+| 13 | Entry point | One canonical example (G6) | D v0.1 | example passes |
+| 14 | Contract / implements | `T with Contract`; orphan rule; `Buffer`, `Circle` examples rewritten | D v0.1, K v0.5 | `implements` in a third module → error |
+| 15 | Operator overloading | Operator and precedence table; `Vector2` example rewritten | D v0.1, K v0.2 and v0.5 | precedence table tests |
+| 16 | Interpolation | f-string grammar, `{{ }}`, multiline | D v0.1, K v0.4 | `f"{{x}}"` → literal text |
+| 18 | Cast `as` | Add narrowing rules | D v0.1, K v0.5 | conversion table tests |
+| 19 | Defect | Distinguish debug and release for overflow | D v0.1, K v0.8 | debug test catches, release test wraps |
+| 20 | Comments | `///` becomes documentation data; warning on non-`share` items | D v0.1, K v0.4 | `claw doc` produces output |
+| 21 | Numeric literals | `_` separator, radix, suffix (the "exact type name" rule) | D v0.1, K v0.4 | `0xAB_CD`, `0xFF_UInt8`, `1_000` |
+| 22 | `is` / identity | Only for `ref`; `Config` example rewritten | D v0.1, K v0.5 | `1 is 1` → error |
+| 23 | `UInt` overflow | Add `checked_*`, `wrapping_*`, `saturating_*` | D v0.1, K v0.8 | table tests |
+| 24 | Initialization | Remove the automatic-zero claim; `var x: Int32 = 0` example | D v0.1 | read before write → error |
+| 25 | Destructuring | Full pattern grammar; `_` | D v0.1, K v0.3 | nested tuple tests |
+| 26 | Range | `Range[T]`; `..` exclusive, `..=` inclusive; `in` | D v0.1, K v0.3 | `0..=255_UInt8` completes |
+| 27 | `scan item, i` | `i: USize` from 0 | D v0.1, K v0.3 | range and array iteration |
+| 28 | Chaining | One `try` = one `Result` | D v0.1 | example passes |
+| 31 | Built-ins | Range indexing + `get` as one public sub-view form; collection literals as one construction form | D v0.1, K v0.3 | `text[2..5]`, `get` pass |
+| 33 | Implicit return | Only the block's last expression | D v0.1, K v0.2 | mid-block expression → warning |
+| 34 | `if`/`pick` expressions | Branch type rules, `Never` | D v0.1, K v0.2 | branches of different types → error |
+| 35 | Bitwise | Precedence above comparison; integers only | D v0.1, K v0.5 | `a & b == c` reads as `(a & b) == c` |
+| 36 | Compound assign | Left side evaluated once | D v0.1, K v0.2 | `a[f()] += 1` calls `f` once |
+| 37 | `rewrite` | Label `[diusulkan]`, moved to the v1+ roadmap document | D v0.1 | no `cat` example in this section |
+| 38 | Annotations | Built-ins only: `@constructor`, `@test`, `@deprecated`; the rest is roadmap | D v0.1, K v0.5 | `@constructor` creates `new` |
+| new | Closure | New PRD section: short form and block form; capture borrows by default, `move` takes ownership; parameter type `fn(A) -> R` | D v0.1, K v0.5 | a closure mutating a borrowed variable → error |
 
-Bagian yang tidak muncul di tabel (§1, §2, §17, §29, §30, §32) tidak ikut diaudit proposal. Tugas v0.1: periksa aturan huruf dan contoh lama di sana.
+Sections not in the table (§1, §2, §17, §29, §30, §32) are not part of the proposal audit. v0.1 task: check the casing rule and old examples there.
 
 ---
 
-### Keputusan tambahan: pembagi integer nol (18 Oktober 2026)
+### Additional decision: integer division by zero (2026-10-18)
 
-PRD §6 menetapkan defect runtime untuk builtin integer `/`, `%`, `/=`, dan `%=` dengan pembagi nol, termasuk konstanta pada konteks yang sah, seragam pada debug/release. Float tetap IEEE-754; aturan overflow signed dan batas versi tidak berubah. Penerimaan memerlukan matriks konstanta/dinamis, signed/unsigned, short-circuit, compound/evaluasi sekali, diagnostik dan exit nonzero lintas platform, serta IR yang tidak menjalankan operasi tidak valid. PR #23 masih terbuka dan tidak dikreditkan ke baseline main. Keputusan ini tidak menyelesaikan milestone v0.8 atau menyediakan profil target debug.
+PRD §6 sets a runtime defect for built-in integer `/`, `%`, `/=`, and `%=` with a zero divisor, including constants in valid contexts, uniformly in debug/release. Floats stay IEEE-754; the signed-overflow rules and version boundaries do not change. Acceptance requires a constant/dynamic, signed/unsigned, short-circuit, compound/evaluate-once matrix, diagnostics and nonzero exit across platforms, and IR that does not execute an invalid operation. PR #23 is still open and is not credited to the main baseline. This decision does not complete the v0.8 milestone or provide a debug target profile.
 
-## 4. Milestone final v0.1 sampai v1.0
+## 4. Final milestones v0.1 to v1.0
 
-| Versi | Isi | Bukti selesai |
+| Version | Content | Completion evidence |
 | --- | --- | --- |
-| v0.1 | Seluruh perubahan teks PRD (kolom D), doc-test terpasang, modularitas (K), aturan `new` | Semua blok `cat` lulus; blok `error:` ditolak |
-| v0.2 | Operator grup A–B, `if`/`pick` ekspresi, `Never`, aturan `try`, implicit return | Tes tabel presedensi, tes cabang |
-| v0.3 | Tuple, range, `scan item, i`, literal koleksi, `Array[T, N]`, pattern penuh, slicing | Tes properti exhaustiveness |
-| v0.4 | Radix, `_`, suffix, `Char`, escape, f-string, `///` | Tes tabel lexer |
-| v0.5 | Operator grup C–D, generic `with`, aturan orphan, kontrak operator, `@constructor`, closure | Boilerplate `new` hilang; `map`/`filter` dengan closure berjalan |
-| v0.6 | `foreign c`, annotation bawaan | Tes negatif FFI |
-| v0.7 | **Borrow checker dataflow** (CFG, liveness) menggantikan versi per blok | Suite tes negatif Safe tetap ditolak; program valid yang dulu ditolak kini lolos |
-| v0.8 | **Optimasi release**: overflow wrap tanpa cek, `noalias` untuk `ref mut`, cek batas dibuang bila terbukti aman | Benchmark inti; IR dibandingkan dengan C setara |
-| v0.9 | Pengerasan: fuzzing parser, audit Arena, uji ketahanan | Tidak ada crash dari input acak |
-| **v1.0** | Gerbang rilis | Daftar periksa di bawah |
+| v0.1 | All PRD text changes (column D), doc-tests installed, modularity (K), the `new` rule | Every `cat` block passes; `error:` blocks are rejected |
+| v0.2 | Group A–B operators, `if`/`pick` expressions, `Never`, the `try` rules, implicit return | Precedence table tests, branch tests |
+| v0.3 | Tuples, ranges, `scan item, i`, collection literals, `Array[T, N]`, full patterns, slicing | Exhaustiveness property tests |
+| v0.4 | Radix, `_`, suffixes, `Char`, escapes, f-strings, `///` | Lexer table tests |
+| v0.5 | Group C–D operators, generic `with`, orphan rule, operator contracts, `@constructor`, closures | `new` boilerplate gone; `map`/`filter` with closures run |
+| v0.6 | `foreign c`, built-in annotations | FFI negative tests |
+| v0.7 | **Dataflow borrow checker** (CFG, liveness) replacing the per-block version | Safe negative suite still rejected; valid programs once rejected now pass |
+| v0.8 | **Release optimization**: overflow wraps unchecked, `noalias` for `ref mut`, bounds checks dropped where proven safe | Core benchmarks; IR compared with equivalent C |
+| v0.9 | Hardening: parser fuzzing, Arena audit, robustness testing | No crash from random input |
+| **v1.0** | Release gate | Checklist below |
 
 ---
 
-## 5. Gerbang v1.0
+## 5. The v1.0 gate
 
-- **Safe:** seluruh suite tes negatif ditolak (use-after-move, dangling ref, aliasing mutable, baca sebelum init, indeks di luar batas, kebocoran tipe privat). Tidak ada use-after-free atau data race tanpa `raw`/`foreign`.
-- **Simple:** tidak ada dua cara untuk satu hal; tidak ada boilerplate yang bisa dibangkitkan compiler; setiap contoh PRD lulus doc-test.
-- **Fast:** selisih waktu ≤ 10% dari C setara (clang -O3) pada benchmark inti; release tanpa cek overflow; `noalias` aktif; tidak ada biaya runtime tersembunyi.
-- **Stabilitas:** setelah v1, perubahan yang merusak kode lama hanya lewat *edition* (lihat dokumen roadmap).
-- **Prasyarat self-hosting:** pustaka standar cukup (file I/O, string builder, `vec`, `map`).
+- **Safe:** the whole negative test suite is rejected (use-after-move, dangling ref, mutable aliasing, read before init, out-of-bounds index, private-type leakage). No use-after-free or data race without `raw`/`foreign`.
+- **Simple:** no two ways to do one thing; no boilerplate the compiler can generate; every PRD example passes the doc-tests.
+- **Fast:** within ≤ 10% of equivalent C (clang -O3) on core benchmarks; release without overflow checks; `noalias` active; no hidden runtime cost.
+- **Stability:** after v1, changes that break old code only through an *edition* (see the roadmap document).
+- **Self-hosting prerequisite:** a sufficient standard library (file I/O, string builder, `vec`, `map`).
 
-**Superseded 23 Des 2026:** butir prasyarat self-hosting di atas bukan lagi gerbang sesudah v1.0. Staging yang berlaku menurut keputusan desain teratifikasi: 0.1–0.3 pematangan bahasa dan lowering, 0.4 prasyarat stdlib Cat/IO/Set-Map/foreign, 0.5 self-hosting dimulai (lexer/parser dalam Cat), lanjut sema/ownership/backend, self-hosted penuh menuju 1.0 — selesai bila stage1 hasil bootstrap meng-compile dirinya menjadi stage2, stage2 membangun stage3 yang setara, dan gate penuh hijau; LLVM/LLD tetap library asing dan Claw C++ tetap bootstrap sampai stage2 terbukti. Tabel milestone §4 dipertahankan apa adanya sebagai arsip urutan awal; acuan yang berlaku [keputusan self-hosting 23 Des 2026](PRD.md#keputusan-self-hosting-23-des-2026-mulai-05-penuh-menuju-10). Ini keputusan staging saja, bukan bukti implementasi, dan tanpa tanggal target.
+**Superseded 2026-12-23:** the self-hosting prerequisite item above is no longer a gate after v1.0. The staging in force under the ratified design decision: 0.1–0.3 language and lowering maturity, 0.4 Cat stdlib/IO/Set-Map/foreign prerequisites, 0.5 self-hosting begins (lexer/parser in Cat), then sema/ownership/backend, fully self-hosted toward 1.0 — complete when the bootstrap-built stage1 compiles itself into stage2, stage2 builds an equivalent stage3, and the full gate is green; LLVM/LLD remain foreign libraries and the C++ Claw remains the bootstrap until stage2 is proven. The §4 milestone table is kept as-is as an archive of the initial ordering; the governing reference is the [self-hosting decision of 2026-12-23](PRD.md#keputusan-self-hosting-23-des-2026-mulai-05-penuh-menuju-10). This is a staging decision only, not implementation evidence, and has no target date.

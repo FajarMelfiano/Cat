@@ -1,0 +1,37 @@
+// Integrasi49 audit: popping a guarded sibling
+// through the same Map slot carrier that stored it
+// drops its environment under the carrier's last
+// call, so it stays CAT0202 exactly as the direct
+// container pop; the shared-kind carrier token
+// must not launder the extracting receiver.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Map[Int32, Vec[fn() -> fn() -> Bool]] =
+        map { 1: vec[move || || false] }
+    val k = 1
+    pick makers.get_mut(ref k) {
+        Some(g) {
+            g.push(m)
+            val popped = g.pop()
+            pick popped {
+                Some(h) { println(0) }
+                None { println(0) }
+            }
+        }
+        None { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(run((m, f)))
+    return 0
+}

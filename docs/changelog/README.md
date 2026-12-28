@@ -4,33 +4,39 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
-- [`2026-12-28-docs-english-i48.md`](./2026-12-28-docs-english-i48.md) — Docs in English (i48 lane): active surface translated, historical boundary recorded — 2026-12-28
+- [`2026-12-28-strip-release.md`](./2026-12-28-strip-release.md) — Strip release aktif: `--strip-all` + `.comment` dibuang in-process — 28 Des 2026
+- [`2026-12-28-integrasi49-residual-audit.md`](./2026-12-28-integrasi49-residual-audit.md) — Integrasi49 residual/audit: Arena/Pool carrier stores exact, carrier pop/replace of a guarded sibling CAT0202 — 2026-12-28
 - [`2026-12-28-integrasi48-ast-logo.md`](./2026-12-28-integrasi48-ast-logo.md) — Integrasi48 ast+logo: `claw ast` berwarna/JSON + `a` logo teal — 28 Des 2026
+- [`2026-12-28-docs-english-i49.md`](./2026-12-28-docs-english-i49.md) — Docs in English (i49 lane): design plan, roadmap, arena contract, and compiler notes translated — 2026-12-28
+- [`2026-12-28-docs-english-i48.md`](./2026-12-28-docs-english-i48.md) — Docs in English (i48 lane): active surface translated, historical boundary recorded — 2026-12-28
 - [`2026-12-28-integrasi48-smq-dense-holes.md`](./2026-12-28-integrasi48-smq-dense-holes.md) — Integrasi48: Set/Map dense berlubang + kompaksi ambang — 28 Des 2026
+- [`2026-12-28-integrasi48-residual.md`](./2026-12-28-integrasi48-residual.md) — Integrasi48 residual: assign sibling aggregate + indeks panjang-terkenal, Anchor tuple teranotasi, generic foreign — 28 Des 2026
 - [`2026-12-28-integrasi48-audit.md`](./2026-12-28-integrasi48-audit.md) — Integrasi48 audit: growth `try_alloc` sesudah assign sibling exact — 28 Des 2026
+- [`2026-12-28-integrasi48-ast-logo.md`](./2026-12-28-integrasi48-ast-logo.md) — Integrasi48 ast+logo: `claw ast` berwarna/JSON + `a` logo teal — 28 Des 2026
+- [`2026-12-28-integrasi48-a06-literal-accessor.md`](./2026-12-28-integrasi48-a06-literal-accessor.md) — Integrasi48 lane a06: claim literal accessor generik CAT0202, tutor `set{}` — 28 Des 2026
 - [`2026-12-28-integrasi47-smq-remove.md`](./2026-12-28-integrasi47-smq-remove.md) — Integrasi47 perf: remove Set/Map incremental — 28 Des 2026
 - [`2026-12-28-integrasi47-residual.md`](./2026-12-28-integrasi47-residual.md) — Integrasi47 residual: forwarding self-store + assign sibling slot/push exact — 28 Des 2026
 - [`2026-12-28-integrasi47-audit.md`](./2026-12-28-integrasi47-audit.md) — Integrasi47 audit: guard self-store lolos lewat frame, return, dan move — 28 Des 2026
-- [`2026-12-28-docs-publik-nada-manusia.md`](./2026-12-28-docs-publik-nada-manusia.md) — Docs publik: CONTRIBUTING fokus manusia, disclosure AI proporsional — 28 Des 2026
 - [`2026-12-28-integrasi46-backend-depth.md`](./2026-12-28-integrasi46-backend-depth.md) — Integrasi46 backend: ledakan compile depth di admission — 28 Des 2026
 - [`2026-12-28-integrasi46-audit.md`](./2026-12-28-integrasi46-audit.md) — Integrasi46 audit: self-store helper generik exact — 28 Des 2026
-- [`2026-12-28-strip-release.md`](./2026-12-28-strip-release.md) — Strip release aktif: `--strip-all` + `.comment` dibuang in-process — 28 Des 2026
 - [`2026-12-28-integrasi45-tiga-lane.md`](./2026-12-28-integrasi45-tiga-lane.md) — Batch integrasi 45: tiga lane di atas integrasi 44 terkoreksi — 28 Des 2026
 - [`2026-12-28-integrasi45-perf-reject.md`](./2026-12-28-integrasi45-perf-reject.md) — Integrasi45 lane perf/false-reject — 28 Des 2026
 - [`2026-12-28-integrasi45-audit.md`](./2026-12-28-integrasi45-audit.md) — Integrasi45 audit: Default tersintesis claim — 28 Des 2026
 - [`2026-12-28-integrasi44-tiga-lane.md`](./2026-12-28-integrasi44-tiga-lane.md) — Batch integrasi 44: tiga lane di atas integrasi 43 — 28 Des 2026
 - [`2026-12-28-integrasi44-robustness.md`](./2026-12-28-integrasi44-robustness.md) — Integrasi44 robustness: dedup term dispatch derived — 28 Des 2026
+- [`2026-12-28-integrasi44-reject.md`](./2026-12-28-integrasi44-reject.md) — Integrasi44 lane false-reject + CLI progress — 28 Des 2026
 - [`2026-12-28-integrasi44-perf.md`](./2026-12-28-integrasi44-perf.md) — Integrasi44 perf: carrier-per-level dan regresi closure-bound — 28 Des 2026
 - [`2026-12-28-integrasi44-audit.md`](./2026-12-28-integrasi44-audit.md) — Integrasi44 audit: invokasi implisit claim — 28 Des 2026
-- [`2026-12-28-integrasi44-reject.md`](./2026-12-28-integrasi44-reject.md) — Integrasi44 lane false-reject + CLI progress — 28 Des 2026
 - [`2026-12-28-integrasi43-tiga-lane.md`](./2026-12-28-integrasi43-tiga-lane.md) — Batch integrasi 43: tiga lane di atas integrasi 42 — 28 Des 2026
-- [`2026-12-28-integrasi43-audit.md`](./2026-12-28-integrasi43-audit.md) — Integrasi43 audit: store lewat carrier dan dispatch terforward — 28 Des 2026
-- [`2026-12-28-integrasi43-false-reject.md`](./2026-12-28-integrasi43-false-reject.md) — Integrasi43 lane false-reject — 28 Des 2026
 - [`2026-12-28-integrasi43-perf.md`](./2026-12-28-integrasi43-perf.md) — Integrasi43 perf: carrier-per-level — 28 Des 2026
+- [`2026-12-28-integrasi43-false-reject.md`](./2026-12-28-integrasi43-false-reject.md) — Integrasi43 lane false-reject — 28 Des 2026
+- [`2026-12-28-integrasi43-audit.md`](./2026-12-28-integrasi43-audit.md) — Integrasi43 audit: store lewat carrier dan dispatch terforward — 28 Des 2026
 - [`2026-12-28-i46-map-set-hybrid-hash.md`](./2026-12-28-i46-map-set-hybrid-hash.md) — i46: indeks hash hybrid Map/Set — 28 Des 2026
-- [`2026-12-27-integrasi42-empat-lane.md`](./2026-12-27-integrasi42-empat-lane.md) — Batch integrasi 42: empat lane di atas integrasi 41 — 27 Des 2026
+- [`2026-12-28-docs-publik-nada-manusia.md`](./2026-12-28-docs-publik-nada-manusia.md) — Docs publik: CONTRIBUTING fokus manusia, disclosure AI proporsional — 28 Des 2026
+- [`2026-12-28-docs-english-i48.md`](./2026-12-28-docs-english-i48.md) — Docs in English (i48 lane): active surface translated, historical boundary recorded — 2026-12-28
 - [`2026-12-27-integrasi42-perf.md`](./2026-12-27-integrasi42-perf.md) — Integrasi42 perf: carrier-per-level — 27 Des 2026
 - [`2026-12-27-integrasi42-false-reject.md`](./2026-12-27-integrasi42-false-reject.md) — Integrasi42 lane false-reject — 27 Des 2026
+- [`2026-12-27-integrasi42-empat-lane.md`](./2026-12-27-integrasi42-empat-lane.md) — Batch integrasi 42: empat lane di atas integrasi 41 — 27 Des 2026
 - [`2026-12-27-integrasi42-audit2.md`](./2026-12-27-integrasi42-audit2.md) — Integrasi42 audit2: self-store provenance antar-metode — 27 Des 2026
 - [`2026-12-27-integrasi42-audit.md`](./2026-12-27-integrasi42-audit.md) — Integrasi42 audit: store dispatch generik, Span field, nilai generik — 27 Des 2026
 - [`2026-12-27-integrasi41-tiga-lane.md`](./2026-12-27-integrasi41-tiga-lane.md) — Batch integrasi 41: tiga lane di atas integrasi 40 — 27 Des 2026
@@ -295,7 +301,6 @@ This index is generated from file names (newest first; titles are taken from eac
 - [`2026-12-15-maturity-pass.md`](./2026-12-15-maturity-pass.md) — Pematangan Cat — 15 Desember 2026 (lokal)
 - [`2026-12-14-arena-heap-plain.md`](./2026-12-14-arena-heap-plain.md) — Arena heap profile, plain payloads (14 Dec 2026)
 - [`2026-12-13-review-fixes-llvm-default.md`](./2026-12-13-review-fixes-llvm-default.md) — Review fixes for the LLVM-default milestone (13 Dec 2026)
-## 2026-10
 - [`2026-10-20-native-llvm-object-migration-bridge.md`](./2026-10-20-native-llvm-object-migration-bridge.md) — Jembatan migrasi native LLVM object — 2026-10-20
 - [`2026-10-19-windows-pty-terminal-contract.md`](./2026-10-19-windows-pty-terminal-contract.md) — Windows PTY terminal contract
 - [`2026-10-19-windows-native-path-validation-gates.md`](./2026-10-19-windows-native-path-validation-gates.md) — Validasi driver Windows: pisahkan bukti path dari blocker PTY

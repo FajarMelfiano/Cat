@@ -1953,6 +1953,19 @@ ADMITTED = {
         "false\ntrue\ntrue\n0\n"
         "1\ntrue\ntrue\n0\n"
         "false\ntrue\ntrue\n0\n"),
+    # Integrasi49 residual: storing builtins with
+    # fn-deep arguments through Arena/Pool slot
+    # carriers (push/replace/insert, guarded sibling
+    # push) exact in both modes like the Map get_mut
+    # form; arena mutation, sibling-source change,
+    # and carrier pop/replace of the guarded sibling
+    # stay CAT0202 in the frontend suite.
+    "i49-carrier-store-native": (
+        FIXTURES / "revise_i49_carrier_store_native.cat",
+        "true\n0\ntrue\n0\n"
+        "false\ntrue\n0\ntrue\n0\n"
+        "true\n0\n"
+        "true\ntrue\n0\ntrue\ntrue\n0\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

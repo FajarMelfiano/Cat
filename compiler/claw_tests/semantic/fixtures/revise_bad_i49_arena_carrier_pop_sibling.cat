@@ -1,0 +1,35 @@
+// Integrasi49 audit: the Arena slot carrier form
+// of the guarded-sibling pop stays CAT0202; making
+// the carrier push exact must not launder the
+// extracting receiver that drops the sibling.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Vec[fn() -> fn() -> Bool]] =
+        Arena[Vec[fn() -> fn() -> Bool]].new()
+    val id = arena.alloc(vec[move || || false])
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            g.push(m)
+            val popped = g.pop()
+            pick popped {
+                Some(h) { println(0) }
+                None { println(0) }
+            }
+        }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(run((m, f)))
+    return 0
+}

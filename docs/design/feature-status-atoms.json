@@ -2199,17 +2199,17 @@
     ]
   },
   "G2-PLAN-G1": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-G2": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-G3": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": [
       {
@@ -2219,7 +2219,7 @@
     ]
   },
   "G2-PLAN-G4": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": [
       {
@@ -2229,7 +2229,7 @@
     ]
   },
   "G2-PLAN-G5": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": [
       {
@@ -2239,7 +2239,7 @@
     ]
   },
   "G2-PLAN-G6": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": [
       {
@@ -2249,12 +2249,12 @@
     ]
   },
   "G2-PLAN-G7": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-G8": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": [
       {
@@ -2264,17 +2264,17 @@
     ]
   },
   "G2-PLAN-M01": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M02": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M02-IMPLICIT-TAIL": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_implicit_return.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_implicit_return.cat"
@@ -2291,7 +2291,7 @@
     ]
   },
   "G2-PLAN-M02-IMPLICIT-WARNING": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_implicit_return.cat"
     ],
@@ -2303,57 +2303,57 @@
     ]
   },
   "G2-PLAN-M03": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M04": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M05": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M06": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M07": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M08": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M09": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M10": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-ARENA-EXPERIMENTAL": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-ARENA-V1-EXCLUSION": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-MIGRATE-NODE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": [
       {
@@ -2363,7 +2363,7 @@
     ]
   },
   "G2-PLAN-MIGRATE-CACHE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": [
       {
@@ -2373,57 +2373,57 @@
     ]
   },
   "G2-PLAN-MIGRATE-DOUBLY-LINKED": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-MIGRATE-GRAPH": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-CLOSURE-SECTION": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-CLOSURE-SHORT-DOC": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-CLOSURE-BLOCK-DOC": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-CLOSURE-FN-TYPE-DOC": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-CLOSURE-BORROW-NEGATIVE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-SAFE-PRIVATE-SUITE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-EDITION-STABILITY": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-HISTORICAL-EXAMPLE-AUDIT": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-MIGRATE-CONFIG-SHAPE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": [
       {
@@ -2433,7 +2433,7 @@
     ]
   },
   "G2-PLAN-MIGRATE-BUFFER": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": [
       {
@@ -2443,7 +2443,7 @@
     ]
   },
   "G2-PLAN-MIGRATE-CIRCLE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": [
       {
@@ -2453,7 +2453,7 @@
     ]
   },
   "G2-PLAN-MIGRATE-VECTOR2": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": [
       {
@@ -2463,7 +2463,7 @@
     ]
   },
   "G2-PLAN-MIGRATE-CONFIG-IDENTITY": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
     "fixtures": [],
     "assertions": [
       {
@@ -2473,147 +2473,147 @@
     ]
   },
   "G2-PLAN-M01-D-CHECKLIST": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M02-PRECEDENCE-TABLE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M02-BRANCH-IF": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M02-BRANCH-PICK": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M02-BRANCH-NEVER": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M02-BRANCH-TRY": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M02-BRANCH-IMPLICIT": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M03-EXHAUST-PROPERTY": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M04-LEXER-RADIX": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M04-LEXER-SEPARATOR": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M04-LEXER-SUFFIX": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M04-LEXER-CHAR": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M04-LEXER-ESCAPE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M04-LEXER-FSTRING": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M04-LEXER-DOC": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M05-CLOSURE-MAP": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M05-CLOSURE-FILTER": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M06-FFI-NEGATIVE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M07-VALID-RECOVERY": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M08-CORE-BENCHMARK": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M08-IR-C-COMPARE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M09-PARSER-FUZZ": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M09-ROBUSTNESS": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M09-RANDOM-NOCRASH": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M10-RELEASE-CHECKLIST": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M10-SELFHOST-FILE-IO": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M10-SELFHOST-STRING-BUILDER": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M10-SELFHOST-VEC": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-M10-SELFHOST-MAP": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
     "fixtures": [],
     "assertions": []
   },
@@ -2698,142 +2698,142 @@
     "assertions": []
   },
   "G2-PLAN-G7-RINGKAS-SOURCE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": []
   },
   "G2-PLAN-G7-GENERATOR-PROVENANCE": {
-    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+    "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-0-DESIGN-FIRST": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-0-NON-GOALS": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-0-NEGATIVE-TESTS": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-0-MEASURABLE-CRITERIA": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-0-BOOTSTRAP-GATE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-1-V11": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-1-V12": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-1-V13": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-1-V14": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-1-V15": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-1-V16": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-1-V17": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-1-V20": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-LIBRARY-FILE-IO": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-LIBRARY-STRING-BUILDER": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-LIBRARY-VEC": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-LIBRARY-MAP": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-LIBRARY-SET": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-LIBRARY-TIME": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-LIBRARY-PROCESS-ARGS": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-LIBRARY-MAYBE-RESULT-HELPERS": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-FMT": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-DOC": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-TEST": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-LANGUAGE-SERVER-INLAY": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-2-SELFHOST-ADEQUACY": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
     "fixtures": [],
     "assertions": []
   },
@@ -2988,262 +2988,262 @@
     "assertions": []
   },
   "G2-ROADMAP-6-CHANNEL-SEND": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-6-MOVE-AFTER-SEND": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-6-RECEIVER-END": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-6-DEADLOCK-LIMIT": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-6-CAPACITY": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-6-TRY-SEND": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-6-TRY-RECV": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-6-SAFE-PATTERNS-DOC": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-CORE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-STD": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-LLVM-TRIPLE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-BARE-PROFILE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-RAW-REGISTERS": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-INTERRUPT-HANDLER": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-ARENA-OFFICIAL-STAGE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-ARENA-FIXED-POOL": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-ARENA-READ-ONLY": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-ARENA-PLAIN-TYPES": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-ARENA-ALLOC-REF": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-ARENA-RESET-BORROW": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-ARENA-FULL-MAYBE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-ARENA-WRITABLE-DEFERRED": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-STD-WRAPS-CORE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-7-CORE-EMULATOR-TESTS": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-8-A-THREAD-CHANNEL-POLLING": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-8-B-ASYNC-AWAIT": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-8-C-GREEN-THREADS": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-8-RECOMMEND-A": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-8-BENCHMARK-GATE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-8-NO-DECISION-WITHOUT-DATA": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-BORROW-FORMAL-MODEL": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-BORROW-DIFFERENTIAL": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-BORROW-RANDOM-SAFETY": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-REFMUT-SCOPED": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-REFMUT-EXCLUSIVITY": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-REFMUT-NEGATIVES": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-SIMD-LLVM": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-SIMD-BENCHMARK": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-BACKEND-TARGETS": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-BACKEND-SUITE-PARITY": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-GPU-EXPLORATION": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-9-GPU-NEED-GATE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-CONVERT-DESIGN": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-CONVERT-NEGATIVES": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-DEFAULT-TYPE-LIST": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-DEFAULT-GENERIC": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-OPEN-SHAPE-GATE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-FUNCTION-CONST-GENERIC": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-USER-ANNOTATION-GATE": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-QUEUE-CONSISTENCY": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-NARROW-CONVERSION-TABLE-TESTS": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },
   "G2-ROADMAP-10-ARENA-COMPILER-AST": {
-    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+    "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
     "fixtures": [],
     "assertions": []
   },

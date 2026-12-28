@@ -1981,476 +1981,476 @@
     {
       "id": "G2-PLAN-G1",
       "source": "PLAN:G1",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "Semua code block diberi tepat satu kategori: `cat`, `cat error:`, `cat proposal`, atau `text`; `cat`/`cat error:` dieksekusi sesuai kontraknya, `cat proposal`/`text` dilewati dan dihitung, sedangkan tanpa label atau label tak dikenal menggagalkan runner. Ini governance dokumentasi, bukan penerimaan compiler.",
-      "source_excerpt": "| G1 | Tag semua blok kode (`cat`, `cat error:`, `cat proposal`, `text`) | v0.1 |"
+      "source_excerpt": "| G1 | Tag every code block (`cat`, `cat error:`, `cat proposal`, `text`) | v0.1 |"
     },
     {
       "id": "G2-PLAN-G2",
       "source": "PLAN:G2",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "Tiap fitur diberi satu label status: `[diterima compiler]`, `[diusulkan]`, `[diputuskan]`",
-      "source_excerpt": "| G2 | Tiap fitur diberi satu label status: `[diterima compiler]`, `[diusulkan]`, `[diputuskan]` | v0.1 |"
+      "source_excerpt": "| G2 | Give every feature one status label: `[diterima compiler]`, `[diusulkan]`, `[diputuskan]` | v0.1 |"
     },
     {
       "id": "G2-PLAN-G3",
       "source": "PLAN:G3",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "Tulis ulang semua `Tipe(field: ...)` menjadi `Tipe.new(...)` (di dalam modul pendefinisi boleh literal `Tipe { ... }`)",
-      "source_excerpt": "| G3 | Tulis ulang semua `Tipe(field: ...)` menjadi `Tipe.new(...)` (di dalam modul pendefinisi boleh literal `Tipe { ... }`) | v0.1 |"
+      "source_excerpt": "| G3 | Rewrite every `Tipe(field: ...)` to `Tipe.new(...)` (inside the defining module a `Tipe { ... }` literal is allowed) | v0.1 |"
     },
     {
       "id": "G2-PLAN-G4",
       "source": "PLAN:G4",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "Terapkan aturan huruf: kapital hanya nama tipe + `Ok/Fail/Some/None`; varian buatan pengguna huruf kecil",
-      "source_excerpt": "| G4 | Terapkan aturan huruf: kapital hanya nama tipe + `Ok/Fail/Some/None`; varian buatan pengguna huruf kecil | v0.1 |"
+      "source_excerpt": "| G4 | Apply the casing rule: capitals only for type names + `Ok/Fail/Some/None`; user-made variants lowercase | v0.1 |"
     },
     {
       "id": "G2-PLAN-G5",
       "source": "PLAN:G5",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "`Maybe[T]` dengan varian `Some`/`None` sudah dipakai PRD (contoh `Maybe[ref Node]`); pastikan tidak ada sisa nama `Option`",
-      "source_excerpt": "| G5 | `Maybe[T]` dengan varian `Some`/`None` sudah dipakai PRD (contoh `Maybe[ref Node]`); pastikan tidak ada sisa nama `Option` | v0.1 |"
+      "source_excerpt": "| G5 | `Maybe[T]` with `Some`/`None` variants is already used by the PRD (e.g. `Maybe[ref Node]`); make sure no `Option` name remains | v0.1 |"
     },
     {
       "id": "G2-PLAN-G6",
       "source": "PLAN:G6",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "Satu contoh `main` kanonis: `fn main() -> Int32` dengan `return 0`; `fn main() {}` ditandai varian sah",
-      "source_excerpt": "| G6 | Satu contoh `main` kanonis: `fn main() -> Int32` dengan `return 0`; `fn main() {}` ditandai varian sah | v0.1 |"
+      "source_excerpt": "| G6 | One canonical `main` example: `fn main() -> Int32` with `return 0`; `fn main() {}` marked as a valid variant | v0.1 |"
     },
     {
       "id": "G2-PLAN-G7",
       "source": "PLAN:G7",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "Normalisasi encoding dokumen ringkas ke UTF-8; sumber Ringkas dan provenance generator dinilai terpisah.",
-      "source_excerpt": "| G7 | Normalisasi encoding dokumen ringkas ke UTF-8; dokumen ringkas dibuat otomatis dari baris `Ringkas:` | v0.1 |"
+      "source_excerpt": "| G7 | Normalize the summary document's encoding to UTF-8; the summary document is generated automatically from `Ringkas:` lines | v0.1 |"
     },
     {
       "id": "G2-PLAN-G8",
       "source": "PLAN:G8",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "Tidak ada `modules.cat`, `pub`, atau `realm` di contoh mana pun",
-      "source_excerpt": "| G8 | Tidak ada `modules.cat`, `pub`, atau `realm` di contoh mana pun | v0.1 |"
+      "source_excerpt": "| G8 | No `modules.cat`, `pub`, or `realm` in any example | v0.1 |"
     },
     {
       "id": "G2-PLAN-M01",
       "source": "PLAN:M01",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "v0.1: Seluruh perubahan teks PRD (kolom D), doc-test terpasang, modularitas (K), aturan `new`. Bukti selesai: Semua blok `cat` lulus; blok `error:` ditolak.",
-      "source_excerpt": "| v0.1 | Seluruh perubahan teks PRD (kolom D), doc-test terpasang, modularitas (K), aturan `new` | Semua blok `cat` lulus; blok `error:` ditolak |"
+      "source_excerpt": "| v0.1 | All PRD text changes (column D), doc-tests installed, modularity (K), the `new` rule | Every `cat` block passes; `error:` blocks are rejected |"
     },
     {
       "id": "G2-PLAN-M02",
       "source": "PLAN:M02",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "v0.2: Operator grup A–B, `if`/`pick` ekspresi, `Never`, aturan `try`, implicit return. Bukti selesai: Tes tabel presedensi, tes cabang.",
-      "source_excerpt": "| v0.2 | Operator grup A–B, `if`/`pick` ekspresi, `Never`, aturan `try`, implicit return | Tes tabel presedensi, tes cabang |"
+      "source_excerpt": "| v0.2 | Group A–B operators, `if`/`pick` expressions, `Never`, the `try` rules, implicit return | Precedence table tests, branch tests |"
     },
     {
       "id": "G2-PLAN-M02-IMPLICIT-TAIL",
       "source": "PLAN:M02",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Hanya ekspresi terakhir blok menjadi implicit return; ekspresi perantara bukan return implisit.",
-      "source_excerpt": "Hanya ekspresi terakhir blok"
+      "source_excerpt": "Only the block's last expression"
     },
     {
       "id": "G2-PLAN-M02-IMPLICIT-WARNING",
       "source": "PLAN:M02",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Ekspresi di tengah blok menghasilkan peringatan, bukan menjadi implicit return.",
-      "source_excerpt": "ekspresi di tengah blok → peringatan"
+      "source_excerpt": "mid-block expression → warning"
     },
     {
       "id": "G2-PLAN-M03",
       "source": "PLAN:M03",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "v0.3: Tuple, range, `scan item, i`, literal koleksi, `Array[T, N]`, pattern penuh, slicing. Bukti selesai: Tes properti exhaustiveness.",
-      "source_excerpt": "| v0.3 | Tuple, range, `scan item, i`, literal koleksi, `Array[T, N]`, pattern penuh, slicing | Tes properti exhaustiveness |"
+      "source_excerpt": "| v0.3 | Tuples, ranges, `scan item, i`, collection literals, `Array[T, N]`, full patterns, slicing | Exhaustiveness property tests |"
     },
     {
       "id": "G2-PLAN-M04",
       "source": "PLAN:M04",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "v0.4: Radix, `_`, suffix, `Char`, escape, f-string, `///`. Bukti selesai: Tes tabel lexer.",
-      "source_excerpt": "| v0.4 | Radix, `_`, suffix, `Char`, escape, f-string, `///` | Tes tabel lexer |"
+      "source_excerpt": "| v0.4 | Radix, `_`, suffixes, `Char`, escapes, f-strings, `///` | Lexer table tests |"
     },
     {
       "id": "G2-PLAN-M05",
       "source": "PLAN:M05",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "v0.5: Operator grup C–D, generic `with`, aturan orphan, kontrak operator, `@constructor`, closure. Bukti selesai: Boilerplate `new` hilang; `map`/`filter` dengan closure berjalan.",
-      "source_excerpt": "| v0.5 | Operator grup C–D, generic `with`, aturan orphan, kontrak operator, `@constructor`, closure | Boilerplate `new` hilang; `map`/`filter` dengan closure berjalan |"
+      "source_excerpt": "| v0.5 | Group C–D operators, generic `with`, orphan rule, operator contracts, `@constructor`, closures | `new` boilerplate gone; `map`/`filter` with closures run |"
     },
     {
       "id": "G2-PLAN-M06",
       "source": "PLAN:M06",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "v0.6: `foreign c`, annotation bawaan. Bukti selesai: Tes negatif FFI.",
-      "source_excerpt": "| v0.6 | `foreign c`, annotation bawaan | Tes negatif FFI |"
+      "source_excerpt": "| v0.6 | `foreign c`, built-in annotations | FFI negative tests |"
     },
     {
       "id": "G2-PLAN-M07",
       "source": "PLAN:M07",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "v0.7: **Borrow checker dataflow** (CFG, liveness) menggantikan versi per blok. Bukti selesai: Suite tes negatif Safe tetap ditolak; program valid yang dulu ditolak kini lolos.",
-      "source_excerpt": "| v0.7 | **Borrow checker dataflow** (CFG, liveness) menggantikan versi per blok | Suite tes negatif Safe tetap ditolak; program valid yang dulu ditolak kini lolos |"
+      "source_excerpt": "| v0.7 | **Dataflow borrow checker** (CFG, liveness) replacing the per-block version | Safe negative suite still rejected; valid programs once rejected now pass |"
     },
     {
       "id": "G2-PLAN-M08",
       "source": "PLAN:M08",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "v0.8: **Optimasi release**: overflow wrap tanpa cek, `noalias` untuk `ref mut`, cek batas dibuang bila terbukti aman. Bukti selesai: Benchmark inti; IR dibandingkan dengan C setara.",
-      "source_excerpt": "| v0.8 | **Optimasi release**: overflow wrap tanpa cek, `noalias` untuk `ref mut`, cek batas dibuang bila terbukti aman | Benchmark inti; IR dibandingkan dengan C setara |"
+      "source_excerpt": "| v0.8 | **Release optimization**: overflow wraps unchecked, `noalias` for `ref mut`, bounds checks dropped where proven safe | Core benchmarks; IR compared with equivalent C |"
     },
     {
       "id": "G2-PLAN-M09",
       "source": "PLAN:M09",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "v0.9: Pengerasan: fuzzing parser, audit Arena, uji ketahanan. Bukti selesai: Tidak ada crash dari input acak.",
-      "source_excerpt": "| v0.9 | Pengerasan: fuzzing parser, audit Arena, uji ketahanan | Tidak ada crash dari input acak |"
+      "source_excerpt": "| v0.9 | Hardening: parser fuzzing, Arena audit, robustness testing | No crash from random input |"
     },
     {
       "id": "G2-PLAN-M10",
       "source": "PLAN:M10",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "**v1.0**: Gerbang rilis. Bukti selesai: Daftar periksa di bawah.",
-      "source_excerpt": "| **v1.0** | Gerbang rilis | Daftar periksa di bawah |"
+      "source_excerpt": "| **v1.0** | Release gate | Checklist below |"
     },
     {
       "id": "G2-PLAN-ARENA-EXPERIMENTAL",
       "source": "PLAN:S58",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Dokumentasi Arena harus menampilkan label eksperimental; bukan audit safety Arena.",
-      "source_excerpt": "Arena diberi label `[eksperimental]`"
+      "source_excerpt": "Arena labeled `[eksperimental]`"
     },
     {
       "id": "G2-PLAN-ARENA-V1-EXCLUSION",
       "source": "PLAN:S58",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Daftar gerbang v1 harus mengecualikan Arena; terpisah dari pemasangan label eksperimental.",
-      "source_excerpt": "dikeluarkan dari gerbang v1"
+      "source_excerpt": "removed from the v1 gate"
     },
     {
       "id": "G2-PLAN-MIGRATE-NODE",
       "source": "PLAN:S58",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Artefak contoh Node pada bagian historis §11 dimigrasikan ke Node.new(...); aturan konstruksi tetap G2-PLAN-G3 dan G2-PRD-1-NEW.",
-      "source_excerpt": "Contoh `Node(...)` dan `Cache(stored: ...)` ditulis ulang ke `.new(...)`"
+      "source_excerpt": "`Node(...)` and `Cache(stored: ...)` examples rewritten to `.new(...)`"
     },
     {
       "id": "G2-PLAN-MIGRATE-CACHE",
       "source": "PLAN:S58",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Artefak contoh Cache(stored: ...) pada bagian historis §11 dimigrasikan ke Cache.new(...), bukan definisi baru Anchor.",
-      "source_excerpt": "Contoh `Node(...)` dan `Cache(stored: ...)` ditulis ulang ke `.new(...)`"
+      "source_excerpt": "`Node(...)` and `Cache(stored: ...)` examples rewritten to `.new(...)`"
     },
     {
       "id": "G2-PLAN-MIGRATE-DOUBLY-LINKED",
       "source": "PLAN:S58",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Artefak contoh doubly linked pada bagian Arena diganti dengan vec + indeks; terpisah dari contoh graph.",
-      "source_excerpt": "contoh siklus (doubly linked, graph) diganti `vec` + indeks"
+      "source_excerpt": "cycle examples (doubly linked, graph) replaced with `vec` + index"
     },
     {
       "id": "G2-PLAN-MIGRATE-GRAPH",
       "source": "PLAN:S58",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Artefak contoh graph pada bagian Arena diganti dengan vec + indeks; tidak mengubah semantik koleksi.",
-      "source_excerpt": "contoh siklus (doubly linked, graph) diganti `vec` + indeks"
+      "source_excerpt": "cycle examples (doubly linked, graph) replaced with `vec` + index"
     },
     {
       "id": "G2-PLAN-CLOSURE-SECTION",
       "source": "PLAN:S82",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "PRD harus mempunyai bagian closure tersendiri yang menampung desainnya; ini artefak dokumentasi, bukan acceptance closure.",
-      "source_excerpt": "Bagian baru di PRD"
+      "source_excerpt": "New PRD section"
     },
     {
       "id": "G2-PLAN-CLOSURE-SHORT-DOC",
       "source": "PLAN:S82",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Bagian closure mendokumentasikan bentuk pendek dengan contoh yang dapat ditelusuri.",
-      "source_excerpt": "bentuk pendek dan bentuk blok"
+      "source_excerpt": "short form and block form"
     },
     {
       "id": "G2-PLAN-CLOSURE-BLOCK-DOC",
       "source": "PLAN:S82",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Bagian closure mendokumentasikan bentuk blok dengan contoh yang dapat ditelusuri.",
-      "source_excerpt": "bentuk pendek dan bentuk blok"
+      "source_excerpt": "short form and block form"
     },
     {
       "id": "G2-PLAN-CLOSURE-FN-TYPE-DOC",
       "source": "PLAN:S82",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Bagian closure mencantumkan tipe parameter fn(A) -> R; pemilik ini hanya kewajiban dokumentasi bentuk tipe.",
-      "source_excerpt": "tipe parameter `fn(A) -> R`"
+      "source_excerpt": "parameter type `fn(A) -> R`"
     },
     {
       "id": "G2-PLAN-CLOSURE-BORROW-NEGATIVE",
       "source": "PLAN:S82",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Inventaris tes closure harus menyertakan penolakan closure yang mengubah variabel terpinjam, dengan assertion diagnostik.",
-      "source_excerpt": "closure yang mengubah variabel terpinjam → error"
+      "source_excerpt": "a closure mutating a borrowed variable → error"
     },
     {
       "id": "G2-PLAN-SAFE-PRIVATE-SUITE",
       "source": "PLAN:S111",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
       "requirement_description": "Suite negatif wajib pada gerbang Safe v1 mencakup tes kebocoran tipe privat. G2-PRD-17-PRIVATE tetap pemilik semantik penolakan; G2-PRD-9-SAFE-SUITE tetap pemilik lima kategori lainnya.",
-      "source_excerpt": "kebocoran tipe privat"
+      "source_excerpt": "private-type leakage"
     },
     {
       "id": "G2-PLAN-EDITION-STABILITY",
       "source": "PLAN:S114",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
       "requirement_description": "Kebijakan stabilitas pasca-v1 mengizinkan perubahan yang merusak kode lama hanya melalui mekanisme edition.",
-      "source_excerpt": "setelah v1, perubahan yang merusak kode lama hanya lewat *edition*"
+      "source_excerpt": "after v1, changes that break old code only through an *edition*"
     },
     {
       "id": "G2-PLAN-HISTORICAL-EXAMPLE-AUDIT",
       "source": "PLAN:S84",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Laksanakan satu audit dokumentasi dengan checklist enam bagian historis §1, §2, §17, §29, §30, §32, mencakup aturan huruf dan contoh lama; bukan pemilik semantik casing baru.",
-      "source_excerpt": "Bagian yang tidak muncul di tabel (§1, §2, §17, §29, §30, §32) tidak ikut diaudit proposal. Tugas v0.1: periksa aturan huruf dan contoh lama di sana."
+      "source_excerpt": "Sections not in the table (§1, §2, §17, §29, §30, §32) are not part of the proposal audit. v0.1 task: check the casing rule and old examples there."
     },
     {
       "id": "G2-PLAN-MIGRATE-CONFIG-SHAPE",
       "source": "PLAN:S55",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Artefak Config di bagian shape/choice historis §8 ditulis ulang; bukan contoh Config pada bagian identitas §22.",
-      "source_excerpt": "Contoh `Config` ditulis ulang"
+      "source_excerpt": "`Config` example rewritten"
     },
     {
       "id": "G2-PLAN-MIGRATE-BUFFER",
       "source": "PLAN:S61",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Artefak contoh Buffer pada bagian contract/implements historis §14 ditulis ulang tanpa menduplikasi aturan konstruktor/koleksi.",
-      "source_excerpt": "contoh `Buffer`, `Circle` ditulis ulang"
+      "source_excerpt": "`Buffer`, `Circle` examples rewritten"
     },
     {
       "id": "G2-PLAN-MIGRATE-CIRCLE",
       "source": "PLAN:S61",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Artefak contoh Circle pada bagian contract/implements historis §14 ditulis ulang; locality/orphan tetap dimiliki PRD:13.",
-      "source_excerpt": "contoh `Buffer`, `Circle` ditulis ulang"
+      "source_excerpt": "`Buffer`, `Circle` examples rewritten"
     },
     {
       "id": "G2-PLAN-MIGRATE-VECTOR2",
       "source": "PLAN:S62",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Artefak contoh Vector2 pada bagian operator overloading historis §15 ditulis ulang; bukan aturan presedensi/operator baru.",
-      "source_excerpt": "contoh `Vector2` ditulis ulang"
+      "source_excerpt": "`Vector2` example rewritten"
     },
     {
       "id": "G2-PLAN-MIGRATE-CONFIG-IDENTITY",
       "source": "PLAN:S68",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section",
       "requirement_description": "Artefak Config untuk perbandingan identitas historis §22 ditulis ulang; terpisah dari Config shape/choice S55.",
-      "source_excerpt": "contoh `Config` ditulis ulang"
+      "source_excerpt": "`Config` example rewritten"
     },
     {
       "id": "G2-PLAN-M01-D-CHECKLIST",
       "source": "PLAN:S96",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Audit setiap perubahan kolom D yang berlaku pada target v0.1, termasuk migrasi contoh dan batas staging. Pemilik terkait: G2-PLAN-G3, G2-PLAN-G4, G2-PLAN-G5, G2-PLAN-G6, G2-PLAN-G7, G2-PLAN-G8, G2-PLAN-HISTORICAL-EXAMPLE-AUDIT.",
-      "source_excerpt": "Seluruh perubahan teks PRD (kolom D)"
+      "source_excerpt": "All PRD text changes (column D)"
     },
     {
       "id": "G2-PLAN-M02-PRECEDENCE-TABLE",
       "source": "PLAN:S97",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Jalankan dan cocokkan tes dari seluruh tabel presedensi yang berlaku untuk operator grup A–B. Pemilik terkait: G2-PRD-6-PRECEDENCE, G2-PRD-6-ASSOCIATIVITY, G2-PRD-6-OP-GROUP.",
-      "source_excerpt": "Tes tabel presedensi"
+      "source_excerpt": "Precedence table tests"
     },
     {
       "id": "G2-PLAN-M02-BRANCH-IF",
       "source": "PLAN:S97",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Uji cakupan cabang if pada bentuk expression M02, termasuk jalur sah dan penolakan yang berlaku; ini cakupan kasus bahasa, bukan target persentase code coverage baru. Pemilik terkait: G2-PRD-3-IF, G2-PRD-3-IF-ELSE, G2-PRD-3-IF-ELSE-IF, G2-PRD-3-BRANCH-TYPE.",
-      "source_excerpt": "tes cabang"
+      "source_excerpt": "branch tests"
     },
     {
       "id": "G2-PLAN-M02-BRANCH-PICK",
       "source": "PLAN:S97",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Uji cakupan cabang pick pada bentuk expression M02, termasuk jalur sah dan penolakan yang berlaku; ini cakupan kasus bahasa, bukan target persentase code coverage baru. Pemilik terkait: G2-PRD-3-PICK, G2-PRD-3-EXHAUST, G2-PRD-3-BRANCH-TYPE.",
-      "source_excerpt": "tes cabang"
+      "source_excerpt": "branch tests"
     },
     {
       "id": "G2-PLAN-M02-BRANCH-NEVER",
       "source": "PLAN:S97",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Uji cakupan cabang Never pada bentuk expression M02, termasuk jalur sah dan penolakan yang berlaku; ini cakupan kasus bahasa, bukan target persentase code coverage baru. Pemilik terkait: G2-PRD-3-NEVER, G2-PRD-5-ELSE, G2-PRD-5-ELSE-NONTERMINAL.",
-      "source_excerpt": "tes cabang"
+      "source_excerpt": "branch tests"
     },
     {
       "id": "G2-PLAN-M02-BRANCH-TRY",
       "source": "PLAN:S97",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Uji cakupan cabang try pada bentuk expression M02, termasuk jalur sah dan penolakan yang berlaku; ini cakupan kasus bahasa, bukan target persentase code coverage baru. Pemilik terkait: G2-PRD-5-INIT, G2-PRD-5-IDENTITY, G2-PRD-5-OWNED, G2-PRD-5-SINGLE-TRY.",
-      "source_excerpt": "tes cabang"
+      "source_excerpt": "branch tests"
     },
     {
       "id": "G2-PLAN-M02-BRANCH-IMPLICIT",
       "source": "PLAN:S97",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Uji cakupan cabang implicit return pada bentuk expression M02, termasuk jalur sah dan penolakan yang berlaku; ini cakupan kasus bahasa, bukan target persentase code coverage baru. Pemilik terkait: G2-PLAN-M02-IMPLICIT-TAIL, G2-PLAN-M02-IMPLICIT-WARNING.",
-      "source_excerpt": "tes cabang"
+      "source_excerpt": "branch tests"
     },
     {
       "id": "G2-PLAN-M03-EXHAUST-PROPERTY",
       "source": "PLAN:S98",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Buktikan exhaustiveness melalui tes properti dengan generator/domain dan hasil yang dapat ditelusuri, bukan hanya contoh tuple/range sukses. Pemilik terkait: G2-PRD-3-EXHAUST, G2-PRD-4-PATTERN, G2-PRD-4-LAST-WILDCARD, G2-PRD-8-PICK.",
-      "source_excerpt": "Tes properti exhaustiveness"
+      "source_excerpt": "Exhaustiveness property tests"
     },
     {
       "id": "G2-PLAN-M04-LEXER-RADIX",
       "source": "PLAN:S99",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Sediakan tes tabel lexer untuk keluarga Radix yang disebut pada isi M04, dengan kasus sah/tidak sah sesuai owner semantik. Pemilik terkait: G2-PRD-11-RADIX, G2-PRD-11-RADIX-BINARY, G2-PRD-11-RADIX-OCTAL.",
-      "source_excerpt": "Tes tabel lexer"
+      "source_excerpt": "Lexer table tests"
     },
     {
       "id": "G2-PLAN-M04-LEXER-SEPARATOR",
       "source": "PLAN:S99",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Sediakan tes tabel lexer untuk keluarga `_` yang disebut pada isi M04, dengan kasus sah/tidak sah sesuai owner semantik. Pemilik terkait: G2-PRD-11-DECIMAL-SEPARATOR, G2-PRD-11-RADIX.",
-      "source_excerpt": "Tes tabel lexer"
+      "source_excerpt": "Lexer table tests"
     },
     {
       "id": "G2-PLAN-M04-LEXER-SUFFIX",
       "source": "PLAN:S99",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Sediakan tes tabel lexer untuk keluarga suffix yang disebut pada isi M04, dengan kasus sah/tidak sah sesuai owner semantik. Pemilik terkait: G2-PRD-11-SUFFIX, G2-PRD-11-SUFFIX-CANONICAL, G2-PRD-11-SUFFIX-FALLBACK, G2-PRD-11-SUFFIX-INVALID.",
-      "source_excerpt": "Tes tabel lexer"
+      "source_excerpt": "Lexer table tests"
     },
     {
       "id": "G2-PLAN-M04-LEXER-CHAR",
       "source": "PLAN:S99",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Sediakan tes tabel lexer untuk keluarga `Char` yang disebut pada isi M04, dengan kasus sah/tidak sah sesuai owner semantik. Pemilik terkait: G2-PRD-11-CHAR, G2-PRD-11-CHAR-WIDTH, G2-PRD-11-CHAR-UTF8, G2-PRD-11-CHAR-ESCAPE.",
-      "source_excerpt": "Tes tabel lexer"
+      "source_excerpt": "Lexer table tests"
     },
     {
       "id": "G2-PLAN-M04-LEXER-ESCAPE",
       "source": "PLAN:S99",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Sediakan tes tabel lexer untuk keluarga escape yang disebut pada isi M04, dengan kasus sah/tidak sah sesuai owner semantik. Pemilik terkait: G2-PRD-12-ESCAPE.",
-      "source_excerpt": "Tes tabel lexer"
+      "source_excerpt": "Lexer table tests"
     },
     {
       "id": "G2-PLAN-M04-LEXER-FSTRING",
       "source": "PLAN:S99",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Sediakan tes tabel lexer untuk keluarga f-string yang disebut pada isi M04, dengan kasus sah/tidak sah sesuai owner semantik. Pemilik terkait: G2-PRD-12-FSTRING, G2-PRD-12-FSTRING-MODES.",
-      "source_excerpt": "Tes tabel lexer"
+      "source_excerpt": "Lexer table tests"
     },
     {
       "id": "G2-PLAN-M04-LEXER-DOC",
       "source": "PLAN:S99",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Sediakan tes tabel lexer untuk keluarga `///` yang disebut pada isi M04, dengan kasus sah/tidak sah sesuai owner semantik. Pemilik terkait: G2-PRD-12-DOC-ATTACH, G2-PRD-12-DOC-ORPHAN, G2-PRD-12-DOC-PRIVATE, G2-PRD-12-DOC-CLAW.",
-      "source_excerpt": "Tes tabel lexer"
+      "source_excerpt": "Lexer table tests"
     },
     {
       "id": "G2-PLAN-M05-CLOSURE-MAP",
       "source": "PLAN:S100",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Buktikan operasi map dengan closure bekerja end-to-end dan hasilnya diperiksa; tidak menetapkan API atau semantik capture baru. Pemilik terkait: G2-PRD-20-CLOSURE-CAPTURE, G2-PRD-20-CLOSURE-MOVE, G2-PRD-20-CLOSURE-RETURN.",
       "source_excerpt": "`map`"
     },
     {
       "id": "G2-PLAN-M05-CLOSURE-FILTER",
       "source": "PLAN:S100",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Buktikan operasi filter dengan closure bekerja end-to-end dan hasilnya diperiksa; tidak menetapkan API atau semantik capture baru. Pemilik terkait: G2-PRD-20-CLOSURE-CAPTURE, G2-PRD-20-CLOSURE-MOVE, G2-PRD-20-CLOSURE-RETURN.",
       "source_excerpt": "`filter`"
     },
     {
       "id": "G2-PLAN-M06-FFI-NEGATIVE",
       "source": "PLAN:S101",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Penuhi acceptance M06 melalui tes negatif FFI; batas legal tetap pada owner FFI. Pemilik terkait: G2-PRD-15-FFI, G2-PRD-15-FFI-RAW, G2-PRD-15-FFI-CONTRACT, G2-PRD-15-ANNOTATION-CLOSED.",
-      "source_excerpt": "Tes negatif FFI"
+      "source_excerpt": "FFI negative tests"
     },
     {
       "id": "G2-PLAN-M07-VALID-RECOVERY",
       "source": "PLAN:S102",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Bandingkan program valid yang ditolak checker per-blok dengan checker dataflow; simpan bukti sebelum/sesudah. Pemilik terkait: G2-PRD-9-DATAFLOW, G2-PRD-9-ELISION-SINGLE, G2-PRD-9-ELISION-MULTI.",
-      "source_excerpt": "program valid yang dulu ditolak kini lolos"
+      "source_excerpt": "valid programs once rejected now pass"
     },
     {
       "id": "G2-PLAN-M08-CORE-BENCHMARK",
       "source": "PLAN:S103",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Jalankan benchmark inti release dan simpan konteks serta hasil; ambang v1 tetap G2-PRD-18-FAST. Pemilik terkait: G2-PRD-18-FAST, G2-PRD-19-WRAP, G2-PRD-19-NOALIAS, G2-PRD-18-BOUNDS-ELISION.",
-      "source_excerpt": "Benchmark inti"
+      "source_excerpt": "Core benchmarks"
     },
     {
       "id": "G2-PLAN-M08-IR-C-COMPARE",
       "source": "PLAN:S103",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Bandingkan IR program benchmark dengan implementasi C setara dan catat hasil review, terpisah dari pengukuran waktu. Pemilik terkait: G2-PRD-19-WRAP, G2-PRD-19-NOALIAS, G2-PRD-18-BOUNDS-ELISION, G2-PRD-18-NO-HIDDEN-COST.",
-      "source_excerpt": "IR dibandingkan dengan C setara"
+      "source_excerpt": "IR compared with equivalent C"
     },
     {
       "id": "G2-PLAN-M09-PARSER-FUZZ",
       "source": "PLAN:S104",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Jalankan fuzzing parser dengan corpus/generator dan hasil yang dapat diulang. Pemilik terkait: G2-PLAN-M09.",
-      "source_excerpt": "fuzzing parser"
+      "source_excerpt": "parser fuzzing"
     },
     {
       "id": "G2-PLAN-M09-ROBUSTNESS",
       "source": "PLAN:S104",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Sediakan suite ketahanan beserta cakupan input/stress dan hasil; tidak menetapkan batas sumber daya baru. Pemilik terkait: G2-PLAN-M09.",
-      "source_excerpt": "uji ketahanan"
+      "source_excerpt": "robustness testing"
     },
     {
       "id": "G2-PLAN-M09-RANDOM-NOCRASH",
       "source": "PLAN:S104",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Periksa tidak adanya crash pada input acak yang benar-benar dijalankan; hasil terikat corpus, bukan jaminan semua input. Pemilik terkait: G2-PLAN-M09-PARSER-FUZZ, G2-PLAN-M09-ROBUSTNESS.",
-      "source_excerpt": "Tidak ada crash dari input acak"
+      "source_excerpt": "No crash from random input"
     },
     {
       "id": "G2-PLAN-M10-RELEASE-CHECKLIST",
       "source": "PLAN:S105",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10",
       "requirement_description": "Satukan hasil seluruh kewajiban S111–115 dengan owner tunggal; checklist agregasi bukan duplikasi Safe/Simple/Fast/stabilitas/pustaka. Pemilik terkait: G2-PLAN-M10, G2-PRD-9-SAFE-SUITE, G2-PLAN-SAFE-PRIVATE-SUITE, G2-PRD-18-SAFE, G2-PRD-18-SIMPLE, G2-PRD-18-NO-BOILERPLATE, G2-PRD-0-DOC, G2-PRD-18-FAST, G2-PRD-19-WRAP, G2-PRD-19-NOALIAS, G2-PRD-18-NO-HIDDEN-COST, G2-PLAN-EDITION-STABILITY, G2-PRD-18-SELFHOST-PREREQS.",
-      "source_excerpt": "Daftar periksa di bawah"
+      "source_excerpt": "Checklist below"
     },
     {
       "id": "G2-PLAN-M10-SELFHOST-FILE-IO",
       "source": "PLAN:S115",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
       "requirement_description": "Verifikasi pustaka standar file I/O cukup untuk prasyarat self-hosting; ini acceptance kecukupan, bukan usulan API baru atau mulai self-hosting v1.x. Pemilik terkait: G2-PRD-18-SELFHOST-PREREQS.",
       "source_excerpt": "file I/O"
     },
     {
       "id": "G2-PLAN-M10-SELFHOST-STRING-BUILDER",
       "source": "PLAN:S115",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
       "requirement_description": "Verifikasi pustaka standar string builder cukup untuk prasyarat self-hosting; ini acceptance kecukupan, bukan usulan API baru atau mulai self-hosting v1.x. Pemilik terkait: G2-PRD-18-SELFHOST-PREREQS, G2-PRD-12-STRING-BUILDER.",
       "source_excerpt": "string builder"
     },
     {
       "id": "G2-PLAN-M10-SELFHOST-VEC",
       "source": "PLAN:S115",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
       "requirement_description": "Verifikasi pustaka standar vec cukup untuk prasyarat self-hosting; ini acceptance kecukupan, bukan usulan API baru atau mulai self-hosting v1.x. Pemilik terkait: G2-PRD-18-SELFHOST-PREREQS, G2-PRD-2-VEC.",
       "source_excerpt": "`vec`"
     },
     {
       "id": "G2-PLAN-M10-SELFHOST-MAP",
       "source": "PLAN:S115",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-gerbang-v10",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#5-the-v10-gate",
       "requirement_description": "Verifikasi pustaka standar map cukup untuk prasyarat self-hosting; ini acceptance kecukupan, bukan usulan API baru atau mulai self-hosting v1.x. Pemilik terkait: G2-PRD-18-SELFHOST-PREREQS, G2-PRD-2-MAP.",
       "source_excerpt": "`map`"
     },
@@ -2459,882 +2459,882 @@
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Ekspansi macro terjadi sebelum pengecekan tipe.",
-      "source_excerpt": "- Ekspansi terjadi **sebelum** pengecekan tipe; hasilnya AST biasa yang lalu dicek seperti kode tulisan tangan. Jadi hasil macro tidak punya jalan pintas Safe."
+      "source_excerpt": "- Expansion happens **before** type checking; the result is an ordinary AST then checked like hand-written code. So macro output has no Safe shortcut."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-EXPANSION-AST",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Hasil ekspansi berupa AST biasa; bentuk hasil berbeda dari batas kemampuan mesin ekspander.",
-      "source_excerpt": "- Ekspansi terjadi **sebelum** pengecekan tipe; hasilnya AST biasa yang lalu dicek seperti kode tulisan tangan. Jadi hasil macro tidak punya jalan pintas Safe."
+      "source_excerpt": "- Expansion happens **before** type checking; the result is an ordinary AST then checked like hand-written code. So macro output has no Safe shortcut."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-TYPE-CHECK",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Hasil ekspansi menjalani pengecekan tipe seperti kode tulisan tangan.",
-      "source_excerpt": "- Ekspansi terjadi **sebelum** pengecekan tipe; hasilnya AST biasa yang lalu dicek seperti kode tulisan tangan. Jadi hasil macro tidak punya jalan pintas Safe."
+      "source_excerpt": "- Expansion happens **before** type checking; the result is an ordinary AST then checked like hand-written code. So macro output has no Safe shortcut."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-SAFE-CHECK",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Hasil macro tidak mendapat pengecualian dari pemeriksaan Safe.",
-      "source_excerpt": "- Ekspansi terjadi **sebelum** pengecekan tipe; hasilnya AST biasa yang lalu dicek seperti kode tulisan tangan. Jadi hasil macro tidak punya jalan pintas Safe."
+      "source_excerpt": "- Expansion happens **before** type checking; the result is an ordinary AST then checked like hand-written code. So macro output has no Safe shortcut."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-HYGIENE",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Nama yang dibuat macro tidak bentrok dengan nama di tempat pemanggilan.",
-      "source_excerpt": "- **Hygiene** (kebersihan nama): nama yang dibuat di dalam macro tidak bisa bentrok dengan nama di tempat pemanggilan."
+      "source_excerpt": "- **Hygiene** (name cleanliness): names created inside a macro cannot collide with names at the call site."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-NO-IO",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Macro tidak melakukan I/O saat ekspansi; larangan kode luar dimiliki atom terpisah.",
-      "source_excerpt": "- Macro **tidak bisa** melakukan I/O atau memanggil kode luar saat ekspansi."
+      "source_excerpt": "- A macro **cannot** do I/O or call outside code during expansion."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-NO-EXTERNAL",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Macro tidak memanggil kode luar saat ekspansi; larangan I/O dimiliki atom terpisah.",
-      "source_excerpt": "- Macro **tidak bisa** melakukan I/O atau memanggil kode luar saat ekspansi."
+      "source_excerpt": "- A macro **cannot** do I/O or call outside code during expansion."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-DEPTH-LIMIT",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Kedalaman ekspansi dibatasi untuk menghentikan rekursi; tidak menentukan angka batas baru.",
-      "source_excerpt": "- **Batas ekspansi** (kedalaman dan jumlah node) supaya macro rekursif tidak berputar selamanya."
+      "source_excerpt": "- **Expansion limits** (depth and node count) so a recursive macro does not spin forever."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-NODE-LIMIT",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Jumlah node ekspansi dibatasi; berbeda dari lint ukuran dan batas kedalaman, tanpa angka batas baru.",
-      "source_excerpt": "- **Batas ekspansi** (kedalaman dan jumlah node) supaya macro rekursif tidak berputar selamanya."
+      "source_excerpt": "- **Expansion limits** (depth and node count) so a recursive macro does not spin forever."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-CALLSITE-DIAGNOSTIC",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Lokasi pesan error menunjuk tempat pemanggilan, bukan tengah kode hasil macro; source span node terpisah.",
-      "source_excerpt": "- Pesan error menunjuk ke **tempat pemanggilan** dan menyebut ekspansinya, bukan ke tengah kode hasil macro."
+      "source_excerpt": "- Error messages point at the **call site** and name the expansion, not into the middle of macro-generated code."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-EXPANSION-DIAGNOSTIC",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Pesan error menyebut ekspansi macro terkait; berbeda dari lokasi call-site.",
-      "source_excerpt": "- Pesan error menunjuk ke **tempat pemanggilan** dan menyebut ekspansinya, bukan ke tengah kode hasil macro."
+      "source_excerpt": "- Error messages point at the **call site** and name the expansion, not into the middle of macro-generated code."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-USER-ANNOTATION-ENGINE",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Annotation buatan pengguna, misalnya @derive, dibangun di atas mesin ekspansi yang sama; bukan annotation bawaan v1.",
-      "source_excerpt": "- Annotation buatan pengguna (`@derive` dll.) dibangun di atas mesin yang sama."
+      "source_excerpt": "- User-made annotations (`@derive` etc.) are built on the same engine."
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-EXPAND-TOOL",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Perintah claw expand menampilkan hasil ekspansi macro.",
-      "source_excerpt": "| Macro menyembunyikan bug | `claw expand` menampilkan hasil ekspansi; lint untuk macro yang menghasilkan lebih dari N node |"
+      "source_excerpt": "| Macros hide bugs | `claw expand` shows the expansion result; a lint for macros generating more than N nodes |"
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-SIZE-LINT",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Lint menandai macro yang menghasilkan lebih dari N node; N belum ditentukan, bukan batas keras jumlah node.",
-      "source_excerpt": "| Macro menyembunyikan bug | `claw expand` menampilkan hasil ekspansi; lint untuk macro yang menghasilkan lebih dari N node |"
+      "source_excerpt": "| Macros hide bugs | `claw expand` shows the expansion result; a lint for macros generating more than N nodes |"
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-SOURCE-SPAN",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Setiap node hasil macro membawa lokasi asal (source span); penyimpanan pemetaan berbeda dari penyajian diagnostik call-site.",
-      "source_excerpt": "| Pesan error membingungkan | Setiap node hasil macro membawa lokasi asal (*source span*) |"
+      "source_excerpt": "| Confusing error messages | Every macro-generated node carries its origin location (*source span*) |"
     },
     {
       "id": "G2-ROADMAP-4-REWRITE-AST-ONLY-ENGINE",
       "source": "ROADMAP:4",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro",
       "requirement_description": "Ekspander hanya memanipulasi AST tanpa logika sembarang; batas kemampuan mesin, bukan sekadar bentuk hasil AST.",
-      "source_excerpt": "| Mesin ekspansi menjadi bahasa kedua yang rumit | Ekspander hanya memanipulasi AST; tidak ada logika sembarang |"
+      "source_excerpt": "| The expansion engine becomes a complicated second language | The expander only manipulates the AST; no arbitrary logic |"
     },
     {
       "id": "G2-PLAN-G7-RINGKAS-SOURCE",
       "source": "PLAN:G7",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "Baris Ringkas: harus menjadi sumber ringkasan otomatis, terpisah dari encoding dan pemeriksaan output.",
-      "source_excerpt": "dokumen ringkas dibuat otomatis dari baris `Ringkas:`"
+      "source_excerpt": "the summary document is generated automatically from `Ringkas:` lines"
     },
     {
       "id": "G2-PLAN-G7-GENERATOR-PROVENANCE",
       "source": "PLAN:G7",
-      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global-berlaku-di-seluruh-prd",
+      "source_anchor": "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes-apply-across-the-whole-prd",
       "requirement_description": "Dokumen ringkas harus dihasilkan otomatis dari sumber Ringkas:, dengan hubungan output/sumber dapat diperiksa.",
-      "source_excerpt": "dokumen ringkas dibuat otomatis dari baris `Ringkas:`"
+      "source_excerpt": "the summary document is generated automatically from `Ringkas:` lines"
     },
     {
       "id": "G2-ROADMAP-0-DESIGN-FIRST",
       "source": "ROADMAP:0",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
       "requirement_description": "Desain fitur pasca-v1 ditulis lebih dulu.",
-      "source_excerpt": "1. **Desain tertulis lebih dulu**, termasuk daftar apa yang sengaja tidak dikerjakan."
+      "source_excerpt": "1. **Written design first**, including a list of what is deliberately not done."
     },
     {
       "id": "G2-ROADMAP-0-NON-GOALS",
       "source": "ROADMAP:0",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
       "requirement_description": "Desain menyertakan daftar yang sengaja tidak dikerjakan.",
-      "source_excerpt": "1. **Desain tertulis lebih dulu**, termasuk daftar apa yang sengaja tidak dikerjakan."
+      "source_excerpt": "1. **Written design first**, including a list of what is deliberately not done."
     },
     {
       "id": "G2-ROADMAP-0-NEGATIVE-TESTS",
       "source": "ROADMAP:0",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
       "requirement_description": "Fitur pasca-v1 menyertakan tes negatif khusus Safe.",
-      "source_excerpt": "2. **Tes negatif**: program yang harus ditolak (khusus Safe)."
+      "source_excerpt": "2. **Negative tests**: programs that must be rejected (especially for Safe)."
     },
     {
       "id": "G2-ROADMAP-0-MEASURABLE-CRITERIA",
       "source": "ROADMAP:0",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
       "requirement_description": "Fitur pasca-v1 mempunyai kriteria Fast/Safe/Simple terukur.",
-      "source_excerpt": "3. **Kriteria Fast/Safe/Simple** yang terukur untuk fitur itu."
+      "source_excerpt": "3. **Measurable Fast/Safe/Simple criteria** for that feature."
     },
     {
       "id": "G2-ROADMAP-0-BOOTSTRAP-GATE",
       "source": "ROADMAP:0",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-aturan-main-untuk-setiap-fitur-pasca-v1",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#0-ground-rules-for-every-post-v1-feature",
       "requirement_description": "Fitur pasca-v1 lolos bootstrap dengan hasil biner identik.",
-      "source_excerpt": "4. **Lolos bootstrap**: compiler C@ yang membangun dirinya sendiri tetap menghasilkan biner identik."
+      "source_excerpt": "4. **Passes bootstrap**: the C@ compiler building itself still produces an identical binary."
     },
     {
       "id": "G2-ROADMAP-1-V11",
       "source": "ROADMAP:1",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
       "requirement_description": "Urutan v1.1 untuk pustaka standar/tooling adalah usulan prasyarat self-hosting dan pengujian Simple.",
-      "source_excerpt": "| v1.1 | Pustaka standar dan tooling (`fmt`, `doc`, `test`, language server) | Prasyarat self-hosting; menguji \"Simple\" |"
+      "source_excerpt": "| v1.1 | Standard library and tooling (`fmt`, `doc`, `test`, language server) | Self-hosting prerequisite; tests \"Simple\" |"
     },
     {
       "id": "G2-ROADMAP-1-V12",
       "source": "ROADMAP:1",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
       "requirement_description": "Penempatan bootstrap pada v1.2 adalah usulan; mulai setelah v1 tetap keputusan staging, bukan target versi yang sudah diratifikasi.",
-      "source_excerpt": "| v1.2 | **Self-hosting** (bootstrap) | Ujian akhir slogan v1 |"
+      "source_excerpt": "| v1.2 | **Self-hosting** (bootstrap) | The final test of the v1 slogan |"
     },
     {
       "id": "G2-ROADMAP-1-V13",
       "source": "ROADMAP:1",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
       "requirement_description": "Penempatan rewrite pada v1.3 dan ekspander ditulis dalam C@ adalah usulan; staging ratifikasi v1.x tetap G2-PRD-15-REWRITE.",
-      "source_excerpt": "| v1.3 | **`rewrite` (macro)** | Ekspander ditulis dengan C@ sendiri |"
+      "source_excerpt": "| v1.3 | **`rewrite` (macro)** | The expander is written in C@ itself |"
     },
     {
       "id": "G2-ROADMAP-1-V14",
       "source": "ROADMAP:1",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
       "requirement_description": "Urutan threading pada v1.4 sebagai fondasi concurrency aman adalah usulan.",
-      "source_excerpt": "| v1.4 | **Threading** (thread terstruktur, mutex, atomik) | Fondasi concurrency yang aman |"
+      "source_excerpt": "| v1.4 | **Threading** (structured threads, mutex, atomics) | A safe concurrency foundation |"
     },
     {
       "id": "G2-ROADMAP-1-V15",
       "source": "ROADMAP:1",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
       "requirement_description": "Urutan channel pada v1.5 setelah threading adalah usulan.",
-      "source_excerpt": "| v1.5 | **Channel** (message passing) | Memindahkan kepemilikan antar thread |"
+      "source_excerpt": "| v1.5 | **Channels** (message passing) | Moves ownership between threads |"
     },
     {
       "id": "G2-ROADMAP-1-V16",
       "source": "ROADMAP:1",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
       "requirement_description": "Urutan profil embedded pada v1.6 adalah usulan.",
-      "source_excerpt": "| v1.6 | **Profil embedded** (`core`, tanpa OS) | Target mikrokontroler |"
+      "source_excerpt": "| v1.6 | **Embedded profile** (`core`, no OS) | Microcontroller targets |"
     },
     {
       "id": "G2-ROADMAP-1-V17",
       "source": "ROADMAP:1",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
       "requirement_description": "Urutan keputusan async pada v1.7 adalah usulan dan hanya dikerjakan bila terbukti perlu.",
-      "source_excerpt": "| v1.7 | **Keputusan async** | Hanya dikerjakan bila terbukti perlu |"
+      "source_excerpt": "| v1.7 | **Async decision** | Only done if proven necessary |"
     },
     {
       "id": "G2-ROADMAP-1-V20",
       "source": "ROADMAP:1",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-peta-versi",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#1-version-map",
       "requirement_description": "Penempatan penguatan formal, ref mut[s], SIMD dan backend tambahan pada v2.0 adalah usulan.",
-      "source_excerpt": "| v2.0 | Verifikasi formal, `ref mut[s]`, SIMD, backend tambahan | Penguatan jangka panjang |"
+      "source_excerpt": "| v2.0 | Formal verification, `ref mut[s]`, SIMD, additional backends | Long-term strengthening |"
     },
     {
       "id": "G2-ROADMAP-2-LIBRARY-FILE-IO",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Cakupan pustaka v1.1 mencakup file I/O; kecukupan workload v1 dimiliki G2-PLAN-M10-SELFHOST-FILE-IO.",
-      "source_excerpt": "- **Pustaka:** file I/O, string builder, `vec`, `map`, `set`, waktu, argumen proses, `Maybe`/`Result` helper."
+      "source_excerpt": "- **Library:** file I/O, string builder, `vec`, `map`, `set`, time, process arguments, `Maybe`/`Result` helpers."
     },
     {
       "id": "G2-ROADMAP-2-LIBRARY-STRING-BUILDER",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Cakupan pustaka v1.1 mencakup string builder; API dasar dan kecukupan v1 tetap pada owner PRD/PLAN.",
-      "source_excerpt": "- **Pustaka:** file I/O, string builder, `vec`, `map`, `set`, waktu, argumen proses, `Maybe`/`Result` helper."
+      "source_excerpt": "- **Library:** file I/O, string builder, `vec`, `map`, `set`, time, process arguments, `Maybe`/`Result` helpers."
     },
     {
       "id": "G2-ROADMAP-2-LIBRARY-VEC",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Cakupan pustaka v1.1 mencakup vec; literal dan kecukupan v1 tetap pada owner PRD/PLAN.",
-      "source_excerpt": "- **Pustaka:** file I/O, string builder, `vec`, `map`, `set`, waktu, argumen proses, `Maybe`/`Result` helper."
+      "source_excerpt": "- **Library:** file I/O, string builder, `vec`, `map`, `set`, time, process arguments, `Maybe`/`Result` helpers."
     },
     {
       "id": "G2-ROADMAP-2-LIBRARY-MAP",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Cakupan pustaka v1.1 mencakup map; literal dan kecukupan v1 tetap pada owner PRD/PLAN.",
-      "source_excerpt": "- **Pustaka:** file I/O, string builder, `vec`, `map`, `set`, waktu, argumen proses, `Maybe`/`Result` helper."
+      "source_excerpt": "- **Library:** file I/O, string builder, `vec`, `map`, `set`, time, process arguments, `Maybe`/`Result` helpers."
     },
     {
       "id": "G2-ROADMAP-2-LIBRARY-SET",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Cakupan pustaka v1.1 mencakup set; ini bukan duplikasi keputusan literal set.",
-      "source_excerpt": "- **Pustaka:** file I/O, string builder, `vec`, `map`, `set`, waktu, argumen proses, `Maybe`/`Result` helper."
+      "source_excerpt": "- **Library:** file I/O, string builder, `vec`, `map`, `set`, time, process arguments, `Maybe`/`Result` helpers."
     },
     {
       "id": "G2-ROADMAP-2-LIBRARY-TIME",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Cakupan pustaka v1.1 mencakup waktu.",
-      "source_excerpt": "- **Pustaka:** file I/O, string builder, `vec`, `map`, `set`, waktu, argumen proses, `Maybe`/`Result` helper."
+      "source_excerpt": "- **Library:** file I/O, string builder, `vec`, `map`, `set`, time, process arguments, `Maybe`/`Result` helpers."
     },
     {
       "id": "G2-ROADMAP-2-LIBRARY-PROCESS-ARGS",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Cakupan pustaka v1.1 mencakup argumen proses.",
-      "source_excerpt": "- **Pustaka:** file I/O, string builder, `vec`, `map`, `set`, waktu, argumen proses, `Maybe`/`Result` helper."
+      "source_excerpt": "- **Library:** file I/O, string builder, `vec`, `map`, `set`, time, process arguments, `Maybe`/`Result` helpers."
     },
     {
       "id": "G2-ROADMAP-2-LIBRARY-MAYBE-RESULT-HELPERS",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Cakupan pustaka v1.1 mencakup helper Maybe/Result, bukan penamaan atau varian dasar tipe.",
-      "source_excerpt": "- **Pustaka:** file I/O, string builder, `vec`, `map`, `set`, waktu, argumen proses, `Maybe`/`Result` helper."
+      "source_excerpt": "- **Library:** file I/O, string builder, `vec`, `map`, `set`, time, process arguments, `Maybe`/`Result` helpers."
     },
     {
       "id": "G2-ROADMAP-2-FMT",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "claw fmt memakai satu gaya tanpa opsi.",
-      "source_excerpt": "- **Tooling:** `claw fmt` (satu gaya, tanpa opsi, supaya Simple), `claw doc` (dari `///` pada item `share`), `claw test` (dari `@test`), language server (inlay hint nama parameter, yang menutup risiko \"tanpa argumen bernama\")."
+      "source_excerpt": "- **Tooling:** `claw fmt` (one style, no options, for Simple), `claw doc` (from `///` on `share` items), `claw test` (from `@test`), language server (parameter-name inlay hints, which close the \"no named arguments\" risk)."
     },
     {
       "id": "G2-ROADMAP-2-DOC",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "claw doc menghasilkan dokumentasi dari /// pada item share; visibilitas dasar tetap G2-PRD-17-SHARE.",
-      "source_excerpt": "- **Tooling:** `claw fmt` (satu gaya, tanpa opsi, supaya Simple), `claw doc` (dari `///` pada item `share`), `claw test` (dari `@test`), language server (inlay hint nama parameter, yang menutup risiko \"tanpa argumen bernama\")."
+      "source_excerpt": "- **Tooling:** `claw fmt` (one style, no options, for Simple), `claw doc` (from `///` on `share` items), `claw test` (from `@test`), language server (parameter-name inlay hints, which close the \"no named arguments\" risk)."
     },
     {
       "id": "G2-ROADMAP-2-TEST",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "claw test menggunakan @test; keberadaan annotation bawaan dimiliki G2-PRD-15-ANNOTATION-TEST.",
-      "source_excerpt": "- **Tooling:** `claw fmt` (satu gaya, tanpa opsi, supaya Simple), `claw doc` (dari `///` pada item `share`), `claw test` (dari `@test`), language server (inlay hint nama parameter, yang menutup risiko \"tanpa argumen bernama\")."
+      "source_excerpt": "- **Tooling:** `claw fmt` (one style, no options, for Simple), `claw doc` (from `///` on `share` items), `claw test` (from `@test`), language server (parameter-name inlay hints, which close the \"no named arguments\" risk)."
     },
     {
       "id": "G2-ROADMAP-2-LANGUAGE-SERVER-INLAY",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Language server memberikan inlay hint nama parameter sebagai mitigasi tanpa argumen bernama.",
-      "source_excerpt": "- **Tooling:** `claw fmt` (satu gaya, tanpa opsi, supaya Simple), `claw doc` (dari `///` pada item `share`), `claw test` (dari `@test`), language server (inlay hint nama parameter, yang menutup risiko \"tanpa argumen bernama\")."
+      "source_excerpt": "- **Tooling:** `claw fmt` (one style, no options, for Simple), `claw doc` (from `///` on `share` items), `claw test` (from `@test`), language server (parameter-name inlay hints, which close the \"no named arguments\" risk)."
     },
     {
       "id": "G2-ROADMAP-2-SELFHOST-ADEQUACY",
       "source": "ROADMAP:2",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-pustaka-standar-dan-tooling",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#2-v11-standard-library-and-tooling",
       "requirement_description": "Compiler C@ dapat ditulis hanya memakai pustaka yang diusulkan di bagian ini; berbeda dari kecukupan empat komponen gerbang v1.",
-      "source_excerpt": "- **Gerbang:** compiler C@ bisa ditulis hanya dengan pustaka ini."
+      "source_excerpt": "- **Gate:** the C@ compiler can be written using only this library."
     },
     {
       "id": "G2-ROADMAP-3-STAGE0",
       "source": "ROADMAP:3",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#3-v12-self-hosting",
       "requirement_description": "stage0 adalah biner awal yang dibangun oleh compiler C++ saat ini.",
-      "source_excerpt": "| stage0 | compiler C++ saat ini | biner awal |"
+      "source_excerpt": "| stage0 | the current C++ compiler | initial binary |"
     },
     {
       "id": "G2-ROADMAP-3-STAGE1",
       "source": "ROADMAP:3",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#3-v12-self-hosting",
       "requirement_description": "stage0 mengompilasi sumber C@ untuk menghasilkan compiler C@ pertama, stage1.",
-      "source_excerpt": "| stage1 | stage0 mengompilasi sumber C@ | compiler C@ pertama |"
+      "source_excerpt": "| stage1 | stage0 compiles the C@ source | first C@ compiler |"
     },
     {
       "id": "G2-ROADMAP-3-STAGE2",
       "source": "ROADMAP:3",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#3-v12-self-hosting",
       "requirement_description": "stage1 mengompilasi sumber sama untuk menghasilkan compiler C@ kedua, stage2.",
-      "source_excerpt": "| stage2 | stage1 mengompilasi sumber yang sama | compiler C@ kedua |"
+      "source_excerpt": "| stage2 | stage1 compiles the same source | second C@ compiler |"
     },
     {
       "id": "G2-ROADMAP-3-STAGE3",
       "source": "ROADMAP:3",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#3-v12-self-hosting",
       "requirement_description": "stage2 mengompilasi sumber sama untuk menghasilkan stage3.",
-      "source_excerpt": "| stage3 | stage2 mengompilasi sumber yang sama | harus **identik byte** dengan stage2 |"
+      "source_excerpt": "| stage3 | stage2 compiles the same source | must be **byte-identical** to stage2 |"
     },
     {
       "id": "G2-ROADMAP-3-BYTE-IDENTICAL",
       "source": "ROADMAP:3",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#3-v12-self-hosting",
       "requirement_description": "stage3 harus identik byte dengan stage2, yakni fixed point pada L53 yang menunjukkan konsistensi compiler dengan dirinya sendiri, bukan bukti bebas bug atau safety universal.",
-      "source_excerpt": "| stage3 | stage2 mengompilasi sumber yang sama | harus **identik byte** dengan stage2 |\n\nJika stage2 dan stage3 identik (*fixed point*), compiler terbukti konsisten dengan dirinya sendiri."
+      "source_excerpt": "| stage3 | stage2 compiles the same source | must be **byte-identical** to stage2 |\n\nIf stage2 and stage3 are identical (*fixed point*), the compiler is proven consistent with itself."
     },
     {
       "id": "G2-ROADMAP-3-SAME-SUITE",
       "source": "ROADMAP:3",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#3-v12-self-hosting",
       "requirement_description": "Suite sama dijalankan pada stage0, stage1 dan stage2 dengan hasil sama.",
-      "source_excerpt": "| Bug di stage0 menurun ke stage1 | Suite tes yang sama dijalankan di stage0, stage1, dan stage2; hasilnya harus sama |"
+      "source_excerpt": "| A stage0 bug descends into stage1 | The same test suite runs on stage0, stage1, and stage2; results must match |"
     },
     {
       "id": "G2-ROADMAP-3-LANGUAGE-FINDINGS",
       "source": "ROADMAP:3",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#3-v12-self-hosting",
       "requirement_description": "Kekurangan fitur saat self-hosting dicatat sebagai temuan tertunda atau edition berikutnya, bukan tambalan mendadak.",
-      "source_excerpt": "| Fitur bahasa yang kurang terasa saat menulis compiler | Catat sebagai temuan; masuk daftar tertunda atau edition berikutnya, bukan tambalan mendadak |"
+      "source_excerpt": "| A language feature felt missing while writing the compiler | Record it as a finding; it enters the deferred list or the next edition, not a sudden patch |"
     },
     {
       "id": "G2-ROADMAP-3-CPP-RETENTION",
       "source": "ROADMAP:3",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#3-v12-self-hosting",
       "requirement_description": "Compiler C++ dipertahankan sampai stage3 identik selama beberapa rilis.",
-      "source_excerpt": "| Compiler C++ lama dibuang terlalu cepat | Dipertahankan sampai stage3 identik selama beberapa rilis |"
+      "source_excerpt": "| The old C++ compiler discarded too quickly | Kept until stage3 is identical across several releases |"
     },
     {
       "id": "G2-ROADMAP-5-RACE-FREE-GOAL",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Tujuan threading adalah bebas data race oleh sistem tipe tanpa biaya runtime tambahan; ini target desain, bukan bukti tercapai.",
-      "source_excerpt": "**Tujuan:** thread yang **bebas data race** oleh sistem tipe, tanpa biaya runtime tambahan."
+      "source_excerpt": "**Goal:** threads that are **data-race-free** by the type system, with no extra runtime cost."
     },
     {
       "id": "G2-ROADMAP-5-STRUCTURAL-DERIVATION",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Kontrak thread diturunkan otomatis dari struktur tipe; nama Send/Sync tetap owner PRD:20.",
-      "source_excerpt": "**Dua kontrak penanda** (diturunkan otomatis dari struktur tipe; nama final diputuskan nanti agar tidak bentrok dengan kata `share`):"
+      "source_excerpt": "**Two marker contracts** (derived automatically from type structure; final names decided later so they do not collide with the word `share`):"
     },
     {
       "id": "G2-ROADMAP-5-SEND-TRANSFER",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Send berarti nilai boleh dipindahkan ke thread lain; keputusan nama tetap G2-PRD-20-SEND.",
-      "source_excerpt": "| `Send` | nilai boleh **dipindahkan** ke thread lain |"
+      "source_excerpt": "| `Send` | a value may be **moved** to another thread |"
     },
     {
       "id": "G2-ROADMAP-5-SYNC-SHARING",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Sync berarti ref ke nilai boleh dipakai bersama dari beberapa thread; keputusan nama tetap G2-PRD-20-SYNC.",
-      "source_excerpt": "| `Sync` | `ref` ke nilai boleh **dipakai bersamaan** dari beberapa thread |"
+      "source_excerpt": "| `Sync` | a `ref` to a value may be **used concurrently** from several threads |"
     },
     {
       "id": "G2-ROADMAP-5-SPAWN-SEND",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "spawn hanya menerima argumen bertipe Send.",
-      "source_excerpt": "- `spawn` hanya menerima argumen bertipe `Send`; pinjaman harus terikat ke `scope` yang akan menunggu."
+      "source_excerpt": "- `spawn` only accepts `Send`-typed arguments; borrows must be bound to a `scope` that will wait."
     },
     {
       "id": "G2-ROADMAP-5-SCOPED-BORROW",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Pinjaman pada spawn terikat ke scope yang menunggu selesainya thread.",
-      "source_excerpt": "- `spawn` hanya menerima argumen bertipe `Send`; pinjaman harus terikat ke `scope` yang akan menunggu."
+      "source_excerpt": "- `spawn` only accepts `Send`-typed arguments; borrows must be bound to a `scope` that will wait."
     },
     {
       "id": "G2-ROADMAP-5-MUTABLE-EXCLUSION",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Dua thread tidak boleh memegang ref mut ke data sama; ini perluasan lintas spawn dari G2-PRD-9-MUTABLE-OVERLAP.",
-      "source_excerpt": "- Dua thread tidak boleh memegang `ref mut` ke data yang sama; borrow checker dataflow (v0.7) diperluas melintasi `spawn`."
+      "source_excerpt": "- Two threads must not hold `ref mut` to the same data; the dataflow borrow checker (v0.7) is extended across `spawn`."
     },
     {
       "id": "G2-ROADMAP-5-DATAFLOW-SPAWN",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Borrow checker dataflow diperluas melintasi spawn; aturan liveness dasar tetap G2-PRD-9-DATAFLOW.",
-      "source_excerpt": "- Dua thread tidak boleh memegang `ref mut` ke data yang sama; borrow checker dataflow (v0.7) diperluas melintasi `spawn`."
+      "source_excerpt": "- Two threads must not hold `ref mut` to the same data; the dataflow borrow checker (v0.7) is extended across `spawn`."
     },
     {
       "id": "G2-ROADMAP-5-STATIC-SYNC",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "static mutable tanpa tipe Sync ditolak.",
-      "source_excerpt": "- `static` mutable tanpa tipe `Sync` = error."
+      "source_excerpt": "- A mutable `static` without a `Sync` type = error."
     },
     {
       "id": "G2-ROADMAP-5-CHILD-DEFECT",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Defect pada thread anak menghentikan seluruh program; alternatif join mengembalikan Result hanya pertimbangan nanti.",
-      "source_excerpt": "- Defect di thread anak menghentikan seluruh program (aturan paling sederhana dan aman; alternatif `join` mengembalikan `Result` bisa dipertimbangkan nanti)."
+      "source_excerpt": "- A defect in a child thread stops the whole program (the simplest and safest rule; the alternative of `join` returning a `Result` can be considered later)."
     },
     {
       "id": "G2-ROADMAP-5-THREAD-RUNTIME",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Thread dilaksanakan lewat runtime pthread atau setara.",
-      "source_excerpt": "**LLVM:** thread lewat runtime (pthread atau setara). Atomik memakai `atomicrmw`, `cmpxchg`, dan `fence`. Urutan memori default **seq_cst** (paling mudah dan aman); `acquire`/`release` eksplisit untuk kode yang butuh kecepatan."
+      "source_excerpt": "**LLVM:** threads through the runtime (pthread or equivalent). Atomics use `atomicrmw`, `cmpxchg`, and `fence`. The default memory ordering is **seq_cst** (easiest and safest); explicit `acquire`/`release` for code that needs speed."
     },
     {
       "id": "G2-ROADMAP-5-ATOMIC-LLVM",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Atomik memakai LLVM atomicrmw, cmpxchg dan fence.",
-      "source_excerpt": "**LLVM:** thread lewat runtime (pthread atau setara). Atomik memakai `atomicrmw`, `cmpxchg`, dan `fence`. Urutan memori default **seq_cst** (paling mudah dan aman); `acquire`/`release` eksplisit untuk kode yang butuh kecepatan."
+      "source_excerpt": "**LLVM:** threads through the runtime (pthread or equivalent). Atomics use `atomicrmw`, `cmpxchg`, and `fence`. The default memory ordering is **seq_cst** (easiest and safest); explicit `acquire`/`release` for code that needs speed."
     },
     {
       "id": "G2-ROADMAP-5-SEQ-CST-DEFAULT",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Urutan memori default adalah seq_cst.",
-      "source_excerpt": "**LLVM:** thread lewat runtime (pthread atau setara). Atomik memakai `atomicrmw`, `cmpxchg`, dan `fence`. Urutan memori default **seq_cst** (paling mudah dan aman); `acquire`/`release` eksplisit untuk kode yang butuh kecepatan."
+      "source_excerpt": "**LLVM:** threads through the runtime (pthread or equivalent). Atomics use `atomicrmw`, `cmpxchg`, and `fence`. The default memory ordering is **seq_cst** (easiest and safest); explicit `acquire`/`release` for code that needs speed."
     },
     {
       "id": "G2-ROADMAP-5-EXPLICIT-ORDERING",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Ordering lebih lemah hanya eksplisit dan terdokumentasi; L135 menyebut acquire/release untuk kebutuhan kecepatan.",
-      "source_excerpt": "| `seq_cst` lebih lambat dari perlu | Dipakai sebagai default; ordering lemah hanya eksplisit dan terdokumentasi |"
+      "source_excerpt": "| `seq_cst` slower than necessary | Used as the default; weaker ordering only explicit and documented |"
     },
     {
       "id": "G2-ROADMAP-5-SPAWN-CLOSURE",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "spawn menerima closure; keberadaan dan bentuk dasar closure tetap owner PRD/PLAN, bukan proposal baru.",
-      "source_excerpt": "**Closure:** `spawn` menerima closure (diputuskan: C@ punya closure). Closure yang menangkap nilai milik wajib `move`, dan hanya `Send` bila semua tangkapannya `Send`."
+      "source_excerpt": "**Closures:** `spawn` accepts a closure (decided: C@ has closures). A closure capturing an owned value must be `move`, and is `Send` only if all its captures are `Send`."
     },
     {
       "id": "G2-ROADMAP-5-OWNED-CAPTURE-MOVE",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Closure untuk spawn yang menangkap nilai milik wajib move; arti move dasar tetap G2-PRD-20-CLOSURE-MOVE.",
-      "source_excerpt": "**Closure:** `spawn` menerima closure (diputuskan: C@ punya closure). Closure yang menangkap nilai milik wajib `move`, dan hanya `Send` bila semua tangkapannya `Send`."
+      "source_excerpt": "**Closures:** `spawn` accepts a closure (decided: C@ has closures). A closure capturing an owned value must be `move`, and is `Send` only if all its captures are `Send`."
     },
     {
       "id": "G2-ROADMAP-5-CAPTURE-SEND",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Closure hanya Send jika semua tangkapannya Send.",
-      "source_excerpt": "**Closure:** `spawn` menerima closure (diputuskan: C@ punya closure). Closure yang menangkap nilai milik wajib `move`, dan hanya `Send` bila semua tangkapannya `Send`."
+      "source_excerpt": "**Closures:** `spawn` accepts a closure (decided: C@ has closures). A closure capturing an owned value must be `move`, and is `Send` only if all its captures are `Send`."
     },
     {
       "id": "G2-ROADMAP-5-NEGATIVE-MUTABLE",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Suite negatif threading mencakup dua ref mut lintas thread ke data sama.",
-      "source_excerpt": "| Data race lolos | Tes negatif (dua `ref mut`, `ref` non-`Sync` lintas thread, `static mut` telanjang) + ThreadSanitizer pada runtime |"
+      "source_excerpt": "| A data race slips through | Negative tests (two `ref mut`, a non-`Sync` `ref` across threads, a bare `static mut`) + ThreadSanitizer on the runtime |"
     },
     {
       "id": "G2-ROADMAP-5-NEGATIVE-NON-SYNC",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Suite negatif threading mencakup ref non-Sync lintas thread.",
-      "source_excerpt": "| Data race lolos | Tes negatif (dua `ref mut`, `ref` non-`Sync` lintas thread, `static mut` telanjang) + ThreadSanitizer pada runtime |"
+      "source_excerpt": "| A data race slips through | Negative tests (two `ref mut`, a non-`Sync` `ref` across threads, a bare `static mut`) + ThreadSanitizer on the runtime |"
     },
     {
       "id": "G2-ROADMAP-5-NEGATIVE-STATIC",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Suite negatif threading mencakup static mut telanjang.",
-      "source_excerpt": "| Data race lolos | Tes negatif (dua `ref mut`, `ref` non-`Sync` lintas thread, `static mut` telanjang) + ThreadSanitizer pada runtime |"
+      "source_excerpt": "| A data race slips through | Negative tests (two `ref mut`, a non-`Sync` `ref` across threads, a bare `static mut`) + ThreadSanitizer on the runtime |"
     },
     {
       "id": "G2-ROADMAP-5-TSAN",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Runtime threading diuji memakai ThreadSanitizer.",
-      "source_excerpt": "| Data race lolos | Tes negatif (dua `ref mut`, `ref` non-`Sync` lintas thread, `static mut` telanjang) + ThreadSanitizer pada runtime |"
+      "source_excerpt": "| A data race slips through | Negative tests (two `ref mut`, a non-`Sync` `ref` across threads, a bare `static mut`) + ThreadSanitizer on the runtime |"
     },
     {
       "id": "G2-ROADMAP-5-SCHEDULE-EXPLORATION",
       "source": "ROADMAP:5",
       "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#5-v14-threading",
       "requirement_description": "Primitif inti diuji dengan eksplorasi urutan eksekusi thread.",
-      "source_excerpt": "| Bug urutan eksekusi sulit direproduksi | Tes yang menjelajahi urutan eksekusi thread (*schedule exploration*) untuk primitif inti |"
+      "source_excerpt": "| Execution-order bugs hard to reproduce | Tests exploring thread execution orders (*schedule exploration*) for the core primitives |"
     },
     {
       "id": "G2-ROADMAP-6-CHANNEL-SEND",
       "source": "ROADMAP:6",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
       "requirement_description": "channel[T] dibatasi pada T: Send.",
-      "source_excerpt": "- `channel[T]` hanya untuk `T: Send`."
+      "source_excerpt": "- `channel[T]` only for `T: Send`."
     },
     {
       "id": "G2-ROADMAP-6-MOVE-AFTER-SEND",
       "source": "ROADMAP:6",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
       "requirement_description": "Nilai yang dikirim tidak boleh dipakai lagi oleh pengirim; konteks channel, bukan aturan move umum baru.",
-      "source_excerpt": "- Nilai yang sudah dikirim tidak bisa dipakai lagi oleh pengirim (aturan *move* yang sudah ada)."
+      "source_excerpt": "- A value already sent cannot be used again by the sender (the existing *move* rule)."
     },
     {
       "id": "G2-ROADMAP-6-RECEIVER-END",
       "source": "ROADMAP:6",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
       "requirement_description": "Contoh channel mengakhiri scan receiver saat seluruh pengirim selesai.",
-      "source_excerpt": "scan msg over rx { println(msg) }    // berhenti saat semua pengirim selesai"
+      "source_excerpt": "scan msg over rx { println(msg) }    // stops when every sender is done"
     },
     {
       "id": "G2-ROADMAP-6-DEADLOCK-LIMIT",
       "source": "ROADMAP:6",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
       "requirement_description": "Sistem tipe channel tidak diklaim mencegah deadlock.",
-      "source_excerpt": "- **Risiko:** deadlock tidak bisa dicegah oleh tipe. **Penutup:** channel berkapasitas dengan `try_send`/`try_recv`, plus dokumentasi pola yang aman."
+      "source_excerpt": "- **Risk:** deadlock cannot be prevented by types. **Mitigation:** bounded channels with `try_send`/`try_recv`, plus safe-pattern documentation."
     },
     {
       "id": "G2-ROADMAP-6-CAPACITY",
       "source": "ROADMAP:6",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
       "requirement_description": "Mitigasi channel menyediakan kapasitas.",
-      "source_excerpt": "- **Risiko:** deadlock tidak bisa dicegah oleh tipe. **Penutup:** channel berkapasitas dengan `try_send`/`try_recv`, plus dokumentasi pola yang aman."
+      "source_excerpt": "- **Risk:** deadlock cannot be prevented by types. **Mitigation:** bounded channels with `try_send`/`try_recv`, plus safe-pattern documentation."
     },
     {
       "id": "G2-ROADMAP-6-TRY-SEND",
       "source": "ROADMAP:6",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
       "requirement_description": "Mitigasi channel menyediakan try_send tanpa menetapkan signature atau hasil baru.",
-      "source_excerpt": "- **Risiko:** deadlock tidak bisa dicegah oleh tipe. **Penutup:** channel berkapasitas dengan `try_send`/`try_recv`, plus dokumentasi pola yang aman."
+      "source_excerpt": "- **Risk:** deadlock cannot be prevented by types. **Mitigation:** bounded channels with `try_send`/`try_recv`, plus safe-pattern documentation."
     },
     {
       "id": "G2-ROADMAP-6-TRY-RECV",
       "source": "ROADMAP:6",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
       "requirement_description": "Mitigasi channel menyediakan try_recv tanpa menetapkan signature atau hasil baru.",
-      "source_excerpt": "- **Risiko:** deadlock tidak bisa dicegah oleh tipe. **Penutup:** channel berkapasitas dengan `try_send`/`try_recv`, plus dokumentasi pola yang aman."
+      "source_excerpt": "- **Risk:** deadlock cannot be prevented by types. **Mitigation:** bounded channels with `try_send`/`try_recv`, plus safe-pattern documentation."
     },
     {
       "id": "G2-ROADMAP-6-SAFE-PATTERNS-DOC",
       "source": "ROADMAP:6",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channel-message-passing",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#6-v15-channels-message-passing",
       "requirement_description": "Mitigasi deadlock mencakup dokumentasi pola channel yang aman.",
-      "source_excerpt": "- **Risiko:** deadlock tidak bisa dicegah oleh tipe. **Penutup:** channel berkapasitas dengan `try_send`/`try_recv`, plus dokumentasi pola yang aman."
+      "source_excerpt": "- **Risk:** deadlock cannot be prevented by types. **Mitigation:** bounded channels with `try_send`/`try_recv`, plus safe-pattern documentation."
     },
     {
       "id": "G2-ROADMAP-7-CORE",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "core tidak memakai alokasi maupun OS; program embedded hanya memakai core.",
-      "source_excerpt": "- **Dua lapis pustaka:** `core` (tanpa alokasi, tanpa OS) dan `std` (butuh OS dan heap). Program embedded hanya memakai `core`."
+      "source_excerpt": "- **Two library layers:** `core` (no allocation, no OS) and `std` (needs an OS and heap). An embedded program uses only `core`."
     },
     {
       "id": "G2-ROADMAP-7-STD",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "std adalah lapisan yang membutuhkan OS dan heap.",
-      "source_excerpt": "- **Dua lapis pustaka:** `core` (tanpa alokasi, tanpa OS) dan `std` (butuh OS dan heap). Program embedded hanya memakai `core`."
+      "source_excerpt": "- **Two library layers:** `core` (no allocation, no OS) and `std` (needs an OS and heap). An embedded program uses only `core`."
     },
     {
       "id": "G2-ROADMAP-7-LLVM-TRIPLE",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Target embedded ditentukan lewat triple LLVM, dengan Cortex-M/RISC-V sebagai contoh, bukan jaminan target diterima.",
-      "source_excerpt": "- Target lewat triple LLVM (misalnya ARM Cortex-M atau RISC-V)."
+      "source_excerpt": "- Targets through an LLVM triple (for example ARM Cortex-M or RISC-V)."
     },
     {
       "id": "G2-ROADMAP-7-BARE-PROFILE",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "claw build --profile bare tidak memakai thread runtime.",
-      "source_excerpt": "- `claw build --profile bare`: tanpa thread runtime; akses register lewat `raw`; penangan interupsi sebagai fungsi khusus."
+      "source_excerpt": "- `claw build --profile bare`: no thread runtime; register access through `raw`; interrupt handlers as special functions."
     },
     {
       "id": "G2-ROADMAP-7-RAW-REGISTERS",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Akses register pada profil bare memakai raw.",
-      "source_excerpt": "- `claw build --profile bare`: tanpa thread runtime; akses register lewat `raw`; penangan interupsi sebagai fungsi khusus."
+      "source_excerpt": "- `claw build --profile bare`: no thread runtime; register access through `raw`; interrupt handlers as special functions."
     },
     {
       "id": "G2-ROADMAP-7-INTERRUPT-HANDLER",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Penangan interupsi pada profil bare berupa fungsi khusus, tanpa signature baru yang disimpulkan.",
-      "source_excerpt": "- `claw build --profile bare`: tanpa thread runtime; akses register lewat `raw`; penangan interupsi sebagai fungsi khusus."
+      "source_excerpt": "- `claw build --profile bare`: no thread runtime; register access through `raw`; interrupt handlers as special functions."
     },
     {
       "id": "G2-ROADMAP-7-ARENA-OFFICIAL-STAGE",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Arena resmi ditargetkan pertama kali pada profil embedded; eksperimental dan pengecualian gerbang v1 tetap owner PLAN.",
-      "source_excerpt": "- **Arena resmi pertama kali di sini**, sebagai pool memori tetap di atas buffer yang disediakan pemakai (tanpa heap). Di v1 Arena berlabel eksperimental. Modelnya: data diisi sekali lalu hanya dibaca (`ref[a]`), hanya tipe polos, dan `alloc` memakai `ref Arena` sehingga `reset()` ditolak selagi ada referensi aktif. Pool penuh mengembalikan `Maybe`, bukan crash. Arena yang bisa ditulis menunggu `ref mut[s]` (v2.0)."
+      "source_excerpt": "- **Arena officially first here**, as a fixed memory pool over a user-provided buffer (no heap). In v1 Arena is labeled experimental. Its model: data is filled once then only read (`ref[a]`), plain types only, and `alloc` uses `ref Arena` so `reset()` is rejected while references are active. A full pool returns `Maybe`, not a crash. A writable Arena waits for `ref mut[s]` (v2.0)."
     },
     {
       "id": "G2-ROADMAP-7-ARENA-FIXED-POOL",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Arena merupakan pool tetap tanpa heap pada buffer yang disediakan pemakai.",
-      "source_excerpt": "- **Arena resmi pertama kali di sini**, sebagai pool memori tetap di atas buffer yang disediakan pemakai (tanpa heap). Di v1 Arena berlabel eksperimental. Modelnya: data diisi sekali lalu hanya dibaca (`ref[a]`), hanya tipe polos, dan `alloc` memakai `ref Arena` sehingga `reset()` ditolak selagi ada referensi aktif. Pool penuh mengembalikan `Maybe`, bukan crash. Arena yang bisa ditulis menunggu `ref mut[s]` (v2.0)."
+      "source_excerpt": "- **Arena officially first here**, as a fixed memory pool over a user-provided buffer (no heap). In v1 Arena is labeled experimental. Its model: data is filled once then only read (`ref[a]`), plain types only, and `alloc` uses `ref Arena` so `reset()` is rejected while references are active. A full pool returns `Maybe`, not a crash. A writable Arena waits for `ref mut[s]` (v2.0)."
     },
     {
       "id": "G2-ROADMAP-7-ARENA-READ-ONLY",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Data Arena diisi sekali lalu dibaca melalui ref[a].",
-      "source_excerpt": "- **Arena resmi pertama kali di sini**, sebagai pool memori tetap di atas buffer yang disediakan pemakai (tanpa heap). Di v1 Arena berlabel eksperimental. Modelnya: data diisi sekali lalu hanya dibaca (`ref[a]`), hanya tipe polos, dan `alloc` memakai `ref Arena` sehingga `reset()` ditolak selagi ada referensi aktif. Pool penuh mengembalikan `Maybe`, bukan crash. Arena yang bisa ditulis menunggu `ref mut[s]` (v2.0)."
+      "source_excerpt": "- **Arena officially first here**, as a fixed memory pool over a user-provided buffer (no heap). In v1 Arena is labeled experimental. Its model: data is filled once then only read (`ref[a]`), plain types only, and `alloc` uses `ref Arena` so `reset()` is rejected while references are active. A full pool returns `Maybe`, not a crash. A writable Arena waits for `ref mut[s]` (v2.0)."
     },
     {
       "id": "G2-ROADMAP-7-ARENA-PLAIN-TYPES",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Arena hanya menyimpan tipe polos.",
-      "source_excerpt": "- **Arena resmi pertama kali di sini**, sebagai pool memori tetap di atas buffer yang disediakan pemakai (tanpa heap). Di v1 Arena berlabel eksperimental. Modelnya: data diisi sekali lalu hanya dibaca (`ref[a]`), hanya tipe polos, dan `alloc` memakai `ref Arena` sehingga `reset()` ditolak selagi ada referensi aktif. Pool penuh mengembalikan `Maybe`, bukan crash. Arena yang bisa ditulis menunggu `ref mut[s]` (v2.0)."
+      "source_excerpt": "- **Arena officially first here**, as a fixed memory pool over a user-provided buffer (no heap). In v1 Arena is labeled experimental. Its model: data is filled once then only read (`ref[a]`), plain types only, and `alloc` uses `ref Arena` so `reset()` is rejected while references are active. A full pool returns `Maybe`, not a crash. A writable Arena waits for `ref mut[s]` (v2.0)."
     },
     {
       "id": "G2-ROADMAP-7-ARENA-ALLOC-REF",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "alloc Arena memakai ref Arena.",
-      "source_excerpt": "- **Arena resmi pertama kali di sini**, sebagai pool memori tetap di atas buffer yang disediakan pemakai (tanpa heap). Di v1 Arena berlabel eksperimental. Modelnya: data diisi sekali lalu hanya dibaca (`ref[a]`), hanya tipe polos, dan `alloc` memakai `ref Arena` sehingga `reset()` ditolak selagi ada referensi aktif. Pool penuh mengembalikan `Maybe`, bukan crash. Arena yang bisa ditulis menunggu `ref mut[s]` (v2.0)."
+      "source_excerpt": "- **Arena officially first here**, as a fixed memory pool over a user-provided buffer (no heap). In v1 Arena is labeled experimental. Its model: data is filled once then only read (`ref[a]`), plain types only, and `alloc` uses `ref Arena` so `reset()` is rejected while references are active. A full pool returns `Maybe`, not a crash. A writable Arena waits for `ref mut[s]` (v2.0)."
     },
     {
       "id": "G2-ROADMAP-7-ARENA-RESET-BORROW",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "reset Arena ditolak selama referensi masih aktif.",
-      "source_excerpt": "- **Arena resmi pertama kali di sini**, sebagai pool memori tetap di atas buffer yang disediakan pemakai (tanpa heap). Di v1 Arena berlabel eksperimental. Modelnya: data diisi sekali lalu hanya dibaca (`ref[a]`), hanya tipe polos, dan `alloc` memakai `ref Arena` sehingga `reset()` ditolak selagi ada referensi aktif. Pool penuh mengembalikan `Maybe`, bukan crash. Arena yang bisa ditulis menunggu `ref mut[s]` (v2.0)."
+      "source_excerpt": "- **Arena officially first here**, as a fixed memory pool over a user-provided buffer (no heap). In v1 Arena is labeled experimental. Its model: data is filled once then only read (`ref[a]`), plain types only, and `alloc` uses `ref Arena` so `reset()` is rejected while references are active. A full pool returns `Maybe`, not a crash. A writable Arena waits for `ref mut[s]` (v2.0)."
     },
     {
       "id": "G2-ROADMAP-7-ARENA-FULL-MAYBE",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Arena penuh mengembalikan Maybe, bukan crash.",
-      "source_excerpt": "- **Arena resmi pertama kali di sini**, sebagai pool memori tetap di atas buffer yang disediakan pemakai (tanpa heap). Di v1 Arena berlabel eksperimental. Modelnya: data diisi sekali lalu hanya dibaca (`ref[a]`), hanya tipe polos, dan `alloc` memakai `ref Arena` sehingga `reset()` ditolak selagi ada referensi aktif. Pool penuh mengembalikan `Maybe`, bukan crash. Arena yang bisa ditulis menunggu `ref mut[s]` (v2.0)."
+      "source_excerpt": "- **Arena officially first here**, as a fixed memory pool over a user-provided buffer (no heap). In v1 Arena is labeled experimental. Its model: data is filled once then only read (`ref[a]`), plain types only, and `alloc` uses `ref Arena` so `reset()` is rejected while references are active. A full pool returns `Maybe`, not a crash. A writable Arena waits for `ref mut[s]` (v2.0)."
     },
     {
       "id": "G2-ROADMAP-7-ARENA-WRITABLE-DEFERRED",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Arena writable menunggu ref mut[s] pada usulan v2.0; larangan ref mut[s] v1 tetap G2-PRD-9-REFMUT.",
-      "source_excerpt": "- **Arena resmi pertama kali di sini**, sebagai pool memori tetap di atas buffer yang disediakan pemakai (tanpa heap). Di v1 Arena berlabel eksperimental. Modelnya: data diisi sekali lalu hanya dibaca (`ref[a]`), hanya tipe polos, dan `alloc` memakai `ref Arena` sehingga `reset()` ditolak selagi ada referensi aktif. Pool penuh mengembalikan `Maybe`, bukan crash. Arena yang bisa ditulis menunggu `ref mut[s]` (v2.0)."
+      "source_excerpt": "- **Arena officially first here**, as a fixed memory pool over a user-provided buffer (no heap). In v1 Arena is labeled experimental. Its model: data is filled once then only read (`ref[a]`), plain types only, and `alloc` uses `ref Arena` so `reset()` is rejected while references are active. A full pool returns `Maybe`, not a crash. A writable Arena waits for `ref mut[s]` (v2.0)."
     },
     {
       "id": "G2-ROADMAP-7-STD-WRAPS-CORE",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "std hanya membungkus core sebagai satu sumber kebenaran tipe dasar.",
-      "source_excerpt": "- **Risiko:** pustaka terbelah dua. **Penutup:** `std` hanya membungkus `core`, jadi satu sumber kebenaran untuk tipe dasar; tes `core` dijalankan di emulator."
+      "source_excerpt": "- **Risk:** the library splits in two. **Mitigation:** `std` only wraps `core`, so there is one source of truth for basic types; `core` tests run in an emulator."
     },
     {
       "id": "G2-ROADMAP-7-CORE-EMULATOR-TESTS",
       "source": "ROADMAP:7",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-profil-embedded",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#7-v16-embedded-profile",
       "requirement_description": "Tes core dijalankan di emulator.",
-      "source_excerpt": "- **Risiko:** pustaka terbelah dua. **Penutup:** `std` hanya membungkus `core`, jadi satu sumber kebenaran untuk tipe dasar; tes `core` dijalankan di emulator."
+      "source_excerpt": "- **Risk:** the library splits in two. **Mitigation:** `std` only wraps `core`, so there is one source of truth for basic types; `core` tests run in an emulator."
     },
     {
       "id": "G2-ROADMAP-8-A-THREAD-CHANNEL-POLLING",
       "source": "ROADMAP:8",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
       "requirement_description": "Pilihan A adalah thread, channel dan polling I/O: sederhana tanpa fitur baru tetapi kurang efisien untuk puluhan ribu koneksi; belum menjadi keputusan.",
-      "source_excerpt": "| A. Thread + channel + polling I/O | Paling sederhana; tidak ada fitur baru | Kurang efisien untuk puluhan ribu koneksi |"
+      "source_excerpt": "| A. Threads + channels + polling I/O | Simplest; no new feature | Less efficient for tens of thousands of connections |"
     },
     {
       "id": "G2-ROADMAP-8-B-ASYNC-AWAIT",
       "source": "ROADMAP:8",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
       "requirement_description": "Pilihan B adalah async/await mesin keadaan: efisien untuk I/O dengan pewarnaan fungsi dan compiler lebih rumit; belum menjadi keputusan.",
-      "source_excerpt": "| B. `async/await` (mesin keadaan) | Sangat efisien untuk I/O | Pewarnaan fungsi; kompiler lebih rumit |"
+      "source_excerpt": "| B. `async/await` (state machines) | Very efficient for I/O | Function coloring; a more complicated compiler |"
     },
     {
       "id": "G2-ROADMAP-8-C-GREEN-THREADS",
       "source": "ROADMAP:8",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
       "requirement_description": "Pilihan C adalah green threads runtime tanpa pewarnaan, dengan runtime lebih berat dan stack per task; belum menjadi keputusan.",
-      "source_excerpt": "| C. Task ringan (*green threads*) di runtime | Tanpa pewarnaan; ramah pengguna | Runtime lebih berat; tumpukan per task |"
+      "source_excerpt": "| C. Lightweight tasks (*green threads*) in the runtime | No coloring; user-friendly | A heavier runtime; a stack per task |"
     },
     {
       "id": "G2-ROADMAP-8-RECOMMEND-A",
       "source": "ROADMAP:8",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
       "requirement_description": "Mulai dari A hanya rekomendasi, bukan ratifikasi pilihan concurrency.",
-      "source_excerpt": "**Rekomendasi:** mulai dari A. Pindah ke B atau C **hanya bila** benchmark server menunjukkan thread per koneksi tidak cukup. Keputusan ini ditunda sampai ada data."
+      "source_excerpt": "**Recommendation:** start from A. Move to B or C **only if** server benchmarks show a thread per connection is not enough. This decision is deferred until there is data."
     },
     {
       "id": "G2-ROADMAP-8-BENCHMARK-GATE",
       "source": "ROADMAP:8",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
       "requirement_description": "B atau C hanya dipertimbangkan bila benchmark server menunjukkan thread per koneksi tidak cukup.",
-      "source_excerpt": "**Rekomendasi:** mulai dari A. Pindah ke B atau C **hanya bila** benchmark server menunjukkan thread per koneksi tidak cukup. Keputusan ini ditunda sampai ada data."
+      "source_excerpt": "**Recommendation:** start from A. Move to B or C **only if** server benchmarks show a thread per connection is not enough. This decision is deferred until there is data."
     },
     {
       "id": "G2-ROADMAP-8-NO-DECISION-WITHOUT-DATA",
       "source": "ROADMAP:8",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-keputusan-async",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#8-v17-async-decision",
       "requirement_description": "Keputusan async ditunda sampai ada data; tidak ada implementasi async yang dikreditkan.",
-      "source_excerpt": "**Rekomendasi:** mulai dari A. Pindah ke B atau C **hanya bila** benchmark server menunjukkan thread per koneksi tidak cukup. Keputusan ini ditunda sampai ada data."
+      "source_excerpt": "**Recommendation:** start from A. Move to B or C **only if** server benchmarks show a thread per connection is not enough. This decision is deferred until there is data."
     },
     {
       "id": "G2-ROADMAP-9-BORROW-FORMAL-MODEL",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "Borrow checker memiliki model kecil yang diperiksa formal.",
-      "source_excerpt": "| Verifikasi borrow checker | Model kecil yang diperiksa formal + differential testing terhadap referensi | Tidak ada program tak aman yang lolos pada korpus uji acak |"
+      "source_excerpt": "| Borrow-checker verification | A small formally checked model + differential testing against a reference | No unsafe program passes on a random test corpus |"
     },
     {
       "id": "G2-ROADMAP-9-BORROW-DIFFERENTIAL",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "Borrow checker diuji differential terhadap referensi.",
-      "source_excerpt": "| Verifikasi borrow checker | Model kecil yang diperiksa formal + differential testing terhadap referensi | Tidak ada program tak aman yang lolos pada korpus uji acak |"
+      "source_excerpt": "| Borrow-checker verification | A small formally checked model + differential testing against a reference | No unsafe program passes on a random test corpus |"
     },
     {
       "id": "G2-ROADMAP-9-BORROW-RANDOM-SAFETY",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "Gerbang verifikasi adalah tidak ada program tak aman lolos pada korpus uji acak; bukan klaim pembuktian universal.",
-      "source_excerpt": "| Verifikasi borrow checker | Model kecil yang diperiksa formal + differential testing terhadap referensi | Tidak ada program tak aman yang lolos pada korpus uji acak |"
+      "source_excerpt": "| Borrow-checker verification | A small formally checked model + differential testing against a reference | No unsafe program passes on a random test corpus |"
     },
     {
       "id": "G2-ROADMAP-9-REFMUT-SCOPED",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "ref mut[s] mutable ber-scope adalah usulan pasca-v1; larangan v1 tetap G2-PRD-9-REFMUT.",
-      "source_excerpt": "| `ref mut[s]` | Pinjaman mutable ber-scope | Bukti eksklusivitas, tes negatif lengkap |"
+      "source_excerpt": "| `ref mut[s]` | Scoped mutable borrows | Exclusivity proof, complete negative tests |"
     },
     {
       "id": "G2-ROADMAP-9-REFMUT-EXCLUSIVITY",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "Usulan ref mut[s] memerlukan bukti eksklusivitas.",
-      "source_excerpt": "| `ref mut[s]` | Pinjaman mutable ber-scope | Bukti eksklusivitas, tes negatif lengkap |"
+      "source_excerpt": "| `ref mut[s]` | Scoped mutable borrows | Exclusivity proof, complete negative tests |"
     },
     {
       "id": "G2-ROADMAP-9-REFMUT-NEGATIVES",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "Usulan ref mut[s] memerlukan tes negatif lengkap.",
-      "source_excerpt": "| `ref mut[s]` | Pinjaman mutable ber-scope | Bukti eksklusivitas, tes negatif lengkap |"
+      "source_excerpt": "| `ref mut[s]` | Scoped mutable borrows | Exclusivity proof, complete negative tests |"
     },
     {
       "id": "G2-ROADMAP-9-SIMD-LLVM",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "Tipe SIMD seperti Vec4[Float32] dipetakan ke vektor LLVM.",
-      "source_excerpt": "| SIMD | Tipe vektor (`Vec4[Float32]` dll.) memetakan ke vektor LLVM | Benchmark numerik |"
+      "source_excerpt": "| SIMD | Vector types (`Vec4[Float32]` etc.) mapping to LLVM vectors | Numeric benchmarks |"
     },
     {
       "id": "G2-ROADMAP-9-SIMD-BENCHMARK",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "SIMD memiliki gerbang benchmark numerik.",
-      "source_excerpt": "| SIMD | Tipe vektor (`Vec4[Float32]` dll.) memetakan ke vektor LLVM | Benchmark numerik |"
+      "source_excerpt": "| SIMD | Vector types (`Vec4[Float32]` etc.) mapping to LLVM vectors | Numeric benchmarks |"
     },
     {
       "id": "G2-ROADMAP-9-BACKEND-TARGETS",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "Backend tambahan mencakup WASM dan backend lain lewat LLVM.",
-      "source_excerpt": "| Backend tambahan | WASM, backend lain lewat LLVM | Suite tes sama di semua target |"
+      "source_excerpt": "| Additional backends | WASM, other backends through LLVM | The same test suite on every target |"
     },
     {
       "id": "G2-ROADMAP-9-BACKEND-SUITE-PARITY",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "Backend tambahan wajib menjalankan suite tes yang sama pada semua target.",
-      "source_excerpt": "| Backend tambahan | WASM, backend lain lewat LLVM | Suite tes sama di semua target |"
+      "source_excerpt": "| Additional backends | WASM, other backends through LLVM | The same test suite on every target |"
     },
     {
       "id": "G2-ROADMAP-9-GPU-EXPLORATION",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "GPU/akselerator hanya eksplorasi.",
-      "source_excerpt": "| GPU / akselerator | Eksplorasi saja | Hanya bila ada kebutuhan nyata dari proyek AI |"
+      "source_excerpt": "| GPU / accelerators | Exploration only | Only if there is a real need from an AI project |"
     },
     {
       "id": "G2-ROADMAP-9-GPU-NEED-GATE",
       "source": "ROADMAP:9",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-penguatan-jangka-panjang",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#9-v20-long-term-strengthening",
       "requirement_description": "Eksplorasi GPU/akselerator hanya bila ada kebutuhan nyata dari proyek AI.",
-      "source_excerpt": "| GPU / akselerator | Eksplorasi saja | Hanya bila ada kebutuhan nyata dari proyek AI |"
+      "source_excerpt": "| GPU / accelerators | Exploration only | Only if there is a real need from an AI project |"
     },
     {
       "id": "G2-ROADMAP-10-CONVERT-DESIGN",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "Kontrak Convert tertunda pada v1.x dan memerlukan desain tertulis; tidak ada konversi diam-diam tetap rujukan PRD:5.",
-      "source_excerpt": "| Kontrak `Convert` (konversi error di `try`) | Tidak ada konversi diam-diam | v1.x | desain tertulis + tes negatif |"
+      "source_excerpt": "| `Convert` contract (error conversion in `try`) | No silent conversion | v1.x | written design + negative tests |"
     },
     {
       "id": "G2-ROADMAP-10-CONVERT-NEGATIVES",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "Kontrak Convert tertunda memerlukan tes negatif.",
-      "source_excerpt": "| Kontrak `Convert` (konversi error di `try`) | Tidak ada konversi diam-diam | v1.x | desain tertulis + tes negatif |"
+      "source_excerpt": "| `Convert` contract (error conversion in `try`) | No silent conversion | v1.x | written design + negative tests |"
     },
     {
       "id": "G2-ROADMAP-10-DEFAULT-TYPE-LIST",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "Kontrak Default tertunda memerlukan daftar tipe; nama dan API dasar tetap owner PRD:20/10.",
-      "source_excerpt": "| Kontrak `Default` | Tidak ada nol otomatis | v1.x | daftar tipe + perilaku generik |"
+      "source_excerpt": "| `Default` contract | No automatic zero | v1.x | type list + generic behavior |"
     },
     {
       "id": "G2-ROADMAP-10-DEFAULT-GENERIC",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "Kontrak Default tertunda memerlukan perilaku generik yang ditentukan.",
-      "source_excerpt": "| Kontrak `Default` | Tidak ada nol otomatis | v1.x | daftar tipe + perilaku generik |"
+      "source_excerpt": "| `Default` contract | No automatic zero | v1.x | type list + generic behavior |"
     },
     {
       "id": "G2-ROADMAP-10-OPEN-SHAPE-GATE",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "open shape tetap tidak ada; usulan v1.x hanya bila lint dan inlay hint terbukti tidak cukup, melengkapi konteks mitigasi PRD:1.",
-      "source_excerpt": "| `open shape` (literal dari luar untuk data murni) | Tidak ada | v1.x | hanya bila lint + inlay hint terbukti tidak cukup |"
+      "source_excerpt": "| `open shape` (outside literal for pure data) | None | v1.x | only if lint + inlay hints prove insufficient |"
     },
     {
       "id": "G2-ROADMAP-10-FUNCTION-CONST-GENERIC",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "Const generic fungsi fn f[N] tertunda v1.x; sementara gunakan Span[T], dan perlu kebutuhan nyata dari pustaka.",
-      "source_excerpt": "| `fn f[N]` (const generic pada fungsi) | Pakai `Span[T]` | v1.x | kebutuhan nyata dari pustaka |"
+      "source_excerpt": "| `fn f[N]` (const generic on a function) | Use `Span[T]` | v1.x | a real need from the library |"
     },
     {
       "id": "G2-ROADMAP-10-USER-ANNOTATION-GATE",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "Annotation pengguna menunggu mesin macro selesai pada usulan v1.3; annotation bawaan v1 tetap owner PRD:15.",
-      "source_excerpt": "| Annotation buatan pengguna | Hanya bawaan | v1.3 | mesin macro selesai |"
+      "source_excerpt": "| User-made annotations | Built-ins only | v1.3 | macro engine complete |"
     },
     {
       "id": "G2-ROADMAP-10-QUEUE-CONSISTENCY",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "Literal Queue tertunda v1.x mempunyai syarat konsistensi vec/set/map; status Queue.new tetap G2-PRD-2-QUEUE. Catatan 24 Des 2026: konstruksi hari ini `Queue[T].default()` + `push` dan `Queue.new()` bukan bentuk Cat (keputusan desain teratifikasi, G2-PRD-2-QUEUE); bentuk literalnya sendiri tetap usulan belum diratifikasi.",
-      "source_excerpt": "| Literal koleksi lain (`Queue`) | `Queue.new()` | v1.x | konsistensi dengan `vec`/`set`/`map` |"
+      "source_excerpt": "| Other collection literals (`Queue`) | `Queue.new()` | v1.x | consistency with `vec`/`set`/`map` |"
     },
     {
       "id": "G2-ROADMAP-10-NARROW-CONVERSION-TABLE-TESTS",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "Keputusan narrowing yang sudah ratifikasi mempunyai syarat tes tabel konversi; semantik tetap owner G2-PRD-20-NARROW-*.",
-      "source_excerpt": "| `as` penyempitan | Diputuskan: defect di debug, terpotong di release; konversi aman lewat `to` yang mengembalikan `Maybe` | v0.5 | tes tabel konversi |"
+      "source_excerpt": "| Narrowing `as` | Decided: defect in debug, truncated in release; safe conversion through `to` returning `Maybe` | v0.5 | conversion table tests |"
     },
     {
       "id": "G2-ROADMAP-10-ARENA-COMPILER-AST",
       "source": "ROADMAP:10",
-      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-daftar-keputusan-tertunda",
+      "source_anchor": "docs/design/roadmap/ROADMAP-v1-plus.md#10-deferred-decisions-list",
       "requirement_description": "Arena untuk AST compiler sementara memakai Anchor atau vec + indeks; keputusan usulan v1.2 berdasarkan data waktu kompilasi.",
-      "source_excerpt": "| Arena untuk AST compiler | Pakai `Anchor` atau `vec` + indeks | v1.2 | keputusan berdasarkan data waktu kompilasi |"
+      "source_excerpt": "| Arena for the compiler AST | Use `Anchor` or `vec` + index | v1.2 | a decision based on compile-time data |"
     },
     {
       "id": "G2-ARENA-FINAL",

@@ -388,10 +388,28 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                          methodSignature->name == "try_push" ||
                          methodSignature->name == "alloc" ||
                          methodSignature->name == "try_alloc");
+                    // Extracting builtins drop a stored
+                    // element: their receiver borrow
+                    // conflicts with a stored-element
+                    // guard even through a shared-kind
+                    // carrier token (see
+                    // extractingReceiverDepth).
+                    const bool extracting =
+                        methodSignature->isBuiltin &&
+                        (methodSignature->name == "pop" ||
+                         methodSignature->name == "remove" ||
+                         methodSignature->name == "replace" ||
+                         methodSignature->name == "reset");
                     if (growthStore) {
                         ++growthStoreDepth;
                     }
+                    if (extracting) {
+                        ++extractingReceiverDepth;
+                    }
                     acquireReceiverView(member->object.get(), receiverViewType);
+                    if (extracting) {
+                        --extractingReceiverDepth;
+                    }
                     if (growthStore) {
                         --growthStoreDepth;
                     }
@@ -1148,10 +1166,23 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                  methodSignature->name == "try_push" ||
                  methodSignature->name == "alloc" ||
                  methodSignature->name == "try_alloc");
+            const bool extracting =
+                methodSignature.has_value() &&
+                methodSignature->isBuiltin &&
+                (methodSignature->name == "pop" ||
+                 methodSignature->name == "remove" ||
+                 methodSignature->name == "replace" ||
+                 methodSignature->name == "reset");
             if (growthStore) {
                 ++growthStoreDepth;
             }
+            if (extracting) {
+                ++extractingReceiverDepth;
+            }
             acquireReceiverView(deferredReceiver, deferredReceiverType);
+            if (extracting) {
+                --extractingReceiverDepth;
+            }
             if (growthStore) {
                 --growthStoreDepth;
             }

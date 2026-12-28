@@ -1322,6 +1322,46 @@ OwnershipChecker::acquireCarrierCandidateTokens(
     // the owner (a sibling field change while the
     // alias or its Span is live), and it releases at
     // the carrier's last use like any capture guard.
+    // The source binding a derived carrier names
+    // through its root ident (`g`, `g.get(...)`,
+    // `g.span()`): its lexical token is the place
+    // token when no view/Span spelling named one
+    // (a `Maybe[ref fn]` picked from an Arena slot
+    // carrier), so the family scan below can nest
+    // the place clone under the carrier's own
+    // guard clone exactly as the receiver form does.
+    const IdentExpr* sourceIdent = nullptr;
+    {
+        const Expr* root = source;
+        while (root && !sourceIdent) {
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(root)) {
+                sourceIdent = ident;
+            } else if (const auto* call =
+                           dynamic_cast<const CallExpr*>(
+                               root)) {
+                const auto* member =
+                    dynamic_cast<const MemberExpr*>(
+                        call->callee.get());
+                root = member ? member->object.get()
+                              : nullptr;
+            } else if (const auto* member =
+                           dynamic_cast<const MemberExpr*>(
+                               root)) {
+                root = member->object.get();
+            } else if (const auto* index =
+                           dynamic_cast<const IndexExpr*>(
+                               root)) {
+                root = index->object.get();
+            } else if (const auto* borrow =
+                           dynamic_cast<const BorrowExpr*>(
+                               root)) {
+                root = borrow->target.get();
+            } else {
+                root = nullptr;
+            }
+        }
+    }
     std::optional<size_t> placeTokenId;
     std::optional<BorrowToken> placeToken;
     if (viewPlaceToken.has_value()) {
@@ -1329,6 +1369,25 @@ OwnershipChecker::acquireCarrierCandidateTokens(
     } else if (spanProofToken.has_value() &&
                spanProofToken->viewKind == "ref mut") {
         placeToken = spanProofToken;
+    } else if (sourceIdent) {
+        const auto sourceIt =
+            varStates.find(sourceIdent->name);
+        if (sourceIt != varStates.end() &&
+            sourceIt->second.lexicalBorrow.has_value()) {
+            for (const BorrowToken& candidate :
+                 candidates) {
+                if (candidate.rootBindingIdentity ==
+                        sourceIt->second.lexicalBorrow
+                            ->rootBindingIdentity &&
+                    candidate.accessPath ==
+                        sourceIt->second.lexicalBorrow
+                            ->accessPath) {
+                    placeToken =
+                        *sourceIt->second.lexicalBorrow;
+                    break;
+                }
+            }
+        }
     }
     if (placeToken.has_value()) {
         for (const BorrowToken& candidate : candidates) {
@@ -1365,6 +1424,86 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                            candidate.accessPath.end(),
                            placeToken->accessPath.begin())) {
                 ancestorGuardIds.push_back(candidate.borrowId);
+            }
+        }
+        // The source carrier's own borrow family: a
+        // guard clone tagged with the source binding
+        // at the place path itself (an Arena/Pool
+        // `try_get_mut` payload, whose place path is
+        // the container root with no element step, so
+        // the guard naming that same root is not a
+        // strict ancestor and the candidate dedup by
+        // root+path dropped it from the set above).
+        // The receiver reborrow of that carrier
+        // suspends its family exactly as the
+        // single-token path does; without this every
+        // storing builtin with an fn-deep argument
+        // through an Arena/Pool slot carrier
+        // (`g.push(closure)`) conflicted with the
+        // carrier's own guard clone, while the Map
+        // `get_mut` form (place path one element step
+        // deeper than its guard) was exact. A
+        // stored-element guard is never in this
+        // family scan: it is tagged with the sibling
+        // carrier, not the source binding, so an
+        // extracting receiver still conflicts with it.
+        // A carrier derived from the source binding
+        // (`g.get(...)`, `g.span()` bound or picked)
+        // names the same family through its root
+        // ident, exactly as the direct receiver does.
+        // Only a carrier binding (view/carrier type)
+        // has a family to suspend: an owned root
+        // (`go(ref mut h)` over a holder whose stored
+        // closure borrows its sibling) must keep
+        // conflicting with the guard tagged with
+        // that root, or the callee could grow the
+        // sibling and call the stored closure.
+        const auto sourceStateIt =
+            sourceIdent
+                ? varStates.find(sourceIdent->name)
+                : varStates.end();
+        if (sourceIdent &&
+            sourceStateIt != varStates.end() &&
+            (sourceStateIt->second.type->isView() ||
+             isBorrowCarrierType(
+                 sourceStateIt->second.type))) {
+            std::vector<std::string> sourceKeys;
+            if (!sourceIdent->backendBindingKey.empty()) {
+                sourceKeys.push_back(
+                    sourceIdent->backendBindingKey);
+            }
+            const auto sourceIt =
+                varStates.find(sourceIdent->name);
+            if (sourceIt != varStates.end() &&
+                !sourceIt->second.backendBindingKey
+                     .empty()) {
+                sourceKeys.push_back(
+                    sourceIt->second.backendBindingKey
+                        .str());
+            }
+            for (const auto& [ownerName, ownerState] :
+                 varStates) {
+                (void)ownerName;
+                for (const BorrowToken& active :
+                     ownerState.activeBorrows) {
+                    if (active.borrowId != 0 &&
+                        !active.storedElementGuard &&
+                        std::find(sourceKeys.begin(),
+                                  sourceKeys.end(),
+                                  active.carrierBindingKey) !=
+                            sourceKeys.end() &&
+                        active.rootBindingIdentity ==
+                            placeToken->rootBindingIdentity &&
+                        active.accessPath.size() <=
+                            placeToken->accessPath.size() &&
+                        std::equal(active.accessPath.begin(),
+                                   active.accessPath.end(),
+                                   placeToken->accessPath
+                                       .begin())) {
+                        ancestorGuardIds.push_back(
+                            active.borrowId);
+                    }
+                }
             }
         }
         // Guards already cloned onto this carrier by
@@ -1604,8 +1743,21 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             candidate.rootBindingIdentity ==
                 placeToken->rootBindingIdentity &&
             candidate.accessPath ==
-                placeToken->accessPath &&
-            candidate.viewKind == "ref mut") {
+                placeToken->accessPath) {
+            // The place clone nests under the ancestor
+            // guards whatever its kind: a shared
+            // receiver through the carrier (`g.get`)
+            // is the carrier's own reborrow exactly as
+            // the `ref mut` storing receiver is, and
+            // an Arena/Pool carrier's guard clone is
+            // `ref mut`-kind where a Map carrier's is
+            // shared, so gating on `ref mut` left the
+            // shared form conflicting with its own
+            // carrier family. Only the one candidate
+            // at the exact place path reaches here
+            // (candidates dedup by root+path); guard
+            // candidates at an ancestor path nest
+            // under the place borrow above instead.
             for (const size_t guardId : ancestorGuardIds) {
                 if (std::find(candidate.reborrowAncestorIds.begin(),
                               candidate.reborrowAncestorIds.end(),
