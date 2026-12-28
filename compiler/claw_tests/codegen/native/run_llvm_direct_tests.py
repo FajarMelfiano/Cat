@@ -1866,6 +1866,17 @@ ADMITTED = {
     "i46-generic-self-store-native": (
         FIXTURES / "revise_i46_generic_self_store_native.cat",
         "7\n65\n65\n"),
+    # Integrasi47 residual: forwarding keeping-helper
+    # self-store (plain and generic) call-then-grow and
+    # guarded sibling assign through Arena/Pool
+    # try_get_mut, Map get_mut (literal and insert),
+    # and push/try_push-created Vec elements exact in
+    # both modes; the unknown-old, reset/pop, and
+    # grow-before-call pairs stay CAT0202 in the
+    # frontend suite.
+    "i47-residual-native": (
+        FIXTURES / "revise_i47_residual_native.cat",
+        "7\n65\n9\n65\n" + "true\ntrue\n0\n" * 7),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

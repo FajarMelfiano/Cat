@@ -1747,7 +1747,28 @@ private:
     // guard retargets exactly as a growth store's.
     // An unknown old element (a parameter container, a
     // replaced element) keeps the move conflict.
-    void markAssignSiblingTransfer(AssignStmt* assign);
+    bool markAssignSiblingTransfer(AssignStmt* assign);
+    // The value itself is a known harmless element: a
+    // non-capturing closure / scalar literal, or a
+    // binding whose known-harmless places name the
+    // whole value. Anything else is unknown.
+    bool valueKnownHarmless(const Expr* value) const;
+    // A growth store (`push`/`try_push`/`alloc`/
+    // `try_alloc`, Map/Set `insert`, `replace`) into a
+    // known place: existing element places survive
+    // (growth drops nothing), the every-element `[]`
+    // proof survives only when the stored element is
+    // known harmless, and an argument/receiver
+    // evaluation that may call user code ends the
+    // whole proof exactly as any other mutating call.
+    void recordGrowthStoreHarmless(CallExpr* call);
+    // A write-through assign through a carrier binding
+    // (`g = value` from `try_get_mut`/`get_mut`) ends
+    // the ultimate place's known-harmless proof for
+    // the replaced element, unless the new value is
+    // itself known harmless.
+    void eraseHarmlessCarrierAssignPlace(
+        AssignStmt* assign);
     // Helper store of a guarded sibling: a local
     // callee whose body provably stores the argument
     // into a `ref mut` parameter place (or its own

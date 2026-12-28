@@ -1269,17 +1269,48 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 tupleValueProvenIndependent(
                     assign->value.get());
             auto it = varStates.find(ident->name);
+            bool siblingRetargeted = false;
             if (it != varStates.end() && assign->value &&
                 assign->op == "=") {
-                const auto targetPosition =
-                    findBindingPosition(
-                        it->second.bindingIdentity);
-                markPlainMakerTransfer(
-                    assign->value.get(), ident->name,
-                    targetPosition.has_value()
-                        ? targetPosition->first
-                        : scopeStack.size(),
-                    it->second.isParameter);
+                const auto* rhsBorrowEarly =
+                    dynamic_cast<const BorrowExpr*>(
+                        assign->value.get());
+                const bool writeThroughEarly =
+                    semantic &&
+                    semantic->isRefMutWriteThrough(
+                        it->second.type,
+                        assignedValueType,
+                        rhsBorrowEarly &&
+                            rhsBorrowEarly->isMutable);
+                if (writeThroughEarly) {
+                    // A guarded sibling stored through a
+                    // slot carrier (`g = m` from
+                    // `try_get_mut`/`get_mut`) into a
+                    // known-harmless old element
+                    // retargets its guard to the
+                    // ultimate container before the
+                    // move is checked, exactly as the
+                    // element/field/Span assign forms.
+                    // The plain-maker transfer below
+                    // would retarget the same guard to
+                    // the payload binding that dies at
+                    // the end of the `pick`, so it runs
+                    // only when this store did not
+                    // qualify.
+                    siblingRetargeted =
+                        markAssignSiblingTransfer(assign);
+                }
+                if (!siblingRetargeted) {
+                    const auto targetPosition =
+                        findBindingPosition(
+                            it->second.bindingIdentity);
+                    markPlainMakerTransfer(
+                        assign->value.get(), ident->name,
+                        targetPosition.has_value()
+                            ? targetPosition->first
+                            : scopeStack.size(),
+                        it->second.isParameter);
+                }
             }
             if (it != varStates.end() && assign->value) {
                 if (it->second.type->isUnknown() && !assignedValueType.isUnknown() && !assignedValueType.isOpaqueExternal()) {
@@ -1321,6 +1352,17 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
             it = varStates.find(ident->name);
             if (it != varStates.end()) {
                 auto& state = it->second;
+                if (assign->op == "=" &&
+                    isBorrowCarrierType(state.type) &&
+                    state.type->viewKind == "ref mut") {
+                    // The slot now holds the assigned
+                    // value: its known-harmless proof
+                    // ends unless that value is itself
+                    // known harmless, so a second
+                    // guarded assign through the same
+                    // slot keeps the conflict.
+                    eraseHarmlessCarrierAssignPlace(assign);
+                }
                 if (hasActiveBorrow(state)) {
                     if (const auto* borrow = firstActiveBorrow(state)) {
                         reportError(assign, ownerConflictMessage(ident->name, *borrow, "assign to"));

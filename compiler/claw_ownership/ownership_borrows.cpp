@@ -2053,6 +2053,32 @@ void OwnershipChecker::checkWriteThroughCarrier(const AstNode* node, const Track
         if (authorized) {
             continue;
         }
+        // The assign store itself is exempt from
+        // exactly the guard it retargeted to the
+        // ultimate container (`g = m` through a
+        // `try_get_mut`/`get_mut` slot whose old
+        // element is known harmless), and from a
+        // stored-element guard a disjoint earlier
+        // store froze there; a later change of the
+        // container still conflicts.
+        if (siblingStoreGuardExemptions.count(
+                {node, active.borrowId})) {
+            continue;
+        }
+        if (active.storedElementGuard) {
+            const auto* assign =
+                dynamic_cast<const AssignStmt*>(node);
+            const auto harmless =
+                assign
+                    ? harmlessAssignPreexistingGuards.find(
+                          assign)
+                    : harmlessAssignPreexistingGuards.end();
+            if (harmless !=
+                    harmlessAssignPreexistingGuards.end() &&
+                !harmless->second.count(active.borrowId)) {
+                continue;
+            }
+        }
         if (borrowTokensConflict(active, mutationTarget)) {
             reportError(
                 node,
@@ -3215,7 +3241,17 @@ OwnershipChecker::knownHarmlessPlacesOf(
                         }
                     }
                 }
-                if (!allHarmless || judged == 0) {
+                if (judged == 0) {
+                    // An empty literal (`vec[]`, `map {}`):
+                    // every element it holds (none) is
+                    // harmless, so the element place is
+                    // known until a growth store of an
+                    // unknown element ends it (see
+                    // recordGrowthStoreHarmless). An
+                    // assign into it before any growth
+                    // bounds-panics and drops nothing.
+                    into.insert(next);
+                } else if (!allHarmless) {
                     // Only the every-element place is
                     // poisoned; literal-index places of
                     // harmless elements survive.
@@ -3233,6 +3269,27 @@ OwnershipChecker::knownHarmlessPlacesOf(
                 }
                 return;
             }
+            if (const auto* call =
+                    dynamic_cast<const CallExpr*>(node)) {
+                // An empty Arena/Pool (`Arena[T].new()`):
+                // the element place is known harmless
+                // exactly as an empty literal's, until an
+                // `alloc` of an unknown element ends it.
+                const auto* member =
+                    dynamic_cast<const MemberExpr*>(
+                        call->callee.get());
+                const ResolvedType resultType =
+                    typeOfExpr(node);
+                if (member && member->member == "new" &&
+                    call->args.empty() &&
+                    (resultType.name == "Arena" ||
+                     resultType.name == "Pool")) {
+                    std::vector<std::string> next = prefix;
+                    next.push_back("[]");
+                    into.insert(std::move(next));
+                }
+                return;
+            }
             // Any other value (a call result, a binding,
             // a projection) contributes no known place:
             // its elements are unknown, never guessed.
@@ -3241,7 +3298,395 @@ OwnershipChecker::knownHarmlessPlacesOf(
     return places;
 }
 
-void OwnershipChecker::markAssignSiblingTransfer(
+
+bool OwnershipChecker::valueKnownHarmless(
+    const Expr* value) const {
+    if (!value) {
+        return false;
+    }
+    if (const auto places = knownHarmlessPlacesOf(value);
+        places.has_value() &&
+        places->count(std::vector<std::string>{})) {
+        return true;
+    }
+    if (const auto* ident =
+            dynamic_cast<const IdentExpr*>(value)) {
+        const auto it = varStates.find(ident->name);
+        return it != varStates.end() &&
+            it->second.knownHarmlessPlaces.has_value() &&
+            it->second.knownHarmlessPlaces->count(
+                std::vector<std::string>{});
+    }
+    return false;
+}
+
+namespace {
+
+// Place descent to a root ident: root name and the
+// path inside it (member names, "[]" index steps), or
+// nullopt for a non-place / a place whose evaluation
+// may call user code (an index call could mutate the
+// very container whose proof is being kept).
+std::optional<std::pair<std::string,
+                        std::vector<std::string>>>
+harmlessPlaceRootAndPath(const Expr* place) {
+    std::vector<std::string> path;
+    while (place) {
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(place)) {
+            path.insert(path.begin(), member->member);
+            place = member->object.get();
+        } else if (const auto* index =
+                       dynamic_cast<const IndexExpr*>(
+                           place)) {
+            if (dynamic_cast<const CallExpr*>(
+                    index->index.get())) {
+                return std::nullopt;
+            }
+            path.insert(path.begin(), "[]");
+            place = index->object.get();
+        } else if (const auto* borrow =
+                       dynamic_cast<const BorrowExpr*>(
+                           place)) {
+            place = borrow->target.get();
+        } else {
+            break;
+        }
+    }
+    const auto* ident =
+        dynamic_cast<const IdentExpr*>(place);
+    if (!ident) {
+        return std::nullopt;
+    }
+    return std::pair{ident->name, std::move(path)};
+}
+
+// Parse a successor place spelling (".fs[]") back into
+// path segments; nullopt on an unparseable spelling.
+std::optional<std::vector<std::string>>
+parseHarmlessPlacePath(const std::string& placePath) {
+    std::vector<std::string> full;
+    for (size_t i = 0; i < placePath.size();) {
+        if (placePath.compare(i, 2, "[]") == 0) {
+            full.push_back("[]");
+            i += 2;
+        } else if (placePath[i] == '.') {
+            size_t j = i + 1;
+            while (j < placePath.size() &&
+                   placePath[j] != '.' &&
+                   placePath[j] != '[') {
+                ++j;
+            }
+            full.push_back(
+                placePath.substr(i + 1, j - i - 1));
+            i = j;
+        } else {
+            return std::nullopt;
+        }
+    }
+    return full;
+}
+
+bool harmlessSegmentMatches(const std::string& place,
+                            const std::string& step) {
+    return place == step ||
+        (place == "[]" && step.size() > 2 &&
+         step.front() == '[');
+}
+
+// Does `place` sit at or under `prefix` (with the
+// every-element "[]" segment matching a literal
+// index step)?
+bool harmlessPlaceUnder(
+    const std::vector<std::string>& place,
+    const std::vector<std::string>& prefix) {
+    if (place.size() < prefix.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < prefix.size(); ++i) {
+        if (!harmlessSegmentMatches(prefix[i], place[i]) &&
+            !harmlessSegmentMatches(place[i], prefix[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Evaluation of this expression may call user code
+// (a closure literal's body does not run).
+bool harmlessExprMayCall(const Expr* expr) {
+    if (!expr ||
+        dynamic_cast<const ClosureExpr*>(expr)) {
+        return false;
+    }
+    if (dynamic_cast<const CallExpr*>(expr)) {
+        return true;
+    }
+    if (const auto* member =
+            dynamic_cast<const MemberExpr*>(expr)) {
+        return harmlessExprMayCall(member->object.get());
+    }
+    if (const auto* index =
+            dynamic_cast<const IndexExpr*>(expr)) {
+        return harmlessExprMayCall(index->object.get()) ||
+            harmlessExprMayCall(index->index.get());
+    }
+    if (const auto* borrow =
+            dynamic_cast<const BorrowExpr*>(expr)) {
+        return harmlessExprMayCall(borrow->target.get());
+    }
+    if (const auto* tuple =
+            dynamic_cast<const TupleExpr*>(expr)) {
+        for (const auto& element : tuple->elements) {
+            if (harmlessExprMayCall(element.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* array =
+            dynamic_cast<const ArrayExpr*>(expr)) {
+        for (const auto& element : array->elements) {
+            if (harmlessExprMayCall(element.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* shape =
+            dynamic_cast<const ShapeInitExpr*>(expr)) {
+        for (const ShapeInitField& field : shape->fields) {
+            if (harmlessExprMayCall(field.value.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* binary =
+            dynamic_cast<const BinaryExpr*>(expr)) {
+        return harmlessExprMayCall(binary->left.get()) ||
+            harmlessExprMayCall(binary->right.get());
+    }
+    if (const auto* unary =
+            dynamic_cast<const UnaryExpr*>(expr)) {
+        return harmlessExprMayCall(unary->operand.get());
+    }
+    return false;
+}
+
+} // namespace
+
+void OwnershipChecker::recordGrowthStoreHarmless(
+    CallExpr* call) {
+    if (!call) {
+        return;
+    }
+    const auto methodSignature =
+        resolveMethodSignature(call->callee.get());
+    if (!methodSignature.has_value() ||
+        !methodSignature->isBuiltin) {
+        return;
+    }
+    const std::string& name = methodSignature->name;
+    const bool growth = name == "push" ||
+        name == "try_push" || name == "alloc" ||
+        name == "try_alloc";
+    const bool insert = name == "insert";
+    const bool replace = name == "replace";
+    if (!growth && !insert && !replace) {
+        return;
+    }
+    const auto* member =
+        dynamic_cast<const MemberExpr*>(call->callee.get());
+    if (!member) {
+        return;
+    }
+    // The stored element: `insert`/`replace` take it
+    // second (Map value; a Set insert takes it first
+    // and may drop it on a duplicate, which is exactly
+    // the unknown-element case below when it is not
+    // known harmless).
+    const Expr* stored = nullptr;
+    if (growth || (insert &&
+                   methodSignature->receiverType.name ==
+                       "Set")) {
+        if (!call->args.empty()) {
+            stored = call->args.front().get();
+        }
+    } else if (call->args.size() >= 2) {
+        stored = call->args[1].get();
+    }
+    if (!stored) {
+        return;
+    }
+    const auto place =
+        harmlessPlaceRootAndPath(member->object.get());
+    if (!place.has_value()) {
+        return;
+    }
+    const auto rootIt = varStates.find(place->first);
+    if (rootIt == varStates.end()) {
+        return;
+    }
+    // Ultimate owned roots the receiver place writes:
+    // a direct owned root, or every root a `ref mut`
+    // alias / carrier may point at (the alias form
+    // kept the proof while the container changed
+    // through the alias, so the proof now follows the
+    // same ultimates the guard retargets to).
+    std::vector<std::pair<std::string,
+                          std::vector<std::string>>>
+        targets;
+    if (!rootIt->second.type->isView() &&
+        !isBorrowCarrierType(rootIt->second.type)) {
+        targets.emplace_back(place->first, place->second);
+    } else {
+        IdentExpr rootIdent;
+        rootIdent.name = place->first;
+        for (const auto& [key, targetName, placePath] :
+             successorUltimatePlaces(&rootIdent)) {
+            (void)key;
+            const auto parsed =
+                parseHarmlessPlacePath(placePath);
+            if (!parsed.has_value()) {
+                return;
+            }
+            std::vector<std::string> full = *parsed;
+            full.insert(full.end(), place->second.begin(),
+                        place->second.end());
+            targets.emplace_back(targetName,
+                                 std::move(full));
+        }
+        if (targets.empty()) {
+            return;
+        }
+    }
+    // An evaluation that may call user code (the
+    // stored value, an insert key, a replace index)
+    // could mutate the container's existing elements
+    // before the store lands: the whole proof ends,
+    // exactly as for any other mutating call. A known
+    // harmless stored value is a literal/binding and
+    // evaluates without user code by construction.
+    bool mayCall = false;
+    for (const auto& arg : call->args) {
+        if (arg.get() != stored) {
+            mayCall = mayCall ||
+                harmlessExprMayCall(arg.get());
+        }
+    }
+    mayCall = mayCall || harmlessExprMayCall(stored);
+    const bool harmless = valueKnownHarmless(stored);
+    for (const auto& [targetName, targetPath] : targets) {
+        const auto it = varStates.find(targetName);
+        if (it == varStates.end() ||
+            !it->second.knownHarmlessPlaces.has_value()) {
+            continue;
+        }
+        if (mayCall) {
+            it->second.knownHarmlessPlaces = std::nullopt;
+            continue;
+        }
+        if (harmless) {
+            // Growth/insert/replace of a known harmless element
+            // into a container whose every element is
+            // known harmless keeps that proof; existing
+            // literal-index places are untouched either
+            // way. Nothing is added: a container with
+            // only some known elements gains no
+            // every-element proof from one more.
+            continue;
+        }
+        std::vector<std::string> elementPlace = targetPath;
+        elementPlace.push_back("[]");
+        auto& places =
+            it->second.knownHarmlessPlaces.mut();
+        for (auto pit = places.begin();
+             pit != places.end();) {
+            bool erase = harmlessPlaceUnder(*pit,
+                                            elementPlace);
+            if (replace && !erase &&
+                pit->size() > targetPath.size() &&
+                harmlessPlaceUnder(
+                    std::vector<std::string>(
+                        pit->begin(),
+                        pit->begin() +
+                            static_cast<long>(
+                                targetPath.size())),
+                    targetPath)) {
+                // The replaced index is not named here
+                // (a literal index names it exactly):
+                // every literal-index place at this
+                // level may be the replaced element.
+                const std::string& step =
+                    (*pit)[targetPath.size()];
+                if (step.size() > 2 &&
+                    step.front() == '[') {
+                    const auto* literal =
+                        call->args.empty()
+                            ? nullptr
+                            : dynamic_cast<const IntExpr*>(
+                                  call->args.front()
+                                      .get());
+                    erase = !literal ||
+                        step == "[" + literal->value + "]";
+                }
+            }
+            if (erase) {
+                pit = places.erase(pit);
+            } else {
+                ++pit;
+            }
+        }
+    }
+}
+
+void OwnershipChecker::eraseHarmlessCarrierAssignPlace(
+    AssignStmt* assign) {
+    if (!assign || assign->op != "=" || !assign->value ||
+        valueKnownHarmless(assign->value.get())) {
+        return;
+    }
+    const auto* ident =
+        dynamic_cast<const IdentExpr*>(assign->target.get());
+    if (!ident) {
+        return;
+    }
+    for (const auto& [key, targetName, placePath] :
+         successorUltimatePlaces(ident)) {
+        (void)key;
+        const auto parsed =
+            parseHarmlessPlacePath(placePath);
+        if (!parsed.has_value()) {
+            continue;
+        }
+        const auto it = varStates.find(targetName);
+        if (it == varStates.end() ||
+            !it->second.knownHarmlessPlaces.has_value()) {
+            continue;
+        }
+        // The carrier names the element slot itself:
+        // the replaced place is the ultimate place, or
+        // its element place when the carrier derivation
+        // (`get_mut`/`try_get_mut` payload) does not
+        // spell the element step.
+        std::vector<std::string> elementPlace = *parsed;
+        elementPlace.push_back("[]");
+        auto& places =
+            it->second.knownHarmlessPlaces.mut();
+        for (auto pit = places.begin();
+             pit != places.end();) {
+            if (harmlessPlaceUnder(*pit, *parsed) ||
+                harmlessPlaceUnder(*pit, elementPlace)) {
+                pit = places.erase(pit);
+            } else {
+                ++pit;
+            }
+        }
+    }
+}
+
+bool OwnershipChecker::markAssignSiblingTransfer(
     AssignStmt* assign) {
     if (assign) {
         // A re-marked assign (loop second pass) must
@@ -3253,13 +3698,24 @@ void OwnershipChecker::markAssignSiblingTransfer(
         !assign->target ||
         !dynamic_cast<const IdentExpr*>(
             assign->value.get())) {
-        return;
+        return false;
     }
-    if (!dynamic_cast<const MemberExpr*>(
+    // A write-through carrier binding target (`g = m`
+    // where `g` is the `try_get_mut`/`get_mut` payload)
+    // names the element slot itself; its ultimate
+    // place decides below exactly as a Span element
+    // place does. The guard retargets to the ultimate
+    // container, not to the payload binding that dies
+    // at the end of the `pick` (integrasi47 residual).
+    const bool identCarrierTarget =
+        dynamic_cast<const IdentExpr*>(
+            assign->target.get()) != nullptr;
+    if (!identCarrierTarget &&
+        !dynamic_cast<const MemberExpr*>(
             assign->target.get()) &&
         !dynamic_cast<const IndexExpr*>(
             assign->target.get())) {
-        return;
+        return false;
     }
     // Target place path and root binding.
     std::vector<std::string> path;
@@ -3298,11 +3754,11 @@ void OwnershipChecker::markAssignSiblingTransfer(
     const auto* rootIdent =
         dynamic_cast<const IdentExpr*>(place);
     if (!rootIdent) {
-        return;
+        return false;
     }
     const auto rootIt = varStates.find(rootIdent->name);
     if (rootIt == varStates.end()) {
-        return;
+        return false;
     }
     const auto harmlessAt =
         [&](const std::string& name,
@@ -3337,6 +3793,12 @@ void OwnershipChecker::markAssignSiblingTransfer(
             }
             return false;
         };
+    if (identCarrierTarget &&
+        rootIt->second.type->viewKind != "ref mut") {
+        // A plain rebind of an owned/view binding is
+        // not a slot store.
+        return false;
+    }
     if (!rootIt->second.type->isView() &&
         !isBorrowCarrierType(rootIt->second.type)) {
         // Direct place of an owned local (`makers[0]`,
@@ -3381,11 +3843,11 @@ void OwnershipChecker::markAssignSiblingTransfer(
                         {rootIdent, active.borrowId});
                 }
             }
-            retargetSiblingGuards(assign->value.get(),
-                                  rootIdent, false,
-                                  nullptr, assign);
+            return retargetSiblingGuards(
+                assign->value.get(), rootIdent, false,
+                nullptr, assign);
         }
-        return;
+        return false;
     }
     // Carrier place (`v[0]` through a writable Span):
     // every ultimate root the carrier may write must
@@ -3394,7 +3856,7 @@ void OwnershipChecker::markAssignSiblingTransfer(
     const auto ultimates =
         successorUltimatePlaces(rootIdent);
     if (ultimates.empty()) {
-        return;
+        return false;
     }
     for (const auto& [key, name, placePath] : ultimates) {
         (void)key;
@@ -3416,12 +3878,33 @@ void OwnershipChecker::markAssignSiblingTransfer(
                     placePath.substr(i + 1, j - i - 1));
                 i = j;
             } else {
-                return;
+                return false;
             }
         }
         full.insert(full.end(), path.begin(), path.end());
         if (!harmlessAt(name, full)) {
-            return;
+            // The carrier derivation (`try_get_mut` /
+            // `get_mut` payload) names the container
+            // place, not the element step: the slot's
+            // old element is the every-element place
+            // inside it. A whole-container alias
+            // (`val g = ref mut makers; g = other`)
+            // replaces the container itself, keys and
+            // buffer included, so only a non-container
+            // pointee takes the element step.
+            static const std::unordered_set<std::string>
+                containerPointees = {"Vec", "Array", "Map",
+                                     "Set", "Queue",
+                                     "Arena", "Pool",
+                                     "Span"};
+            std::vector<std::string> elementPlace = full;
+            elementPlace.push_back("[]");
+            if (!identCarrierTarget ||
+                containerPointees.count(
+                    rootIt->second.type->name) ||
+                !harmlessAt(name, elementPlace)) {
+                return false;
+            }
         }
     }
     auto& preexisting =
@@ -3452,8 +3935,9 @@ void OwnershipChecker::markAssignSiblingTransfer(
             }
         }
     }
-    retargetSiblingGuards(assign->value.get(), rootIdent,
-                          false, nullptr, assign);
+    return retargetSiblingGuards(assign->value.get(),
+                                 rootIdent, false,
+                                 nullptr, assign);
 }
 
 namespace {
