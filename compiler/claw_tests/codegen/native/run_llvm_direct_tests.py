@@ -1861,7 +1861,7 @@ ADMITTED = {
     # claim exactly once; exact both modes.
     "nested-claim-legal-native": (
         FIXTURES / "revise_nested_claim_legal_native.cat",
-        "0\n0\n"),
+        "0\n0\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

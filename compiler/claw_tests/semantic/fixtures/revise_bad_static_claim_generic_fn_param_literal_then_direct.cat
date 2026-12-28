@@ -1,0 +1,22 @@
+// Generic helper with a literal accessor first, then a
+// direct claim through the holder beside it: CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+shape Holder { f: fn() -> ref Pool[Int32, 4] }
+fn make_holder() -> Holder {
+    return Holder { f: || claim() }
+}
+fn call_any[T](h: ref T, f: fn(ref T) -> ref Pool[Int32, 4]) -> ref Pool[Int32, 4] {
+    return f(ref h)
+}
+fn main() -> Int32 {
+    val h = make_holder()
+    val first = call_any[Holder](ref h, |x| x.f())
+    val second = h.f()
+    println(first.len())
+    println(second.len())
+    return 0
+}

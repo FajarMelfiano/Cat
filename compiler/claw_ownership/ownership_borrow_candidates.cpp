@@ -1225,6 +1225,30 @@ OwnershipChecker::acquireCarrierCandidateTokens(
         collect(source);
     }
 
+    // A proven static claim the obtaining call makes
+    // guards the carrier even when the candidate set
+    // itself is unproven: a literal accessor closure
+    // (`call_any[Holder](ref h, |x| x.f())`) has no
+    // candidate set (its return names its parameter),
+    // so the fallback collection above named only the
+    // holder place and dropped the claim root the
+    // event summary proves -- the first result held
+    // no static guard, a second live claim passed
+    // `check`, and the program aborted `already
+    // taken` (Koda release-alpha residual; the bound
+    // accessor form was already CAT0202). Only an
+    // obtaining expression stamps: holding a closure
+    // value claims nothing until it is called.
+    if (dynamic_cast<const CallExpr*>(source) ||
+        dynamic_cast<const BinaryExpr*>(source) ||
+        dynamic_cast<const IfExpr*>(source) ||
+        dynamic_cast<const PickExpr*>(source)) {
+        for (const BorrowToken& token :
+             claimEventStaticTokens(source)) {
+            addCandidate(token);
+        }
+    }
+
     // A Span carrier that contains an fn (`Span[fn]`,
     // `Maybe[Span[fn]]`) takes this candidate path so the
     // capture owners are guarded too, but the candidate

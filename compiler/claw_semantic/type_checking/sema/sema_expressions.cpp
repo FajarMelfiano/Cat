@@ -621,6 +621,30 @@ bool SemanticAnalyzer::analyzeShapeInitExpr(
     }
     const ShapeInfo* shapeInfo = lookupShape(shapeInit->name);
     if (!shapeInfo) {
+        // `set{}`/`vec{}` are collection-literal guesses,
+        // not shape constructors: the import tutor sent
+        // the reader hunting for a `set` shape to import
+        // (Koda release-alpha friction). Name the literal
+        // forms that exist instead.
+        if (shapeInit->name == "set" || shapeInit->name == "vec") {
+            reportError(
+                shapeInit,
+                "Unknown shape constructor: " + shapeInit->name +
+                    ". Hint: `" + shapeInit->name +
+                    "{}` is not a collection literal in C@; " +
+                    (shapeInit->name == "set"
+                         ? "write `set(1, 2)` for a Set with "
+                           "elements, `set()` with an annotated "
+                           "binding such as `var values: "
+                           "Set[Int32] = set()` for an empty one, "
+                           "or `Set[Int32].default()`."
+                         : "write `vec[1, 2]` for a Vec with "
+                           "elements, or `Vec[Int32].default()` "
+                           "for an empty one."),
+                "CAT0103");
+            analysisResult.exprTypes[expr] = type;
+            return true;
+        }
         reportError(
             shapeInit,
             "Unknown shape constructor: " + shapeInit->name +

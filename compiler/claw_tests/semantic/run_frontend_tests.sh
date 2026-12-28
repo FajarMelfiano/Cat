@@ -5160,6 +5160,25 @@ run_check_fail "static claim outer then inner" \
 run_check_fail "static claim generic fn param" \
   "$FIXTURE_DIR/revise_bad_static_claim_generic_fn_param.cat" \
   "error[CAT0202]"
+# Koda release-alpha: the same accessor handed over
+# as a literal, two generic layers over it, generic
+# then direct, and the plain helper form all stay
+# CAT0202; the legal once pair runs exact above.
+run_check_fail "static claim generic fn param literal" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_fn_param_literal.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic fn param literal two layer" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_fn_param_literal_two_layer.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic fn param literal then direct" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_fn_param_literal_then_direct.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim plain fn param literal" \
+  "$FIXTURE_DIR/revise_bad_static_claim_plain_fn_param_literal.cat" \
+  "error[CAT0202]"
+run_check_fail "set brace literal tutor names set paren form" \
+  "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
+  "write \`set(1, 2)\` for a Set"
 run_check_fail "alias sibling mutate" \
   "$FIXTURE_DIR/revise_bad_alias_sibling_mutate.cat" \
   "error[CAT0202]"

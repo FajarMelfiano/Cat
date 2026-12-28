@@ -1,0 +1,7 @@
+// `set{}` is not a collection literal; the tutor
+// names `set(...)` instead of suggesting an import.
+fn main() -> Int32 {
+    var values: Set[Int32] = set{}
+    println(values.len())
+    return 0
+}
