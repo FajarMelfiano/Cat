@@ -11,7 +11,7 @@ safety/semantik yang dikorbankan untuk angka.
   gate union.
 - Mesin: VM 4 CPU, RAM 8 GB, lane lain berjalan paralel (kontensi ada; angka
   depth200 `llvm` pernah >180 dtk saat kontensi berat vs 41 dtk normal).
-- Metode: `CLAW=<claw> python3 bench/bench.py --reps 5`. Cold = run pertama,
+- Metode: `CLAW=<claw> python3 docs/bench/bench.py --reps 5`. Cold = run pertama,
   warm = median 5 (depth: 1 warm karena mahal). Cold di sini bukan page-cache
   cold (tidak drop_caches). Fase didekati selisih subcommand:
   `check`≈parse+sema+ownership, `llvm−mir`≈LIR+LLVM IR, `build−llvm`≈opt+objek+LLD.

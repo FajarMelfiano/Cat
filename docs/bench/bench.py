@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compile+runtime benchmark harness for Claw (C@).
 
-Usage: CLAW=/path/to/claw python3 bench/bench.py [--reps N] [--out results.json]
-Generates workloads in bench/workloads/, times check/hir/mir/lir/llvm/build/
+Usage: CLAW=/path/to/claw python3 docs/bench/bench.py [--reps N] [--out results.json]
+Generates workloads in docs/bench/workloads/, times check/hir/mir/lir/llvm/build/
 build --release (cold = first run, warm = median of reps), then runtime of
 release binaries. Phase split is approximated by differencing subcommands:
 check ~= parse+sema+ownership, llvm-check ~= MIR/LIR+LLVM IR,

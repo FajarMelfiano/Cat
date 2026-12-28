@@ -7,7 +7,7 @@ tertutup, gesekan Snake pemakaian nyata dicatat residual
 stdlib/IO 0.4), perf/false-reject (assign sibling kedua
 exact, harmless dua elemen, `applyClaimSummary` tanpa
 materialisasi ulang; perf depth belum linear), dan bench
-(harness compile+runtime `bench/` + baseline terukur:
+(harness compile+runtime `docs/bench/` + baseline terukur:
 backend depth super-kuadratik dan Map kuadratik adalah
 utang terukur terbesar) di atas `49beb57e` (tree
 `3be9b4fa`, identik main resmi sesudah PR #150). Lane
