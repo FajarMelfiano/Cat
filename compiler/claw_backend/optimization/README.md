@@ -20,6 +20,7 @@ Sumber: `claw_backend/codegen/native_object.cpp`,
 | CodeGenOptLevel | `None` | `Default` (`Aggressive` terukur byte-identik, di bawah) |
 | Function/data sections | tidak | ya (25 Des 2026) |
 | LLD `--gc-sections` | tidak | ya (25 Des 2026), lapisan kedua sesudah globaldce |
+| Strip | tidak (`.symtab` + `.comment` utuh) | ya (28 Des 2026): LLD `--strip-all` + `.comment` dibuang in-process; build-id, `.eh_frame`, `.claw.artifact` dipertahankan |
 | RELRO | `-z relro -z now` (full RELRO, 25 Des 2026) | sama |
 | Target CPU/fitur | `generic`, fitur kosong | sama |
 | Reloc/code model | PIC, default | sama |
@@ -353,6 +354,61 @@ libc yang ter-link sebelum program jalan.
   ukur ulang hanya bila modul/compile-time tumbuh material.
 - **JIT/PGO/target CPU**: tidak dieksperimenkan ulang; permukaan
   keputusan desain teratifikasi, data target-native sebelumnya geomean 0,999.
+
+## Strip release aktif (28 Des 2026, keputusan desain teratifikasi)
+
+Keputusan: `claw build --release` menghasilkan executable stripped,
+debug tidak strip sama sekali, `.comment` hanya dibuang di release,
+build-id dan `.eh_frame` dipertahankan. Implementasi di
+`claw_backend/linker/elf_linker.cpp` (satu-satunya tempat argumen
+LLD disusun; parameter profil `release` menggantikan boolean
+gc-sections lama):
+
+- LLD `--strip-all` membuang `.symtab`/`.strtab` saat link, tetapi
+  selalu menyisakan `.comment` (banner GCC objek CRT bergabung
+  dengan string `Linker: LLD ...` buatan LLD sendiri) dan LLD
+  23.1.3 tidak punya flag membuang satu section itu
+  (`--strip-sections` tidak ada; `--discard-*` soal simbol lokal).
+- Linker script bukan jalan keluar: terukur 28 Des 2026, script
+  berisi hanya `SECTIONS { /DISCARD/ : { *(.comment) } }`
+  mengeluarkan LLD dari penempatan default-nya — orphan section
+  berhenti bergabung (`.text..Lclaw...` terpisah), offset PT_LOAD
+  rusak sampai ld.so assertion saat startup, dan berkas membesar
+  (hello 6.536 → 10.256 B). Ditolak dengan bukti itu.
+- Yang dipakai: sesudah link sukses, berkas staging ditulis ulang
+  in-process lewat API ELF LLVM ObjCopy dari SDK yang sama
+  (komponen `objcopy` kini diminta eksplisit di
+  `claw_cmake/NativeObject.cmake`), membuang tepat `.comment`.
+  Tidak ada proses objcopy eksternal dan tidak ada fallback;
+  kegagalan melempar error dan staging dibuang pemanggil, jadi
+  executable lama tetap byte-identik. Hasil tulis-ulang divalidasi
+  sebelum menggantikan staging: `.comment`/`.symtab` wajib hilang,
+  `.note.gnu.build-id` dan `.eh_frame` wajib ada — kontrak strip
+  dicek, bukan diasumsikan. Section identitas `.claw.artifact`
+  (alloc) tidak tersentuh, jadi bukti artefak lama untuk rebuild
+  di atas output implisit tetap jalan (terbukti rebuild workspace
+  release di atas hasil stripped-nya sendiri); bukti legacy
+  pra-marker yang menyebut `.comment` LLD hanya untuk artefak
+  lama dan tidak berubah.
+
+Terukur 28 Des 2026 (SDK LLVM 23.1.3, basis `e3feee3d`):
+
+| Program | Debug sebelum → sesudah | Release sebelum → sesudah |
+|---|---|---|
+| hello (`src/examples/hello_world`) | 27.728 → 27.728 B (byte-identik) | 8.176 → 6.312 B (−1.864, −22,8%) |
+| koleksi (`revise_set_map_queue_native`) | 90.088 → 90.088 B (byte-identik) | 18.576 → 16.408 B (−2.168, −11,7%) |
+
+Release sesudah: `file` melaporkan `stripped`, `nm` tanpa simbol,
+`.comment`/`.symtab`/`.strtab` hilang, build-id + `.eh_frame` +
+`.eh_frame_hdr` + `.dynsym` + `.claw.artifact` ada, output run
+identik debug/release dan identik sebelum strip. Debug tetap
+`not stripped` dengan `.symtab` + `.comment` utuh. Biaya di sisi
+compiler: binary `claw` sendiri +313.288 B (+0,44%, arsip ObjCopy
+ELF yang kini ter-link). Contoh `src/examples/collections` tidak
+dipakai mengukur release: contoh itu sendiri kena dead-code
+`CAT0301` di release (field `next` tak pernah dibaca, sudah ada
+sebelum perubahan ini), jadi angka koleksi dari fixture
+Set/Map/Queue di atas.
 
 ## Roadmap bersyarat (belum aktif, jangan diklaim)
 

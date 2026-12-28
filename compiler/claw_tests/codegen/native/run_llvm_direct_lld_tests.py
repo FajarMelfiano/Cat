@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import struct
 import os
 from pathlib import Path
 import shutil
@@ -181,6 +182,30 @@ def check_elf(runner: Runner, binary: Path) -> None:
     runner.results["elf"] = "interpreter /lib64/ld-linux-x86-64.so.2, NEEDED libc.so.6"
 
 
+
+def elf_section_names(binary: Path) -> set[str]:
+    """Section names from the ELF64 header alone (no readelf needed)."""
+    data = binary.read_bytes()
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        raise Failure(f"{binary} is not a little-endian ELF64 file")
+    shoff = struct.unpack_from("<Q", data, 0x28)[0]
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x3A)
+    if shoff == 0 or shentsize < 64 or shnum == 0 or shstrndx >= shnum:
+        raise Failure(f"{binary} has no usable section header table")
+    headers = []
+    for index in range(shnum):
+        offset = shoff + index * shentsize
+        name_at = struct.unpack_from("<I", data, offset)[0]
+        sh_offset, sh_size = struct.unpack_from("<QQ", data, offset + 0x18)
+        headers.append((name_at, sh_offset, sh_size))
+    _, str_offset, str_size = headers[shstrndx]
+    strings = data[str_offset:str_offset + str_size]
+    names = set()
+    for name_at, _, _ in headers:
+        end = strings.find(b"\x00", name_at)
+        names.add(strings[name_at:end].decode())
+    return names
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--compiler", required=True, type=Path)
@@ -265,6 +290,40 @@ def main() -> int:
             runner.results["release-whole-program"] = (
                 "unreachable runtime dropped, stack guard kept, "
                 "object globals within preserve list, foreign undefined")
+
+
+        # Release strip (ratified 28 Dec 2026): release links with
+        # LLD --strip-all and .comment -- kept by LLD even under
+        # --strip-all -- is removed in-process, so no .symtab,
+        # .strtab or .comment survives; the build-id note,
+        # .eh_frame/.eh_frame_hdr, .dynsym and the .claw.artifact
+        # identity section stay. Debug is not stripped at all.
+        # The spy PATH above already proves no external objcopy ran.
+        for case in RELEASE_CASES:
+            sections = elf_section_names(
+                runner.artifacts / f"lld-release-{case}.exe")
+            for gone in (".symtab", ".strtab", ".comment"):
+                if gone in sections:
+                    raise Failure(
+                        f"release {case} kept {gone} after strip: "
+                        f"{sorted(sections)}")
+            for kept in (".note.gnu.build-id", ".eh_frame",
+                         ".eh_frame_hdr", ".dynsym", ".claw.artifact"):
+                if kept not in sections:
+                    raise Failure(
+                        f"release {case} lost {kept} to strip: "
+                        f"{sorted(sections)}")
+        debug_sections = elf_section_names(
+            runner.artifacts / "lld-debug-single-file.exe")
+        for kept in (".symtab", ".strtab", ".comment",
+                     ".note.gnu.build-id", ".eh_frame"):
+            if kept not in debug_sections:
+                raise Failure(
+                    f"debug single-file lost {kept}; debug must not "
+                    f"strip: {sorted(debug_sections)}")
+        runner.results["release-strip"] = (
+            "release: no .symtab/.strtab/.comment, build-id + "
+            "eh_frame + dynsym + claw.artifact kept; debug unstripped")
 
         # The only backend: plain `claw build`, no selection flag.
         # PATH holds only spies, so any external clang/linker use fails.

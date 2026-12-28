@@ -1,0 +1,97 @@
+// Integrasi45 audit legal pairs, exact debug and
+// release: a synthesized Default claiming a static
+// Pool exactly once (derived field, bound generic,
+// Array element), a derived Default claiming a
+// different Pool beside a live handle, and
+// claim-free defaults beside the handle (scalar,
+// Vec/Maybe/Set/Map/Queue empty, derived scalar
+// field, Array of scalars).
+static pool_a: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_b: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_c: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_d: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_e: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+fn claim_a() -> USize { var h = pool_a.take() return h.len() }
+fn claim_b() -> USize { var h = pool_b.take() return h.len() }
+fn claim_c() -> USize { var h = pool_c.take() return h.len() }
+fn claim_d() -> USize { var h = pool_d.take() return h.len() }
+
+shape BagA { id: Int32 }
+implements BagA with Default {
+    fn default() -> BagA {
+        val n = claim_a()
+        return BagA { id: n as Int32 + 1 }
+    }
+}
+@derive(Default)
+shape OuterA { bag: BagA }
+
+shape BagB { id: Int32 }
+implements BagB with Default {
+    fn default() -> BagB {
+        val n = claim_b()
+        return BagB { id: n as Int32 + 2 }
+    }
+}
+
+shape BagC { id: Int32 }
+implements BagC with Default {
+    fn default() -> BagC {
+        val n = claim_c()
+        return BagC { id: n as Int32 + 3 }
+    }
+}
+
+shape BagD { id: Int32 }
+implements BagD with Default {
+    fn default() -> BagD {
+        val n = claim_d()
+        return BagD { id: n as Int32 + 4 }
+    }
+}
+@derive(Default)
+shape OuterD { bag: BagD }
+
+@derive(Default)
+shape Plain { id: Int32, ok: Bool }
+
+fn make[T]() -> T with T: Default { return T.default() }
+
+fn main() -> Int32 {
+    val outer_a = OuterA.default()
+    println(outer_a.bag.id)
+
+    val bag_b: BagB = make[BagB]()
+    println(bag_b.id)
+
+    val bags_c: Array[BagC, 1] = Array[BagC, 1].default()
+    println(bags_c[0].id)
+
+    var handle = pool_e.take()
+    val outer_d = OuterD.default()
+    println(outer_d.bag.id)
+
+    val answer: Int32 = Int32.default()
+    println(answer)
+    var values: Vec[Int32] = Vec[Int32].default()
+    println(values.len())
+    val maybe: Maybe[Int32] = Maybe[Int32].default()
+    pick maybe {
+        Some(v) { println(v) }
+        None { println(7) }
+    }
+    var numbers: Set[Int32] = Set[Int32].default()
+    println(numbers.len())
+    var scores: Map[Int32, Int32] = Map[Int32, Int32].default()
+    println(scores.len())
+    var queue: Queue[Int32] = Queue[Int32].default()
+    println(queue.len())
+    val plain = Plain.default()
+    println(plain.id)
+    println(plain.ok)
+    val zeros: Array[Int32, 2] = Array[Int32, 2].default()
+    println(zeros[1])
+    println(handle.len())
+    return 0
+}

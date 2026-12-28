@@ -1,0 +1,23 @@
+// Integrasi45 audit: A derived Default runs each
+// field Default; a claiming field implementation
+// beside a live handle is CAT0202, exactly as the
+// hand-written Bag.default() beside it already was.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Bag { id: Int32 }
+implements Bag with Default {
+    fn default() -> Bag {
+        val n = claim_len()
+        return Bag { id: n as Int32 }
+    }
+}
+@derive(Default)
+shape Outer { bag: Bag }
+fn main() -> Int32 {
+    var h = pool.take()
+    val outer = Outer.default()
+    println(outer.bag.id)
+    println(h.len())
+    return 0
+}

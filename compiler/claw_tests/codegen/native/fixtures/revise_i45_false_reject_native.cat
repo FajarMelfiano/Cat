@@ -1,0 +1,92 @@
+// Integrasi45 false-reject: a second guarded sibling
+// assign into a disjoint known-harmless place (field,
+// Vec element, writable Span element of a two-element
+// literal) is exact like the first: the guard clone
+// adopting the second store created on the container
+// does not conflict with that store, and two harmless
+// literal elements both prove the element place.
+// Overwriting the same place, or repeating the assigns
+// in a loop, stays CAT0202 (bad fixtures). Exact debug
+// and release.
+shape Bag {
+    f: fn() -> fn() -> Bool
+    g: fn() -> fn() -> Bool
+}
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn assign_fields(
+    p: (fn() -> fn() -> Bool, fn() -> fn() -> Bool,
+        fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, n, f, h) = p
+    var bag = Bag { f: move || || false,
+                    g: move || || false }
+    bag.f = m
+    bag.g = n
+    println(f())
+    println(h())
+    println(bag.f()())
+    println(bag.g()())
+    return 0
+}
+
+fn assign_elems(
+    p: (fn() -> fn() -> Bool, fn() -> fn() -> Bool,
+        fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, n, f, h) = p
+    var makers: Vec[fn() -> fn() -> Bool] =
+        vec[move || || false, move || || false]
+    makers[0] = m
+    makers[1] = n
+    println(f())
+    println(h())
+    println(makers[0]()())
+    println(makers[1]()())
+    return 0
+}
+
+fn assign_span(
+    p: (fn() -> fn() -> Bool, fn() -> fn() -> Bool,
+        fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, n, f, h) = p
+    var makers: Vec[fn() -> fn() -> Bool] =
+        vec[move || || false, move || || false]
+    val ms = ref mut makers
+    var v = ms.span()
+    v[0] = m
+    v[1] = n
+    println(f())
+    println(h())
+    println(v[0]()())
+    println(v[1]()())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m1 = move || make_show(ref text)
+    val f1 = m1()
+    var text2 = "abcd".to_string()
+    val n1 = move || make_show(ref text2)
+    val h1 = n1()
+    println(assign_fields((m1, n1, f1, h1)))
+
+    var text3 = "abcd".to_string()
+    val m2 = move || make_show(ref text3)
+    val f2 = m2()
+    var text4 = "abcd".to_string()
+    val n2 = move || make_show(ref text4)
+    val h2 = n2()
+    println(assign_elems((m2, n2, f2, h2)))
+
+    var text5 = "abcd".to_string()
+    val m3 = move || make_show(ref text5)
+    val f3 = m3()
+    var text6 = "abcd".to_string()
+    val n3 = move || make_show(ref text6)
+    val h3 = n3()
+    println(assign_span((m3, n3, f3, h3)))
+    return 0
+}

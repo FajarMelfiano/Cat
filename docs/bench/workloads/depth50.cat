@@ -1,0 +1,206 @@
+fn main() -> Int32 {
+    var data: Array[Int32, 3] = [1, 2, 3]
+    var total = 0
+    scan x0 over data {
+        val s0 = data.span()
+        total += x0 + (s0.len() as Int32)
+        scan x1 over data {
+            val s1 = data.span()
+            total += x1 + (s1.len() as Int32)
+            scan x2 over data {
+                val s2 = data.span()
+                total += x2 + (s2.len() as Int32)
+                scan x3 over data {
+                    val s3 = data.span()
+                    total += x3 + (s3.len() as Int32)
+                scan x4 over data {
+                    val s4 = data.span()
+                    total += x4 + (s4.len() as Int32)
+                scan x5 over data {
+                    val s5 = data.span()
+                    total += x5 + (s5.len() as Int32)
+                scan x6 over data {
+                    val s6 = data.span()
+                    total += x6 + (s6.len() as Int32)
+                scan x7 over data {
+                    val s7 = data.span()
+                    total += x7 + (s7.len() as Int32)
+                scan x8 over data {
+                    val s8 = data.span()
+                    total += x8 + (s8.len() as Int32)
+                scan x9 over data {
+                    val s9 = data.span()
+                    total += x9 + (s9.len() as Int32)
+                scan x10 over data {
+                    val s10 = data.span()
+                    total += x10 + (s10.len() as Int32)
+                scan x11 over data {
+                    val s11 = data.span()
+                    total += x11 + (s11.len() as Int32)
+                scan x12 over data {
+                    val s12 = data.span()
+                    total += x12 + (s12.len() as Int32)
+                scan x13 over data {
+                    val s13 = data.span()
+                    total += x13 + (s13.len() as Int32)
+                scan x14 over data {
+                    val s14 = data.span()
+                    total += x14 + (s14.len() as Int32)
+                scan x15 over data {
+                    val s15 = data.span()
+                    total += x15 + (s15.len() as Int32)
+                scan x16 over data {
+                    val s16 = data.span()
+                    total += x16 + (s16.len() as Int32)
+                scan x17 over data {
+                    val s17 = data.span()
+                    total += x17 + (s17.len() as Int32)
+                scan x18 over data {
+                    val s18 = data.span()
+                    total += x18 + (s18.len() as Int32)
+                scan x19 over data {
+                    val s19 = data.span()
+                    total += x19 + (s19.len() as Int32)
+                scan x20 over data {
+                    val s20 = data.span()
+                    total += x20 + (s20.len() as Int32)
+                scan x21 over data {
+                    val s21 = data.span()
+                    total += x21 + (s21.len() as Int32)
+                scan x22 over data {
+                    val s22 = data.span()
+                    total += x22 + (s22.len() as Int32)
+                scan x23 over data {
+                    val s23 = data.span()
+                    total += x23 + (s23.len() as Int32)
+                scan x24 over data {
+                    val s24 = data.span()
+                    total += x24 + (s24.len() as Int32)
+                scan x25 over data {
+                    val s25 = data.span()
+                    total += x25 + (s25.len() as Int32)
+                scan x26 over data {
+                    val s26 = data.span()
+                    total += x26 + (s26.len() as Int32)
+                scan x27 over data {
+                    val s27 = data.span()
+                    total += x27 + (s27.len() as Int32)
+                scan x28 over data {
+                    val s28 = data.span()
+                    total += x28 + (s28.len() as Int32)
+                scan x29 over data {
+                    val s29 = data.span()
+                    total += x29 + (s29.len() as Int32)
+                scan x30 over data {
+                    val s30 = data.span()
+                    total += x30 + (s30.len() as Int32)
+                scan x31 over data {
+                    val s31 = data.span()
+                    total += x31 + (s31.len() as Int32)
+                scan x32 over data {
+                    val s32 = data.span()
+                    total += x32 + (s32.len() as Int32)
+                scan x33 over data {
+                    val s33 = data.span()
+                    total += x33 + (s33.len() as Int32)
+                scan x34 over data {
+                    val s34 = data.span()
+                    total += x34 + (s34.len() as Int32)
+                scan x35 over data {
+                    val s35 = data.span()
+                    total += x35 + (s35.len() as Int32)
+                scan x36 over data {
+                    val s36 = data.span()
+                    total += x36 + (s36.len() as Int32)
+                scan x37 over data {
+                    val s37 = data.span()
+                    total += x37 + (s37.len() as Int32)
+                scan x38 over data {
+                    val s38 = data.span()
+                    total += x38 + (s38.len() as Int32)
+                scan x39 over data {
+                    val s39 = data.span()
+                    total += x39 + (s39.len() as Int32)
+                scan x40 over data {
+                    val s40 = data.span()
+                    total += x40 + (s40.len() as Int32)
+                scan x41 over data {
+                    val s41 = data.span()
+                    total += x41 + (s41.len() as Int32)
+                scan x42 over data {
+                    val s42 = data.span()
+                    total += x42 + (s42.len() as Int32)
+                scan x43 over data {
+                    val s43 = data.span()
+                    total += x43 + (s43.len() as Int32)
+                scan x44 over data {
+                    val s44 = data.span()
+                    total += x44 + (s44.len() as Int32)
+                scan x45 over data {
+                    val s45 = data.span()
+                    total += x45 + (s45.len() as Int32)
+                scan x46 over data {
+                    val s46 = data.span()
+                    total += x46 + (s46.len() as Int32)
+                scan x47 over data {
+                    val s47 = data.span()
+                    total += x47 + (s47.len() as Int32)
+                scan x48 over data {
+                    val s48 = data.span()
+                    total += x48 + (s48.len() as Int32)
+                scan x49 over data {
+                    val s49 = data.span()
+                    total += x49 + (s49.len() as Int32)
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    println(total)
+    return 0
+}

@@ -1,0 +1,20 @@
+// Integrasi45 audit: Array[T, N].default()
+// default-constructs every element; a claiming
+// element Default beside a live handle is CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Bag { id: Int32 }
+implements Bag with Default {
+    fn default() -> Bag {
+        val n = claim_len()
+        return Bag { id: n as Int32 }
+    }
+}
+fn main() -> Int32 {
+    var h = pool.take()
+    val bags: Array[Bag, 2] = Array[Bag, 2].default()
+    println(bags[0].id)
+    println(h.len())
+    return 0
+}

@@ -75,7 +75,7 @@ debug+release (anotasi, parameter signature `ref`,
 `Vec[fn() -> ref Pool]` di Anchor, field shape);
 negatif claim dua kali `CAT0202`.
 
-## `Set[fn]`: staged bernama, keputusan Setya
+## `Set[fn]`: staged bernama, keputusan teratifikasi
 
 RED basis: `Set[fn() -> Int32]` ditolak `CAT0109`,
 tetapi tutornya menyuruh `@derive(Hash, Equal)` pada
@@ -113,7 +113,7 @@ Rekomendasi terhadap Fast/Safe/Simple: opsi 2 untuk
 sekarang (satu cara, tanpa alamat masuk semantik),
 opsi 1 hanya bila ada kebutuhan nyata dan jaminan
 non-reuse identitas bisa dibuktikan. Keputusan
-Setya; sampai itu `Set[fn]`/`Map[fn, V]` staged
+desain teratifikasi; sampai itu `Set[fn]`/`Map[fn, V]` staged
 `CAT0109` bertutor wrapper identitas eksplisit
 (shape berisi field id + closure, `Hash`/`Equal`
 tulisan tangan atas id — terbukti lolos `check`) atau

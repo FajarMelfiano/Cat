@@ -1,0 +1,18 @@
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+share shape Bag { id: Int32 }
+implements Bag with Default {
+    fn default() -> Bag {
+        val n = claim_len()
+        return Bag { id: n as Int32 }
+    }
+}
+@derive(Default)
+share shape Outer { bag: Bag }
+share fn take_handle() -> ref Pool[Int32, 4] {
+    var h = pool.take()
+    return ref h
+}
+share fn outer_id(outer: ref Outer) -> Int32 {
+    return outer.bag.id
+}
