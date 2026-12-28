@@ -1,0 +1,30 @@
+// Integrasi49 residual pair: a guarded sibling
+// pushed through the Arena slot carrier retargets
+// its guard to the arena, so resetting the arena
+// before the carrier's last call stays CAT0202
+// exactly as the Map form.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Vec[fn() -> fn() -> Bool]] =
+        Arena[Vec[fn() -> fn() -> Bool]].new()
+    val id = arena.alloc(vec[move || || false])
+    pick arena.try_get_mut(id) {
+        Ok(g) { g.push(m) }
+        Fail(_) { println(0) }
+    }
+    arena.reset()
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(run((m, f)))
+    return 0
+}

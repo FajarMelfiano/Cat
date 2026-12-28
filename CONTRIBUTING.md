@@ -12,6 +12,25 @@ overview, the [language reference](./spec/SPEC.md) describes the
 current surface, and the [implementation status](./docs/compiler/STATUS.md)
 separates what works today from what is still staged.
 
+You do not need to build the compiler to help. The smallest useful
+contributions, in roughly increasing effort:
+
+- **Report a bug** with the bug-report issue template: a small complete
+  `.cat` program, the exact command, and the full output.
+- **Give language feedback** with the language-feedback template: what
+  you were trying to do, where it hurt, and which of Fast, Safe, and
+  Simple your point touches.
+- **Fix documentation.** Repository documentation is written in
+  English (see [Documentation language](./docs/README.md#documentation-language)).
+  A documentation-only change needs the documentation checks below,
+  not a full compiler build.
+- **Add a regression test or fix a compiler bug.** This needs a local
+  build; see [Build locally](#build-locally).
+
+If you are unsure whether something is a bug, a staged boundary, or a
+design question, open an issue first — that is cheaper than building
+the wrong change.
+
 ## Before you start
 
 Language changes follow the approved design, in this order of
@@ -40,7 +59,7 @@ SDK, and per-platform commands live there and are not copied here. The
 short version:
 
 - **Product build (CMake default, GNU/Linux x86_64):** configure from the repository root with `-DCLAW_LLVM_CONFIG=/path/to/llvm-23.1.3/bin/llvm-config`; `claw build` then uses the only backend, `llvm-direct-lld`, with no external `clang` and no backend-selection flag.
-- **Explicit no-LLVM frontend-only variant:** configure with `-DCLAW_WITHOUT_LLVM=ON`. Check/fmt/doc/mir-check and IR inspection work there; native build/run are rejected honestly (rebuild with the exact LLVM SDK 23.1.3). It is also built by CI on Linux. Windows has no native backend until a product Windows backend exists and Windows CI is parked disabled. The legacy clang backend path and the C runtime were retired on 2026-12-20 (Fase 3); there is no backend-selection flag (unknown options are generic errors). Configuring without either the SDK path or `-DCLAW_WITHOUT_LLVM=ON` fails on purpose — there is no silent fallback.
+- **Explicit no-LLVM frontend-only variant:** configure with `-DCLAW_WITHOUT_LLVM=ON`. Check/fmt/doc/mir-check and IR inspection work there; native build/run are rejected honestly (rebuild with the exact LLVM SDK 23.1.3). It is also built by CI on Linux. Windows has no native backend until a product Windows backend exists and Windows CI is parked disabled. The legacy clang backend path and the C runtime were retired on 2026-12-20 (Phase 3); there is no backend-selection flag (unknown options are generic errors). Configuring without either the SDK path or `-DCLAW_WITHOUT_LLVM=ON` fails on purpose — there is no silent fallback.
 - Set `CLAW_EXE` to the absolute path of the binary you just built before running tests, so a runner never picks an older binary from another build directory.
 
 CI sets `core.autocrlf=input` before checkout. Prefer a
@@ -65,6 +84,20 @@ in the script's default build location. The scripts fail fast and
 return a non-zero status for missing executables, unexpected
 diagnostics, output mismatches, or failed assertions.
 
+For a documentation-only change, these checkers need no compiler build
+and are the relevant gate (run from the repository root):
+
+```bash
+python3 compiler/claw_tests/docs/check_syntax_appendix.py
+python3 compiler/claw_tests/docs/check_diagnostic_codes.py
+python3 compiler/claw_tests/docs/validate_feature_status.py
+```
+
+The last one validates the feature-status ledger and its source index;
+it takes about a minute. If you edited a document the ledger quotes,
+its anchors and quoted excerpts must move with your edit, and the
+validator will say so if they did not.
+
 Backend tests intentionally retain LLVM output in
 `compiler/claw_tests/codegen/backend/artifacts/`. Native tests
 intentionally retain LLVM and executable output in
@@ -80,7 +113,7 @@ accidental clutter.
 - Keep staged or unsupported behavior explicit. Do not describe a feature as complete unless code and tests support the claim.
 - Prefer focused changes. Avoid unrelated formatting churn and do not modify generated or intentional test artifacts merely to make a diff quiet.
 - Add or update regression tests at the narrowest relevant layer, then run the complete suite when practical.
-- Every individual repository change needs its own new Markdown file in `docs/changelog/`. For documentation work, use a separate entry for each changed document. Follow the existing dated format: describe the change, its boundary, and the validation actually run. Do not recursively create changelogs for changelog entries themselves.
+- Every individual repository change needs its own new Markdown file in `docs/changelog/`. For documentation work, use a separate entry for each changed document. Follow the existing dated format: describe the change, its boundary, and the validation actually run. A small fix needs only a short entry — a few lines naming what changed and what you ran is enough; the long entries in that folder are for large slices. Do not recursively create changelogs for changelog entries themselves, and do not rewrite dated entries: they are historical evidence in the language they were written in. New entries are in English.
 
 ## Branches and pull requests
 

@@ -103,4 +103,13 @@ neither is a second documentation language:
 Large internal design documents that predate this policy are being
 translated in slices; until a document's slice lands, its Indonesian text
 remains the ratified record and must not be quoted as if it were already
-the English text.
+the English text. Still in that queue: the G2 ledger
+`docs/design/FEATURE-STATUS.md` itself (its quoted excerpts from
+already-translated sources and its link anchors move with those
+sources; its own row text moves with the ledger slice),
+`docs/design/prd/PRD.md` with its generated `PRD-RINGKAS.md`,
+`docs/language/syntax-appendix.md`,
+`docs/design/memory-safety-invariants.md`, `spec/semantics/README.md`,
+`docs/compiler/frontend-syntax-inventory.md`, the dated plans under
+`docs/compiler/plans/`, and the historical summaries under
+`docs/design/archive/` and `docs/archive/`.

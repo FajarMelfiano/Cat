@@ -11,7 +11,7 @@ implementation; it is not a second public surface. Start from the
   (check/fmt/doc/mir-check and IR inspection work; native build/run are
   rejected honestly — rebuild with the exact LLVM SDK 23.1.3). The
   legacy clang backend path and the C runtime were retired on
-  2026-12-20 (Fase 3); there is no backend-selection flag (unknown options are generic errors). Windows has no native backend until a product
+  2026-12-20 (Phase 3); there is no backend-selection flag (unknown options are generic errors). Windows has no native backend until a product
   Windows backend exists. There is no silent fallback.
 - Commands: [CLI reference](../docs/getting_started/CLI.md).
 - What is implemented, and its limits: [implementation
@@ -31,7 +31,7 @@ implementation; it is not a second public surface. Start from the
 - `claw_backend/` — LLVM code generation (direct module construction;
   `claw llvm [--release]` prints the verified program / whole-program
   module; the textual-IR emitter and transitional tokens were deleted
-  in Fase 4, 2026-12-20).
+  in Phase 4, 2026-12-20).
 - `claw_driver/` — command dispatch, workspace loading, native build/link.
 - `claw_cmake/` — source lists and the native-object (LLVM) integration.
 - `claw_native/` — the IR runtime builder and test-only sanitizer IR helper (`claw-runtime-ir`); `claw_bootstrap/` — staged bootstrap area.
