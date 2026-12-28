@@ -9,6 +9,82 @@ namespace claw::frontend {
 using namespace ownership_detail;
 
 void OwnershipChecker::checkCallExpr(CallExpr* call) {
+    // Known-harmless element places (see
+    // TrackedVar::knownHarmlessPlaces) survive only
+    // plain reads: any other call that receives the
+    // root by `ref mut`, by value, or as a mutating
+    // receiver may replace an element, so the proof
+    // ends here. A shared `ref` hand-off and builtin
+    // header/view reads keep it.
+    {
+        const auto earlyMethod =
+            resolveMethodSignature(call->callee.get());
+        const bool builtinRead =
+            earlyMethod.has_value() &&
+            earlyMethod->isBuiltin &&
+            (earlyMethod->name == "len" ||
+             earlyMethod->name == "is_empty" ||
+             earlyMethod->name == "capacity" ||
+             earlyMethod->name == "contains" ||
+             earlyMethod->name == "span" ||
+             earlyMethod->name == "try_span" ||
+             earlyMethod->name == "get" ||
+             earlyMethod->name == "try_get");
+        const auto clearRoot = [&](const Expr* place) {
+            const Expr* root = place;
+            while (root) {
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(
+                            root)) {
+                    root = member->object.get();
+                } else if (const auto* index =
+                               dynamic_cast<
+                                   const IndexExpr*>(
+                                   root)) {
+                    root = index->object.get();
+                } else if (const auto* borrow =
+                               dynamic_cast<
+                                   const BorrowExpr*>(
+                                   root)) {
+                    root = borrow->target.get();
+                } else {
+                    break;
+                }
+            }
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(root)) {
+                const auto it = varStates.find(ident->name);
+                if (it != varStates.end()) {
+                    it->second.knownHarmlessPlaces =
+                        std::nullopt;
+                }
+            }
+        };
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(
+                    call->callee.get())) {
+            if (!builtinRead) {
+                clearRoot(member->object.get());
+            }
+        } else {
+            clearRoot(call->callee.get());
+        }
+        for (const auto& arg : call->args) {
+            if (!arg) {
+                continue;
+            }
+            if (const auto* borrow =
+                    dynamic_cast<const BorrowExpr*>(
+                        arg.get());
+                borrow && !borrow->isMutable) {
+                continue;
+            }
+            if (typeOfExpr(arg.get()).viewKind == "ref") {
+                continue;
+            }
+            clearRoot(arg.get());
+        }
+    }
     // A borrow-capture closure literal created while
     // evaluating this call (the immediate callee, an
     // argument, or nested inside either) is consumed by the
@@ -345,6 +421,12 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             if (storingBuiltinMethod &&
                 paramType.isOwned()) {
                 markStoredSiblingTransfer(call, arg);
+            } else if (paramType.isOwned()) {
+                // A guarded element stored by a proven
+                // helper (`stash(m, ref mut makers)`)
+                // retargets the same way; see
+                // markHelperSiblingTransfer.
+                markHelperSiblingTransfer(call, arg);
             }
             ++fnExtractionTransferDepth;
             checkExpr(arg, paramType.isOwned());
@@ -380,14 +462,59 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                         // closure lives in the container
                         // after the alias's last use.
                         auto targets =
-                            successorUltimateRoots(rootIdent);
+                            successorUltimatePlaces(rootIdent);
                         if (targets.empty()) {
-                            targets.push_back(
-                                {rootIt->second.backendBindingKey,
-                                 rootIdent->name});
+                            targets.emplace_back(
+                                rootIt->second.backendBindingKey,
+                                rootIdent->name,
+                                std::string{});
                         }
-                        for (const auto& [targetKey, targetName] :
+                        // Receiver place path inside the
+                        // root binding (`h.fs.push` -> fs),
+                        // for the self-guard slot below.
+                        std::vector<std::string>
+                            receiverPath;
+                        {
+                            const Expr* place =
+                                member->object.get();
+                            while (place &&
+                                   !dynamic_cast<
+                                       const IdentExpr*>(
+                                       place)) {
+                                if (const auto* inner =
+                                        dynamic_cast<
+                                            const MemberExpr*>(
+                                            place)) {
+                                    receiverPath.insert(
+                                        receiverPath.begin(),
+                                        inner->member);
+                                    place =
+                                        inner->object.get();
+                                } else if (const auto* inner =
+                                               dynamic_cast<
+                                                   const IndexExpr*>(
+                                                   place)) {
+                                    receiverPath.insert(
+                                        receiverPath.begin(),
+                                        "[]");
+                                    place =
+                                        inner->object.get();
+                                } else if (const auto* inner =
+                                               dynamic_cast<
+                                                   const BorrowExpr*>(
+                                                   place)) {
+                                    place =
+                                        inner->target.get();
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                        for (const auto& [targetKey, targetName,
+                                          targetPlace] :
                              targets) {
+                            const auto beforeIds =
+                                carrierTokenIds(targetKey);
                             duplicateClosureCaptureTokens(
                                 arg, targetKey);
                             if (!dynamic_cast<IdentExpr*>(arg)) {
@@ -397,6 +524,54 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                             }
                             tagPendingClosureCaptures(
                                 targetKey, closureFrameDepth);
+                            {
+                                std::vector<std::string> slot;
+                                bool slotKnown = true;
+                                for (size_t i = 0;
+                                     i < targetPlace.size();) {
+                                    if (targetPlace.compare(
+                                            i, 2, "[]") ==
+                                        0) {
+                                        slot.push_back("[]");
+                                        i += 2;
+                                    } else if (targetPlace[i] ==
+                                               '.') {
+                                        size_t j = i + 1;
+                                        while (j <
+                                                   targetPlace
+                                                       .size() &&
+                                               targetPlace[j] !=
+                                                   '.' &&
+                                               targetPlace[j] !=
+                                                   '[') {
+                                            ++j;
+                                        }
+                                        slot.push_back(
+                                            targetPlace.substr(
+                                                i + 1,
+                                                j - i - 1));
+                                        i = j;
+                                    } else {
+                                        slotKnown = false;
+                                        break;
+                                    }
+                                }
+                                // An alias receiver's
+                                // descent is empty (the
+                                // ultimate place names
+                                // it); a direct receiver
+                                // descent is the place.
+                                if (slot.empty()) {
+                                    slot = receiverPath;
+                                }
+                                slot.push_back("[]");
+                                if (slotKnown) {
+                                    tagSelfGuardSlot(
+                                        targetName,
+                                        targetKey, slot,
+                                        beforeIds);
+                                }
+                            }
                             const auto targetIt =
                                 varStates.find(targetName);
                             if (targetIt != varStates.end()) {
@@ -918,6 +1093,22 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
     maybeRecheckClaimInstantiation(call, signature, methodSignature);
     checkClaimEffects(call, signature, methodSignature);
     checkClosureClaimCall(call);
+    // A Set/Map builtin hashes/compares its key type
+    // and a derived/builtin show/hash/equal runs the
+    // generated implementation: both claim through
+    // user code at this site (integrasi44 audit).
+    {
+        std::vector<const Expr*> implicitInputs;
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(
+                    call->callee.get())) {
+            implicitInputs.push_back(member->object.get());
+        }
+        for (const auto& arg : call->args) {
+            implicitInputs.push_back(arg.get());
+        }
+        checkImplicitClaimExpr(call, implicitInputs);
+    }
     provParamCheckCall(call, signature, methodSignature, provFrame);
     finishTransient();
     finishProvParam();

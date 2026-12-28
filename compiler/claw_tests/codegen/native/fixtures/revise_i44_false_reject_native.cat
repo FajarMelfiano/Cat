@@ -1,0 +1,274 @@
+// Integrasi44 false-reject: a guarded sibling stores
+// by assign into a place whose old element is a known
+// non-capturing literal (element, field, writable
+// Span), by a proven keeping helper (plain, generic,
+// forwarding, method), a self-store through a local
+// assign/push/Span alias/reassigned Span and through
+// an `arm` Span/get_mut store releases its guard at
+// the stored closure's last call so the sibling may
+// grow afterwards, and a claiming closure created or
+// stored beside a live handle is exact when dropped
+// uncalled (`alloc` then `reset`) or called after the
+// handle's last use. Exact debug and release; the
+// dangerous pairs stay CAT0202 (bad fixtures).
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+fn claim_len() -> USize {
+    var h = pool.take()
+    return h.len()
+}
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag { f: fn() -> fn() -> Bool }
+
+fn assign_elem(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] =
+        vec[move || || false]
+    makers[0] = m
+    println(f())
+    println(makers[0]()())
+    return 0
+}
+
+fn assign_field(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bag = Bag { f: move || || false }
+    bag.f = m
+    println(f())
+    println(bag.f()())
+    return 0
+}
+
+fn assign_span(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] =
+        vec[move || || false]
+    val ms = ref mut makers
+    var v = ms.span()
+    v[0] = m
+    println(f())
+    println(v[0]()())
+    return 0
+}
+
+fn stash(m: fn() -> fn() -> Bool,
+         makers: ref mut Vec[fn() -> fn() -> Bool]) {
+    makers.push(m)
+}
+
+fn stash_generic[T](m: T, makers: ref mut Vec[T]) {
+    makers.push(m)
+}
+
+fn stash_forward(m: fn() -> fn() -> Bool,
+                 makers: ref mut Vec[fn() -> fn() -> Bool]) {
+    stash(m, ref mut makers)
+}
+
+fn helper_store(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    stash(m, ref mut makers)
+    println(f())
+    println(makers[0]()())
+    return 0
+}
+
+fn helper_generic(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    stash_generic(m, ref mut makers)
+    println(f())
+    println(makers[0]()())
+    return 0
+}
+
+fn helper_forward(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    stash_forward(m, ref mut makers)
+    println(f())
+    println(makers[0]()())
+    return 0
+}
+
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    gs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+
+implements Holder {
+    fn arm_span(self: ref mut) {
+        val fs = ref mut self.fs
+        var v = fs.span()
+        v[0] = make(ref self.xs)
+    }
+}
+
+shape MapHolder {
+    fs: Map[Int32, fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+implements MapHolder {
+    fn arm_get_mut(self: ref mut) {
+        val k = 1
+        pick self.fs.get_mut(ref k) {
+            Some(g) { g = make(ref self.xs) }
+            None { }
+        }
+    }
+}
+
+shape MakerHolder {
+    makers: Vec[fn() -> fn() -> Bool]
+}
+
+implements MakerHolder {
+    fn stash_own(self: ref mut,
+                 m: fn() -> fn() -> Bool) {
+        self.makers.push(m)
+    }
+}
+
+fn helper_method(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var h = MakerHolder { makers: vec[] }
+    h.stash_own(m)
+    println(f())
+    println(h.makers[0]()())
+    return 0
+}
+
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m1 = move || make_show(ref text)
+    val f1 = m1()
+    println(assign_elem((m1, f1)))
+
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(assign_field((m2, f2)))
+
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(assign_span((m3, f3)))
+
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    println(helper_store((m4, f4)))
+
+    text = "abcd".to_string()
+    val m5 = move || make_show(ref text)
+    val f5 = m5()
+    println(helper_generic((m5, f5)))
+
+    text = "abcd".to_string()
+    val m6 = move || make_show(ref text)
+    val f6 = m6()
+    println(helper_forward((m6, f6)))
+
+    text = "abcd".to_string()
+    val m7 = move || make_show(ref text)
+    val f7 = m7()
+    println(helper_method((m7, f7)))
+
+    // Self-store local assign, then call, then grow.
+    var h = Holder { fs: vec[|| 0], gs: vec[|| 1],
+                     xs: vec[7] }
+    h.fs[0] = make(ref h.xs)
+    println(h.fs[0]())
+    grow(ref mut h.xs)
+    println(h.xs.len())
+
+    // Self-store local push, then call, then grow.
+    var h2 = Holder { fs: vec[], gs: vec[],
+                      xs: vec[7] }
+    h2.fs.push(make(ref h2.xs))
+    println(h2.fs[0]())
+    grow(ref mut h2.xs)
+    println(h2.xs.len())
+
+    // Self-store through a Span alias, then grow.
+    var h3 = Holder { fs: vec[|| 0], gs: vec[],
+                      xs: vec[7] }
+    val fs3 = ref mut h3.fs
+    var v3 = fs3.span()
+    v3[0] = make(ref h3.xs)
+    println(v3[0]())
+    grow(ref mut h3.xs)
+    println(h3.xs.len())
+
+    // Self-store through a reassigned Span, then grow.
+    var h4 = Holder { fs: vec[|| 0], gs: vec[|| 1],
+                      xs: vec[7] }
+    val gs4 = ref mut h4.gs
+    var v4 = gs4.span()
+    val fs4 = ref mut h4.fs
+    v4 = fs4.span()
+    v4[0] = make(ref h4.xs)
+    println(v4[0]())
+    grow(ref mut h4.xs)
+    println(h4.xs.len())
+
+    // Arm store through a Span alias, call, then grow.
+    var h5 = Holder { fs: vec[|| 0], gs: vec[],
+                      xs: vec[7] }
+    h5.arm_span()
+    println(h5.fs[0]())
+    grow(ref mut h5.xs)
+    println(h5.xs.len())
+
+    // Arm store through a get_mut payload, call
+    // through get, then grow.
+    var h6 = MapHolder { fs: map { 1: || 0 },
+                         xs: vec[7] }
+    h6.arm_get_mut()
+    val k = 1
+    pick h6.fs.get(ref k) {
+        Some(g) { println(g()) }
+        None { println(0) }
+    }
+    grow(ref mut h6.xs)
+    println(h6.xs.len())
+
+    // Claimer stored beside a live handle, dropped
+    // uncalled by reset; the handle stays usable.
+    var handle = pool.take()
+    var arena: Arena[fn() -> USize] =
+        Arena[fn() -> USize].new()
+    val _ = arena.alloc(|| claim_len())
+    arena.reset()
+    println(handle.len())
+
+    // (A claimer called after the handle's last use
+    // is exact at check time too; it cannot run here
+    // because `take()` is once per program.)
+    return 0
+}

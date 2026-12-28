@@ -1,0 +1,19 @@
+// Integrasi44 audit: A generic f-string Show dispatch resolves
+// to the admitted implementation at the
+// instantiation; claiming there beside a live
+// handle is CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Bag { f: fn() -> USize }
+implements Bag with Show {
+    fn show(self: ref) -> String { return f"{self.f()}" }
+}
+fn render[T](x: ref T) -> String with T: Show { return f"{x}" }
+fn main() -> Int32 {
+    val bag = Bag { f: || claim_len() }
+    var h = pool.take()
+    println(render(ref bag))
+    println(h.len())
+    return 0
+}

@@ -42,19 +42,34 @@ public:
           color_(enabled && diagnosticColorEnabled()) {}
 
     void setContext(std::string context) { context_ = std::move(context); }
-    void setPackage(std::string name, std::string version) { package_ = std::move(name); version_ = std::move(version); }
+    // The package name/version and the step total are only
+    // known once the project is loaded, after begin(). The
+    // first render waits for both, so the line never paints
+    // a placeholder name or a guessed total that the real
+    // values then overwrite; a failure before the project
+    // loads prints no progress line at all.
+    void setPackage(std::string name, std::string version) {
+        package_ = std::move(name);
+        version_ = std::move(version);
+        packageKnown_ = true;
+        renderInitial();
+    }
     // The counted steps are real work, each counted only after
     // it returns: resolving (1), checking and checking ownership
     // per unit (2 per unit), then lowering, generating code, and
     // linking (3). The driver sets the total to 2 * units + 4
     // once the project is loaded; the last of those steps is
     // counted by completeFinalStep() below.
-    void setTotal(size_t total) { total_ = total; }
+    void setTotal(size_t total) {
+        total_ = total;
+        totalKnown_ = true;
+        renderInitial();
+    }
 
     void begin() {
         if (enabled_ && !started_) {
             started_ = true;
-            render();
+            renderInitial();
         }
     }
 
@@ -108,7 +123,7 @@ public:
         // if a caller reaches succeed() without closing the
         // progress first.
         completeFinalStep();
-        if (terminal_) {
+        if (terminal_ && packageKnown_) {
             std::cerr << styled("Completed", "32") << " " << styled(package_, "1")
                       << " " << styled("v" + version_, "2") << "\n";
             lineOpen_ = false;
@@ -130,8 +145,27 @@ private:
         return std::string("\033[") + std::string(ansi) + "m" + std::string(text) + "\033[0m";
     }
 
+    void renderInitial() {
+        if (started_ && packageKnown_ && totalKnown_ &&
+            !initialRendered_) {
+            initialRendered_ = true;
+            render();
+        }
+    }
+
     void render() {
-        if (!terminal_) return; // Non-interactive: no animation.
+        if (!terminal_ || !packageKnown_ || !totalKnown_) {
+            return; // Non-interactive, or identity not known yet.
+        }
+        // An identical consecutive render (the driver enters
+        // Checking once for the project and again for its
+        // first unit at the same counter) paints nothing new:
+        // each pass name appears once per counted step.
+        if (lineOpen_ && renderedStage_ == activeStage_ &&
+            renderedCompleted_ == completed_ &&
+            renderedTotal_ == total_) {
+            return;
+        }
         constexpr size_t width = 20;
         const size_t filled = total_ ? width * completed_ / total_ : width;
         const bool done = completed_ >= total_;
@@ -143,6 +177,9 @@ private:
                   << " " << styled("v" + version_, "2") << " " << styled(bar, done ? "32" : "36")
                   << " " << styled(pass, "33") << " " << styled(counter, "2");
         lineOpen_ = true;
+        renderedStage_ = activeStage_;
+        renderedCompleted_ = completed_;
+        renderedTotal_ = total_;
         std::cerr.flush();
     }
 
@@ -153,13 +190,19 @@ private:
     bool finished_ = false;
     bool finalStepCounted_ = false;
     bool lineOpen_ = false;
+    bool packageKnown_ = false;
+    bool totalKnown_ = false;
+    bool initialRendered_ = false;
     size_t completed_ = 0;
-    size_t total_ = 6; // The module count is known after resolution.
+    size_t total_ = 0; // Set from the unit count after resolution.
     size_t lastWidth_ = 0;
     claw::driver::NativeBuildStage activeStage_ = claw::driver::NativeBuildStage::Resolving;
+    claw::driver::NativeBuildStage renderedStage_ = claw::driver::NativeBuildStage::Resolving;
+    size_t renderedCompleted_ = 0;
+    size_t renderedTotal_ = 0;
     std::string context_;
-    std::string package_ = "app";
-    std::string version_ = "0.1.0";
+    std::string package_;
+    std::string version_;
 };
 
 std::string colorizeDiagnosticToken(std::string text, std::string_view token, std::string_view color);

@@ -4821,6 +4821,37 @@ run_check_fail "i43 map wrap dup" \
 run_check_fail "i43 claim depth full" \
   "$FIXTURE_DIR/revise_bad_i43_claim_depth_full.cat" \
   "error[CAT0202]"
+# Integrasi44 false-reject: sibling assign into a
+# known-harmless element/field/Span place, proven
+# keeping helper store (plain/generic/forwarding),
+# self-store through local assign/push/Span alias/
+# reassigned Span and arm Span/get_mut store with
+# call-then-grow, and a claimer dropped uncalled or
+# called after the handle's last use are exact
+# (native fixture); an unknown old element, a
+# dropping helper, a caller pop, a claimer called
+# beside the handle, and growth before the stored
+# closure's last call stay CAT0202.
+run_check_pass "i44 false reject" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i44_false_reject_native.cat"
+run_check_fail "i44 assign param" \
+  "$FIXTURE_DIR/revise_bad_i44_assign_param.cat" \
+  "error[CAT0202]"
+run_check_fail "i44 assign then pop" \
+  "$FIXTURE_DIR/revise_bad_i44_assign_then_pop.cat" \
+  "error[CAT0202]"
+run_check_fail "i44 helper pop" \
+  "$FIXTURE_DIR/revise_bad_i44_helper_pop.cat" \
+  "error[CAT0202]"
+run_check_fail "i44 helper caller pop" \
+  "$FIXTURE_DIR/revise_bad_i44_helper_caller_pop.cat" \
+  "error[CAT0202]"
+run_check_fail "i44 claimer call beside handle" \
+  "$FIXTURE_DIR/revise_bad_i44_claimer_call_beside_handle.cat" \
+  "error[CAT0202]"
+run_check_fail "i44 span store call after grow" \
+  "$FIXTURE_DIR/revise_bad_i44_span_store_call_after_grow.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a
@@ -4885,6 +4916,57 @@ run_check_fail "self store dispatch workspace" \
   "error[CAT0202]"
 run_check_pass "dispatch store workspace legal" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_dispatch_store_workspace"
+# Integrasi44 audit: implicit invocations claim
+# through their implementation -- Set/Map Hash and
+# Equal, f-string and derived/Vec Show, operator
+# add/equal/compare, Set literal construction, and
+# helper/closure/generic forwarding of those sites
+# stay CAT0202 beside a live handle. The legal
+# pairs run exact in the native fixture.
+run_check_pass "implicit dispatch claim legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_implicit_dispatch_claim_legal_native.cat"
+run_check_fail "static claim hash insert" \
+  "$FIXTURE_DIR/revise_bad_static_claim_hash_insert.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim hash map get" \
+  "$FIXTURE_DIR/revise_bad_static_claim_hash_map_get.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim equal insert" \
+  "$FIXTURE_DIR/revise_bad_static_claim_equal_insert.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim show fstring" \
+  "$FIXTURE_DIR/revise_bad_static_claim_show_fstring.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim add operator" \
+  "$FIXTURE_DIR/revise_bad_static_claim_add_operator.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim equal operator" \
+  "$FIXTURE_DIR/revise_bad_static_claim_equal_operator.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim compare operator" \
+  "$FIXTURE_DIR/revise_bad_static_claim_compare_operator.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim derive show" \
+  "$FIXTURE_DIR/revise_bad_static_claim_derive_show.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim derive hash" \
+  "$FIXTURE_DIR/revise_bad_static_claim_derive_hash.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim set literal" \
+  "$FIXTURE_DIR/revise_bad_static_claim_set_literal.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim helper insert" \
+  "$FIXTURE_DIR/revise_bad_static_claim_helper_insert.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic show" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_show.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim closure insert" \
+  "$FIXTURE_DIR/revise_bad_static_claim_closure_insert.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim vec show" \
+  "$FIXTURE_DIR/revise_bad_static_claim_vec_show.cat" \
+  "error[CAT0202]"
 run_check_fail "alias sibling mutate" \
   "$FIXTURE_DIR/revise_bad_alias_sibling_mutate.cat" \
   "error[CAT0202]"

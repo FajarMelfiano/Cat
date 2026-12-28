@@ -1,0 +1,17 @@
+// Integrasi44 audit: An f-string runs the Show implementation;
+// claiming there beside a live handle is
+// CAT0202, exactly as a direct show() call is.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Bag { f: fn() -> USize }
+implements Bag with Show {
+    fn show(self: ref) -> String { return f"{self.f()}" }
+}
+fn main() -> Int32 {
+    val bag = Bag { f: || claim_len() }
+    var h = pool.take()
+    println(f"{bag}")
+    println(h.len())
+    return 0
+}

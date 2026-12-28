@@ -1,0 +1,21 @@
+// A claiming closure stored beside a live handle
+// and then called while the handle is still alive
+// stays CAT0202: only dropping it uncalled (reset)
+// or calling it after the handle's last use is
+// exact.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize {
+    var h = pool.take()
+    return h.len()
+}
+fn main() -> Int32 {
+    var handle = pool.take()
+    var arena: Arena[fn() -> USize] = Arena[fn() -> USize].new()
+    val id = arena.alloc(|| claim_len())
+    pick arena.try_get(id) {
+        Ok(g) { println(g()) }
+        Fail(_) { println(0) }
+    }
+    println(handle.len())
+    return 0
+}

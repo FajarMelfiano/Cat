@@ -1,0 +1,21 @@
+// Integrasi44 audit: A derived Hash runs each field Hash;
+// inserting beside a live handle is CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Token { id: Int32 }
+implements Token with Hash {
+    fn hash(self: ref) -> UInt64 { return claim_len() as UInt64 }
+}
+implements Token with Equal {
+    fn equal(self: ref, other: ref Token) -> Bool { return self.id == other.id }
+}
+@derive(Hash, Equal)
+shape Outer { token: Token }
+fn main() -> Int32 {
+    var s: Set[Outer] = Set[Outer].default()
+    var h = pool.take()
+    println(s.insert(Outer { token: Token { id: 1 } }))
+    println(h.len())
+    return 0
+}

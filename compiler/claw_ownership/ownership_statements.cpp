@@ -495,7 +495,9 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                 a.proofGeneration == b.proofGeneration &&
                 a.provenIndependentTuple ==
                     b.provenIndependentTuple &&
-                a.provenWritableSpan == b.provenWritableSpan;
+                a.provenWritableSpan == b.provenWritableSpan &&
+                a.knownHarmlessPlaces ==
+                    b.knownHarmlessPlaces;
         };
     {
         const bool hasAfterState =
@@ -561,6 +563,8 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                             before.isStaticBorrow &&
                         state.provenIndependentTuple ==
                             before.provenIndependentTuple &&
+                        state.knownHarmlessPlaces ==
+                            before.knownHarmlessPlaces &&
                         state.lexicalBorrow.sharesWith(
                             before.lexicalBorrow) &&
                         state.activeBorrows.sharesWith(
@@ -1179,6 +1183,10 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
         state.provenWritableSpan =
             bind->value &&
             exprProvenWritableSpan(bind->value.get());
+        state.knownHarmlessPlaces =
+            bind->value
+                ? knownHarmlessPlacesOf(bind->value.get())
+                : std::nullopt;
         state.type = bindingType;
         state.isMutableStorage = bind->isMutable;
         state.declaredUninitialized = !bind->value;
@@ -1614,6 +1622,11 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                         assign->value &&
                         exprProvenWritableSpan(
                             assign->value.get());
+                    state.knownHarmlessPlaces =
+                        assign->value
+                            ? knownHarmlessPlacesOf(
+                                  assign->value.get())
+                            : std::nullopt;
                     if (assign->value) {
                         recordClosurePairIndependent(
                             ident->name,
@@ -1701,8 +1714,155 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 }
             }
         }
+        // A guarded sibling stored by assign into a
+        // known-harmless place retargets its guard to
+        // the container before the move is checked;
+        // see markAssignSiblingTransfer. The place's
+        // known-harmless proof ends with this store
+        // either way: the new element is not the known
+        // literal.
+        markAssignSiblingTransfer(assign);
         if (assign->value) {
             checkExpr(assign->value.get(), typeOfExpr(assign->value.get()).isOwned());
+        }
+        {
+            const Expr* root = assign->target.get();
+            while (root) {
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(
+                            root)) {
+                    root = member->object.get();
+                } else if (const auto* index =
+                               dynamic_cast<
+                                   const IndexExpr*>(
+                                   root)) {
+                    root = index->object.get();
+                } else if (const auto* borrow =
+                               dynamic_cast<
+                                   const BorrowExpr*>(
+                                   root)) {
+                    root = borrow->target.get();
+                } else {
+                    break;
+                }
+            }
+            if (const auto* rootIdent =
+                    dynamic_cast<const IdentExpr*>(root)) {
+                // Only the assigned place (and places
+                // overlapping it) lose their
+                // known-harmless proof: a disjoint
+                // field/element still holds its known
+                // literal, so a second sibling assign
+                // there stays exact. An unparseable
+                // place drops the whole proof.
+                std::vector<std::string> targetPath;
+                bool pathKnown = true;
+                {
+                    std::vector<std::string> reversed;
+                    const Expr* node = assign->target.get();
+                    while (node && node != root) {
+                        if (const auto* member =
+                                dynamic_cast<
+                                    const MemberExpr*>(
+                                    node)) {
+                            reversed.push_back(
+                                member->member);
+                            node = member->object.get();
+                        } else if (const auto* index =
+                                       dynamic_cast<
+                                           const IndexExpr*>(
+                                           node)) {
+                            reversed.push_back("[]");
+                            node = index->object.get();
+                        } else if (const auto* borrow =
+                                       dynamic_cast<
+                                           const BorrowExpr*>(
+                                           node)) {
+                            node = borrow->target.get();
+                        } else {
+                            pathKnown = false;
+                            break;
+                        }
+                    }
+                    targetPath.assign(reversed.rbegin(),
+                                      reversed.rend());
+                }
+                const auto eraseOverlapping =
+                    [&](TrackedVar& state,
+                        const std::string& prefix) {
+                        if (!state.knownHarmlessPlaces
+                                 .has_value()) {
+                            return;
+                        }
+                        if (!pathKnown) {
+                            state.knownHarmlessPlaces =
+                                std::nullopt;
+                            return;
+                        }
+                        std::vector<std::string> full;
+                        for (size_t i = 0;
+                             i < prefix.size();) {
+                            if (prefix[i] == '.') {
+                                ++i;
+                                continue;
+                            }
+                            if (prefix.compare(i, 2,
+                                               "[]") ==
+                                0) {
+                                full.push_back("[]");
+                                i += 2;
+                                continue;
+                            }
+                            size_t j = i;
+                            while (j < prefix.size() &&
+                                   prefix[j] != '.' &&
+                                   prefix[j] != '[') {
+                                ++j;
+                            }
+                            full.push_back(
+                                prefix.substr(i, j - i));
+                            i = j;
+                        }
+                        full.insert(full.end(),
+                                    targetPath.begin(),
+                                    targetPath.end());
+                        auto& places =
+                            *state.knownHarmlessPlaces;
+                        for (auto it = places.begin();
+                             it != places.end();) {
+                            const auto& place = *it;
+                            const size_t shared =
+                                std::min(place.size(),
+                                         full.size());
+                            bool overlap = true;
+                            for (size_t i = 0;
+                                 i < shared; ++i) {
+                                if (place[i] != full[i]) {
+                                    overlap = false;
+                                }
+                            }
+                            if (overlap) {
+                                it = places.erase(it);
+                            } else {
+                                ++it;
+                            }
+                        }
+                    };
+                for (const auto& [key, name, placePath] :
+                     successorUltimatePlaces(rootIdent)) {
+                    (void)key;
+                    const auto it = varStates.find(name);
+                    if (it != varStates.end()) {
+                        eraseOverlapping(it->second,
+                                         placePath);
+                    }
+                }
+                const auto it =
+                    varStates.find(rootIdent->name);
+                if (it != varStates.end()) {
+                    eraseOverlapping(it->second, "");
+                }
+            }
         }
         if (placeGuard.has_value()) {
             const auto rootIt = varStates.find(placeGuard->rootName);
@@ -1783,6 +1943,8 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                                 claimSummaryOf(
                                     assign->value.get()),
                                 totalPath));
+                        const auto beforeIds =
+                            carrierTokenIds(targetKey);
                         duplicateClosureCaptureTokens(
                             assign->value.get(), targetKey);
                         if (!dynamic_cast<IdentExpr*>(
@@ -1794,6 +1956,40 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                         }
                         tagPendingClosureCaptures(
                             targetKey, closureFrameDepth);
+                        {
+                            std::vector<std::string> slot;
+                            bool slotKnown = true;
+                            for (size_t i = 0;
+                                 i < totalPath.size();) {
+                                if (totalPath.compare(
+                                        i, 2, "[]") == 0) {
+                                    slot.push_back("[]");
+                                    i += 2;
+                                } else if (totalPath[i] ==
+                                           '.') {
+                                    size_t j = i + 1;
+                                    while (
+                                        j < totalPath.size() &&
+                                        totalPath[j] != '.' &&
+                                        totalPath[j] != '[') {
+                                        ++j;
+                                    }
+                                    slot.push_back(
+                                        totalPath.substr(
+                                            i + 1,
+                                            j - i - 1));
+                                    i = j;
+                                } else {
+                                    slotKnown = false;
+                                    break;
+                                }
+                            }
+                            if (slotKnown) {
+                                tagSelfGuardSlot(
+                                    targetName, targetKey,
+                                    slot, beforeIds);
+                            }
+                        }
                         const auto targetIt =
                             varStates.find(targetName);
                         if (targetIt != varStates.end()) {
@@ -1969,6 +2165,16 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 if (active.borrowId != 0 &&
                     std::find(exemptBorrowIds.begin(), exemptBorrowIds.end(), active.borrowId) !=
                         exemptBorrowIds.end()) {
+                    continue;
+                }
+                // The assign store itself is exempt from
+                // exactly the guard it retargeted to the
+                // container (see
+                // siblingStoreGuardExemptions); a later
+                // change of the container still
+                // conflicts.
+                if (siblingStoreGuardExemptions.count(
+                        {assign, active.borrowId})) {
                     continue;
                 }
                 if (!spanCarrierKey.empty() &&

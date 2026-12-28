@@ -1,0 +1,107 @@
+// Integrasi44 audit legal pairs, exact debug and
+// release: an implicit invocation claiming a static
+// Pool exactly once (Set insert Hash, f-string
+// Show, + operator, == operator, derived Show of a
+// claiming field), a Hash claiming a different
+// Pool beside a live handle, and claim-free
+// implicit sites (generic scalar Show, Set[Int32]
+// insert) beside a live handle.
+static pool_a: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_b: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_c: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_d: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_e: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_f: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_g: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+fn claim_a() -> USize { var h = pool_a.take() return h.len() }
+fn claim_b() -> USize { var h = pool_b.take() return h.len() }
+fn claim_c() -> USize { var h = pool_c.take() return h.len() }
+fn claim_d() -> USize { var h = pool_d.take() return h.len() }
+fn claim_e() -> USize { var h = pool_e.take() return h.len() }
+fn claim_f() -> USize { var h = pool_f.take() return h.len() }
+
+shape Token { id: Int32 }
+implements Token with Hash {
+    fn hash(self: ref) -> UInt64 { return claim_a() as UInt64 }
+}
+implements Token with Equal {
+    fn equal(self: ref, other: ref Token) -> Bool {
+        return self.id == other.id
+    }
+}
+
+shape BagB { f: fn() -> USize }
+implements BagB with Show {
+    fn show(self: ref) -> String { return f"{self.f()}" }
+}
+
+shape BagC { f: fn() -> USize }
+contract Add { fn add(self: ref, other: ref BagC) -> BagC }
+implements BagC with Add {
+    fn add(self: ref, other: ref BagC) -> BagC {
+        val n = self.f() + other.f()
+        return BagC { f: move || n }
+    }
+}
+
+shape TokenD { id: Int32 }
+implements TokenD with Equal {
+    fn equal(self: ref, other: ref TokenD) -> Bool {
+        val n = claim_d()
+        if n > 0 { return self.id == other.id }
+        return self.id == other.id
+    }
+}
+
+shape BagE { f: fn() -> USize }
+implements BagE with Show {
+    fn show(self: ref) -> String { return f"{self.f()}" }
+}
+@derive(Show)
+shape OuterE { bag: BagE }
+
+shape TokenF { id: Int32 }
+implements TokenF with Hash {
+    fn hash(self: ref) -> UInt64 { return claim_f() as UInt64 }
+}
+implements TokenF with Equal {
+    fn equal(self: ref, other: ref TokenF) -> Bool {
+        return self.id == other.id
+    }
+}
+
+fn render[T](x: ref T) -> String with T: Show {
+    return f"{x}"
+}
+
+fn main() -> Int32 {
+    var tokens: Set[Token] = Set[Token].default()
+    println(tokens.insert(Token { id: 1 }))
+    println(tokens.len())
+
+    val bag_b = BagB { f: || claim_b() }
+    println(f"{bag_b}")
+
+    val bag_c = BagC { f: || claim_c() }
+    val one = BagC { f: || 1 as USize }
+    val sum = bag_c + one
+    println(sum.f())
+
+    val left_d = TokenD { id: 1 }
+    val right_d = TokenD { id: 1 }
+    println(left_d == right_d)
+
+    val outer_e = OuterE { bag: BagE { f: || claim_e() } }
+    println(outer_e.show())
+
+    var handle = pool_g.take()
+    var tokens_f: Set[TokenF] = Set[TokenF].default()
+    println(tokens_f.insert(TokenF { id: 1 }))
+    val answer = 42
+    println(render(ref answer))
+    var numbers: Set[Int32] = Set[Int32].default()
+    println(numbers.insert(1))
+    println(handle.len())
+    return 0
+}

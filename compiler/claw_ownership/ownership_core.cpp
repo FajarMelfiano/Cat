@@ -152,6 +152,7 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
     pathReachable = true;
     scopeStack.clear();
     loopDepth = 0;
+    closureBodyDepth = 0;
     deadBranchDepth = 0;
     // Claim summaries by name are per-function; an
     // instantiation recheck seeds the parameters it was

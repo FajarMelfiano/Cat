@@ -1384,7 +1384,37 @@ void OwnershipChecker::provParamCheckCall(
             provParamSourceUsedAfter(call, frame, alias);
         bool conflict = false;
         bool decided = false;
-        if (sig && !sig->identity.empty()) {
+        // A proven keeping store (`stash(m, ref mut
+        // makers)`, `makers.push(m)`) already retargeted
+        // the element's guard to the mutated container:
+        // the element is stored, not changed or dropped,
+        // and the container freezes until the carrier's
+        // last use, so this alias is exact and the
+        // callee recheck (which cannot see the guard)
+        // must not re-report it.
+        for (const auto& [entryCall, entryElement,
+                          entryContainer] :
+             storedSiblingExemptions) {
+            if (entryCall != call ||
+                entryElement !=
+                    alias.candidate.rootBindingIdentity) {
+                continue;
+            }
+            for (const auto& [name, state] : varStates) {
+                (void)name;
+                if (state.bindingIdentity !=
+                    entryContainer) {
+                    continue;
+                }
+                for (const BorrowToken& active :
+                     state.activeBorrows) {
+                    if (active.storedElementGuard) {
+                        decided = true;
+                    }
+                }
+            }
+        }
+        if (!decided && sig && !sig->identity.empty()) {
             const auto declIt =
                 fnDeclsByIdentity.find(sig->identity);
             if (declIt != fnDeclsByIdentity.end() &&
@@ -1498,10 +1528,58 @@ void OwnershipChecker::provParamCheckCall(
                methodSignature->name == "alloc")) ||
              (alias.candidate.rootBindingIdentity ==
                   alias.mutatedPlace.rootBindingIdentity &&
-              storedSiblingExemptions.count(
-                  {call,
-                   alias.mutatedPlace
-                       .rootBindingIdentity})))) {
+              [&] {
+                  for (const auto& entry :
+                       storedSiblingExemptions) {
+                      if (std::get<0>(entry) == call &&
+                          std::get<1>(entry) ==
+                              alias.mutatedPlace
+                                  .rootBindingIdentity) {
+                          return true;
+                      }
+                  }
+                  return false;
+              }()) ||
+             // A proven helper store (`stash(m, ref mut
+             // makers)`): the candidate still names the
+             // element, the mutated place is the
+             // container the guard retargeted to, and
+             // that container now holds the carrier's
+             // stored-element guard, so the element is
+             // stored, not changed or dropped.
+             ([&] {
+                  for (const auto& entry :
+                       storedSiblingExemptions) {
+                      if (std::get<0>(entry) == call &&
+                          std::get<1>(entry) ==
+                              alias.candidate
+                                  .rootBindingIdentity) {
+                          return true;
+                      }
+                  }
+                  return false;
+              }() &&
+              [&] {
+                  for (const auto& [name, state] :
+                       varStates) {
+                      (void)name;
+                      if (state.bindingIdentity !=
+                          alias.mutatedPlace
+                              .rootBindingIdentity) {
+                          continue;
+                      }
+                      for (const BorrowToken& active :
+                           state.activeBorrows) {
+                          if (active.storedElementGuard &&
+                              active.carrierBindingKey ==
+                                  alias.candidate
+                                      .carrierBindingKey) {
+                              return true;
+                          }
+                      }
+                  }
+                  return false;
+              }()))) {
             // A growth store (`makers.push(m)`) whose
             // element guard retargeted to the local
             // container: the element is stored, not
@@ -1709,6 +1787,7 @@ bool OwnershipChecker::provParamRecheck(
     const auto savedEnvKnowledge = closureEnvKnowledgeByKey;
     const auto savedLoopEdges = loopEdgeStack;
     const size_t savedLoopDepth = loopDepth;
+    const size_t savedClosureBodyDepth = closureBodyDepth;
     const size_t savedDeadDepth = deadBranchDepth;
     const auto savedTypeBindings = claimTypeBindings;
     const auto savedDeferStack = provParamDeferStack;
@@ -1787,6 +1866,7 @@ bool OwnershipChecker::provParamRecheck(
     closureEnvKnowledgeByKey = savedEnvKnowledge;
     loopEdgeStack = savedLoopEdges;
     loopDepth = savedLoopDepth;
+    closureBodyDepth = savedClosureBodyDepth;
     deadBranchDepth = savedDeadDepth;
     claimTypeBindings = savedTypeBindings;
     provParamDeferStack = savedDeferStack;

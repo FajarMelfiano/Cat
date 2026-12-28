@@ -952,7 +952,27 @@ def assert_full_progress(label: str, data: bytes,
         raise AssertionError(
             f"{label}: exact full progress line {full_line!r} must "
             f"appear once: {plain!r}")
+    # No placeholder identity ever paints: every render names
+    # the real package and version from the first line on
+    # (integration44: the initial render used to paint the
+    # placeholder `app` v0.1.0 with a guessed total).
+    identities = re.findall(rb"Building (\S+) v(\S+)", plain)
+    if not identities or any(
+            identity != (package, version)
+            for identity in identities):
+        raise AssertionError(
+            f"{label}: every progress render must name "
+            f"{package!r} v{version!r}, got {identities!r}: "
+            f"{plain!r}")
     return plain
+
+
+def progress_passes(data: bytes) -> list[bytes]:
+    """The pass label of every progress render, in order."""
+    return re.findall(
+        rb"\] (Resolving|Checking ownership|Checking|Preparing|"
+        rb"Generating code|Linking) \[",
+        plain_pty(data))
 
 
 def run_pty_color_tests(root: Path, frontend_only: bool) -> None:
@@ -1046,8 +1066,14 @@ def run_pty_color_tests(root: Path, frontend_only: bool) -> None:
     prog6 = write_project(
         "prog6", "0.1.0",
         'fn main() -> Int32 { println("prog6") return 0 }\n')
-    counters6 = [b"0/6", b"1/6", b"1/6", b"2/6", b"3/6", b"4/6",
+    # Exact renders (integration44): the first line already
+    # names the real package/total, and Checking paints once
+    # per unit at its own counter, never twice at [1/6].
+    counters6 = [b"0/6", b"1/6", b"2/6", b"3/6", b"4/6",
                  b"5/6", b"6/6"]
+    passes6 = [b"Resolving", b"Checking", b"Checking ownership",
+               b"Preparing", b"Generating code", b"Linking",
+               b"Linking"]
     for label, argv, profile, folder in (
             ("build", ["build", str(prog6)],
              rb"`\[debug \+ unoptimized\]`", "debug"),
@@ -1072,6 +1098,11 @@ def run_pty_color_tests(root: Path, frontend_only: bool) -> None:
             raise AssertionError(
                 f"{label}: Completed must start on the line directly "
                 f"below the full progress line: {data!r}")
+        if progress_passes(data) != passes6:
+            raise AssertionError(
+                f"{label}: exact pass sequence {passes6} "
+                f"expected, got {progress_passes(data)}: "
+                f"{plain!r}")
 
     # Non-TTY pipe: no progress bytes at all, exact summary only.
     piped = run("build", prog6)
@@ -1093,11 +1124,19 @@ def run_pty_color_tests(root: Path, frontend_only: bool) -> None:
     (multi / "src" / "lib.cat").write_text(
         "share fn add(left: Int32, right: Int32) -> Int32 "
         "{ return left + right }\n", encoding="utf-8")
-    counters8 = [b"0/6", b"1/8", b"1/8", b"2/8", b"3/8", b"4/8",
+    counters8 = [b"0/8", b"1/8", b"2/8", b"3/8", b"4/8",
                  b"5/8", b"6/8", b"7/8", b"8/8"]
+    passes8 = [b"Resolving", b"Checking", b"Checking",
+               b"Checking ownership", b"Checking ownership",
+               b"Preparing", b"Generating code", b"Linking",
+               b"Linking"]
     rc, data = run_pty(["build", str(multi)], {}, root)
     plain = assert_full_progress(
         "multi build", data, counters8, b"progmulti", b"0.2.0", 8)
+    if progress_passes(data) != passes8:
+        raise AssertionError(
+            f"multi build: exact pass sequence {passes8} "
+            f"expected, got {progress_passes(data)}: {plain!r}")
     if rc != 0 or not re.search(
             rb"Linking \[8/8\]\nCompleted progmulti v0\.2\.0\n"
             rb"Completed `\[debug \+ unoptimized\]` build in "
@@ -1159,13 +1198,25 @@ def run_pty_color_tests(root: Path, frontend_only: bool) -> None:
             f"and no Completed: {plain!r}")
     rc, data = run_pty(["build", "--release", str(warn)], {}, root)
     plain = plain_pty(data)
-    if rc != 1 or progress_counters(data) != counters6[:4] \
+    if rc != 1 or progress_counters(data) != counters6[:3] \
             or b"[6/6]" in plain or b"Completed" in plain \
             or b"error[CAT0301]" not in plain \
             or b"error[CAT0008]" not in plain:
         raise AssertionError(
             f"release warning gate must fail before the native "
             f"steps with no full counter and no Completed: {plain!r}")
+    # A failure before the project loads (missing input)
+    # paints no progress line at all: no placeholder name,
+    # no counter, no Completed, just the error.
+    rc, data = run_pty(
+        ["build", str(root / "missing-input.cat")], {}, root)
+    plain = plain_pty(data)
+    if rc != 1 or b"Building" in plain or b"Completed" in plain \
+            or progress_counters(data) \
+            or b"missing-input" not in plain:
+        raise AssertionError(
+            f"missing-input failure must print no progress "
+            f"line: {plain!r}")
 
 
 def run_artifact_guard_tests(root: Path) -> None:
