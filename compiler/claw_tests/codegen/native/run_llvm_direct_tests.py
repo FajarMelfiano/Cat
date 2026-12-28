@@ -1901,6 +1901,18 @@ ADMITTED = {
     "i47-self-store-legal-native": (
         FIXTURES / "revise_i47_self_store_legal_native.cat",
         "7\n65\n3\n65\n7\n65\n7\n1\n7\n65\n7\n65\n"),
+    # Integrasi48 audit: `try_alloc` growth after a
+    # guarded sibling assign exact like `alloc` (Arena
+    # reallocating, Pool, full Pool failure, field
+    # receiver); reset after the growth before the
+    # carrier's last call stays CAT0202 in the
+    # frontend suite.
+    "i48-assign-try-alloc-native": (
+        FIXTURES / "revise_i48_assign_try_alloc_native.cat",
+        "false\n" * 64 + "true\ntrue\n0\n"
+        "false\ntrue\ntrue\n0\n"
+        "1\ntrue\ntrue\n0\n"
+        "false\ntrue\ntrue\n0\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

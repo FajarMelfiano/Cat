@@ -1942,8 +1942,9 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
             !token.reservedPlace) {
             continue;
         }
-        // Container growth (`push`/`alloc`) copies the
-        // stored element's header and drops nothing, so
+        // Container growth (`push`/`try_push`/`alloc`/
+        // `try_alloc`) copies the stored element's
+        // header and drops no stored element, so
         // it cannot stale the heap-stable element a
         // stored-element guard freezes; only that guard
         // is exempt, a real view/Span borrow of the

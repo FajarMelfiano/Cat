@@ -1,0 +1,126 @@
+// Integrasi48 audit: growth after a guarded sibling
+// assign is exact for `try_alloc` exactly as for
+// `alloc`/`push`/`try_push` -- it drops no stored
+// element and copies heap-stable element headers, so
+// the stored-element guard on the container does not
+// freeze it. Arena (many, reallocating), Pool, a full
+// Pool whose `try_alloc` fails, and a field receiver
+// all call the carrier and the stored closure after
+// the growth. Exact debug and release; reset after
+// the growth before the carrier's last call stays
+// CAT0202 (bad fixtures).
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn assign_arena(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[fn() -> fn() -> Bool] =
+        Arena[fn() -> fn() -> Bool].new()
+    val id = arena.alloc(move || || false)
+    pick arena.try_get_mut(id) {
+        Ok(g) { g = m }
+        Fail(_) { println(0) }
+    }
+    scan _ over 0..64 {
+        pick arena.try_alloc(move || || true) {
+            Some(id2) { println(id2 == id) }
+            None { println(9) }
+        }
+    }
+    println(f())
+    pick arena.try_get(id) {
+        Ok(g) { println(g()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn assign_pool(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var pool: Pool[fn() -> fn() -> Bool, 4] =
+        Pool[fn() -> fn() -> Bool, 4].new()
+    val id = pool.alloc(move || || false)
+    pick pool.try_get_mut(id) {
+        Ok(g) { g = m }
+        Fail(_) { println(0) }
+    }
+    pick pool.try_alloc(move || || true) {
+        Some(id2) { println(id2 == id) }
+        None { println(9) }
+    }
+    println(f())
+    pick pool.try_get(id) {
+        Ok(g) { println(g()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn assign_pool_full(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var pool: Pool[fn() -> fn() -> Bool, 1] =
+        Pool[fn() -> fn() -> Bool, 1].new()
+    val id = pool.alloc(move || || false)
+    pick pool.try_get_mut(id) {
+        Ok(g) { g = m }
+        Fail(_) { println(0) }
+    }
+    pick pool.try_alloc(move || || true) {
+        Some(_) { println(9) }
+        None { println(1) }
+    }
+    println(f())
+    pick pool.try_get(id) {
+        Ok(g) { println(g()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+shape Holder { makers: Arena[fn() -> fn() -> Bool] }
+
+fn assign_field(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var h = Holder {
+        makers: Arena[fn() -> fn() -> Bool].new() }
+    val id = h.makers.alloc(move || || false)
+    pick h.makers.try_get_mut(id) {
+        Ok(g) { g = m }
+        Fail(_) { println(0) }
+    }
+    pick h.makers.try_alloc(move || || true) {
+        Some(id2) { println(id2 == id) }
+        None { println(9) }
+    }
+    println(f())
+    pick h.makers.try_get(id) {
+        Ok(g) { println(g()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m1 = move || make_show(ref text)
+    val f1 = m1()
+    println(assign_arena((m1, f1)))
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(assign_pool((m2, f2)))
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(assign_pool_full((m3, f3)))
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    println(assign_field((m4, f4)))
+    return 0
+}

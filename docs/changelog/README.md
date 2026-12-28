@@ -2,8 +2,11 @@
 
 Folder ini menyimpan log perubahan compiler dan dokumentasi per topik/tanggal. Changelog mendokumentasikan implementasi dan validasi yang terjadi; dokumen desain kanonis tetap berada di [`docs/design/`](../design/).
 
-Indeks ini digenerate dari nama berkas (430 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
+Indeks ini digenerate dari nama berkas (433 entri, terbaru dulu; judul diambil dari heading pertama tiap berkas). Perbarui dengan menggenerate ulang, jangan edit daftarnya manual.
 ## 2026-12
+- [`2026-12-28-integrasi48-audit.md`](./2026-12-28-integrasi48-audit.md) — Integrasi48 audit: growth `try_alloc` sesudah assign sibling exact — 28 Des 2026
+- [`2026-12-28-integrasi47-smq-remove.md`](./2026-12-28-integrasi47-smq-remove.md) — Integrasi47 perf: remove Set/Map incremental — 28 Des 2026
+- [`2026-12-28-integrasi47-residual.md`](./2026-12-28-integrasi47-residual.md) — Integrasi47 residual: forwarding self-store + assign sibling slot/push exact — 28 Des 2026
 - [`2026-12-28-integrasi47-audit.md`](./2026-12-28-integrasi47-audit.md) — Integrasi47 audit: guard self-store lolos lewat frame, return, dan move — 28 Des 2026
 - [`2026-12-28-docs-publik-nada-manusia.md`](./2026-12-28-docs-publik-nada-manusia.md) — Docs publik: CONTRIBUTING fokus manusia, disclosure AI proporsional — 28 Des 2026
 - [`2026-12-28-integrasi46-backend-depth.md`](./2026-12-28-integrasi46-backend-depth.md) — Integrasi46 backend: ledakan compile depth di admission — 28 Des 2026

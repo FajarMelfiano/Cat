@@ -4947,6 +4947,21 @@ run_check_fail "i47 self store arm elem mutate" \
 run_check_fail "i47 self store arm replace sibling" \
   "$FIXTURE_DIR/revise_bad_i47_self_store_arm_replace_sibling.cat" \
   "error[CAT0202]"
+# Integrasi48 audit: `try_alloc` growth after a
+# guarded sibling assign is exact like `alloc`/
+# `push`/`try_push` (native fixture: Arena, Pool,
+# full Pool, field receiver), but the growth does
+# not release the stored-element guard: reset
+# after it before the carrier's last call stays
+# CAT0202.
+run_check_pass "i48 assign try alloc" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i48_assign_try_alloc_native.cat"
+run_check_fail "i48 assign try alloc arena reset" \
+  "$FIXTURE_DIR/revise_bad_i48_assign_try_alloc_arena_reset.cat" \
+  "error[CAT0202]"
+run_check_fail "i48 assign try alloc pool reset" \
+  "$FIXTURE_DIR/revise_bad_i48_assign_try_alloc_pool_reset.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a
