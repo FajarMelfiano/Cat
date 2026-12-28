@@ -1,8 +1,3 @@
 # compiler/claw_runtime/startup
 
-Startup saat ini CRT platform + runtime IR. Wrapper `main` yang
-diemit builder (`compiler/claw_backend/codegen/direct/builder.cpp`)
-memanggil `claw.runtime.stack_guard.install` sekali sebelum entry
-pengguna (guard stack-overflow, lihat `../stack/README.md`);
-selain itu tidak ada runtime init lain. Startup khusus platform
-di luar GNU/Linux x86_64 tetap staged.
+Startup is currently the platform CRT + runtime IR. The `main` wrapper emitted by the builder (`compiler/claw_backend/codegen/direct/builder.cpp`) calls `claw.runtime.stack_guard.install` once before the user entry (the stack-overflow guard; see `../stack/README.md`); there is no other runtime init. Platform-specific startup outside GNU/Linux x86_64 remains staged.

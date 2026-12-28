@@ -1,8 +1,11 @@
 // Integrasi45 audit legal pairs, exact debug and
 // release: the two-layer helper and the generic
-// fn-parameter helper each claim exactly once.
+// fn-parameter helper each claim exactly once. The
+// literal-accessor form (Koda release-alpha) also
+// claims exactly once on its own Pool.
 static pool_a: Pool[Int32, 4] = Pool[Int32, 4].new()
 static pool_b: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_c: Pool[Int32, 4] = Pool[Int32, 4].new()
 fn claim_a() -> ref Pool[Int32, 4] {
     var handle = pool_a.take()
     return ref handle
@@ -11,8 +14,13 @@ fn claim_b() -> ref Pool[Int32, 4] {
     var handle = pool_b.take()
     return ref handle
 }
+fn claim_c() -> ref Pool[Int32, 4] {
+    var handle = pool_c.take()
+    return ref handle
+}
 shape HolderA { f: fn() -> ref Pool[Int32, 4] }
 shape HolderB { f: fn() -> ref Pool[Int32, 4] }
+shape HolderC { f: fn() -> ref Pool[Int32, 4] }
 fn inner_a(h: ref HolderA) -> ref Pool[Int32, 4] {
     return h.f()
 }
@@ -30,5 +38,8 @@ fn main() -> Int32 {
     val access: fn(ref HolderB) -> ref Pool[Int32, 4] = |x| x.f()
     val second = call_any[HolderB](ref holder_b, access)
     println(second.len())
+    val holder_c = HolderC { f: || claim_c() }
+    val third = call_any[HolderC](ref holder_c, |x| x.f())
+    println(third.len())
     return 0
 }

@@ -1,3 +1,3 @@
 # compiler/claw_ownership/drop_analysis
 
-Staged penanda: analisis drop saat ini di compiler/claw_ownership/*.cpp.
+Staged marker: drop analysis currently lives in compiler/claw_ownership/*.cpp.

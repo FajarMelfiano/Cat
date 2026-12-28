@@ -729,10 +729,11 @@ std::optional<DirectTypeInfo> resolve_type(
         // The same cycle through a buffer container (Node { kids:
         // Vec[Node] }, Set[Node], Queue[Node], or Map[K, Node]
         // reached again through the recursive element/value):
-        // the {ptr, len, cap} header layout is known without
-        // resolving the element again; drop recurses through the
-        // outlined buffer glue, reverse order, exactly once per
-        // element/pair.
+        // the header layout ({ptr, len, cap} for Vec/Queue,
+        // {ptr, live, cap, used, first_live} for Set/Map) is
+        // known without resolving the element again; drop
+        // recurses through the outlined buffer glue, reverse
+        // live order, exactly once per element/pair.
         if (parsed.has_value() && !parsed->is_ref &&
             (((parsed->base == "Vec" || parsed->base == "Set" ||
                parsed->base == "Queue") &&
@@ -755,7 +756,11 @@ std::optional<DirectTypeInfo> resolve_type(
             } else {
                 info.element_type = parsed->args.front();
             }
-            info.size_bytes = 24;
+            info.size_bytes =
+                (info.kind == DirectTypeKind::Set ||
+                 info.kind == DirectTypeKind::Map)
+                ? 40
+                : 24;
             info.align_bytes = 8;
             info.owned_drop = true;
             return info;
@@ -772,10 +777,12 @@ std::optional<DirectTypeInfo> resolve_type(
             const auto length = parse_array_length(parsed->args[1]);
             const std::size_t element_size =
                 element_parsed.has_value() &&
-                        (element_parsed->base == "Vec" ||
-                         element_parsed->base == "Set" ||
-                         element_parsed->base == "Map" ||
-                         element_parsed->base == "Queue")
+                        (element_parsed->base == "Set" ||
+                         element_parsed->base == "Map")
+                    ? 40
+                    : element_parsed.has_value() &&
+                              (element_parsed->base == "Vec" ||
+                               element_parsed->base == "Queue")
                     ? 24
                     : 8;
             if (element_parsed.has_value() && !element_parsed->is_ref &&
@@ -1153,16 +1160,18 @@ std::optional<DirectTypeInfo> resolve_type(
         return finish(info);
     }
     if ((base == "Set" || base == "Queue") && parsed->args.size() == 1) {
-        // Owned heap buffer {ptr, len, cap}, the Vec layout;
-        // Set[T] elements and Queue[T] elements take the
-        // collection element boundary above, owned drop elements
-        // included. Whether T may be a Set element at all (Hash
-        // and Equal) is checked at the Set operations, exactly
-        // as Show is checked at its use: the storage layout and
-        // drop are defined for every resolved element. The
-        // builder drops remaining elements in reverse order
-        // through the outlined buffer glue, then frees the
-        // buffer exactly once.
+        // Set[T]: owned hashed header {ptr, live, cap, used,
+        // first_live} over dense berlubang slots (i48).
+        // Queue[T]: owned heap buffer {ptr, len, cap}, the Vec
+        // layout. Elements take the collection element boundary
+        // above, owned drop elements included. Whether T may be
+        // a Set element at all (Hash and Equal) is checked at
+        // the Set operations, exactly as Show is checked at its
+        // use: the storage layout and drop are defined for every
+        // resolved element. The builder drops remaining live
+        // elements in reverse order through the outlined buffer
+        // glue (Set holes skipped), then frees the buffer
+        // exactly once.
         const std::string& element_type = parsed->args.front();
         if (!resolve_collection_element(program, element_type, active, true)
                  .has_value()) {
@@ -1171,14 +1180,15 @@ std::optional<DirectTypeInfo> resolve_type(
         info.kind = base == "Set" ? DirectTypeKind::Set
                                   : DirectTypeKind::Queue;
         info.element_type = element_type;
-        info.size_bytes = 24;
+        info.size_bytes = base == "Set" ? 40 : 24;
         info.align_bytes = 8;
         info.owned_drop = true;
         return finish(info);
     }
     if (base == "Map" && parsed->args.size() == 2) {
-        // Owned heap buffer {ptr, len, cap} of Tuple[K, V] pairs
-        // in insertion order. Key and value each take the
+        // Owned hashed header {ptr, live, cap, used,
+        // first_live} over dense berlubang Tuple[K, V] pairs in
+        // insertion order (i48). Key and value each take the
         // collection element boundary above (owned, borrow-free;
         // a Str key/value cannot be stored), and the pair takes
         // the ordinary tuple layout, so pair drop is the tuple
@@ -1218,7 +1228,7 @@ std::optional<DirectTypeInfo> resolve_type(
             offset += pair_fields[i].second.size_bytes;
             pair_align = std::max(pair_align, pair_fields[i].second.align_bytes);
         }
-        info.size_bytes = 24;
+        info.size_bytes = 40;
         info.align_bytes = 8;
         info.owned_drop = true;
         return finish(info);

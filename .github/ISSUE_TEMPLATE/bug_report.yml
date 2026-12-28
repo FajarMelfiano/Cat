@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in Claw or the Cat language behaves wrongly, crashes, or misleads.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Cat. A small, complete program that shows the
+        problem is worth more than a long description — if you can shrink
+        it to a few lines, please do.
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal program
+      description: The smallest complete `.cat` program that shows the problem. Paste it here, not a screenshot.
+      render: text
+      placeholder: |
+        fn main() {
+            // ...
+        }
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and output
+      description: The exact command you ran (for example `claw run main.cat`) and the full output, including any error code.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What should have happened instead, and why you expected that.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Claw version
+      description: Output of `claw --version`, or the release tag you downloaded.
+      placeholder: "claw 0.3.0-alpha.1 (LLVM backend)"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: Operating system and version, and CPU architecture.
+      placeholder: "Ubuntu 24.04, x86_64"
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Optional. Workarounds you found, related issues, or context that might matter.

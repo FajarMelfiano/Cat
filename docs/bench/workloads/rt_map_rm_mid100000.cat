@@ -1,0 +1,12 @@
+fn main() -> Int32 {
+    var m: Map[Int32, Int32] = map{}
+    scan i over 0..100000 { val _ = m.insert(i, i * 2) }
+    var total: Int64 = 0
+    val mid = 50000
+    scan j over 0..100000 { var i = mid
+        if j == 0 { i = mid } else { if j % 2 == 1 { i = mid + (j + 1) / 2 } else { i = mid - j / 2 } }
+        pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }
+    println(total)
+    println(m.len())
+    return 0
+}

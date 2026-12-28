@@ -767,7 +767,7 @@ def assert_unknown_backend(result: subprocess.CompletedProcess[str],
 
 
 COMMANDS = ("build", "run", "check", "validate", "init", "fmt", "clean",
-            "doc", "hir", "mir", "mir-check", "lir", "llvm", "help",
+            "doc", "ast", "hir", "mir", "mir-check", "lir", "llvm", "help",
             "version")
 
 

@@ -168,8 +168,8 @@ DirectTypeInfo require_admitted_type(
             // The field resolves alone but the declared shape
             // layout disagrees with its native size/alignment
             // (e.g. a frontend still laying Set/Map/Queue out
-            // as an 8-byte handle while the backend buffer
-            // header is 24 bytes): name that field instead of
+            // as an 8-byte handle while the backend header
+            // is 24/40 bytes): name that field instead of
             // leaving the shape rejection unexplained.
             if (!shape->isViewShape && shape->layout.has_value() &&
                 !shape->layout->isTemplate &&

@@ -1,3 +1,3 @@
 # compiler/claw_ir/hir/lowering
 
-Staged penanda: lowering ke HIR (HIR) saat ini di compiler/claw_ir/hir/hir.cpp + semantic. Pengecekan sederhana/diagnostik awal ownership di semantic dan HIR.
+Staged marker: lowering to HIR currently lives in compiler/claw_ir/hir/hir.cpp + semantic. Simple ownership checks and early diagnostics live in semantic and HIR.

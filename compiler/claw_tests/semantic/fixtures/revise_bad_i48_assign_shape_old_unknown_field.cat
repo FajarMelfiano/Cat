@@ -1,0 +1,33 @@
+// Integrasi48 residual: replacing a shape slot whose
+// old shape holds an unknown field beside a harmless
+// one stays CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    f: fn() -> fn() -> Bool
+    g: fn() -> fn() -> Bool
+}
+
+shape Outer {
+    bag: Bag
+}
+
+fn probe(p: (fn() -> fn() -> Bool, fn() -> Bool),
+         unknown: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var outer = Outer {
+        bag: Bag { f: move || || false, g: unknown }
+    }
+    outer.bag = Bag { f: m, g: move || || true }
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    return probe((m, f), move || || true)
+}

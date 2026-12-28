@@ -520,6 +520,32 @@ std::unique_ptr<Decl> Parser::parseDeclaration() {
                     "block, for example `fn abs(value: Int32) -> Int32`.");
             }
             auto fn = parseFnDeclaration();
+            if (!fn->typeParams.empty() ||
+                !fn->bounds.empty()) {
+                // A `foreign c` entry names one concrete C
+                // function; there is no generic C symbol to
+                // monomorphize. The generic spelling used
+                // to pass `check` (with concrete parameter
+                // types) and only fail native admission, so
+                // reject it here by name like the generic
+                // method form.
+                throw DiagnosticError(
+                    "Parsing failed.",
+                    std::vector<Diagnostic>{Diagnostic{
+                        "parse",
+                        "Generic `foreign c` signatures are not "
+                        "supported: '" +
+                            fn->name +
+                            "[...]' cannot declare type "
+                            "parameters, because a `foreign c` "
+                            "entry names one concrete C "
+                            "function. Hint: declare the exact "
+                            "concrete signature you call, for "
+                            "example `fn abs(value: Int32) -> "
+                            "Int32`, and put any generic logic "
+                            "in a safe wrapper `fn`.",
+                        fn->span}});
+            }
             if (fn->body) {
                 throw DiagnosticError(
                     "Parsing failed.",

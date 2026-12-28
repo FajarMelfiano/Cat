@@ -4911,6 +4911,39 @@ run_check_fail "i47 assign arena reset" \
 run_check_fail "i47 assign push pop" \
   "$FIXTURE_DIR/revise_bad_i47_assign_push_pop.cat" \
   "error[CAT0202]"
+# Integrasi48 residual: a guarded sibling assign
+# wrapped in an aggregate literal (Vec/Map/shape/
+# Some/Anchor) into a wholly known-harmless slot,
+# a harmless push onto a partly-known Vec at its
+# known length index, a literal-index element that
+# survives an unknown push, a literal replace index,
+# a moved container / harmless binding element, and
+# an annotated Anchor tuple payload are exact
+# (native fixture); an unknown old element/field,
+# the unknown old index, pop before the carrier
+# last call, and a second aggregate assign into the
+# same slot stay CAT0202, and a generic foreign c
+# signature is CAT0002.
+run_check_pass "i48 residual" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i48_residual_native.cat"
+run_check_fail "i48 assign vec old unknown elem" \
+  "$FIXTURE_DIR/revise_bad_i48_assign_vec_old_unknown_elem.cat" \
+  "error[CAT0202]"
+run_check_fail "i48 assign shape old unknown field" \
+  "$FIXTURE_DIR/revise_bad_i48_assign_shape_old_unknown_field.cat" \
+  "error[CAT0202]"
+run_check_fail "i48 assign push onto unknown old index" \
+  "$FIXTURE_DIR/revise_bad_i48_assign_push_onto_unknown_old_index.cat" \
+  "error[CAT0202]"
+run_check_fail "i48 assign aggregate pop" \
+  "$FIXTURE_DIR/revise_bad_i48_assign_aggregate_pop.cat" \
+  "error[CAT0202]"
+run_check_fail "i48 assign aggregate second" \
+  "$FIXTURE_DIR/revise_bad_i48_assign_aggregate_second.cat" \
+  "error[CAT0202]"
+run_check_fail "i48 foreign generic" \
+  "$FIXTURE_DIR/revise_bad_i48_foreign_generic.cat" \
+  "error[CAT0002]"
 # Integrasi47 audit: a self-store guard escapes the
 # storing frame with its root -- growing the sibling
 # inside `arm` (Vec and Map forms, branch-return
@@ -4946,6 +4979,21 @@ run_check_fail "i47 self store arm elem mutate" \
   "error[CAT0202]"
 run_check_fail "i47 self store arm replace sibling" \
   "$FIXTURE_DIR/revise_bad_i47_self_store_arm_replace_sibling.cat" \
+  "error[CAT0202]"
+# Integrasi48 audit: `try_alloc` growth after a
+# guarded sibling assign is exact like `alloc`/
+# `push`/`try_push` (native fixture: Arena, Pool,
+# full Pool, field receiver), but the growth does
+# not release the stored-element guard: reset
+# after it before the carrier's last call stays
+# CAT0202.
+run_check_pass "i48 assign try alloc" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i48_assign_try_alloc_native.cat"
+run_check_fail "i48 assign try alloc arena reset" \
+  "$FIXTURE_DIR/revise_bad_i48_assign_try_alloc_arena_reset.cat" \
+  "error[CAT0202]"
+run_check_fail "i48 assign try alloc pool reset" \
+  "$FIXTURE_DIR/revise_bad_i48_assign_try_alloc_pool_reset.cat" \
   "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
@@ -5112,6 +5160,25 @@ run_check_fail "static claim outer then inner" \
 run_check_fail "static claim generic fn param" \
   "$FIXTURE_DIR/revise_bad_static_claim_generic_fn_param.cat" \
   "error[CAT0202]"
+# Koda release-alpha: the same accessor handed over
+# as a literal, two generic layers over it, generic
+# then direct, and the plain helper form all stay
+# CAT0202; the legal once pair runs exact above.
+run_check_fail "static claim generic fn param literal" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_fn_param_literal.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic fn param literal two layer" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_fn_param_literal_two_layer.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic fn param literal then direct" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_fn_param_literal_then_direct.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim plain fn param literal" \
+  "$FIXTURE_DIR/revise_bad_static_claim_plain_fn_param_literal.cat" \
+  "error[CAT0202]"
+run_check_fail "set brace literal tutor names set paren form" \
+  "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
+  "write \`set(1, 2)\` for a Set"
 run_check_fail "alias sibling mutate" \
   "$FIXTURE_DIR/revise_bad_alias_sibling_mutate.cat" \
   "error[CAT0202]"

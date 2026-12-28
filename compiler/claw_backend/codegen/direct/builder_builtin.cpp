@@ -68,6 +68,20 @@ void FunctionBuilder::emit_default_into(
             temp_name(std::string(prefix) + ".buffer"));
         store_to_align(address, target, info.align_bytes, buffer);
     };
+    // Empty Set/Map hashed header {data, live=0, cap=0, used=0,
+    // first_live=0} (dense berlubang, i48).
+    const auto store_hashed_buffer = [&](llvm::Value* data,
+                                         const char* prefix) {
+        llvm::Value* value = builder.CreateInsertValue(
+            llvm::PoisonValue::get(module_builder.hashed_buffer_type), data,
+            {0}, temp_name(std::string(prefix) + ".first"));
+        for (unsigned field = 1; field < 5; ++field) {
+            value = builder.CreateInsertValue(
+                value, builder.getInt64(0), {field},
+                temp_name(std::string(prefix) + ".field"));
+        }
+        store_to_align(address, target, info.align_bytes, value);
+    };
     switch (info.kind) {
     case DirectTypeKind::Unit:
         // Zero-size slot; the enclosing aggregate/Array was zeroed
@@ -101,13 +115,18 @@ void FunctionBuilder::emit_default_into(
     case DirectTypeKind::Map:
     case DirectTypeKind::Queue: {
         // Empty container mirrors the empty literal: one
-        // freeable byte, len == cap == 0, so growth and drop
-        // see the same header shape they already prove.
+        // freeable byte and a zeroed header, so growth and
+        // drop see the same header shape they already prove.
         llvm::Value* data = builder.CreateCall(
             module_builder.runtime_function(
                 "claw.runtime.string.alloc", pointer_type, {i64_type}),
             {builder.getInt64(1)}, temp_name("default.vec.data"));
-        store_buffer(data, 0, 0, "default.vec");
+        if (info.kind == DirectTypeKind::Set ||
+            info.kind == DirectTypeKind::Map) {
+            store_hashed_buffer(data, "default.hashed");
+        } else {
+            store_buffer(data, 0, 0, "default.vec");
+        }
         return;
     }
     case DirectTypeKind::Choice:

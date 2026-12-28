@@ -89,9 +89,28 @@ llvm::Value* buffer_data(FunctionBuilder& fb, llvm::Value* header) {
 }
 
 llvm::Value* buffer_len(FunctionBuilder& fb, llvm::Value* header) {
+    // Field 1 is len for Queue and live (the len() count) for
+    // Set/Map; both headers share the {ptr, count, cap} prefix
+    // offsets load_header_field computes.
     return load_header_field(
         fb, header, 1, llvm::Type::getInt64Ty(fb.module_builder.context),
         "smq.len");
+}
+
+// Set/Map hashed header fields past the shared prefix:
+// 2 cap, 3 used, 4 first_live (dense berlubang, i48).
+llvm::Value* hashed_header_field(
+    FunctionBuilder& fb, llvm::Value* header, unsigned index,
+    const char* name) {
+    llvm::Value* field = fb.builder.CreateInBoundsGEP(
+        fb.module_builder.hashed_buffer_type, header,
+        {fb.builder.getInt32(0), fb.builder.getInt32(index)},
+        fb.temp_name(std::string(name) + ".ptr"));
+    llvm::LoadInst* load = fb.builder.CreateLoad(
+        llvm::Type::getInt64Ty(fb.module_builder.context), field,
+        fb.temp_name(name));
+    load->setAlignment(llvm::Align(8));
+    return load;
 }
 
 void store_buffer_len(
@@ -138,13 +157,15 @@ llvm::Value* reserve_append_slot(
         fb.temp_name("smq.reserve.slot"));
 }
 
-// Reserve the append slot of a Set/Map through the hybrid
-// index runtime: same geometric growth and OOM abort as
-// Vec.push, but the allocation also carries the open-
-// addressing index behind the dense slots and growth rebuilds
-// it from the stored hashes (runtime_smq.cpp). The caller
-// stores the element/pair and its hash, commits, then
-// publishes the slot with index_insert_hashed_slot.
+// Reserve the append slot of a Set/Map through the dense
+// berlubang runtime: the slot is always the used index
+// (reinsertion appends at the end, never into a hole); at
+// used == cap holes > live compacts in place, otherwise the
+// same geometric growth and OOM abort as Vec.push, with the
+// open-addressing index behind the dense slots rebuilt from
+// the stored hashes (runtime_smq.cpp). The caller stores the
+// element/pair and its forced hash, commits, then publishes
+// the slot with index_insert_hashed_slot.
 llvm::Value* reserve_hashed_slot(
     FunctionBuilder& fb, llvm::Value* header,
     const DirectTypeInfo& slot) {
@@ -193,18 +214,46 @@ void commit_append(FunctionBuilder& fb, llvm::Value* header) {
         {header});
 }
 
+// Publish one appended Set/Map slot: live += 1, used += 1,
+// first_live fixed when the container was empty.
+void commit_hashed_append(FunctionBuilder& fb, llvm::Value* header) {
+    auto* pointer_type =
+        llvm::PointerType::getUnqual(fb.module_builder.context);
+    fb.builder.CreateCall(
+        fb.module_builder.runtime_function(
+            "claw.runtime.smq.commit",
+            llvm::Type::getVoidTy(fb.module_builder.context),
+            {pointer_type}),
+        {header});
+}
+
+// A live slot's stored hash has the sign bit forced; a hole
+// stores 0 (runtime_smq.cpp). Search forces the probe hash
+// the same way before comparing tag and full hash, so the
+// marker costs no extra byte and the bucket (low bits) is
+// untouched.
+llvm::Value* forced_hash(FunctionBuilder& fb, llvm::Value* hash) {
+    return fb.builder.CreateOr(
+        hash,
+        fb.builder.getInt64(
+            static_cast<std::int64_t>(0x8000000000000000ULL)),
+        fb.temp_name("smq.hash.forced"));
+}
+
 // The stored key hash trailing a Set/Map slot (layout in
 // admission.h): written once at insertion from the incoming
-// key's hash, read by every later search, moved with its slot
-// by shift-remove, and carried bitwise by buffer growth. It is
-// never recomputed from the stored key, so a hand-written Hash
-// runs only on the probe/incoming key of each operation. A Map
-// value replacement leaves key and hash untouched; a duplicate
-// insert stores nothing. The invariant is the Hash contract's
-// own: equal keys hash equal, and a stored key's hash/equality
-// must not change while it is stored (no ref mut to a stored
-// key exists; interior mutation through a field would break
-// the same invariant a hash table relies on).
+// key's hash with the sign bit forced (the live marker; a
+// hole stores 0), read by every later search, moved bitwise
+// with its slot by compaction, and carried bitwise by buffer
+// growth. It is never recomputed from the stored key, so a
+// hand-written Hash runs only on the probe/incoming key of
+// each operation. A Map value replacement leaves key and hash
+// untouched; a duplicate insert stores nothing. The invariant
+// is the Hash contract's own: equal keys hash equal, and a
+// stored key's hash/equality must not change while it is
+// stored (no ref mut to a stored key exists; interior
+// mutation through a field would break the same invariant a
+// hash table relies on).
 llvm::Value* stored_hash_address(
     FunctionBuilder& fb, llvm::Value* slot_address,
     const DirectTypeInfo& slot) {
@@ -234,41 +283,44 @@ llvm::Value* load_stored_hash(
     return load;
 }
 
-// Append one Set/Map slot: reserve at the hashed stride (OOM
-// aborts before anything is stored, exactly like Vec.push),
-// store the element/pair at the slot base and its key hash in
-// the trailing bytes, commit publishes both together, and the
-// hybrid index entry is published last, so the index never
-// names a slot whose element/hash are not yet stored.
+// Append one Set/Map slot at the used index: reserve at the
+// hashed stride (compaction or growth first; OOM aborts
+// before anything is stored, exactly like Vec.push), store
+// the element/pair at the slot base and its forced key hash
+// in the trailing bytes, commit publishes live/used together,
+// and the hybrid index entry is published last, so the index
+// never names a slot whose element/hash are not yet stored.
 void append_hashed_slot(
     FunctionBuilder& fb, llvm::Value* header,
     const std::string& slot_type, llvm::Value* incoming,
     llvm::Value* key_hash) {
     const DirectTypeInfo slot = fb.type_info(slot_type);
     llvm::Value* destination = reserve_hashed_slot(fb, header, slot);
-    llvm::Value* dense_index = buffer_len(fb, header);
+    llvm::Value* dense_index =
+        hashed_header_field(fb, header, 3, "smq.used");
+    llvm::Value* stored_hash = forced_hash(fb, key_hash);
     llvm::Value* value = fb.load_from_align(
         incoming, slot_type, slot.align_bytes,
         fb.temp_name("smq.append.value"));
     fb.store_to_align(destination, slot_type, slot.align_bytes, value);
-    store_stored_hash(fb, destination, slot, key_hash);
-    commit_append(fb, header);
-    index_insert_hashed_slot(fb, header, slot, dense_index, key_hash);
+    store_stored_hash(fb, destination, slot, stored_hash);
+    commit_hashed_append(fb, header);
+    index_insert_hashed_slot(fb, header, slot, dense_index, stored_hash);
 }
 
-// Remove the slot at `index`, preserving insertion order,
-// then len -= 1. The caller has already moved out or dropped
-// the removed slot's owned parts exactly once; the duplicated
-// bits left beyond the new len are never dropped. Caller
-// proves index < len. Set/Map slots (`hashed_slots`) go
-// through the runtime's smq.remove_at (i47): backward-shift
-// index deletion with no tombstones, a memmove of the later
-// dense slots (stored hashes move with their element/pair),
-// and an incremental decrement of the shifted slots' index
-// entries -- removing the last slot no longer rebuilds the
-// whole index. Queue slots keep the plain element stride, no
-// index, and memmove down here.
-void shift_remove(
+// Remove the slot at `index`, preserving insertion order.
+// The caller has already moved out or dropped the removed
+// slot's owned parts directly, exactly once; the stale bits
+// left in the hole are never dropped. Caller proves index
+// names a live slot. Set/Map slots (`hashed_slots`) go
+// through the runtime's smq.remove_at (dense berlubang,
+// i48): backward-shift index deletion with no index
+// tombstones, hole marking, first_live advance, and
+// compaction only when holes > live -- no slot moves on the
+// common path, so remove is O(1) amortized. Queue slots keep
+// the plain element stride, no index, and memmove down here
+// with len -= 1.
+void remove_slot_at(
     FunctionBuilder& fb, llvm::Value* header,
     const std::string& slot_type, llvm::Value* index, bool hashed_slots) {
     const DirectTypeInfo slot = fb.type_info(slot_type);
@@ -322,24 +374,27 @@ struct SearchOutcome {
     llvm::Value* index = nullptr; // i64, valid when found
 };
 
-// Hybrid-index search (i46): probe the open-addressing index
-// behind the dense slots (runtime_smq.cpp layout) instead of
-// scanning insertion order. An entry's tag (the stored hash's
-// high 32 bits) filters most candidates without touching the
-// dense slot, the full stored hash -- written at insertion,
+// Hybrid-index search (i46, dense berlubang i48): probe the
+// open-addressing index behind the dense slots
+// (runtime_smq.cpp layout) instead of scanning insertion
+// order; the index names live slots only, so holes are never
+// probed. An entry's tag (the forced stored hash's high 32
+// bits) filters most candidates without touching the dense
+// slot, the full forced stored hash -- written at insertion,
 // never recomputed from the stored key -- filters the rest,
 // and equality decides, so a hash collision can never produce
 // a false hit and equal keys are found even when a
 // hand-written Hash is constant (one long cluster, probed in
 // first-insertion order because every index rebuild inserts
 // in dense order and removal's backward-shift deletion
-// preserves cluster order). The key sits at the slot base (the element
-// for Set, the pair's first field for Map). Load factor is at
-// most 1/2 by construction (2*cap entries, len <= cap), so an
-// empty entry always ends the probe; the probe count is still
-// bounded by the table size so a broken invariant degrades to
-// "absent", never to an endless loop. Borrows the container
-// and the key; drops nothing.
+// preserves cluster order). The key sits at the slot base
+// (the element for Set, the pair's first field for Map).
+// Load factor is at most 1/2 by construction (2*cap entries,
+// live <= used <= cap), so an empty entry always ends the
+// probe; the probe count is still bounded by the table size
+// so a broken invariant degrades to "absent", never to an
+// endless loop. Borrows the container and the key; drops
+// nothing.
 SearchOutcome search_buffer(
     FunctionBuilder& fb, llvm::Value* header,
     const std::string& slot_type, const std::string& key_type,
@@ -350,8 +405,9 @@ SearchOutcome search_buffer(
     auto* i1_type = llvm::Type::getInt1Ty(fb.module_builder.context);
     llvm::Value* data = buffer_data(fb, header);
     llvm::Value* length = buffer_len(fb, header);
-    llvm::Value* capacity = load_header_field(
-        fb, header, 2, i64_type, "smq.cap");
+    llvm::Value* capacity =
+        hashed_header_field(fb, header, 2, "smq.cap");
+    llvm::Value* probe_hash = forced_hash(fb, key_hash);
     llvm::Value* index_base = fb.builder.CreateInBoundsGEP(
         llvm::Type::getInt8Ty(fb.module_builder.context), data,
         {fb.builder.CreateMul(
@@ -415,7 +471,7 @@ SearchOutcome search_buffer(
     llvm::Value* entry_tag = fb.builder.CreateLShr(
         entry, fb.builder.getInt64(32), fb.temp_name("smq.search.entry.tag"));
     llvm::Value* key_tag = fb.builder.CreateLShr(
-        key_hash, fb.builder.getInt64(32), fb.temp_name("smq.search.key.tag"));
+        probe_hash, fb.builder.getInt64(32), fb.temp_name("smq.search.key.tag"));
     fb.builder.CreateCondBr(
         fb.builder.CreateICmpEQ(
             entry_tag, key_tag, fb.temp_name("smq.search.tag.eq")),
@@ -433,7 +489,7 @@ SearchOutcome search_buffer(
         load_stored_hash(fb, candidate_key, slot);
     fb.builder.CreateCondBr(
         fb.builder.CreateICmpEQ(
-            candidate_hash, key_hash, fb.temp_name("smq.search.hash.eq")),
+            candidate_hash, probe_hash, fb.temp_name("smq.search.hash.eq")),
         equal_block, next_block);
     fb.builder.SetInsertPoint(equal_block);
     llvm::Value* equal =
@@ -782,8 +838,8 @@ void FunctionBuilder::build_smq_builtin(
         const DirectTypeInfo slot = type_info(slot_type);
         const std::string key_type =
             is_map ? container.key_type : container.element_type;
-        // Empty header first (one freeable byte, len == cap ==
-        // 0, like the empty Vec literal), then each incoming
+        // Empty hashed header first (one freeable byte, live ==
+        // cap == used == first_live == 0), then each incoming
         // element/pair in order, exactly as sequential inserts:
         // the first occurrence of a key keeps its key and
         // position; a duplicate Set element is dropped exactly
@@ -791,7 +847,7 @@ void FunctionBuilder::build_smq_builtin(
         // replaces the stored value in place (the old value and
         // the incoming key each drop exactly once).
         llvm::Value* header = create_entry_alloca(
-            module_builder.buffer_type, 8,
+            module_builder.hashed_buffer_type, 8,
             temp_name(call.result.has_value()
                           ? sanitize_local_name(*call.result) + ".smq.addr"
                           : "smq.literal.addr"));
@@ -799,13 +855,14 @@ void FunctionBuilder::build_smq_builtin(
             module_builder.runtime_function(
                 "claw.runtime.string.alloc", pointer_type, {i64_type}),
             {builder.getInt64(1)}, temp_name("smq.literal.data"));
-        llvm::Value* first = builder.CreateInsertValue(
-            llvm::PoisonValue::get(module_builder.buffer_type), data, {0},
-            temp_name("smq.literal.first"));
-        llvm::Value* second = builder.CreateInsertValue(
-            first, builder.getInt64(0), {1}, temp_name("smq.literal.second"));
         llvm::Value* empty = builder.CreateInsertValue(
-            second, builder.getInt64(0), {2}, temp_name("smq.literal.empty"));
+            llvm::PoisonValue::get(module_builder.hashed_buffer_type), data,
+            {0}, temp_name("smq.literal.first"));
+        for (unsigned field = 1; field < 5; ++field) {
+            empty = builder.CreateInsertValue(
+                empty, builder.getInt64(0), {field},
+                temp_name("smq.literal.field"));
+        }
         store_to_align(header, call.type, 8, empty);
         const bool pair_form = !is_map || call.args.empty() ||
             strip_direct_ref(normalize_direct_type(call.args.front().type)) ==
@@ -1007,7 +1064,7 @@ void FunctionBuilder::build_smq_builtin(
             front, slot_type, slot.align_bytes, temp_name("queue.pop.value"));
         // FIFO: the front moves to the caller, the rest shift
         // down preserving order; nothing is dropped here.
-        shift_remove(*this, header, slot_type, builder.getInt64(0), false);
+        remove_slot_at(*this, header, slot_type, builder.getInt64(0), false);
         construct_some_value(result_slot, value, slot_type);
         builder.CreateBr(join_block);
         builder.SetInsertPoint(none_block);
@@ -1160,7 +1217,7 @@ void FunctionBuilder::build_smq_builtin(
             if (slot.owned_drop) {
                 emit_owned_drop(slot_type, stored);
             }
-            shift_remove(*this, header, slot_type, outcome.index, true);
+            remove_slot_at(*this, header, slot_type, outcome.index, true);
             builder.CreateStore(builder.getTrue(), result_slot);
         }
         builder.CreateBr(join_block);
@@ -1208,8 +1265,9 @@ void FunctionBuilder::build_smq_builtin(
             addresses_by_identity.erase(name);
         } else {
             // Map.remove: the value moves to the caller, the
-            // key drops exactly once, later pairs shift down
-            // preserving order.
+            // key drops directly exactly once, and the slot
+            // becomes a hole (compaction only past the
+            // holes > live threshold, in smq.remove_at).
             llvm::Value* value = load_from_align(
                 value_ptr, container.value_type, pair.fields[1].align_bytes,
                 temp_name("map.remove.value"));
@@ -1220,7 +1278,7 @@ void FunctionBuilder::build_smq_builtin(
                     temp_name("map.remove.key.ptr"));
                 emit_owned_drop(container.key_type, stored_key);
             }
-            shift_remove(*this, header, slot_type, outcome.index, true);
+            remove_slot_at(*this, header, slot_type, outcome.index, true);
             construct_some_value(result_slot, value, container.value_type);
         }
     }

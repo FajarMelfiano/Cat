@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-MODES = ("check", "validate", "hir", "emit-hir", "mir", "emit-mir",
+MODES = ("check", "validate", "ast", "emit-ast", "hir", "emit-hir", "mir", "emit-mir",
          "lir", "emit-lir", "llvm", "build", "build-native", "doc")
 BUILDS = ("build", "build-native")
 ENV = dict(os.environ, NO_COLOR="1", TERM="xterm")

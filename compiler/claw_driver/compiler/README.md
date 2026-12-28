@@ -1,3 +1,3 @@
 # compiler/claw_driver/compiler
 
-Staged penanda: driver saat ini di compiler/claw_driver/*.cpp.
+Staged marker: the driver currently lives in compiler/claw_driver/*.cpp.

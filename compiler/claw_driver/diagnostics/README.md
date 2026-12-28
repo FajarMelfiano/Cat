@@ -1,3 +1,3 @@
 # compiler/claw_driver/diagnostics
 
-Staged penanda: diagnostik frontend di compiler/claw_frontend/diagnostics.
+Staged marker: frontend diagnostics live in compiler/claw_frontend/diagnostics.

@@ -1,3 +1,3 @@
 # compiler/claw_tests/lifetime
 
-Internal: lifetime tidak di permukaan; fixture scope/view di compiler/claw_tests/semantic.
+Internal: lifetimes are not on the surface; scope/view fixtures live in compiler/claw_tests/semantic.

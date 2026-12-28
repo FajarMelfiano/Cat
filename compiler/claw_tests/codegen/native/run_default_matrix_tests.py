@@ -307,7 +307,8 @@ SANITIZER_CASES = ["try-owned-result", "string-owner",
                    "pool-native", "pool-static-take", "closure-native",
                    "closure-field-native", "closure-owned-native",
                    "closure-borrow-owned-native",
-                   "closure-collection-native"]
+                   "closure-collection-native",
+                   "smq-dense-holes-native"]
 SPY_TOOLS = ("clang", "clang++", "gcc", "g++", "cc", "c++", "ld", "ld.lld",
              "lld", "as", "ar", "ranlib", "objcopy")
 SAN_FLAGS = ["-fsanitize=address,undefined,leak", "-fno-omit-frame-pointer", "-g"]
