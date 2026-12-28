@@ -183,29 +183,6 @@ void index_insert_hashed_slot(
          dense_index, key_hash});
 }
 
-// Rebuild the hybrid index after a shift-remove moved dense
-// slots down: indices changed, so the runtime reinserts every
-// live slot by its stored hash in insertion order. Removal
-// already shifts O(n) dense slots; the rebuild is the same
-// order and leaves no tombstones.
-void reindex_hashed_buffer(
-    FunctionBuilder& fb, llvm::Value* header,
-    const DirectTypeInfo& slot) {
-    auto* pointer_type =
-        llvm::PointerType::getUnqual(fb.module_builder.context);
-    auto* i64_type = llvm::Type::getInt64Ty(fb.module_builder.context);
-    fb.builder.CreateCall(
-        fb.module_builder.runtime_function(
-            "claw.runtime.smq.reindex",
-            llvm::Type::getVoidTy(fb.module_builder.context),
-            {pointer_type, i64_type, i64_type}),
-        {header,
-         fb.builder.getInt64(
-             static_cast<std::int64_t>(direct_hash_slot_stride(slot))),
-         fb.builder.getInt64(
-             static_cast<std::int64_t>(direct_hash_slot_offset(slot)))});
-}
-
 void commit_append(FunctionBuilder& fb, llvm::Value* header) {
     auto* pointer_type =
         llvm::PointerType::getUnqual(fb.module_builder.context);
@@ -279,15 +256,18 @@ void append_hashed_slot(
     index_insert_hashed_slot(fb, header, slot, dense_index, key_hash);
 }
 
-// Remove the slot at `index` by shifting every later slot down
-// one, preserving insertion order, then len -= 1. The caller
-// has already moved out or dropped the removed slot's owned
-// parts exactly once; the duplicated bits left beyond the new
-// len are never dropped. Caller proves index < len. Set/Map
-// slots (`hashed_slots`) shift at the hashed stride, the
-// stored hash moves with its element/pair, and the hybrid
-// index is rebuilt over the shifted dense order; Queue slots
-// keep the plain element stride and have no index.
+// Remove the slot at `index`, preserving insertion order,
+// then len -= 1. The caller has already moved out or dropped
+// the removed slot's owned parts exactly once; the duplicated
+// bits left beyond the new len are never dropped. Caller
+// proves index < len. Set/Map slots (`hashed_slots`) go
+// through the runtime's smq.remove_at (i47): backward-shift
+// index deletion with no tombstones, a memmove of the later
+// dense slots (stored hashes move with their element/pair),
+// and an incremental decrement of the shifted slots' index
+// entries -- removing the last slot no longer rebuilds the
+// whole index. Queue slots keep the plain element stride, no
+// index, and memmove down here.
 void shift_remove(
     FunctionBuilder& fb, llvm::Value* header,
     const std::string& slot_type, llvm::Value* index, bool hashed_slots) {
@@ -298,41 +278,43 @@ void shift_remove(
     auto* i64_type = llvm::Type::getInt64Ty(fb.module_builder.context);
     llvm::Value* data = buffer_data(fb, header);
     llvm::Value* length = buffer_len(fb, header);
-    llvm::Value* cursor_slot =
-        fb.create_entry_alloca(i64_type, 8, fb.temp_name("smq.shift.index.addr"));
-    fb.builder.CreateStore(index, cursor_slot);
-    llvm::BasicBlock* cond_block = fb.inline_block("smq.shift.cond");
-    llvm::BasicBlock* body_block = fb.inline_block("smq.shift.body");
-    llvm::BasicBlock* done_block = fb.inline_block("smq.shift.done");
-    fb.builder.CreateBr(cond_block);
-    fb.builder.SetInsertPoint(cond_block);
-    llvm::Value* cursor =
-        fb.builder.CreateLoad(i64_type, cursor_slot, fb.temp_name("smq.shift.index"));
-    llvm::Value* next = fb.builder.CreateAdd(
-        cursor, fb.builder.getInt64(1), fb.temp_name("smq.shift.next"));
-    fb.builder.CreateCondBr(
-        fb.builder.CreateICmpSLT(next, length, fb.temp_name("smq.shift.more")),
-        body_block, done_block);
-    fb.builder.SetInsertPoint(body_block);
-    llvm::Value* source = slot_at(fb, data, next, stride, "smq.shift.source");
-    llvm::Value* destination = slot_at(fb, data, cursor, stride, "smq.shift.dest");
-    llvm::Value* moved = fb.load_from_align(
-        source, slot_type, slot.align_bytes, fb.temp_name("smq.shift.value"));
-    fb.store_to_align(destination, slot_type, slot.align_bytes, moved);
     if (hashed_slots) {
-        store_stored_hash(
-            fb, destination, slot, load_stored_hash(fb, source, slot));
+        llvm::Value* stored = slot_at(fb, data, index, stride, "smq.remove.slot");
+        llvm::Value* stored_hash = load_stored_hash(fb, stored, slot);
+        auto* pointer_type =
+            llvm::PointerType::getUnqual(fb.module_builder.context);
+        fb.builder.CreateCall(
+            fb.module_builder.runtime_function(
+                "claw.runtime.smq.remove_at",
+                llvm::Type::getVoidTy(fb.module_builder.context),
+                {pointer_type, i64_type, i64_type, i64_type, i64_type}),
+            {header,
+             fb.builder.getInt64(static_cast<std::int64_t>(stride)),
+             fb.builder.getInt64(
+                 static_cast<std::int64_t>(direct_hash_slot_offset(slot))),
+             index, stored_hash});
+        return;
     }
-    fb.builder.CreateStore(next, cursor_slot);
-    fb.builder.CreateBr(cond_block);
-    fb.builder.SetInsertPoint(done_block);
+    llvm::Value* destination = slot_at(fb, data, index, stride, "smq.shift.dest");
+    llvm::Value* source = slot_at(
+        fb, data,
+        fb.builder.CreateAdd(
+            index, fb.builder.getInt64(1), fb.temp_name("smq.shift.next")),
+        stride, "smq.shift.source");
+    llvm::Value* shifted = fb.builder.CreateSub(
+        fb.builder.CreateSub(
+            length, index, fb.temp_name("smq.shift.tail")),
+        fb.builder.getInt64(1), fb.temp_name("smq.shift.count"));
+    fb.builder.CreateMemMove(
+        destination, llvm::Align(slot.align_bytes), source,
+        llvm::Align(slot.align_bytes),
+        fb.builder.CreateMul(
+            shifted, fb.builder.getInt64(static_cast<std::int64_t>(stride)),
+            fb.temp_name("smq.shift.bytes")));
     store_buffer_len(
         fb, header,
         fb.builder.CreateSub(
             length, fb.builder.getInt64(1), fb.temp_name("smq.shift.len")));
-    if (hashed_slots) {
-        reindex_hashed_buffer(fb, header, slot);
-    }
 }
 
 struct SearchOutcome {
@@ -350,7 +332,8 @@ struct SearchOutcome {
 // a false hit and equal keys are found even when a
 // hand-written Hash is constant (one long cluster, probed in
 // first-insertion order because every index rebuild inserts
-// in dense order). The key sits at the slot base (the element
+// in dense order and removal's backward-shift deletion
+// preserves cluster order). The key sits at the slot base (the element
 // for Set, the pair's first field for Map). Load factor is at
 // most 1/2 by construction (2*cap entries, len <= cap), so an
 // empty entry always ends the probe; the probe count is still

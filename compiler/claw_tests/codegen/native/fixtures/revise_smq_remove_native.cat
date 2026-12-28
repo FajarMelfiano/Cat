@@ -1,0 +1,260 @@
+// Set/Map/Queue removal (i47): incremental index deletion
+// (backward shift, no tombstones), memmove dense shift, and
+// shifted-entry decrement replace the former full index
+// rebuild per removal. Semantics are unchanged: scan is
+// first-insertion order, removal preserves the order of the
+// rest, reinsertion appends at the end, a constant
+// hand-written Hash still separates by Equal, and owned
+// keys/values drop exactly once. The patterns below hit each
+// removal path: last dense slot repeatedly, front (many
+// shifted, index scan), near-end (few shifted, per-slot
+// probe), middle of one constant-hash cluster, owned String
+// keys, and Queue FIFO pop. A stale, duplicated, or
+// mis-decremented index entry changes a checksum or loses a
+// key in the get sweeps after each phase.
+shape Collide {
+    code: Int32
+    label: String
+}
+
+implements Collide with Hash {
+    fn hash(self: ref) -> UInt64 {
+        return 7
+    }
+}
+
+implements Collide with Equal {
+    fn equal(self: ref, other: ref Collide) -> Bool {
+        return self.code == other.code
+    }
+}
+
+fn main() -> Int32 {
+    // Last-slot removal repeatedly: 12000 permuted inserts,
+    // removed in reverse insertion order, so every removal
+    // takes the dense tail. Periodic get sweeps prove the
+    // surviving entries still resolve after cluster shifts.
+    var tail = Map[Int32, Int32].default()
+    scan i over 0..12000 {
+        val key = (i * 7919) % 12000
+        pick tail.insert(key, key * 3) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(tail.len())
+    var tail_total: Int64 = 0
+    scan j over 0..12000 {
+        val key = ((11999 - j) * 7919) % 12000
+        pick tail.remove(ref key) {
+            Some(value) { tail_total = tail_total + (value as Int64) }
+            None { println(9101) }
+        }
+        if j % 3000 == 2999 {
+            var alive: Int64 = 0
+            scan i over 0..12000 {
+                pick tail.get(ref i) {
+                    Some(value) { alive = alive + (value as Int64) }
+                    None {}
+                }
+            }
+            println(alive)
+        }
+    }
+    println(tail_total)
+    println(tail.len())
+    val absent = 12345
+    println(tail.contains(ref absent))
+
+    // Front removal (many shifted), then near-end removal
+    // (few shifted), then strided middle removal; order
+    // checksum and get sweep after each phase.
+    var front = Map[Int32, Int32].default()
+    scan i over 0..12000 {
+        pick front.insert(i, i + 1) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    var front_total: Int64 = 0
+    scan i over 0..6000 {
+        pick front.remove(ref i) {
+            Some(value) { front_total = front_total + (value as Int64) }
+            None { println(9102) }
+        }
+    }
+    println(front_total)
+    println(front.len())
+    scan j over 0..3000 {
+        val key = 11999 - j
+        pick front.remove(ref key) {
+            Some(value) { front_total = front_total + (value as Int64) }
+            None { println(9103) }
+        }
+    }
+    println(front_total)
+    println(front.len())
+    var order_sum: Int64 = 0
+    var position: Int64 = 1
+    scan entry over front {
+        order_sum = order_sum + position * (entry.0 as Int64)
+        position = position + 1
+    }
+    println(order_sum)
+    scan j over 0..1500 {
+        val key = 6000 + j * 2
+        pick front.remove(ref key) {
+            Some(value) {
+                if value != key + 1 {
+                    println(9104)
+                }
+            }
+            None { println(9105) }
+        }
+    }
+    println(front.len())
+    order_sum = 0
+    position = 1
+    scan entry over front {
+        order_sum = order_sum + position * (entry.0 as Int64)
+        position = position + 1
+    }
+    println(order_sum)
+    var get_sum: Int64 = 0
+    scan i over 6000..9000 {
+        pick front.get(ref i) {
+            Some(value) { get_sum = get_sum + (value as Int64) }
+            None {}
+        }
+    }
+    println(get_sum)
+    // Reinsert removed keys: they append at the end in order.
+    scan j over 0..100 {
+        val key = 6000 + j * 2
+        pick front.insert(key, key) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(front.len())
+    var tail_key = 0
+    scan entry over front {
+        tail_key = entry.0
+    }
+    println(tail_key)
+
+    // Constant-hash cluster: remove evens ascending, odds
+    // descending, reinsert a few; Equal decides throughout
+    // and the surviving scan order is insertion order.
+    var collide = Map[Collide, Int32].default()
+    scan i over 0..800 {
+        pick collide.insert(
+            Collide { code: i, label: f"c{i}" }, i * 2) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(collide.len())
+    var collide_total: Int64 = 0
+    scan j over 0..400 {
+        val probe = Collide { code: j * 2, label: "probe".to_string() }
+        pick collide.remove(ref probe) {
+            Some(value) { collide_total = collide_total + (value as Int64) }
+            None { println(9106) }
+        }
+    }
+    println(collide_total)
+    println(collide.len())
+    var collide_order: Int64 = 0
+    position = 1
+    scan entry over collide {
+        collide_order = collide_order + position * (entry.0.code as Int64)
+            + (entry.0.label.len() as Int64)
+        position = position + 1
+    }
+    println(collide_order)
+    scan j over 0..200 {
+        val probe = Collide { code: 799 - j * 2, label: "probe".to_string() }
+        pick collide.remove(ref probe) {
+            Some(value) { collide_total = collide_total + (value as Int64) }
+            None { println(9107) }
+        }
+    }
+    println(collide_total)
+    println(collide.len())
+    var collide_get: Int64 = 0
+    scan i over 0..800 {
+        val probe = Collide { code: i, label: "probe".to_string() }
+        pick collide.get(ref probe) {
+            Some(value) { collide_get = collide_get + (value as Int64) }
+            None {}
+        }
+    }
+    println(collide_get)
+
+    // Owned String keys in a Set: remove descending, then
+    // ascending; contains and scan length stay exact.
+    var words = Set[String].default()
+    scan i over 0..5000 {
+        if words.insert(f"w{i}") == false {
+            println(9108)
+        }
+    }
+    println(words.len())
+    scan j over 0..2500 {
+        val key = f"w{4999 - j}"
+        if words.remove(ref key) == false {
+            println(9109)
+        }
+    }
+    println(words.len())
+    scan i over 0..1250 {
+        val key = f"w{i}"
+        if words.remove(ref key) == false {
+            println(9110)
+        }
+    }
+    println(words.len())
+    val kept = "w2000".to_string()
+    println(words.contains(ref kept))
+    val gone = "w4999".to_string()
+    println(words.contains(ref gone))
+    var word_chars: Int64 = 0
+    scan word over words {
+        word_chars = word_chars + (word.len() as Int64)
+    }
+    println(word_chars)
+
+    // Queue FIFO pop over owned elements: memmove shift
+    // preserves order, each element moves out exactly once.
+    var queue = Queue[String].default()
+    scan i over 0..5000 {
+        queue.push(f"q{i}")
+    }
+    println(queue.len())
+    var queue_chars: Int64 = 0
+    var queue_first = "".to_string()
+    var queue_last = "".to_string()
+    scan i over 0..5000 {
+        val popped = queue.pop()
+        pick popped {
+            Some(value) {
+                if i == 0 {
+                    queue_first = value
+                } else {
+                    if i == 4999 {
+                        queue_last = value
+                    } else {
+                        queue_chars = queue_chars + (value.len() as Int64)
+                    }
+                }
+            }
+            None { println(9111) }
+        }
+    }
+    println(queue.len())
+    println(queue_first)
+    println(queue_last)
+    println(queue_chars)
+    return 0
+}

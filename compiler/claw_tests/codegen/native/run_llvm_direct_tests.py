@@ -1073,6 +1073,20 @@ ADMITTED = {
     "smq-hybrid-workspace": (
         FIXTURES / "revise_smq_hybrid_workspace" / "main.cat",
         "2000\n2001000\n1000\n497033500\n500\ntrue\ntrue\nfalse\n"),
+    # Incremental removal (i47): backward-shift index
+    # deletion, memmove dense shift, shifted-entry decrement
+    # instead of a full index rebuild per removal. Last-slot,
+    # front, near-end, strided-middle, constant-hash cluster,
+    # owned String Set, and Queue pop patterns with order and
+    # get checksums after each phase. Exact debug+release.
+    "smq-remove-native": (
+        FIXTURES / "revise_smq_remove_native.cat",
+        "12000\n162049500\n108045000\n54040500\n0\n215982000\n"
+        "0\nfalse\n18003000\n6000\n49504500\n3000\n"
+        "36008999000\n1500\n9005624750\n11251500\n1600\n6198\n"
+        "800\n319200\n400\n42748145\n559200\n200\n"
+        "80000\n5000\n2500\n1250\ntrue\nfalse\n"
+        "6250\n5000\n0\nq0\nq4999\n23883\n"),
     "span-owned-elements": (
         FIXTURES / "revise_span_owned_elements.cat",
         "4\n2\n4\n9\n5\n3\nfalse\n3\n5\n-1\n1\n3\n3\n4\n1\n-2\n"),

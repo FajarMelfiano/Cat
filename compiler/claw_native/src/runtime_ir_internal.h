@@ -79,7 +79,7 @@ void addShowDefinitions(RuntimeIr& rt);
 void addMemoryDefinitions(RuntimeIr& rt);
 void addVecDefinitions(RuntimeIr& rt);
 // Set/Map hybrid hash index behind the dense insertion-order
-// buffer (runtime_smq.cpp): smq.reserve/reindex/index_insert.
+// buffer (runtime_smq.cpp): smq.reserve/reindex/index_insert/remove_at.
 void addSmqDefinitions(RuntimeIr& rt);
 void addStringDefinitions(RuntimeIr& rt);
 // claw.runtime.stack_guard.install(): SIGSEGV handler on an
