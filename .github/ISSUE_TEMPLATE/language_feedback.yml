@@ -1,0 +1,50 @@
+name: Language feedback
+description: Criticism or a suggestion about Cat's syntax, semantics, errors, or CLI — from actually using it.
+title: "[feedback] "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cat is judged on three things together: **Fast** (native speed),
+        **Safe** (memory safety through ownership, no lifetimes on the
+        surface), and **Simple** (one best-practice way to do things).
+        Feedback that says which of these your point touches — and what it
+        would cost the others — is the most useful kind.
+  - type: textarea
+    id: experience
+    attributes:
+      label: What you were trying to do
+      description: The real program or task where this came up. A short code excerpt helps.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: Where it hurt
+      description: What felt awkward, surprising, slow, unsafe, or unclear. Quote the exact error message if one misled you.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What you would prefer
+      description: Your proposed form or behavior, if you have one. "I don't know, but this is wrong" is also a valid answer.
+  - type: dropdown
+    id: pillar
+    attributes:
+      label: Which pillar does this touch most?
+      options:
+        - Fast
+        - Safe
+        - Simple
+        - All three / not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Claw version
+      description: Output of `claw --version`, or the release tag you downloaded.
+      placeholder: "claw 0.3.0-alpha.1 (LLVM backend)"
