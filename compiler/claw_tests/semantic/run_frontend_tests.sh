@@ -4852,6 +4852,19 @@ run_check_fail "i44 claimer call beside handle" \
 run_check_fail "i44 span store call after grow" \
   "$FIXTURE_DIR/revise_bad_i44_span_store_call_after_grow.cat" \
   "error[CAT0202]"
+# Integrasi45 false-reject: a second guarded sibling
+# assign into a disjoint known-harmless field/element/
+# Span place is exact (native fixture); overwriting
+# the same place or repeating the assigns in a loop
+# stays CAT0202.
+run_check_pass "i45 false reject" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i45_false_reject_native.cat"
+run_check_fail "i45 assign same place" \
+  "$FIXTURE_DIR/revise_bad_i45_assign_same_place.cat" \
+  "error[CAT0202]"
+run_check_fail "i45 assign loop" \
+  "$FIXTURE_DIR/revise_bad_i45_assign_loop.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a
@@ -4966,6 +4979,56 @@ run_check_fail "static claim closure insert" \
   "error[CAT0202]"
 run_check_fail "static claim vec show" \
   "$FIXTURE_DIR/revise_bad_static_claim_vec_show.cat" \
+  "error[CAT0202]"
+# Integrasi45 audit: synthesized Default claims
+# through its implementation -- derived field,
+# bound generic, Array element, helper/closure
+# forwarding, generic Array instantiation, and
+# imported derived Default stay CAT0202 beside a
+# live claim. The legal pairs run exact in the
+# native fixture.
+run_check_pass "default dispatch claim legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_default_dispatch_claim_legal_native.cat"
+run_check_fail "static claim derive default" \
+  "$FIXTURE_DIR/revise_bad_static_claim_derive_default.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic default" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_default.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim array default" \
+  "$FIXTURE_DIR/revise_bad_static_claim_array_default.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim helper default" \
+  "$FIXTURE_DIR/revise_bad_static_claim_helper_default.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim closure default" \
+  "$FIXTURE_DIR/revise_bad_static_claim_closure_default.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic array default" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_array_default.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic shape default" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_shape_default.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim default workspace" \
+  "$FIXTURE_DIR/revise_bad_static_claim_default_workspace" \
+  "error[CAT0202]"
+# Integrasi45 audit (Koda integrasi40 residual):
+# claim through two helper layers / outer-then-
+# inner / generic fn parameter over a shared ref
+# Holder, twice while both live, stays CAT0202.
+# The legal once pairs run exact in the native
+# fixture.
+run_check_pass "nested claim legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_nested_claim_legal_native.cat"
+run_check_fail "static claim nested helper" \
+  "$FIXTURE_DIR/revise_bad_static_claim_nested_helper.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim outer then inner" \
+  "$FIXTURE_DIR/revise_bad_static_claim_outer_then_inner.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic fn param" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_fn_param.cat" \
   "error[CAT0202]"
 run_check_fail "alias sibling mutate" \
   "$FIXTURE_DIR/revise_bad_alias_sibling_mutate.cat" \

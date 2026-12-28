@@ -1,0 +1,27 @@
+// Integrasi45 audit (Koda integrasi40 residual):
+// outer-then-inner over the same shared ref
+// Holder is the same two live claims as
+// inner-then-outer: CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+shape Holder { f: fn() -> ref Pool[Int32, 4] }
+fn make_holder() -> Holder {
+    return Holder { f: || claim() }
+}
+fn inner(h: ref Holder) -> ref Pool[Int32, 4] {
+    return h.f()
+}
+fn outer(h: ref Holder) -> ref Pool[Int32, 4] {
+    return inner(ref h)
+}
+fn main() -> Int32 {
+    val h = make_holder()
+    val first = outer(ref h)
+    val second = inner(ref h)
+    println(first.len())
+    println(second.len())
+    return 0
+}

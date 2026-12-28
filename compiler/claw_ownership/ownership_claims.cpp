@@ -642,11 +642,16 @@ OwnershipChecker::claimCallTypeBindings(
         matchClaimPattern(sig->paramTypes[i],
                           typeOfExpr(call->args[i].get()), bindings);
     }
-    // A parameter no argument pattern binds (an explicit
-    // type argument only, `make_generic[Int32](1)` binds
-    // through the value; a return-only parameter does
-    // not) stays unbound: dispatch terms naming it stay
-    // symbolic rather than guessed.
+    // A return-only parameter binds from the
+    // instantiated return type sema proved at this
+    // call (`make[Bag]()` returns `Bag`, so the
+    // bound `T.default()` inside names Bag's
+    // implementation; integrasi45 audit). Inside a
+    // generic caller the return type is still the
+    // parameter itself, so the term stays symbolic
+    // rather than guessed.
+    matchClaimPattern(sig->returnType, typeOfExpr(call),
+                      bindings);
     return bindings;
 }
 
@@ -721,8 +726,23 @@ Summary OwnershipChecker::resolveClaimDispatches(
             if (signature.identity.empty() ||
                 key.size() <= suffix.size() ||
                 key.compare(key.size() - suffix.size(),
-                            suffix.size(), suffix) != 0 ||
-                !signature.receiverType.has_value()) {
+                            suffix.size(), suffix) != 0) {
+                continue;
+            }
+            // A `Default` implementation has no self
+            // parameter, so its signature carries no
+            // receiver type; the implementing type is
+            // its return type (`fn default() -> Bag`).
+            // Matching on the receiver alone left every
+            // synthesized Default dispatch unproven
+            // (integrasi45 audit).
+            const ResolvedType* pattern =
+                signature.receiverType.has_value()
+                    ? &*signature.receiverType
+                    : term.contractName == "Default"
+                          ? &signature.returnType
+                          : nullptr;
+            if (!pattern) {
                 continue;
             }
             const bool sameContract =
@@ -735,8 +755,8 @@ Summary OwnershipChecker::resolveClaimDispatches(
                 continue;
             }
             std::unordered_map<std::string, ResolvedType> bound;
-            if (!matchClaimPattern(*signature.receiverType,
-                                   receiver, bound)) {
+            if (!matchClaimPattern(*pattern, receiver,
+                                   bound)) {
                 continue;
             }
             matches.emplace(signature.identity,
@@ -824,6 +844,32 @@ Summary OwnershipChecker::resolveClaimDispatches(
                             selfInput,
                             "." + std::to_string(i))});
                 }
+            } else if (term.contractName == "Default" &&
+                       receiver.name == "Array" &&
+                       receiver.params.size() == 2) {
+                // Every element is default-constructed.
+                synthesized = true;
+                addTerm(
+                    "Default", "builtin::Default",
+                    "default", receiver.params[0], {});
+            } else if (term.contractName == "Default" &&
+                       receiver.name == "Tuple") {
+                synthesized = true;
+                for (const ResolvedType& param :
+                     receiver.params) {
+                    addTerm(
+                        "Default", "builtin::Default",
+                        "default", param, {});
+                }
+            } else if (term.contractName == "Default" &&
+                       (receiver.name == "Vec" ||
+                        receiver.name == "Set" ||
+                        receiver.name == "Map" ||
+                        receiver.name == "Queue" ||
+                        receiver.name == "Maybe")) {
+                // The empty container / `None` default
+                // runs no element implementation.
+                synthesized = true;
             } else if (const ShapeInfo* shape =
                            semantic->lookupShapeForType(
                                receiver);
@@ -1443,17 +1489,25 @@ Summary OwnershipChecker::implicitClaimEventSummaryIn(
         const ResolvedType receiverType =
             stripClaimView(
                 typeOfExpr(member->object.get()));
-        // Derived/builtin show/hash/equal: the
-        // synthesized signature carries no local
+        // Derived/builtin show/hash/equal/default:
+        // the synthesized signature carries no local
         // declaration to recheck and no claim
         // effects, so the direct call claimed beside
         // a live handle exactly as the implicit
         // sites did. A manual implementation resolves
         // through its own signature and is not named
-        // here twice.
+        // here twice. `default` is the same family:
+        // `@derive(Default)` runs each field's
+        // Default, `Array[T, N].default()` runs the
+        // element Default, and a bound `T.default()`
+        // runs the instantiation's implementation,
+        // while a hand-written `Bag.default()` keeps
+        // the ordinary method path (integrasi45
+        // audit).
         if (member->member == "show" ||
             member->member == "hash" ||
-            member->member == "equal") {
+            member->member == "equal" ||
+            member->member == "default") {
             const auto methodSignature =
                 resolveMethodSignature(call->callee.get());
             const FunctionSignature* sig =
@@ -1469,6 +1523,19 @@ Summary OwnershipChecker::implicitClaimEventSummaryIn(
                      sig->identity));
             if (!synthesized) {
                 return Summary{};
+            }
+            if (member->member == "default") {
+                // No receiver value exists yet: the
+                // dispatch term names the target type
+                // alone, and resolution synthesizes
+                // the field/element Default terms (or
+                // proves the empty-container/scalar
+                // default claim-free).
+                return substituteClaimSummaryTypes(
+                    implicitDispatchEvent(
+                        "Default", "builtin::Default",
+                        "default", receiverType, {}),
+                    claimTypeBindings);
             }
             const Summary input = claimSummaryIn(
                 member->object.get(), env, depth + 1);

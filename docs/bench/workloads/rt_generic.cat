@@ -1,0 +1,7 @@
+fn ident[T](x: T) -> T { return x }
+fn main() -> Int32 {
+    var total: Int64 = 0
+    scan i over 0..100000000 { total = (total + ident(i as Int64) * 2) % 1000000007 }
+    println(total)
+    return 0
+}
