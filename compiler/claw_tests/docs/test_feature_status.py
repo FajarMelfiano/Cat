@@ -19,7 +19,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
         (temp / "docs/design/prd").mkdir(parents=True); (temp / "docs/design/roadmap").mkdir(); (temp / "compiler/claw_tests/semantic/fixtures").mkdir(parents=True)
         (temp / "docs/design/prd/PRD.md").write_text("\n".join(f"## {n}. Requirement {n}" for n in prd_numbers) + "\n", encoding="utf-8")
         (temp / "docs/design/roadmap/ROADMAP-v1-plus.md").write_text("# Post-v1\n\n## 4. v1.3 rewrite macro\n\nRoadmap proposal text.\n\n## 5. v1.4 threading\n\nLater proposal.\n", encoding="utf-8")
-        plan = ["## 2. Perubahan global\n", "| # | Perubahan | Versi |\n", "| --- | --- | --- |\n"] + [f"| G{i} | change | v0.1 |\n" for i in range(1, 9)] + ["## 4. Milestone final v0.1 sampai v1.0\n", "| Versi | Isi | Bukti |\n", "| --- | --- | --- |\n"] + [f"| {'v1.0' if i == 10 else f'v0.{i}'} | milestone | proof |\n" for i in range(1, 11)]
+        plan = ["## 2. Global changes\n", "| # | Change | Version |\n", "| --- | --- | --- |\n"] + [f"| G{i} | change | v0.1 |\n" for i in range(1, 9)] + ["## 4. Final milestones v0.1 to v1.0\n", "| Version | Content | Evidence |\n", "| --- | --- | --- |\n"] + [f"| {'v1.0' if i == 10 else f'v0.{i}'} | milestone | proof |\n" for i in range(1, 11)]
         (temp / "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md").write_text("".join(plan), encoding="utf-8")
         (temp / "evidence.md").write_text("# Evidence\n\n## Proof\n", encoding="utf-8")
         (temp / "compiler/claw_tests/semantic/fixtures/g2.cat").write_text("fixture\n", encoding="utf-8")
@@ -28,7 +28,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
         (temp / "docs/design/FEATURE-STATUS.md").write_text(content, encoding="utf-8")
         atoms = {}
         for i, source in enumerate(["PRD:1", "PRD:2"] + [f"PLAN:G{i}" for i in range(1, 9)] + [f"PLAN:M{i:02d}" for i in range(1, 11)]):
-            atom = {"source_anchor": f"docs/design/prd/PRD.md#{source.split(':')[1]}-requirement-{source.split(':')[1]}" if source.startswith("PRD:") else ("docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-perubahan-global" if source.startswith("PLAN:G") else "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10"), "fixtures": [], "assertions": []}
+            atom = {"source_anchor": f"docs/design/prd/PRD.md#{source.split(':')[1]}-requirement-{source.split(':')[1]}" if source.startswith("PRD:") else ("docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#2-global-changes" if source.startswith("PLAN:G") else "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10"), "fixtures": [], "assertions": []}
             if i == 0 and any("[diterima compiler]" in row for row in rows): atom.update(fixtures=["compiler/claw_tests/semantic/fixtures/g2.cat"], assertions=[{"path": "compiler/claw_tests/semantic/run_fixture.sh", "text": "assertion text"}])
             atoms[f"G2-F{i:02d}"] = atom
         (temp / "docs/design/feature-status-atoms.json").write_text(json.dumps(atoms), encoding="utf-8")
@@ -50,7 +50,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
                 number = source.split(":")[1]
                 evidence += f" [source](prd/PRD.md#{number}-requirement-{number})"
             else:
-                anchor = "2-perubahan-global" if source.startswith("PLAN:G") else "4-milestone-final-v01-sampai-v10"
+                anchor = "2-global-changes" if source.startswith("PLAN:G") else "4-final-milestones-v01-to-v10"
                 evidence += f" [source](prd/PRD-CHANGES-v0.1-to-v1.0.md#{anchor})"
             rows.append(f"| G2-F{i:02d} | {source} | overlap | {label} | keputusan terbatas | {scope} | {evidence} | pending limitation | docs only |")
         return rows
@@ -172,7 +172,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
 
     def test_plan_actual_mapping_and_wrong_section_are_checked(self):
         root = self.make_repo(self.valid_rows()); path = root / "docs/design/feature-status-atoms.json"; manifest = json.loads(path.read_text())
-        manifest["G2-F02"]["source_anchor"] = "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10"; path.write_text(json.dumps(manifest))
+        manifest["G2-F02"]["source_anchor"] = "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10"; path.write_text(json.dumps(manifest))
         self.assertIn("§2 heading", self.validate_cli(root).stderr)
 
     def test_malformed_sources_report_errors_without_traceback(self):
@@ -214,10 +214,10 @@ class TestFeatureStatusValidator(unittest.TestCase):
     def implicit_source_repo(self, suffix="TAIL", ident=None, source="PLAN:M02", anchor=None):
         root = self.make_repo(self.valid_rows())
         ident = ident or f"G2-PLAN-M02-IMPLICIT-{suffix}"
-        anchor = anchor or "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd"
+        anchor = anchor or "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section"
         plan_path = root / "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md"
         plan = plan_path.read_text()
-        section = "## 3. Perubahan per bagian PRD\n\n| 33 | Implicit return | Hanya ekspresi terakhir blok | D v0.1, K v0.2 | ekspresi di tengah blok → peringatan |\n\n"
+        section = "## 3. Changes per PRD section\n\n| 33 | Implicit return | Only the block's last expression | D v0.1, K v0.2 | mid-block expression → warning |\n\n"
         plan_path.write_text(plan.replace("## 4.", section + "## 4.", 1))
         ledger = root / "docs/design/FEATURE-STATUS.md"
         link = anchor.removeprefix("docs/design/")
@@ -228,7 +228,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
         manifest_path.write_text(json.dumps(manifest))
         index_path = root / "docs/design/feature-status-source-index.json"
         index = json.loads(index_path.read_text())
-        excerpt = "Hanya ekspresi terakhir blok" if suffix == "TAIL" else "ekspresi di tengah blok → peringatan"
+        excerpt = "Only the block's last expression" if suffix == "TAIL" else "mid-block expression → warning"
         if "#4-" in anchor:
             excerpt = "milestone"
         index["atoms"].append({"id": ident, "source": source, "source_anchor": anchor, "requirement_description": "Test implicit-return requirement", "source_excerpt": excerpt})
@@ -258,12 +258,12 @@ class TestFeatureStatusValidator(unittest.TestCase):
     def test_implicit_old_milestone_anchor_is_not_normative(self):
         for suffix in ("TAIL", "WARNING"):
             with self.subTest(suffix=suffix):
-                result = self.validate_cli(self.implicit_source_repo(suffix, anchor="docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-milestone-final-v01-sampai-v10"))
+                result = self.validate_cli(self.implicit_source_repo(suffix, anchor="docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#4-final-milestones-v01-to-v10"))
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("normative §3 implicit-return source", result.stderr)
 
     def test_implicit_requires_exact_rule_and_warning_in_section3(self):
-        for old, new in (("Hanya ekspresi terakhir blok", "Setiap ekspresi blok"), ("ekspresi di tengah blok → peringatan", "tanpa peringatan"), ("| 33 | Implicit return", "| 34 | Implicit return")):
+        for old, new in (("Only the block's last expression", "Every block expression"), ("mid-block expression → warning", "no warning"), ("| 33 | Implicit return", "| 34 | Implicit return")):
             with self.subTest(mutation=old):
                 root = self.implicit_source_repo()
                 path = root / "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md"
@@ -282,7 +282,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("exact normative implicit-return row not found", result.stderr)
 
-    def plan_s_repo(self, source="PLAN:S55", anchor="4-milestone-final-v01-sampai-v10", excerpt="S55 docs-only"):
+    def plan_s_repo(self, source="PLAN:S55", anchor="4-final-milestones-v01-to-v10", excerpt="S55 docs-only"):
         root = self.make_repo(self.valid_rows())
         plan_path = root / "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md"
         plan_lines = plan_path.read_text().splitlines()
@@ -314,7 +314,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
         self.assertIn("source line is not enclosed", result.stderr)
 
     def test_plan_s_mismatched_anchor_is_rejected(self):
-        result = self.validate_cli(self.plan_s_repo(anchor="2-perubahan-global"))
+        result = self.validate_cli(self.plan_s_repo(anchor="2-global-changes"))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("source line is not enclosed", result.stderr)
 

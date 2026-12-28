@@ -1,0 +1,144 @@
+// Integrasi49 residual: a storing builtin with an
+// fn-deep argument through an Arena/Pool slot
+// carrier (`g.push(closure)` where `g` is the
+// `try_get_mut` payload holding a Vec[fn]) is exact
+// like the Map `get_mut` form: the carrier's own
+// reborrow suspends its borrow family, capture
+// guards included. Push, replace, Map insert into
+// the slot, and a guarded sibling push all run
+// exact debug and release; mutating the arena
+// itself while the carrier is live, and growing a
+// sibling source before the carrier's last call,
+// stay CAT0202 (bad fixtures).
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn arena_push() -> Int32 {
+    var arena: Arena[Vec[fn() -> Bool]] =
+        Arena[Vec[fn() -> Bool]].new()
+    val id = arena.alloc(vec[move || false])
+    pick arena.try_get_mut(id) {
+        Ok(g) { g.push(move || true) }
+        Fail(_) { println(0) }
+    }
+    pick arena.try_get(id) {
+        Ok(g) { println(g[1]()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn pool_push() -> Int32 {
+    var pool: Pool[Vec[fn() -> Bool], 4] =
+        Pool[Vec[fn() -> Bool], 4].new()
+    val id = pool.alloc(vec[move || false])
+    pick pool.try_get_mut(id) {
+        Ok(g) { g.push(move || true) }
+        Fail(_) { println(0) }
+    }
+    pick pool.try_get(id) {
+        Ok(g) { println(g[1]()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn arena_replace_insert() -> Int32 {
+    var arena: Arena[Vec[fn() -> Bool]] =
+        Arena[Vec[fn() -> Bool]].new()
+    val id = arena.alloc(vec[move || false])
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            val old = g.replace(0, move || true)
+            println(old())
+            println(g[0]())
+        }
+        Fail(_) { println(0) }
+    }
+    var maps: Arena[Map[Int32, fn() -> Bool]] =
+        Arena[Map[Int32, fn() -> Bool]].new()
+    val mid = maps.alloc(map { 1: move || false })
+    pick maps.try_get_mut(mid) {
+        Ok(g) {
+            val old = g.insert(2, move || true)
+            pick old {
+                Some(f) { println(f()) }
+                None { println(0) }
+            }
+            val k = 2
+            pick g.get(ref k) {
+                Some(f) { println(f()) }
+                None { println(0) }
+            }
+        }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn arena_span_get() -> Int32 {
+    var arena: Arena[Vec[fn() -> Bool]] =
+        Arena[Vec[fn() -> Bool]].new()
+    val id = arena.alloc(vec[move || true])
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            val view = g.span()
+            println(view[0]())
+        }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn arena_push_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Vec[fn() -> fn() -> Bool]] =
+        Arena[Vec[fn() -> fn() -> Bool]].new()
+    val id = arena.alloc(vec[move || || false])
+    pick arena.try_get_mut(id) {
+        Ok(g) { g.push(m) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    pick arena.try_get(id) {
+        Ok(g) { println(g[1]()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn pool_push_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var pool: Pool[Vec[fn() -> fn() -> Bool], 4] =
+        Pool[Vec[fn() -> fn() -> Bool], 4].new()
+    val id = pool.alloc(vec[move || || false])
+    pick pool.try_get_mut(id) {
+        Ok(g) { g.push(m) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    pick pool.try_get(id) {
+        Ok(g) { println(g[1]()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn main() -> Int32 {
+    println(arena_push())
+    println(pool_push())
+    println(arena_replace_insert())
+    println(arena_span_get())
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(arena_push_sibling((m, f)))
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(pool_push_sibling((m2, f2)))
+    return 0
+}

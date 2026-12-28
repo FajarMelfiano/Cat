@@ -92,7 +92,9 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(claw-mir-analysis-tests
         compiler/claw_tests/ir/mir_analysis_tests.cpp
-        compiler/claw_tests/ir/mir_borrow_analysis_tests.cpp)
+        compiler/claw_tests/ir/mir_borrow_analysis_tests.cpp
+        compiler/claw_tests/ir/mir_carrier_provenance_tests.cpp
+        compiler/claw_tests/ir/mir_closure_provenance_tests.cpp)
     target_link_libraries(claw-mir-analysis-tests PRIVATE claw_frontend)
     add_test(NAME mir-analysis COMMAND claw-mir-analysis-tests)
     # Symlink-swap (TOCTOU) probes for the fd-pinned clean/init

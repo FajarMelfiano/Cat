@@ -19,6 +19,35 @@ struct TypeNode;
 
 namespace sema_detail {
 
+// Resolution state one analyzeCallExpr call accumulates while
+// it classifies the callee (sema_calls.cpp), then reads back
+// when it checks the resolved signature
+// (sema_resolved_calls.cpp); the ident-callee classification
+// lives in sema_ident_calls.cpp. Split out in the i49
+// modular lane; field order and defaults are the original
+// locals of analyzeCallExpr.
+struct CallResolutionState {
+    const FunctionSignature* signature = nullptr;
+    std::optional<MethodSignature> methodSignature;
+    bool externalCall = false;
+    bool opaqueExternalCall = false;
+    bool skipCalleeAnalysis = false;
+    std::string opaqueExternalCallee;
+    // Arena method context for tutor argument diagnostics.
+    std::string arenaMethodName;
+    std::optional<ResolvedType> arenaReceiverType;
+    // Vec growth method context, same purpose.
+    std::string vecMethodName;
+    std::optional<ResolvedType> vecReceiverType;
+    // Set/Map key-lookup method context (`get`/`get_mut`/
+    // `contains`/`remove`): the key argument is exactly
+    // `ref K`, read-only, so tutor argument diagnostics name
+    // that form instead of a bare type mismatch.
+    std::string keyLookupMethodName;
+    std::optional<ResolvedType> keyLookupReceiverType;
+};
+
+
 ResolvedType makePlainType(const std::string& name);
 ResolvedType makeOwnedType(const std::string& name);
 ResolvedType makeStrViewType();

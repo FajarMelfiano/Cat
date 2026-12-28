@@ -1,7 +1,8 @@
 #pragma once
 
 // Shared hand-built-MIR helpers for the MIR analysis unit tests
-// (mir_analysis_tests.cpp and mir_borrow_analysis_tests.cpp).
+// (mir_analysis_tests.cpp, mir_borrow_analysis_tests.cpp,
+// and the mir_*_provenance_tests.cpp suites).
 // The failure counter is one inline variable so both
 // translation units report into the same total main() checks.
 

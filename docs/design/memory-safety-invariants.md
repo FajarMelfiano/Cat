@@ -463,7 +463,7 @@ plus gerbang MIR (§3.4), bukan spesifikasi akhirnya.
   error; pemakaian transient di dalam statement/`pick`/`scan`
   pembuatnya tetap sah. Bukti: unit
   `testTemporaryBorrowEscape` di
-  `compiler/claw_tests/ir/mir_borrow_analysis_tests.cpp`,
+  `compiler/claw_tests/ir/mir_closure_provenance_tests.cpp`,
   fixture `mir-temporary-borrow-escape.cat` dan
   `mir-temporary-borrow-transient.cat` (definite 0) di
   `run_mir_check_tests.sh`, changelog
