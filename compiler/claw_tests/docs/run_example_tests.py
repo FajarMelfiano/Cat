@@ -27,7 +27,7 @@ manifest = {
     "src/examples/generics/main.cat": "41\ntrue\n0\n41\ntrue\ncat\ndog\n",
     "src/examples/collections/main.cat":
         "0\ntrue\n5\n15\n5\nstored\n99\n3\n60\nout of range\n"
-        "a\nz\nbb\n2\n101\n200\nfull\n0\nstale\n",
+        "a\nz\nbb\n2\n101\n200\n101\nfull\n0\nstale\n",
 }
 on_disk = sorted(
     str(f.relative_to(repo)) for f in repo.glob("src/examples/*/main.cat"))
