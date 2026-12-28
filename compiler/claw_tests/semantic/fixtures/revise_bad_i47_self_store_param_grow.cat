@@ -1,0 +1,28 @@
+// Integrasi47 audit: the free-function form of the arm
+// self-store: a `ref mut Holder` parameter stores a
+// closure borrowing its sibling and grows that sibling
+// in the same frame; the caller may call the closure
+// after return, so CAT0202.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+fn arm(h: ref mut Holder) {
+    h.fs.push(make(ref h.xs))
+    grow(ref mut h.xs)
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    arm(ref mut h)
+    println(h.fs[0]())
+    return 0
+}

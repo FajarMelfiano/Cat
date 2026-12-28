@@ -62,6 +62,10 @@ fn main() -> Int32 {
     println(pool.len())
     println(pool.get(first).value)
     println(pool.get(second).value)
+    pick pool.get(second).next {
+        Some(id) { println(pool.get(id).value) }
+        None { println("end") }
+    }
     pick pool.try_alloc(Node { value: 300, next: None }) {
         Some(id) { println(pool.get(id).value) }
         None { println("full") }

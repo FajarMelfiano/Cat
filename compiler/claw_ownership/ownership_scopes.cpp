@@ -232,6 +232,17 @@ void OwnershipChecker::defineTrackedVar(const std::string& name, const TrackedVa
         }
         pendingSelfGuardPaths.erase(pending);
     }
+    if (const auto pending =
+            pendingSelfGuardTokens.find(bindingKey);
+        pending != pendingSelfGuardTokens.end()) {
+        for (BorrowToken token : pending->second) {
+            token.rootName = name;
+            token.rootBindingIdentity = bindingIdentity;
+            token.carrierBindingKey = bindingKey;
+            acquireBorrowToken(token, nullptr);
+        }
+        pendingSelfGuardTokens.erase(pending);
+    }
 }
 
 std::optional<std::pair<size_t, size_t>> OwnershipChecker::findBindingPosition(std::string_view identity) const {

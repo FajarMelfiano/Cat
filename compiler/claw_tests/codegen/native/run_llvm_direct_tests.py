@@ -1073,6 +1073,20 @@ ADMITTED = {
     "smq-hybrid-workspace": (
         FIXTURES / "revise_smq_hybrid_workspace" / "main.cat",
         "2000\n2001000\n1000\n497033500\n500\ntrue\ntrue\nfalse\n"),
+    # Incremental removal (i47): backward-shift index
+    # deletion, memmove dense shift, shifted-entry decrement
+    # instead of a full index rebuild per removal. Last-slot,
+    # front, near-end, strided-middle, constant-hash cluster,
+    # owned String Set, and Queue pop patterns with order and
+    # get checksums after each phase. Exact debug+release.
+    "smq-remove-native": (
+        FIXTURES / "revise_smq_remove_native.cat",
+        "12000\n162049500\n108045000\n54040500\n0\n215982000\n"
+        "0\nfalse\n18003000\n6000\n49504500\n3000\n"
+        "36008999000\n1500\n9005624750\n11251500\n1600\n6198\n"
+        "800\n319200\n400\n42748145\n559200\n200\n"
+        "80000\n5000\n2500\n1250\ntrue\nfalse\n"
+        "6250\n5000\n0\nq0\nq4999\n23883\n"),
     "span-owned-elements": (
         FIXTURES / "revise_span_owned_elements.cat",
         "4\n2\n4\n9\n5\n3\nfalse\n3\n5\n-1\n1\n3\n3\n4\n1\n-2\n"),
@@ -1866,6 +1880,27 @@ ADMITTED = {
     "i46-generic-self-store-native": (
         FIXTURES / "revise_i46_generic_self_store_native.cat",
         "7\n65\n65\n"),
+    # Integrasi47 residual: forwarding keeping-helper
+    # self-store (plain and generic) call-then-grow and
+    # guarded sibling assign through Arena/Pool
+    # try_get_mut, Map get_mut (literal and insert),
+    # and push/try_push-created Vec elements exact in
+    # both modes; the unknown-old, reset/pop, and
+    # grow-before-call pairs stay CAT0202 in the
+    # frontend suite.
+    "i47-residual-native": (
+        FIXTURES / "revise_i47_residual_native.cat",
+        "7\n65\n9\n65\n" + "true\ntrue\n0\n" * 7),
+    # Integrasi47 audit: the self-store guard transfers
+    # and releases exactly -- call-then-grow at the
+    # caller, whole-field replacement kill inside arm,
+    # whole-root move, builder return through a method
+    # arm, Map-value arm, owned parameter consumed
+    # in-frame; grow-before-call twins stay CAT0202 in
+    # the frontend suite.
+    "i47-self-store-legal-native": (
+        FIXTURES / "revise_i47_self_store_legal_native.cat",
+        "7\n65\n3\n65\n7\n65\n7\n1\n7\n65\n7\n65\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

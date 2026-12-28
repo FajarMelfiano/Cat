@@ -1,0 +1,92 @@
+// Integrasi47 audit legal pairs, exact debug and
+// release: the self-store guard transfers and
+// releases exactly -- call-then-grow at the caller, a
+// whole-field replacement inside `arm` killing the
+// slot before the sibling grows, a whole-root move
+// into a fresh binding called before it grows, a
+// builder returning an armed local called before it
+// grows, the Map-value arm form, and an owned
+// parameter consumed in-frame. The grow-before-call
+// twins stay CAT0202 in the frontend suite.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+implements Holder {
+    fn arm(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+    }
+    fn arm_replace_grow(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+        self.fs = vec[|| 3]
+        grow(ref mut self.xs)
+    }
+}
+fn build() -> Holder {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    return h
+}
+fn consume(h: Holder) -> Int32 {
+    var hh = h
+    hh.fs.push(make(ref hh.xs))
+    println(hh.fs[0]())
+    grow(ref mut hh.xs)
+    return hh.xs.len() as Int32
+}
+shape MapHolder {
+    fs: Map[Int32, fn() -> Int32]
+    xs: Vec[Int32]
+}
+implements MapHolder {
+    fn arm(self: ref mut) {
+        val old = self.fs.insert(0, make(ref self.xs))
+        pick old { Some(f) { println(f()) } None {} }
+    }
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    println(h.fs[0]())
+    grow(ref mut h.xs)
+    println(h.xs.len())
+
+    var r = Holder { fs: vec[], xs: vec[7] }
+    r.arm_replace_grow()
+    println(r.fs[0]())
+    println(r.xs.len())
+
+    var m = Holder { fs: vec[], xs: vec[7] }
+    m.arm()
+    var m2 = m
+    println(m2.fs[0]())
+    grow(ref mut m2.xs)
+    println(m2.xs.len())
+
+    var made = build()
+    println(made.fs[0]())
+    println(made.xs.len())
+
+    var mh = MapHolder {
+        fs: Map[Int32, fn() -> Int32].default(), xs: vec[7] }
+    mh.arm()
+    val k = 0
+    pick mh.fs.get(ref k) {
+        Some(f) { println(f()) }
+        None { println(9) }
+    }
+    grow(ref mut mh.xs)
+    println(mh.xs.len())
+
+    println(consume(Holder { fs: vec[], xs: vec[7] }))
+    return 0
+}

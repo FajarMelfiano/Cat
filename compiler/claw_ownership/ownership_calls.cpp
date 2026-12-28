@@ -10,12 +10,15 @@ using namespace ownership_detail;
 
 void OwnershipChecker::checkCallExpr(CallExpr* call) {
     // Known-harmless element places (see
-    // TrackedVar::knownHarmlessPlaces) survive only
-    // plain reads: any other call that receives the
+    // TrackedVar::knownHarmlessPlaces) survive plain
+    // reads and growth stores of a known harmless
+    // element: any other call that receives the
     // root by `ref mut`, by value, or as a mutating
     // receiver may replace an element, so the proof
     // ends here. A shared `ref` hand-off and builtin
-    // header/view reads keep it.
+    // header/view reads (including the `get_mut` /
+    // `try_get_mut` slot derivation, whose assign
+    // through the payload ends the proof) keep it.
     {
         const auto earlyMethod =
             resolveMethodSignature(call->callee.get());
@@ -29,7 +32,18 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
              earlyMethod->name == "span" ||
              earlyMethod->name == "try_span" ||
              earlyMethod->name == "get" ||
-             earlyMethod->name == "try_get");
+             earlyMethod->name == "try_get" ||
+             earlyMethod->name == "get_mut" ||
+             earlyMethod->name == "try_get_mut");
+        const bool growthStoreCall =
+            earlyMethod.has_value() &&
+            earlyMethod->isBuiltin &&
+            (earlyMethod->name == "push" ||
+             earlyMethod->name == "try_push" ||
+             earlyMethod->name == "alloc" ||
+             earlyMethod->name == "try_alloc" ||
+             earlyMethod->name == "insert" ||
+             earlyMethod->name == "replace");
         const auto clearRoot = [&](const Expr* place) {
             const Expr* root = place;
             while (root) {
@@ -58,12 +72,33 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                     it->second.knownHarmlessPlaces =
                         std::nullopt;
                 }
+                // The proof lives on the ultimate owned
+                // root(s) an alias/carrier points at:
+                // mutating through the alias ends it
+                // there too, or a later assign into the
+                // element the alias stored unknown
+                // would read a stale known-harmless
+                // proof.
+                for (const auto& [key, name, placePath] :
+                     successorUltimatePlaces(ident)) {
+                    (void)key;
+                    (void)placePath;
+                    const auto ultimate =
+                        varStates.find(name);
+                    if (ultimate != varStates.end()) {
+                        ultimate->second
+                            .knownHarmlessPlaces =
+                            std::nullopt;
+                    }
+                }
             }
         };
         if (const auto* member =
                 dynamic_cast<const MemberExpr*>(
                     call->callee.get())) {
-            if (!builtinRead) {
+            if (growthStoreCall) {
+                recordGrowthStoreHarmless(call);
+            } else if (!builtinRead) {
                 clearRoot(member->object.get());
             }
         } else {
@@ -658,7 +693,19 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 : nullptr;
         };
         const auto adoptIntoTarget =
-            [&](Expr* target, Expr* source) {
+            [&](Expr* target, Expr* source,
+                bool provenSource = false) {
+            // Only a value that may hold a closure adopts
+            // capture guards into the target place. A
+            // plain borrow argument (`get_mut(ref k)`)
+            // is not stored by the call; adopting its
+            // borrow token onto the receiver root made
+            // the scope check report the key escaping
+            // into `self` (integrasi47 audit).
+            if (!provenSource &&
+                !typeContainsFnDeep(typeOfExpr(source))) {
+                return;
+            }
             if (!target || !source || target == source) {
                 return;
             }
@@ -961,7 +1008,7 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                             continue;
                         }
                     }
-                    adoptIntoTarget(target, source);
+                    adoptIntoTarget(target, source, true);
                 }
                 // Static claims stored through the target
                 // guard the root while the target lives.

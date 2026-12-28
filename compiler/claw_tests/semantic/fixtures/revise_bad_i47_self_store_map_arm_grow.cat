@@ -1,0 +1,36 @@
+// Integrasi47 audit: the Map-value form of the arm
+// self-store: insert a closure borrowing the sibling
+// into the Map field, grow the sibling inside `arm`,
+// and the caller's get+call would read a stale buffer.
+// CAT0202.
+shape Holder {
+    fs: Map[Int32, fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn grow(xs: ref mut Vec[Int32]) {
+    scan i over 0..64 {
+        xs.push(100 + i)
+    }
+}
+implements Holder {
+    fn arm(self: ref mut) {
+        val old = self.fs.insert(0, make(ref self.xs))
+        pick old { Some(f) { println(f()) } None {} }
+        grow(ref mut self.xs)
+    }
+}
+fn main() -> Int32 {
+    var h = Holder {
+        fs: Map[Int32, fn() -> Int32].default(), xs: vec[7] }
+    h.arm()
+    val k = 0
+    pick h.fs.get(ref k) {
+        Some(f) { println(f()) }
+        None { println(9) }
+    }
+    return 0
+}

@@ -59,11 +59,14 @@ llvm::Value* indexBase(RuntimeIr& rt, llvm::Value* data, llvm::Value* cap,
 // collisions (including a constant hand-written Hash, one
 // long cluster) can never produce a false hit, and candidates
 // with the probe's exact hash keep first-insertion probe
-// order because every rebuild inserts in dense order. The
-// header stays {ptr, len, cap} and drop frees the one
-// allocation, so no other lowering changes. Removal shifts
-// the dense slots down and rebuilds the index (reindex), so
-// no tombstones ever exist; growth reallocs dense+index
+// order because every rebuild inserts in dense order and
+// removal's backward-shift deletion preserves cluster order.
+// The header stays {ptr, len, cap} and drop frees the one
+// allocation, so no other lowering changes. Removal deletes
+// its index entry in place (backward shift, no tombstones),
+// memmoves the dense slots down, and decrements the index
+// entries of the shifted slots (smq.remove_at, i47); growth
+// reallocs dense+index
 // together and rebuilds from the stored hashes, never
 // recomputing a stored key's Hash (a hand-written Hash still
 // runs once per operation, on the probe/incoming key only).
@@ -199,6 +202,307 @@ void addSmqDefinitions(RuntimeIr& rt) {
             insertFn,
             {loadData(rt, buffer), loadField(rt, buffer, 2), fn->getArg(1),
              fn->getArg(2), fn->getArg(3)});
+        rt.builder.CreateRetVoid();
+    }
+
+    // claw.runtime.smq.remove_at(buffer, stride, hash_offset,
+    // dense_index, hash): remove one live Set/Map slot in
+    // place (i47). The caller has already moved out or dropped
+    // the removed slot's owned parts exactly once and proves
+    // dense_index < len; the stored hash is passed in because
+    // the slot is about to be overwritten. Steps, in order:
+    // (1) delete the slot's index entry by backward-shift
+    // (Knuth 6.4R) while the dense slots are still intact, so
+    // each following cluster entry's home bucket comes from
+    // its stored hash; relative cluster order is preserved,
+    // so exact-hash candidates keep first-insertion probe
+    // order and no tombstone ever exists. Removing the last
+    // dense slot ends here: O(cluster tail), not the former
+    // O(cap + len) rebuild per removal. (2) memmove the later
+    // dense slots down one stride and len -= 1; insertion
+    // order is untouched. (3) decrement the index entries
+    // naming the shifted slots: by probing each shifted slot's
+    // stored hash when few shifted (shifted * 16 <= cap), else
+    // by one scan of the 2*cap entries decrementing every
+    // entry past dense_index -- the scan is cluster-proof
+    // (a constant hand-written Hash makes per-slot probing
+    // quadratic in the cluster), the probe path keeps
+    // near-end removals off the O(cap) scan. Every probe is
+    // bounded by the table size, so a broken invariant
+    // degrades to a stale entry, never an endless loop.
+    {
+        auto* fn = rt.defineRuntime(
+            "claw.runtime.smq.remove_at", rt.voidTy,
+            {rt.ptrTy, rt.i64Ty, rt.i64Ty, rt.i64Ty, rt.i64Ty});
+        auto* buffer = fn->getArg(0);
+        auto* stride = fn->getArg(1);
+        auto* hashOffset = fn->getArg(2);
+        auto* index = fn->getArg(3);
+        auto* hash = fn->getArg(4);
+        auto* entry = llvm::BasicBlock::Create(rt.context, "entry", fn);
+        auto* findCond =
+            llvm::BasicBlock::Create(rt.context, "find.cond", fn);
+        auto* findBody =
+            llvm::BasicBlock::Create(rt.context, "find.body", fn);
+        auto* findNext =
+            llvm::BasicBlock::Create(rt.context, "find.next", fn);
+        auto* findAdvance =
+            llvm::BasicBlock::Create(rt.context, "find.advance", fn);
+        auto* found = llvm::BasicBlock::Create(rt.context, "found", fn);
+        auto* shiftNext =
+            llvm::BasicBlock::Create(rt.context, "shift.next", fn);
+        auto* shiftCond =
+            llvm::BasicBlock::Create(rt.context, "shift.cond", fn);
+        auto* shiftBody =
+            llvm::BasicBlock::Create(rt.context, "shift.body", fn);
+        auto* shiftMove =
+            llvm::BasicBlock::Create(rt.context, "shift.move", fn);
+        auto* moveDense =
+            llvm::BasicBlock::Create(rt.context, "move.dense", fn);
+        auto* probeInit =
+            llvm::BasicBlock::Create(rt.context, "probe.init", fn);
+        auto* probeCond =
+            llvm::BasicBlock::Create(rt.context, "probe.cond", fn);
+        auto* probeBody =
+            llvm::BasicBlock::Create(rt.context, "probe.body", fn);
+        auto* probeFindCond =
+            llvm::BasicBlock::Create(rt.context, "probe.find.cond", fn);
+        auto* probeFindBody =
+            llvm::BasicBlock::Create(rt.context, "probe.find.body", fn);
+        auto* probeFindNext =
+            llvm::BasicBlock::Create(rt.context, "probe.find.next", fn);
+        auto* probeAdvance =
+            llvm::BasicBlock::Create(rt.context, "probe.advance", fn);
+        auto* probeFix =
+            llvm::BasicBlock::Create(rt.context, "probe.fix", fn);
+        auto* probeNext =
+            llvm::BasicBlock::Create(rt.context, "probe.next", fn);
+        auto* scanInit =
+            llvm::BasicBlock::Create(rt.context, "scan.init", fn);
+        auto* scanCond =
+            llvm::BasicBlock::Create(rt.context, "scan.cond", fn);
+        auto* scanBody =
+            llvm::BasicBlock::Create(rt.context, "scan.body", fn);
+        auto* scanNext =
+            llvm::BasicBlock::Create(rt.context, "scan.next", fn);
+        auto* done = llvm::BasicBlock::Create(rt.context, "done", fn);
+        rt.builder.SetInsertPoint(entry);
+        auto* cap = loadField(rt, buffer, 2);
+        auto* len = loadField(rt, buffer, 1);
+        auto* data = loadData(rt, buffer);
+        auto* base = indexBase(rt, data, cap, stride);
+        auto* indexCap = rt.builder.CreateMul(cap, i64(rt, 2));
+        auto* mask = rt.builder.CreateSub(indexCap, i64(rt, 1));
+        auto* bucketSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        auto* holeSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        auto* cursorSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        auto* probesSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        auto* jSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        auto* scanSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        rt.builder.CreateStore(rt.builder.CreateAnd(hash, mask), bucketSlot);
+        rt.builder.CreateStore(i64(rt, 0), probesSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSGT(cap, i64(rt, 0)), findCond, done);
+        // (1) Find and backward-shift-delete the index entry.
+        rt.builder.SetInsertPoint(findCond);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLT(
+                rt.builder.CreateLoad(rt.i64Ty, probesSlot), indexCap),
+            findBody, moveDense);
+        rt.builder.SetInsertPoint(findBody);
+        auto* findBucket = rt.builder.CreateLoad(rt.i64Ty, bucketSlot);
+        auto* findEntry = rt.builder.CreateLoad(
+            rt.i64Ty,
+            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {findBucket}));
+        auto* findLow = rt.builder.CreateAnd(
+            findEntry, i64(rt, 0xffffffffLL));
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpEQ(
+                findLow, rt.builder.CreateAdd(index, i64(rt, 1))),
+            found, findNext);
+        rt.builder.SetInsertPoint(findNext);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpEQ(findEntry, i64(rt, 0)), moveDense,
+            findAdvance);
+        rt.builder.SetInsertPoint(findAdvance);
+        rt.builder.CreateStore(
+            rt.builder.CreateAnd(
+                rt.builder.CreateAdd(findBucket, i64(rt, 1)), mask),
+            bucketSlot);
+        rt.builder.CreateStore(
+            rt.builder.CreateAdd(
+                rt.builder.CreateLoad(rt.i64Ty, probesSlot), i64(rt, 1)),
+            probesSlot);
+        rt.builder.CreateBr(findCond);
+        rt.builder.SetInsertPoint(shiftNext);
+        auto* shiftCursor = rt.builder.CreateLoad(rt.i64Ty, cursorSlot);
+        rt.builder.CreateStore(
+            rt.builder.CreateAnd(
+                rt.builder.CreateAdd(shiftCursor, i64(rt, 1)), mask),
+            cursorSlot);
+        rt.builder.CreateBr(shiftCond);
+        rt.builder.SetInsertPoint(found);
+        rt.builder.CreateStore(findBucket, holeSlot);
+        rt.builder.CreateStore(findBucket, cursorSlot);
+        rt.builder.CreateStore(
+            i64(rt, 0),
+            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {findBucket}));
+        rt.builder.CreateBr(shiftNext);
+        rt.builder.SetInsertPoint(shiftCond);
+        auto* cursor = rt.builder.CreateLoad(rt.i64Ty, cursorSlot);
+        auto* cursorEntry = rt.builder.CreateLoad(
+            rt.i64Ty,
+            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {cursor}));
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpEQ(cursorEntry, i64(rt, 0)), moveDense,
+            shiftBody);
+        rt.builder.SetInsertPoint(shiftBody);
+        auto* hole = rt.builder.CreateLoad(rt.i64Ty, holeSlot);
+        auto* cursorLow = rt.builder.CreateAnd(
+            cursorEntry, i64(rt, 0xffffffffLL));
+        auto* cursorSlotPtr = rt.builder.CreateInBoundsGEP(
+            rt.i8Ty, data,
+            {rt.builder.CreateMul(
+                rt.builder.CreateSub(cursorLow, i64(rt, 1)), stride)});
+        auto* cursorHash = rt.builder.CreateLoad(
+            rt.i64Ty,
+            rt.builder.CreateInBoundsGEP(
+                rt.i8Ty, cursorSlotPtr, {hashOffset}));
+        auto* home = rt.builder.CreateAnd(cursorHash, mask);
+        auto* distHome = rt.builder.CreateAnd(
+            rt.builder.CreateSub(home, hole), mask);
+        auto* distCursor = rt.builder.CreateAnd(
+            rt.builder.CreateSub(cursor, hole), mask);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateOr(
+                rt.builder.CreateICmpEQ(distHome, i64(rt, 0)),
+                rt.builder.CreateICmpUGT(distHome, distCursor)),
+            shiftMove, shiftNext);
+        rt.builder.SetInsertPoint(shiftMove);
+        rt.builder.CreateStore(
+            cursorEntry,
+            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {hole}));
+        rt.builder.CreateStore(
+            i64(rt, 0),
+            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {cursor}));
+        rt.builder.CreateStore(cursor, holeSlot);
+        rt.builder.CreateBr(shiftNext);
+        // (2) Memmove the dense slots down and publish len - 1.
+        rt.builder.SetInsertPoint(moveDense);
+        auto* shifted = rt.builder.CreateSub(
+            rt.builder.CreateSub(len, index), i64(rt, 1));
+        auto* dst = rt.builder.CreateInBoundsGEP(
+            rt.i8Ty, data, {rt.builder.CreateMul(index, stride)});
+        auto* src = rt.builder.CreateInBoundsGEP(
+            rt.i8Ty, data,
+            {rt.builder.CreateMul(
+                rt.builder.CreateAdd(index, i64(rt, 1)), stride)});
+        rt.builder.CreateMemMove(
+            dst, llvm::Align(8), src, llvm::Align(8),
+            rt.builder.CreateMul(shifted, stride));
+        storeField(
+            rt, buffer, 1, rt.builder.CreateSub(len, i64(rt, 1)));
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSGT(shifted, i64(rt, 0)), probeInit, done);
+        // (3a) Few shifted: probe each shifted slot's entry.
+        rt.builder.SetInsertPoint(probeInit);
+        rt.builder.CreateStore(index, jSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLE(
+                rt.builder.CreateMul(shifted, i64(rt, 16)), cap),
+            probeCond, scanInit);
+        rt.builder.SetInsertPoint(probeCond);
+        auto* probeJ = rt.builder.CreateLoad(rt.i64Ty, jSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLT(
+                probeJ, rt.builder.CreateAdd(index, shifted)),
+            probeBody, done);
+        rt.builder.SetInsertPoint(probeBody);
+        auto* j = rt.builder.CreateLoad(rt.i64Ty, jSlot);
+        auto* jSlotPtr = rt.builder.CreateInBoundsGEP(
+            rt.i8Ty, data, {rt.builder.CreateMul(j, stride)});
+        auto* jHash = rt.builder.CreateLoad(
+            rt.i64Ty,
+            rt.builder.CreateInBoundsGEP(rt.i8Ty, jSlotPtr, {hashOffset}));
+        rt.builder.CreateStore(rt.builder.CreateAnd(jHash, mask), bucketSlot);
+        rt.builder.CreateStore(i64(rt, 0), probesSlot);
+        rt.builder.CreateBr(probeFindCond);
+        rt.builder.SetInsertPoint(probeFindCond);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLT(
+                rt.builder.CreateLoad(rt.i64Ty, probesSlot), indexCap),
+            probeFindBody, probeNext);
+        rt.builder.SetInsertPoint(probeFindBody);
+        auto* probeBucket = rt.builder.CreateLoad(rt.i64Ty, bucketSlot);
+        auto* probeEntry = rt.builder.CreateLoad(
+            rt.i64Ty,
+            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {probeBucket}));
+        auto* probeLow = rt.builder.CreateAnd(
+            probeEntry, i64(rt, 0xffffffffLL));
+        auto* probeTarget = rt.builder.CreateAdd(
+            rt.builder.CreateLoad(rt.i64Ty, jSlot), i64(rt, 2));
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpEQ(probeLow, probeTarget), probeFix,
+            probeFindNext);
+        rt.builder.SetInsertPoint(probeFindNext);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpEQ(probeEntry, i64(rt, 0)), probeNext,
+            probeAdvance);
+        rt.builder.SetInsertPoint(probeAdvance);
+        rt.builder.CreateStore(
+            rt.builder.CreateAnd(
+                rt.builder.CreateAdd(probeBucket, i64(rt, 1)), mask),
+            bucketSlot);
+        rt.builder.CreateStore(
+            rt.builder.CreateAdd(
+                rt.builder.CreateLoad(rt.i64Ty, probesSlot), i64(rt, 1)),
+            probesSlot);
+        rt.builder.CreateBr(probeFindCond);
+        rt.builder.SetInsertPoint(probeFix);
+        rt.builder.CreateStore(
+            rt.builder.CreateSub(probeEntry, i64(rt, 1)),
+            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {probeBucket}));
+        rt.builder.CreateBr(probeNext);
+        rt.builder.SetInsertPoint(probeNext);
+        rt.builder.CreateStore(
+            rt.builder.CreateAdd(
+                rt.builder.CreateLoad(rt.i64Ty, jSlot), i64(rt, 1)),
+            jSlot);
+        rt.builder.CreateBr(probeCond);
+        // (3b) Many shifted: one scan of the index entries.
+        rt.builder.SetInsertPoint(scanInit);
+        rt.builder.CreateStore(i64(rt, 0), scanSlot);
+        rt.builder.CreateBr(scanCond);
+        rt.builder.SetInsertPoint(scanCond);
+        auto* scanCursor = rt.builder.CreateLoad(rt.i64Ty, scanSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLT(scanCursor, indexCap), scanBody, done);
+        rt.builder.SetInsertPoint(scanBody);
+        auto* scanEntry = rt.builder.CreateLoad(
+            rt.i64Ty,
+            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {scanCursor}));
+        auto* scanLow = rt.builder.CreateAnd(
+            scanEntry, i64(rt, 0xffffffffLL));
+        // Branchless decrement (empty entries have low 0 and
+        // never decrement): one unconditional store per entry
+        // keeps the scan a simple sequential loop the release
+        // optimizer can vectorize, instead of a data-dependent
+        // branch per entry.
+        auto* decrement = rt.builder.CreateSelect(
+            rt.builder.CreateICmpUGT(
+                scanLow, rt.builder.CreateAdd(index, i64(rt, 1))),
+            i64(rt, 1), i64(rt, 0));
+        rt.builder.CreateStore(
+            rt.builder.CreateSub(scanEntry, decrement),
+            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {scanCursor}));
+        rt.builder.CreateBr(scanNext);
+        rt.builder.SetInsertPoint(scanNext);
+        rt.builder.CreateStore(
+            rt.builder.CreateAdd(
+                rt.builder.CreateLoad(rt.i64Ty, scanSlot), i64(rt, 1)),
+            scanSlot);
+        rt.builder.CreateBr(scanCond);
+        rt.builder.SetInsertPoint(done);
         rt.builder.CreateRetVoid();
     }
 

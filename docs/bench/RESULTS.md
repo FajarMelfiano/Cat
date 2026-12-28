@@ -117,3 +117,58 @@ byte. Target "Map 100 rb ≤0,10 dtk sesudah tabel hash" tercapai
 pada median kontensi ini (0,070 dtk) dan jauh di bawahnya pada
 run tanpa kontensi (min 0,010 dtk); ukur ulang di mesin bersih
 sebelum menjadikannya gate keras.
+
+## i47: remove Set/Map incremental (28 Des 2026)
+
+Remove lama menggeser slot dense satu-satu lalu membangun
+ulang seluruh indeks hash (`reindex` O(cap + len)) pada
+setiap remove — remove slot terakhir pun O(n). i47
+menggantinya dengan `smq.remove_at`: entri indeks dihapus
+in-place dengan backward-shift (tanpa tombstone, urutan
+cluster dan probe kandidat hash-sama = urutan insertion
+tetap), slot dense digeser dengan satu `memmove`, lalu
+entri indeks slot yang bergeser diturunkan satu — per-slot
+probe bila sedikit yang bergeser (`shifted * 16 <= cap`),
+satu scan branchless tervektorisasi atas 2*cap entri bila
+banyak. Queue `pop` ikut memmove. Semantik tidak berubah:
+scan urutan insertion, remove mempertahankan urutan
+sisanya, reinsert menempel di akhir, drop tepat sekali.
+Fixture exact debug+release `revise_smq_remove_native.cat`
+(last-slot/front/near-end/strided/kluster hash-konstan/
+String Set/Queue, checksum urutan + get sweep tiap fase).
+
+Metode exact: binary sebelum = build release `765f5bcf`
+(integrasi46), sesudah = lane i47 di atasnya, workload
+`rt_map_rm_*` baru di `bench.py`, `build --release`, 5 run
+diselang-seling sebelum/sesudah, median, stdout identik
+terverifikasi. Mesin kontensi berat (load ±5, lane paralel):
+angka absolut mengembang ±2–3× dari run i47 yang lebih sepi
+(front 0,94 dtk, even min 4,97 dtk), jadi rasio
+selang-seling yang dibaca.
+
+| workload | sebelum (median) | sesudah (median) | rasio |
+|---|---|---|---|
+| Map insert+get 100 rb | 0,0084 dtk | 0,0084 dtk | 1,0× (tanpa regresi) |
+| Map remove belakang 100 rb (slot terakhir terus) | 40,01 dtk | 0,0175 dtk | ±2.300× |
+| Map remove depan 30 rb (slot pertama terus) | 3,01 dtk | 2,39 dtk | 1,3× |
+| Map remove genap 50 rb dari 100 rb + scan sisa | 45,04 dtk | 14,11 dtk | 3,2× |
+
+Jujur sisanya: remove depan/tengah tetap kuadratik total.
+Buffer dense padat urutan insertion memaksa memmove
+O(n) per remove dan penurunan entri indeks O(n) per
+remove (scan 2*cap atau probe per slot bergeser); yang
+hilang adalah rebuild indeks penuh dan loop geser
+per-slot, bukan orde asimtotiknya. Menghapusnya butuh
+representasi dense berlubang + kompaksi (seperti dict
+Python; indexmap Rust pun `shift_remove` O(n)) — perubahan
+representasi material yang belum diputuskan, bukan
+dilakukan diam-diam di lane perf ini.
+
+Biaya binary: exe workload remove 8.600 → 9.232 byte
+(+632, `remove_at` tertahan); `rt_map100000` tetap 8.088
+byte dan hello tetap 6.104 byte (remove tidak dipakai,
+ter-DCE). Compile depth200 pada binary i47 (wall, kontensi
+sama): `check` 0,20–0,25 dtk, `llvm` 0,55–0,65 dtk,
+`build` 0,87–0,94 dtk, `build --release` 2,3–3,3 dtk —
+tidak regresi dari i46 (±0,79 dtk build di mesin lebih
+sepi); sisa release adalah pipeline opt LLVM.

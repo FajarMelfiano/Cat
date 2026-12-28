@@ -1,0 +1,26 @@
+// Integrasi47 audit: mutating a guarded sibling
+// element inside the storing frame (`self.xs[0] = 99`
+// after `self.fs.push(make(ref self.xs))`) stays
+// CAT0202: the caller may call the stored closure
+// after `arm` returns and must not read the mutated
+// element through the stale span.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+implements Holder {
+    fn arm(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+        self.xs[0] = 99
+    }
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    h.arm()
+    println(h.fs[0]())
+    return 0
+}

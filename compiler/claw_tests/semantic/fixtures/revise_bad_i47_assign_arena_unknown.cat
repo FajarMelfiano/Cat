@@ -1,0 +1,28 @@
+// Integrasi47 residual: assigning a guarded sibling
+// through an Arena `try_get_mut` slot whose old
+// element is unknown (a parameter value, not a known
+// non-capturing literal) stays CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn probe(p: (fn() -> fn() -> Bool, fn() -> Bool),
+         old: fn() -> fn() -> Bool) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[fn() -> fn() -> Bool] =
+        Arena[fn() -> fn() -> Bool].new()
+    val id = arena.alloc(old)
+    pick arena.try_get_mut(id) {
+        Ok(g) { g = m }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    return probe((m, f), move || || true)
+}
