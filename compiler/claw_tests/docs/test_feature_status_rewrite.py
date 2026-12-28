@@ -12,22 +12,22 @@ PREFIX = 'G2-ROADMAP-4-REWRITE-'
 ANCHOR = 'docs/design/roadmap/ROADMAP-v1-plus.md#4-v13-rewrite-macro'
 # Static reviewed ownership, deliberately not generated from the ledger/manifest.
 OWNERS = {
-    'EXPANSION-ORDER': 'Ekspansi terjadi **sebelum** pengecekan tipe',
-    'EXPANSION-AST': 'hasilnya AST biasa',
-    'TYPE-CHECK': 'lalu dicek seperti kode tulisan tangan',
-    'SAFE-CHECK': 'hasil macro tidak punya jalan pintas Safe',
-    'HYGIENE': 'nama yang dibuat di dalam macro tidak bisa bentrok',
-    'NO-IO': 'melakukan I/O',
-    'NO-EXTERNAL': 'memanggil kode luar saat ekspansi',
-    'DEPTH-LIMIT': 'kedalaman dan jumlah node',
-    'NODE-LIMIT': 'kedalaman dan jumlah node',
-    'CALLSITE-DIAGNOSTIC': 'tempat pemanggilan',
-    'EXPANSION-DIAGNOSTIC': 'menyebut ekspansinya',
-    'USER-ANNOTATION-ENGINE': 'dibangun di atas mesin yang sama',
-    'EXPAND-TOOL': '`claw expand` menampilkan hasil ekspansi',
-    'SIZE-LINT': 'lint untuk macro yang menghasilkan lebih dari N node',
-    'SOURCE-SPAN': 'Setiap node hasil macro membawa lokasi asal',
-    'AST-ONLY-ENGINE': 'Ekspander hanya memanipulasi AST; tidak ada logika sembarang',
+    'EXPANSION-ORDER': 'Expansion happens **before** type checking',
+    'EXPANSION-AST': 'the result is an ordinary AST',
+    'TYPE-CHECK': 'then checked like hand-written code',
+    'SAFE-CHECK': 'macro output has no Safe shortcut',
+    'HYGIENE': 'names created inside a macro cannot collide',
+    'NO-IO': 'do I/O',
+    'NO-EXTERNAL': 'call outside code during expansion',
+    'DEPTH-LIMIT': 'depth and node count',
+    'NODE-LIMIT': 'depth and node count',
+    'CALLSITE-DIAGNOSTIC': 'call site',
+    'EXPANSION-DIAGNOSTIC': 'name the expansion',
+    'USER-ANNOTATION-ENGINE': 'built on the same engine',
+    'EXPAND-TOOL': '`claw expand` shows the expansion result',
+    'SIZE-LINT': 'a lint for macros generating more than N nodes',
+    'SOURCE-SPAN': 'Every macro-generated node carries its origin location',
+    'AST-ONLY-ENGINE': 'The expander only manipulates the AST; no arbitrary logic',
 }
 
 
@@ -79,10 +79,10 @@ class TestRewriteSourceOwnership(unittest.TestCase):
 
     def test_roadmap_header_and_historical_migration_are_not_rewritten(self):
         roadmap = (BASE / 'roadmap/ROADMAP-v1-plus.md').read_text(encoding='utf-8')
-        self.assertIn('Belum ada yang diputuskan kecuali: `rewrite` (macro) ada di v1.x', roadmap)
+        self.assertIn('Nothing is decided except: `rewrite` (macro) exists in v1.x', roadmap)
         plan = (BASE / 'prd/PRD-CHANGES-v0.1-to-v1.0.md').read_text(encoding='utf-8')
-        self.assertIn('Label `[diusulkan]`, dipindah ke dokumen roadmap v1+', plan)
-        self.assertIn('tidak ada contoh `cat` di bagian ini', plan)
+        self.assertIn('Label `[diusulkan]`, moved to the v1+ roadmap document', plan)
+        self.assertIn('no `cat` example in this section', plan)
 
 
 if __name__ == '__main__':

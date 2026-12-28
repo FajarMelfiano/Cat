@@ -1,6 +1,6 @@
 # G3–G8 global migration examples
 
-This companion document to the [PRD](prd/PRD.md) shows syntax replacements, not compiler acceptance or a replacement for whole historical chapters. The obligation source remains [PRD-CHANGES sections 2–3](prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd). The `docs/design/archive/` archive is not changed and is not used as an active example. `cat proposal` fences are checked by the lexical validator but are not compiled by the doc tests.
+This companion document to the [PRD](prd/PRD.md) shows syntax replacements, not compiler acceptance or a replacement for whole historical chapters. The obligation source remains [PRD-CHANGES sections 2–3](prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section). The `docs/design/archive/` archive is not changed and is not used as an active example. `cat proposal` fences are checked by the lexical validator but are not compiled by the doc tests.
 
 ## Config — shape/choice and identity
 

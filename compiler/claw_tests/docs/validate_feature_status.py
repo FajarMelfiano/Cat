@@ -99,13 +99,13 @@ def _source_anchor_ok(root: Path, source_cell: str, source_anchor: str, line: in
     # These two atoms keep M02 as staging, but their normative rule is §3/S76.
     # Do not extend this exception to the milestone itself or other PLAN rows.
     if atom_id in {"G2-PLAN-M02-IMPLICIT-TAIL", "G2-PLAN-M02-IMPLICIT-WARNING"}:
-        normative_anchor = "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-perubahan-per-bagian-prd"
+        normative_anchor = "docs/design/prd/PRD-CHANGES-v0.1-to-v1.0.md#3-changes-per-prd-section"
         if source_cell != "PLAN:M02" or source_anchor != normative_anchor:
             raise ValidationError(f"line {line}: {atom_id} requires PLAN:M02 staging and normative §3 implicit-return source")
         lines = path.read_text(encoding="utf-8").splitlines()
         start = next(i for i, raw in enumerate(lines) if (m := HEADING_RE.match(raw)) and github_slug(m.group(1)) == anchor)
         end = next((i for i in range(start + 1, len(lines)) if HEADING_RE.match(lines[i])), len(lines))
-        requirement = "| 33 | Implicit return | Hanya ekspresi terakhir blok | D v0.1, K v0.2 | ekspresi di tengah blok → peringatan |"
+        requirement = "| 33 | Implicit return | Only the block's last expression | D v0.1, K v0.2 | mid-block expression → warning |"
         if requirement not in lines[start:end]:
             raise ValidationError(f"line {line}: {atom_id} exact normative implicit-return row not found in §3")
         return

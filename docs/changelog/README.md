@@ -4,6 +4,7 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-28-docs-english-i49.md`](./2026-12-28-docs-english-i49.md) — Docs in English (i49 lane): design plan, roadmap, arena contract, and compiler notes translated — 2026-12-28
 - [`2026-12-28-docs-english-i48.md`](./2026-12-28-docs-english-i48.md) — Docs in English (i48 lane): active surface translated, historical boundary recorded — 2026-12-28
 - [`2026-12-28-integrasi48-ast-logo.md`](./2026-12-28-integrasi48-ast-logo.md) — Integrasi48 ast+logo: `claw ast` berwarna/JSON + `a` logo teal — 28 Des 2026
 - [`2026-12-28-integrasi48-smq-dense-holes.md`](./2026-12-28-integrasi48-smq-dense-holes.md) — Integrasi48: Set/Map dense berlubang + kompaksi ambang — 28 Des 2026

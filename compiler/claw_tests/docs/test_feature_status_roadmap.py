@@ -126,13 +126,13 @@ class TestRoadmapInventory(unittest.TestCase):
 
     def test_source_header_remains_proposal_not_ratification(self):
         source = (ROOT / 'docs/design/roadmap/ROADMAP-v1-plus.md').read_text(encoding='utf-8')
-        self.assertIn('Semua isi dokumen ini berstatus **usulan desain**.', source)
+        self.assertIn('Everything in this document has **design-proposal** status.', source)
         # Self-hosting placement was superseded 2026-12-23 (starts at 0.5,
         # fully self-hosted toward 1.0; PRD decision); the roadmap body
         # below the banner remains unratified proposal archive.
-        self.assertIn('Superseded 23 Des 2026', source)
-        self.assertIn('self-hosting mulai 0.5', source)
-        self.assertNotIn('self-hosting dimulai setelah v1 terpenuhi', source)
+        self.assertIn('Superseded 2026-12-23', source)
+        self.assertIn('self-hosting starts at 0.5', source)
+        self.assertNotIn('self-hosting starts after v1 is fulfilled', source)
         self.assertNotIn('### Atom proposal', source)
         self.assertEqual(len([c for c in self.row_map.values() if c[0].startswith('G2-ROADMAP-4-REWRITE-')]), 16)
 

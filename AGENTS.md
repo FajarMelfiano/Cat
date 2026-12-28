@@ -12,7 +12,7 @@ Work from the approved decision documents in `docs/design/`:
 
 The former revised PRDs are preserved under `docs/design/archive/`; `docs/archive/ideas/` is historical background only. Neither may override the approved documents above. Preserve the source documents' own version/staging boundaries; do not silently promote a post-v1 item into v1.
 
-Design approval is not evidence of implementation. Confirm implementation status from compiler code, tests, and `docs/changelog/`; do not infer it from `[sudah]` labels in legacy documents.
+Design approval is not evidence of implementation. Confirm implementation status from compiler code, tests, and `docs/changelog/`; do not infer it from `[sudah]` ("done") labels in legacy documents.
 
 If documents conflict:
 - prefer the latest explicit user decision represented in `docs/design/`
@@ -73,7 +73,7 @@ Important directories:
 - `compiler/claw_backend/codegen/`
 - `compiler/claw_driver/`
 - `compiler/claw_driver/workspace/`
-- `compiler/claw_runtime/` (staged runtime areas; the product runtime is IR emitted by the compiler — the C runtime was retired 2026-12-20, Fase 3)
+- `compiler/claw_runtime/` (staged runtime areas; the product runtime is IR emitted by the compiler — the C runtime was retired 2026-12-20, Phase 3)
 - `compiler/claw_tests/semantic/`
 - `compiler/claw_tests/codegen/backend/`
 - `compiler/claw_tests/codegen/native/`
@@ -118,7 +118,7 @@ committed copy); suites rewrite them every run.
 ## Documentation Discipline
 
 Use `docs/design/FEATURE-STATUS.md` as the canonical G2 ledger: exactly one label per independently testable slice, `[diusulkan]` for unratified design, `[diputuskan]` for ratified semantics not yet accepted by the compiler, or `[diterima compiler]` for the implemented/tested slice only. Record implementation scope, evidence, unresolved items, and non-compiler checks separately. Never infer bug-free or production-grade quality from compiler acceptance.
-Historical `[sudah]`, `[parsial]`, ✅/🟦, and version targets retain their explanatory history but are not additional canonical labels. Staged ratified semantics are not new proposals. Explain genuine conflicts without inventing ratification.
+Historical `[sudah]` ("done"), `[parsial]` ("partial"), ✅/🟦, and version targets retain their explanatory history but are not additional canonical labels. Staged ratified semantics are not new proposals. Explain genuine conflicts without inventing ratification.
 Proactive language-design reasoning and proposals are authorized; approved decisions and PRDs remain authoritative. Clearly mark new proposals, and obtain maintainer ratification before implementing material semantic changes.
 
 Do not claim a feature is complete in docs unless the implementation and tests actually support it.
