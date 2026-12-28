@@ -16,8 +16,11 @@ llvm::Value* nullPtr(RuntimeIr& rt) {
     return llvm::ConstantPointerNull::get(rt.ptrTy);
 }
 
+// Hashed header fields: 0 data, 1 live (the len() count),
+// 2 cap, 3 used (dense slots appended since the last
+// compaction, holes included), 4 first_live.
 llvm::Value* fieldPtr(RuntimeIr& rt, llvm::Value* buffer, unsigned index) {
-    return rt.builder.CreateStructGEP(rt.bufferTy, buffer, index);
+    return rt.builder.CreateStructGEP(rt.hashedBufferTy, buffer, index);
 }
 
 llvm::Value* loadField(RuntimeIr& rt, llvm::Value* buffer, unsigned index) {
@@ -43,36 +46,91 @@ llvm::Value* indexBase(RuntimeIr& rt, llvm::Value* data, llvm::Value* cap,
         rt.i8Ty, data, {rt.builder.CreateMul(cap, stride)});
 }
 
+llvm::Value* slotPtr(RuntimeIr& rt, llvm::Value* data, llvm::Value* index,
+                     llvm::Value* stride) {
+    return rt.builder.CreateInBoundsGEP(
+        rt.i8Ty, data, {rt.builder.CreateMul(index, stride)});
+}
+
+// The stored hash trailing a dense slot doubles as the hole
+// marker: a live slot stores hash | 2^63 (codegen forces the
+// sign bit at insertion; the bucket uses the low bits and the
+// index tag the high 32, both consistently forced, so search
+// compares against the equally forced probe hash), and a hole
+// stores 0. No extra state byte, and a zero-size element's
+// dummy slot byte is never the marker.
+llvm::Value* loadStoredHash(RuntimeIr& rt, llvm::Value* data,
+                            llvm::Value* index, llvm::Value* stride,
+                            llvm::Value* hashOffset) {
+    return rt.builder.CreateLoad(
+        rt.i64Ty,
+        rt.builder.CreateInBoundsGEP(
+            rt.i8Ty, slotPtr(rt, data, index, stride), {hashOffset}));
+}
+
+llvm::Value* slotIsLive(RuntimeIr& rt, llvm::Value* data, llvm::Value* index,
+                        llvm::Value* stride, llvm::Value* hashOffset) {
+    return rt.builder.CreateICmpSLT(
+        loadStoredHash(rt, data, index, stride, hashOffset), i64(rt, 0));
+}
+
 } // namespace
 
-// Set/Map hybrid hash index (i46). The dense buffer keeps the
-// ratified semantics exactly: slots in first-insertion order
-// (scan, iteration, and reverse-order drop never look at the
-// index), each slot trailing its stored key hash. Behind the
-// dense slots, in the same single allocation, sits an
-// open-addressing index of 2*cap i64 entries (cap is a power
-// of two, so the load factor never exceeds 1/2 and a probe
-// always reaches an empty entry). An entry is 0 when empty,
-// else (tag << 32) | (dense_index + 1) with tag the stored
-// hash's high 32 bits: a probe compares the tag first, then
-// the full stored hash, and codegen's Equal decides, so
-// collisions (including a constant hand-written Hash, one
-// long cluster) can never produce a false hit, and candidates
-// with the probe's exact hash keep first-insertion probe
-// order because every rebuild inserts in dense order and
-// removal's backward-shift deletion preserves cluster order.
-// The header stays {ptr, len, cap} and drop frees the one
-// allocation, so no other lowering changes. Removal deletes
-// its index entry in place (backward shift, no tombstones),
-// memmoves the dense slots down, and decrements the index
-// entries of the shifted slots (smq.remove_at, i47); growth
-// reallocs dense+index
-// together and rebuilds from the stored hashes, never
-// recomputing a stored key's Hash (a hand-written Hash still
-// runs once per operation, on the probe/incoming key only).
-// Dense indices fit the entry's low 32 bits because growth
-// refuses a cap above INT32_MAX -- the dense allocation alone
-// would be tens of gigabytes by then -- with the same
+// Set/Map dense berlubang + hybrid hash index (i46 index,
+// i48 holes; ratified representation decision 2026-12-28).
+// The header is {ptr, live, cap, used, first_live}: live is
+// the len() count, cap the dense capacity (a power of two,
+// 0 for the empty one-byte allocation), used the dense slots
+// appended since the last compaction (holes included), and
+// first_live the first live slot (== used when live == 0
+// before compaction). Dense slots [first_live, used) hold
+// live entries and holes in first-insertion order; a live
+// slot trails its stored key hash with the sign bit forced
+// (see loadStoredHash), a hole trails 0. Behind the dense
+// slots, in the same single allocation, sits an
+// open-addressing index of 2*cap i64 entries naming live
+// dense indices only (0 empty, else (tag << 32) |
+// (dense_index + 1), tag the forced hash's high 32 bits):
+// a probe compares the tag, then the full forced stored
+// hash, and codegen's Equal decides, so collisions
+// (including a constant hand-written Hash, one long cluster)
+// can never produce a false hit, and exact-hash candidates
+// keep first-insertion probe order because every rebuild
+// inserts in dense order and removal's backward-shift
+// deletion preserves cluster order. The stored hash is
+// written once at insertion and never recomputed from a
+// stored key, so a hand-written Hash runs once per
+// operation, on the probe/incoming key only.
+//
+// Removal is O(1) amortized under a healthy hash: delete the
+// index entry by backward shift (no tombstones), mark the
+// hole, live -= 1, advance first_live past any hole prefix
+// (each slot is passed once between compactions, so taking
+// the first entry repeatedly never rescans holes), and
+// compact only when holes > live -- checked on remove, and
+// on an append that finds used == cap. Compaction moves the
+// live slots down in insertion order (bitwise, no clone and
+// no drop; the removed key/value were already dropped or
+// moved out directly by the caller), sets used = live and
+// first_live = 0, shrinks an oversized cap (cap > 4*live
+// reallocs down to the smallest power of two >= max(4,
+// 2*live), keeping append headroom; a failed shrink keeps the old allocation and cap,
+// still correct), and rebuilds the index from the stored
+// hashes. The triggering remove itself is O(used + cap) =
+// O(live); between compactions at least live/2 net removals
+// must accumulate holes past live, and growth doubles cap
+// only when used == cap with holes <= live (live >= cap/2),
+// so compaction, rebuild, shrink, and growth are all
+// amortized O(1) per insert/remove and cap stays O(live).
+// At every operation boundary holes <= live, so scan and
+// drop walk at most 2*live slots and skip holes (drop in
+// reverse live order). No borrow can be live across a
+// compaction: insert/remove need the exclusive owner, and a
+// live scan/get/get_mut borrow rejects them in check
+// (CAT0202), so no ref ever names a moved slot. Dense
+// indices fit the entry's low 32 bits because growth
+// refuses a cap above INT32_MAX -- the dense allocation
+// alone would be tens of gigabytes by then -- with the same
 // collection OOM abort as every infallible growth.
 void addSmqDefinitions(RuntimeIr& rt) {
     // internal index_insert(data, cap, stride, dense_index,
@@ -124,8 +182,8 @@ void addSmqDefinitions(RuntimeIr& rt) {
 
     // claw.runtime.smq.reindex(buffer, stride, hash_offset):
     // zero the index and reinsert every live dense slot by its
-    // stored hash, in dense (insertion) order. A cap-0 empty
-    // container has no index yet and is a no-op.
+    // stored hash, in dense (insertion) order, skipping holes.
+    // A cap-0 empty container has no index yet and is a no-op.
     auto* reindexFn = rt.defineRuntime(
         "claw.runtime.smq.reindex", rt.voidTy,
         {rt.ptrTy, rt.i64Ty, rt.i64Ty});
@@ -142,17 +200,22 @@ void addSmqDefinitions(RuntimeIr& rt) {
             llvm::BasicBlock::Create(rt.context, "fill.cond", reindexFn);
         auto* fillBody =
             llvm::BasicBlock::Create(rt.context, "fill.body", reindexFn);
+        auto* fillInsert =
+            llvm::BasicBlock::Create(rt.context, "fill.insert", reindexFn);
+        auto* fillNext =
+            llvm::BasicBlock::Create(rt.context, "fill.next", reindexFn);
         auto* done = llvm::BasicBlock::Create(rt.context, "done", reindexFn);
         rt.builder.SetInsertPoint(entry);
         auto* cap = loadField(rt, buffer, 2);
-        auto* len = loadField(rt, buffer, 1);
+        auto* used = loadField(rt, buffer, 3);
+        auto* first = loadField(rt, buffer, 4);
         auto* data = loadData(rt, buffer);
         auto* base = indexBase(rt, data, cap, stride);
         auto* indexCap = rt.builder.CreateMul(cap, i64(rt, 2));
         auto* zeroSlot = rt.builder.CreateAlloca(rt.i64Ty);
         auto* fillSlot = rt.builder.CreateAlloca(rt.i64Ty);
         rt.builder.CreateStore(i64(rt, 0), zeroSlot);
-        rt.builder.CreateStore(i64(rt, 0), fillSlot);
+        rt.builder.CreateStore(first, fillSlot);
         rt.builder.CreateCondBr(
             rt.builder.CreateICmpSGT(cap, i64(rt, 0)), zeroCond, done);
         rt.builder.SetInsertPoint(zeroCond);
@@ -170,18 +233,21 @@ void addSmqDefinitions(RuntimeIr& rt) {
         rt.builder.SetInsertPoint(fillCond);
         auto* fillCursor = rt.builder.CreateLoad(rt.i64Ty, fillSlot);
         rt.builder.CreateCondBr(
-            rt.builder.CreateICmpSLT(fillCursor, len), fillBody, done);
+            rt.builder.CreateICmpSLT(fillCursor, used), fillBody, done);
         rt.builder.SetInsertPoint(fillBody);
-        auto* slot = rt.builder.CreateInBoundsGEP(
-            rt.i8Ty, data,
-            {rt.builder.CreateMul(fillCursor, stride)});
-        auto* hashPtr = rt.builder.CreateInBoundsGEP(
-            rt.i8Ty, slot, {hashOffset});
-        auto* hash = rt.builder.CreateLoad(rt.i64Ty, hashPtr);
+        rt.builder.CreateCondBr(
+            slotIsLive(rt, data, fillCursor, stride, hashOffset),
+            fillInsert, fillNext);
+        rt.builder.SetInsertPoint(fillInsert);
+        auto* hash = loadStoredHash(rt, data, fillCursor, stride, hashOffset);
         rt.builder.CreateCall(
             insertFn, {data, cap, stride, fillCursor, hash});
+        rt.builder.CreateBr(fillNext);
+        rt.builder.SetInsertPoint(fillNext);
         rt.builder.CreateStore(
-            rt.builder.CreateAdd(fillCursor, i64(rt, 1)), fillSlot);
+            rt.builder.CreateAdd(
+                rt.builder.CreateLoad(rt.i64Ty, fillSlot), i64(rt, 1)),
+            fillSlot);
         rt.builder.CreateBr(fillCond);
         rt.builder.SetInsertPoint(done);
         rt.builder.CreateRetVoid();
@@ -205,31 +271,186 @@ void addSmqDefinitions(RuntimeIr& rt) {
         rt.builder.CreateRetVoid();
     }
 
+    // internal compact(buffer, stride, hash_offset): move the
+    // live dense slots down to [0, live) in insertion order
+    // (bitwise memcpy per slot, no clone and no drop), publish
+    // used = live and first_live = 0, shrink an oversized cap
+    // (cap > 4*live: realloc down to the smallest power of two
+    // >= max(4, 2*live), so an append that triggered the
+    // compaction still fits and at least live appends follow
+    // before the buffer is full again; a failed shrink keeps
+    // the old
+    // allocation and cap, which stays correct and is retried
+    // only after holes again exceed live), then rebuild the
+    // index from the stored hashes. Callers prove holes >
+    // live (remove, or append at used == cap), so the O(used +
+    // cap) work is amortized O(1) per insert/remove. A cap-0
+    // container has nothing to compact.
+    auto* compactFn = rt.defineInternal(
+        "claw.runtime.internal.smq_compact", rt.voidTy,
+        {rt.ptrTy, rt.i64Ty, rt.i64Ty});
+    {
+        auto* buffer = compactFn->getArg(0);
+        auto* stride = compactFn->getArg(1);
+        auto* hashOffset = compactFn->getArg(2);
+        auto* entry =
+            llvm::BasicBlock::Create(rt.context, "entry", compactFn);
+        auto* moveCond =
+            llvm::BasicBlock::Create(rt.context, "move.cond", compactFn);
+        auto* moveBody =
+            llvm::BasicBlock::Create(rt.context, "move.body", compactFn);
+        auto* moveCopy =
+            llvm::BasicBlock::Create(rt.context, "move.copy", compactFn);
+        auto* moveStore =
+            llvm::BasicBlock::Create(rt.context, "move.store", compactFn);
+        auto* moveNext =
+            llvm::BasicBlock::Create(rt.context, "move.next", compactFn);
+        auto* publish =
+            llvm::BasicBlock::Create(rt.context, "publish", compactFn);
+        auto* shrinkCheck =
+            llvm::BasicBlock::Create(rt.context, "shrink.check", compactFn);
+        auto* shrinkSize =
+            llvm::BasicBlock::Create(rt.context, "shrink.size", compactFn);
+        auto* shrinkGrow =
+            llvm::BasicBlock::Create(rt.context, "shrink.grow", compactFn);
+        auto* shrinkRealloc = llvm::BasicBlock::Create(
+            rt.context, "shrink.realloc", compactFn);
+        auto* shrinkDone =
+            llvm::BasicBlock::Create(rt.context, "shrink.done", compactFn);
+        auto* done = llvm::BasicBlock::Create(rt.context, "done", compactFn);
+        rt.builder.SetInsertPoint(entry);
+        auto* cap = loadField(rt, buffer, 2);
+        auto* live = loadField(rt, buffer, 1);
+        auto* used = loadField(rt, buffer, 3);
+        auto* first = loadField(rt, buffer, 4);
+        auto* data = loadData(rt, buffer);
+        auto* readSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        auto* writeSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        auto* targetSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        rt.builder.CreateStore(first, readSlot);
+        rt.builder.CreateStore(i64(rt, 0), writeSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSGT(cap, i64(rt, 0)), moveCond, done);
+        rt.builder.SetInsertPoint(moveCond);
+        auto* read = rt.builder.CreateLoad(rt.i64Ty, readSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLT(read, used), moveBody, publish);
+        rt.builder.SetInsertPoint(moveBody);
+        rt.builder.CreateCondBr(
+            slotIsLive(rt, data, read, stride, hashOffset), moveCopy,
+            moveNext);
+        rt.builder.SetInsertPoint(moveCopy);
+        auto* write = rt.builder.CreateLoad(rt.i64Ty, writeSlot);
+        rt.builder.CreateStore(
+            rt.builder.CreateAdd(write, i64(rt, 1)), writeSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpEQ(write, read), moveNext, moveStore);
+        rt.builder.SetInsertPoint(moveStore);
+        rt.builder.CreateMemCpy(
+            slotPtr(rt, data, write, stride), llvm::Align(8),
+            slotPtr(rt, data, read, stride), llvm::Align(8), stride);
+        rt.builder.CreateBr(moveNext);
+        rt.builder.SetInsertPoint(moveNext);
+        rt.builder.CreateStore(
+            rt.builder.CreateAdd(
+                rt.builder.CreateLoad(rt.i64Ty, readSlot), i64(rt, 1)),
+            readSlot);
+        rt.builder.CreateBr(moveCond);
+        rt.builder.SetInsertPoint(publish);
+        storeField(rt, buffer, 3, live);
+        storeField(rt, buffer, 4, i64(rt, 0));
+        rt.builder.CreateBr(shrinkCheck);
+        rt.builder.SetInsertPoint(shrinkCheck);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateAnd(
+                rt.builder.CreateICmpSGT(cap, i64(rt, 4)),
+                rt.builder.CreateICmpSGT(
+                    cap, rt.builder.CreateMul(live, i64(rt, 4)))),
+            shrinkSize, shrinkDone);
+        rt.builder.SetInsertPoint(shrinkSize);
+        rt.builder.CreateStore(i64(rt, 4), targetSlot);
+        rt.builder.CreateBr(shrinkGrow);
+        rt.builder.SetInsertPoint(shrinkGrow);
+        auto* target = rt.builder.CreateLoad(rt.i64Ty, targetSlot);
+        auto* want = rt.builder.CreateMul(live, i64(rt, 2));
+        auto* growTarget = rt.builder.CreateMul(target, i64(rt, 2));
+        rt.builder.CreateStore(
+            rt.builder.CreateSelect(
+                rt.builder.CreateICmpSLT(target, want), growTarget, target),
+            targetSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLT(target, want), shrinkGrow,
+            shrinkRealloc);
+        rt.builder.SetInsertPoint(shrinkRealloc);
+        auto* nextCap = rt.builder.CreateLoad(rt.i64Ty, targetSlot);
+        auto* unit = rt.builder.CreateAdd(stride, i64(rt, 16));
+        auto* moved = rt.builder.CreateCall(
+            rt.reallocFn,
+            {data, rt.builder.CreateMul(nextCap, unit)});
+        auto* shrinkOk =
+            rt.builder.CreateICmpNE(moved, nullPtr(rt));
+        rt.builder.CreateStore(
+            rt.builder.CreateSelect(shrinkOk, moved, data),
+            fieldPtr(rt, buffer, 0));
+        storeField(
+            rt, buffer, 2,
+            rt.builder.CreateSelect(shrinkOk, nextCap, cap));
+        rt.builder.CreateBr(shrinkDone);
+        rt.builder.SetInsertPoint(shrinkDone);
+        rt.builder.CreateCall(reindexFn, {buffer, stride, hashOffset});
+        rt.builder.CreateBr(done);
+        rt.builder.SetInsertPoint(done);
+        rt.builder.CreateRetVoid();
+    }
+
+    // claw.runtime.smq.commit(buffer): publish one appended
+    // dense slot the caller already stored (element/pair plus
+    // forced stored hash) at the old used index: live += 1,
+    // used += 1, and first_live names the new slot when the
+    // container was empty. The index entry is published last
+    // by smq.index_insert, so the index never names a slot
+    // whose element/hash are not yet stored.
+    {
+        auto* fn = rt.defineRuntime(
+            "claw.runtime.smq.commit", rt.voidTy, {rt.ptrTy});
+        rt.builder.SetInsertPoint(
+            llvm::BasicBlock::Create(rt.context, "entry", fn));
+        auto* buffer = fn->getArg(0);
+        auto* live = loadField(rt, buffer, 1);
+        auto* used = loadField(rt, buffer, 3);
+        auto* first = loadField(rt, buffer, 4);
+        storeField(rt, buffer, 4,
+                   rt.builder.CreateSelect(
+                       rt.builder.CreateICmpEQ(live, i64(rt, 0)), used,
+                       first));
+        storeField(rt, buffer, 1, rt.builder.CreateAdd(live, i64(rt, 1)));
+        storeField(rt, buffer, 3, rt.builder.CreateAdd(used, i64(rt, 1)));
+        rt.builder.CreateRetVoid();
+    }
+
     // claw.runtime.smq.remove_at(buffer, stride, hash_offset,
-    // dense_index, hash): remove one live Set/Map slot in
-    // place (i47). The caller has already moved out or dropped
-    // the removed slot's owned parts exactly once and proves
-    // dense_index < len; the stored hash is passed in because
-    // the slot is about to be overwritten. Steps, in order:
-    // (1) delete the slot's index entry by backward-shift
-    // (Knuth 6.4R) while the dense slots are still intact, so
-    // each following cluster entry's home bucket comes from
-    // its stored hash; relative cluster order is preserved,
-    // so exact-hash candidates keep first-insertion probe
-    // order and no tombstone ever exists. Removing the last
-    // dense slot ends here: O(cluster tail), not the former
-    // O(cap + len) rebuild per removal. (2) memmove the later
-    // dense slots down one stride and len -= 1; insertion
-    // order is untouched. (3) decrement the index entries
-    // naming the shifted slots: by probing each shifted slot's
-    // stored hash when few shifted (shifted * 16 <= cap), else
-    // by one scan of the 2*cap entries decrementing every
-    // entry past dense_index -- the scan is cluster-proof
-    // (a constant hand-written Hash makes per-slot probing
-    // quadratic in the cluster), the probe path keeps
-    // near-end removals off the O(cap) scan. Every probe is
-    // bounded by the table size, so a broken invariant
-    // degrades to a stale entry, never an endless loop.
+    // dense_index, hash): remove one live Set/Map slot leaving
+    // a hole (i48). The caller has already moved out or
+    // dropped the removed slot's owned parts directly, exactly
+    // once, and proves dense_index is a live slot; the forced
+    // stored hash is passed in because the slot is about to
+    // become a hole. Steps, in order: (1) delete the slot's
+    // index entry by backward-shift (Knuth 6.4R) while the
+    // dense slots are still intact, so each following cluster
+    // entry's home bucket comes from its stored hash; relative
+    // cluster order is preserved, so exact-hash candidates
+    // keep first-insertion probe order and no tombstone ever
+    // exists in the index. (2) Mark the hole (stored hash 0)
+    // and live -= 1; no other slot moves, so every other
+    // index entry stays valid untouched. (3) If the hole was
+    // first_live, advance first_live past the hole prefix
+    // (amortized O(1): each slot is passed once between
+    // compactions). (4) If holes > live, compact (the
+    // proportional threshold, checked here on remove): the
+    // triggering remove is O(live), amortized O(1). Every
+    // probe is bounded by the table size, so a broken
+    // invariant degrades to a stale entry, never an endless
+    // loop.
     {
         auto* fn = rt.defineRuntime(
             "claw.runtime.smq.remove_at", rt.voidTy,
@@ -257,38 +478,22 @@ void addSmqDefinitions(RuntimeIr& rt) {
             llvm::BasicBlock::Create(rt.context, "shift.body", fn);
         auto* shiftMove =
             llvm::BasicBlock::Create(rt.context, "shift.move", fn);
-        auto* moveDense =
-            llvm::BasicBlock::Create(rt.context, "move.dense", fn);
-        auto* probeInit =
-            llvm::BasicBlock::Create(rt.context, "probe.init", fn);
-        auto* probeCond =
-            llvm::BasicBlock::Create(rt.context, "probe.cond", fn);
-        auto* probeBody =
-            llvm::BasicBlock::Create(rt.context, "probe.body", fn);
-        auto* probeFindCond =
-            llvm::BasicBlock::Create(rt.context, "probe.find.cond", fn);
-        auto* probeFindBody =
-            llvm::BasicBlock::Create(rt.context, "probe.find.body", fn);
-        auto* probeFindNext =
-            llvm::BasicBlock::Create(rt.context, "probe.find.next", fn);
-        auto* probeAdvance =
-            llvm::BasicBlock::Create(rt.context, "probe.advance", fn);
-        auto* probeFix =
-            llvm::BasicBlock::Create(rt.context, "probe.fix", fn);
-        auto* probeNext =
-            llvm::BasicBlock::Create(rt.context, "probe.next", fn);
-        auto* scanInit =
-            llvm::BasicBlock::Create(rt.context, "scan.init", fn);
-        auto* scanCond =
-            llvm::BasicBlock::Create(rt.context, "scan.cond", fn);
-        auto* scanBody =
-            llvm::BasicBlock::Create(rt.context, "scan.body", fn);
-        auto* scanNext =
-            llvm::BasicBlock::Create(rt.context, "scan.next", fn);
+        auto* markHole =
+            llvm::BasicBlock::Create(rt.context, "mark.hole", fn);
+        auto* advanceCond =
+            llvm::BasicBlock::Create(rt.context, "advance.cond", fn);
+        auto* advanceBody =
+            llvm::BasicBlock::Create(rt.context, "advance.body", fn);
+        auto* threshold =
+            llvm::BasicBlock::Create(rt.context, "threshold", fn);
+        auto* compact =
+            llvm::BasicBlock::Create(rt.context, "compact", fn);
         auto* done = llvm::BasicBlock::Create(rt.context, "done", fn);
         rt.builder.SetInsertPoint(entry);
         auto* cap = loadField(rt, buffer, 2);
-        auto* len = loadField(rt, buffer, 1);
+        auto* live = loadField(rt, buffer, 1);
+        auto* used = loadField(rt, buffer, 3);
+        auto* first = loadField(rt, buffer, 4);
         auto* data = loadData(rt, buffer);
         auto* base = indexBase(rt, data, cap, stride);
         auto* indexCap = rt.builder.CreateMul(cap, i64(rt, 2));
@@ -297,8 +502,7 @@ void addSmqDefinitions(RuntimeIr& rt) {
         auto* holeSlot = rt.builder.CreateAlloca(rt.i64Ty);
         auto* cursorSlot = rt.builder.CreateAlloca(rt.i64Ty);
         auto* probesSlot = rt.builder.CreateAlloca(rt.i64Ty);
-        auto* jSlot = rt.builder.CreateAlloca(rt.i64Ty);
-        auto* scanSlot = rt.builder.CreateAlloca(rt.i64Ty);
+        auto* firstSlot = rt.builder.CreateAlloca(rt.i64Ty);
         rt.builder.CreateStore(rt.builder.CreateAnd(hash, mask), bucketSlot);
         rt.builder.CreateStore(i64(rt, 0), probesSlot);
         rt.builder.CreateCondBr(
@@ -308,7 +512,7 @@ void addSmqDefinitions(RuntimeIr& rt) {
         rt.builder.CreateCondBr(
             rt.builder.CreateICmpSLT(
                 rt.builder.CreateLoad(rt.i64Ty, probesSlot), indexCap),
-            findBody, moveDense);
+            findBody, markHole);
         rt.builder.SetInsertPoint(findBody);
         auto* findBucket = rt.builder.CreateLoad(rt.i64Ty, bucketSlot);
         auto* findEntry = rt.builder.CreateLoad(
@@ -322,7 +526,7 @@ void addSmqDefinitions(RuntimeIr& rt) {
             found, findNext);
         rt.builder.SetInsertPoint(findNext);
         rt.builder.CreateCondBr(
-            rt.builder.CreateICmpEQ(findEntry, i64(rt, 0)), moveDense,
+            rt.builder.CreateICmpEQ(findEntry, i64(rt, 0)), markHole,
             findAdvance);
         rt.builder.SetInsertPoint(findAdvance);
         rt.builder.CreateStore(
@@ -354,7 +558,7 @@ void addSmqDefinitions(RuntimeIr& rt) {
             rt.i64Ty,
             rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {cursor}));
         rt.builder.CreateCondBr(
-            rt.builder.CreateICmpEQ(cursorEntry, i64(rt, 0)), moveDense,
+            rt.builder.CreateICmpEQ(cursorEntry, i64(rt, 0)), markHole,
             shiftBody);
         rt.builder.SetInsertPoint(shiftBody);
         auto* hole = rt.builder.CreateLoad(rt.i64Ty, holeSlot);
@@ -387,134 +591,66 @@ void addSmqDefinitions(RuntimeIr& rt) {
             rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {cursor}));
         rt.builder.CreateStore(cursor, holeSlot);
         rt.builder.CreateBr(shiftNext);
-        // (2) Memmove the dense slots down and publish len - 1.
-        rt.builder.SetInsertPoint(moveDense);
-        auto* shifted = rt.builder.CreateSub(
-            rt.builder.CreateSub(len, index), i64(rt, 1));
-        auto* dst = rt.builder.CreateInBoundsGEP(
-            rt.i8Ty, data, {rt.builder.CreateMul(index, stride)});
-        auto* src = rt.builder.CreateInBoundsGEP(
-            rt.i8Ty, data,
-            {rt.builder.CreateMul(
-                rt.builder.CreateAdd(index, i64(rt, 1)), stride)});
-        rt.builder.CreateMemMove(
-            dst, llvm::Align(8), src, llvm::Align(8),
-            rt.builder.CreateMul(shifted, stride));
+        // (2) Mark the hole and publish live - 1. The slot's
+        // owned bits were already dropped or moved out by the
+        // caller; the stale bits left in the hole are never
+        // dropped, scanned, or probed (the index entry is
+        // gone and the marker is 0).
+        rt.builder.SetInsertPoint(markHole);
+        rt.builder.CreateStore(
+            i64(rt, 0),
+            rt.builder.CreateInBoundsGEP(
+                rt.i8Ty, slotPtr(rt, data, index, stride), {hashOffset}));
+        auto* newLive = rt.builder.CreateSub(live, i64(rt, 1));
+        storeField(rt, buffer, 1, newLive);
+        rt.builder.CreateStore(first, firstSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpEQ(index, first), advanceCond, threshold);
+        // (3) Advance first_live past the hole prefix.
+        rt.builder.SetInsertPoint(advanceCond);
+        auto* firstCursor = rt.builder.CreateLoad(rt.i64Ty, firstSlot);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLT(firstCursor, used), advanceBody,
+            threshold);
+        rt.builder.SetInsertPoint(advanceBody);
+        auto* firstLive = slotIsLive(
+            rt, data, firstCursor, stride, hashOffset);
+        rt.builder.CreateStore(
+            rt.builder.CreateSelect(
+                firstLive, firstCursor,
+                rt.builder.CreateAdd(firstCursor, i64(rt, 1))),
+            firstSlot);
+        rt.builder.CreateCondBr(firstLive, threshold, advanceCond);
+        // (4) Proportional compaction threshold: holes > live.
+        rt.builder.SetInsertPoint(threshold);
         storeField(
-            rt, buffer, 1, rt.builder.CreateSub(len, i64(rt, 1)));
+            rt, buffer, 4, rt.builder.CreateLoad(rt.i64Ty, firstSlot));
+        auto* holes = rt.builder.CreateSub(used, newLive);
         rt.builder.CreateCondBr(
-            rt.builder.CreateICmpSGT(shifted, i64(rt, 0)), probeInit, done);
-        // (3a) Few shifted: probe each shifted slot's entry.
-        rt.builder.SetInsertPoint(probeInit);
-        rt.builder.CreateStore(index, jSlot);
-        rt.builder.CreateCondBr(
-            rt.builder.CreateICmpSLE(
-                rt.builder.CreateMul(shifted, i64(rt, 16)), cap),
-            probeCond, scanInit);
-        rt.builder.SetInsertPoint(probeCond);
-        auto* probeJ = rt.builder.CreateLoad(rt.i64Ty, jSlot);
-        rt.builder.CreateCondBr(
-            rt.builder.CreateICmpSLT(
-                probeJ, rt.builder.CreateAdd(index, shifted)),
-            probeBody, done);
-        rt.builder.SetInsertPoint(probeBody);
-        auto* j = rt.builder.CreateLoad(rt.i64Ty, jSlot);
-        auto* jSlotPtr = rt.builder.CreateInBoundsGEP(
-            rt.i8Ty, data, {rt.builder.CreateMul(j, stride)});
-        auto* jHash = rt.builder.CreateLoad(
-            rt.i64Ty,
-            rt.builder.CreateInBoundsGEP(rt.i8Ty, jSlotPtr, {hashOffset}));
-        rt.builder.CreateStore(rt.builder.CreateAnd(jHash, mask), bucketSlot);
-        rt.builder.CreateStore(i64(rt, 0), probesSlot);
-        rt.builder.CreateBr(probeFindCond);
-        rt.builder.SetInsertPoint(probeFindCond);
-        rt.builder.CreateCondBr(
-            rt.builder.CreateICmpSLT(
-                rt.builder.CreateLoad(rt.i64Ty, probesSlot), indexCap),
-            probeFindBody, probeNext);
-        rt.builder.SetInsertPoint(probeFindBody);
-        auto* probeBucket = rt.builder.CreateLoad(rt.i64Ty, bucketSlot);
-        auto* probeEntry = rt.builder.CreateLoad(
-            rt.i64Ty,
-            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {probeBucket}));
-        auto* probeLow = rt.builder.CreateAnd(
-            probeEntry, i64(rt, 0xffffffffLL));
-        auto* probeTarget = rt.builder.CreateAdd(
-            rt.builder.CreateLoad(rt.i64Ty, jSlot), i64(rt, 2));
-        rt.builder.CreateCondBr(
-            rt.builder.CreateICmpEQ(probeLow, probeTarget), probeFix,
-            probeFindNext);
-        rt.builder.SetInsertPoint(probeFindNext);
-        rt.builder.CreateCondBr(
-            rt.builder.CreateICmpEQ(probeEntry, i64(rt, 0)), probeNext,
-            probeAdvance);
-        rt.builder.SetInsertPoint(probeAdvance);
-        rt.builder.CreateStore(
-            rt.builder.CreateAnd(
-                rt.builder.CreateAdd(probeBucket, i64(rt, 1)), mask),
-            bucketSlot);
-        rt.builder.CreateStore(
-            rt.builder.CreateAdd(
-                rt.builder.CreateLoad(rt.i64Ty, probesSlot), i64(rt, 1)),
-            probesSlot);
-        rt.builder.CreateBr(probeFindCond);
-        rt.builder.SetInsertPoint(probeFix);
-        rt.builder.CreateStore(
-            rt.builder.CreateSub(probeEntry, i64(rt, 1)),
-            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {probeBucket}));
-        rt.builder.CreateBr(probeNext);
-        rt.builder.SetInsertPoint(probeNext);
-        rt.builder.CreateStore(
-            rt.builder.CreateAdd(
-                rt.builder.CreateLoad(rt.i64Ty, jSlot), i64(rt, 1)),
-            jSlot);
-        rt.builder.CreateBr(probeCond);
-        // (3b) Many shifted: one scan of the index entries.
-        rt.builder.SetInsertPoint(scanInit);
-        rt.builder.CreateStore(i64(rt, 0), scanSlot);
-        rt.builder.CreateBr(scanCond);
-        rt.builder.SetInsertPoint(scanCond);
-        auto* scanCursor = rt.builder.CreateLoad(rt.i64Ty, scanSlot);
-        rt.builder.CreateCondBr(
-            rt.builder.CreateICmpSLT(scanCursor, indexCap), scanBody, done);
-        rt.builder.SetInsertPoint(scanBody);
-        auto* scanEntry = rt.builder.CreateLoad(
-            rt.i64Ty,
-            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {scanCursor}));
-        auto* scanLow = rt.builder.CreateAnd(
-            scanEntry, i64(rt, 0xffffffffLL));
-        // Branchless decrement (empty entries have low 0 and
-        // never decrement): one unconditional store per entry
-        // keeps the scan a simple sequential loop the release
-        // optimizer can vectorize, instead of a data-dependent
-        // branch per entry.
-        auto* decrement = rt.builder.CreateSelect(
-            rt.builder.CreateICmpUGT(
-                scanLow, rt.builder.CreateAdd(index, i64(rt, 1))),
-            i64(rt, 1), i64(rt, 0));
-        rt.builder.CreateStore(
-            rt.builder.CreateSub(scanEntry, decrement),
-            rt.builder.CreateInBoundsGEP(rt.i64Ty, base, {scanCursor}));
-        rt.builder.CreateBr(scanNext);
-        rt.builder.SetInsertPoint(scanNext);
-        rt.builder.CreateStore(
-            rt.builder.CreateAdd(
-                rt.builder.CreateLoad(rt.i64Ty, scanSlot), i64(rt, 1)),
-            scanSlot);
-        rt.builder.CreateBr(scanCond);
+            rt.builder.CreateICmpSGT(holes, newLive), compact, done);
+        rt.builder.SetInsertPoint(compact);
+        rt.builder.CreateCall(compactFn, {buffer, stride, hashOffset});
+        rt.builder.CreateBr(done);
         rt.builder.SetInsertPoint(done);
         rt.builder.CreateRetVoid();
     }
 
     // claw.runtime.smq.reserve(buffer, stride, align,
-    // hash_offset) -> slot: the Set/Map append reserve. Like
-    // vec.reserve it grows geometrically (cap 0 -> 4, else
-    // cap * 2) and aborts on allocation failure, but the
-    // allocation is cap*stride dense bytes plus 2*cap i64
+    // hash_offset) -> slot: the Set/Map append reserve. The
+    // append slot is always the used index (a reinserted key
+    // is a new insertion at the end, never a reused hole).
+    // While used < cap that slot is returned directly. At
+    // used == cap, holes > live compacts in place instead of
+    // growing (the same proportional threshold as remove;
+    // live < cap/2 afterwards, so the append fits), and
+    // otherwise it grows geometrically like vec.reserve (cap
+    // 0 -> 4, else cap * 2) and aborts on allocation failure.
+    // The allocation is cap*stride dense bytes plus 2*cap i64
     // index entries, and growth rebuilds the index from the
-    // stored hashes before returning the append slot. The
-    // caller stores the element/pair and its hash, commits
-    // (vec.commit, len += 1), then index_inserts the slot.
+    // stored hashes (holes skipped, dense indices unchanged)
+    // before returning the append slot. The caller stores the
+    // element/pair and its forced hash, commits
+    // (smq.commit), then index_inserts the slot.
     {
         auto* fn = rt.defineRuntime(
             "claw.runtime.smq.reserve", rt.ptrTy,
@@ -524,6 +660,8 @@ void addSmqDefinitions(RuntimeIr& rt) {
         auto* align = fn->getArg(2);
         auto* hashOffset = fn->getArg(3);
         auto* entry = llvm::BasicBlock::Create(rt.context, "entry", fn);
+        auto* full = llvm::BasicBlock::Create(rt.context, "full", fn);
+        auto* compact = llvm::BasicBlock::Create(rt.context, "compact", fn);
         auto* grow = llvm::BasicBlock::Create(rt.context, "grow", fn);
         auto* sized = llvm::BasicBlock::Create(rt.context, "sized", fn);
         auto* checked = llvm::BasicBlock::Create(rt.context, "checked", fn);
@@ -531,10 +669,19 @@ void addSmqDefinitions(RuntimeIr& rt) {
         auto* slot = llvm::BasicBlock::Create(rt.context, "slot", fn);
         auto* failed = llvm::BasicBlock::Create(rt.context, "failed", fn);
         rt.builder.SetInsertPoint(entry);
-        auto* len = loadField(rt, buffer, 1);
+        auto* live = loadField(rt, buffer, 1);
         auto* cap = loadField(rt, buffer, 2);
+        auto* used = loadField(rt, buffer, 3);
         rt.builder.CreateCondBr(
-            rt.builder.CreateICmpSLT(len, cap), slot, grow);
+            rt.builder.CreateICmpSLT(used, cap), slot, full);
+        rt.builder.SetInsertPoint(full);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSGT(
+                rt.builder.CreateSub(used, live), live),
+            compact, grow);
+        rt.builder.SetInsertPoint(compact);
+        rt.builder.CreateCall(compactFn, {buffer, stride, hashOffset});
+        rt.builder.CreateBr(slot);
         rt.builder.SetInsertPoint(grow);
         auto* badShape = rt.builder.CreateOr(
             rt.builder.CreateICmpSLT(stride, i64(rt, 1)),
@@ -571,9 +718,8 @@ void addSmqDefinitions(RuntimeIr& rt) {
         rt.builder.CreateBr(slot);
         rt.builder.SetInsertPoint(slot);
         auto* data = loadData(rt, buffer);
-        auto* nowLen = loadField(rt, buffer, 1);
-        rt.builder.CreateRet(rt.builder.CreateInBoundsGEP(
-            rt.i8Ty, data, {rt.builder.CreateMul(nowLen, stride)}));
+        auto* nowUsed = loadField(rt, buffer, 3);
+        rt.builder.CreateRet(slotPtr(rt, data, nowUsed, stride));
         rt.builder.SetInsertPoint(failed);
         rt.emitFatal("fatal: collection allocation failed.\n");
     }

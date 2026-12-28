@@ -1,0 +1,57 @@
+import src.lib.{ Tag, make_tag, build_table, drain_front }
+
+fn main() -> Int32 {
+    var table = build_table(4000)
+    println(table.len())
+    println(drain_front(ref mut table, 3000))
+    println(table.len())
+    var order_sum: Int64 = 0
+    var position: Int64 = 1
+    scan entry over table {
+        order_sum = order_sum + position * (entry.0.code as Int64)
+        position = position + 1
+    }
+    println(order_sum)
+    var get_sum: Int64 = 0
+    scan i over 0..4000 {
+        val probe = make_tag(i)
+        pick table.get(ref probe) {
+            Some(value) { get_sum = get_sum + (value as Int64) }
+            None {}
+        }
+    }
+    println(get_sum)
+    scan i over 0..100 {
+        pick table.insert(make_tag(i), i) {
+            Some(old) { println(old) }
+            None {}
+        }
+    }
+    println(table.len())
+    var tail_code = 0
+    scan entry over table {
+        tail_code = entry.0.code
+    }
+    println(tail_code)
+    var tags = Set[Tag].default()
+    scan i over 0..2000 {
+        if tags.insert(make_tag(i)) == false {
+            println(9301)
+        }
+    }
+    scan i over 0..1500 {
+        val probe = make_tag(i)
+        if tags.remove(ref probe) == false {
+            println(9302)
+        }
+    }
+    println(tags.len())
+    var tag_order: Int64 = 0
+    position = 1
+    scan tag over tags {
+        tag_order = tag_order + position * (tag.code as Int64)
+        position = position + 1
+    }
+    println(tag_order)
+    return 0
+}

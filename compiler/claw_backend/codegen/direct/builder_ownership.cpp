@@ -660,15 +660,35 @@ void FunctionBuilder::emit_vec_drop_loop(
     auto* pointer_type = llvm::PointerType::getUnqual(module_builder.context);
     auto* i64_type = llvm::Type::getInt64Ty(module_builder.context);
     auto* void_type = llvm::Type::getVoidTy(module_builder.context);
-    const std::string vec_type = "Vec[" + std::string(element_type) + "]";
-    llvm::Value* value = load_from(address, vec_type, temp_name("vec.drop.load"));
-    llvm::Value* data = builder.CreateExtractValue(
-        value, {0}, temp_name("vec.drop.data"));
-    llvm::Value* count = builder.CreateExtractValue(
-        value, {1}, temp_name("vec.drop.len"));
-    // Remaining elements drop exactly once in reverse order (PRD
-    // section 22 point 5); an element moved out by pop/replace is
-    // no longer counted in len, so it is never dropped here.
+    llvm::Value* data = nullptr;
+    llvm::Value* count = nullptr;
+    llvm::Value* floor = builder.getInt64(0);
+    if (hashed_slots) {
+        // Hashed header {ptr, live, cap, used, first_live}:
+        // walk [first_live, used) backwards, skipping holes.
+        llvm::LoadInst* header = builder.CreateLoad(
+            module_builder.hashed_buffer_type, address,
+            temp_name("hashed.drop.load"));
+        header->setAlignment(llvm::Align(8));
+        data = builder.CreateExtractValue(
+            header, {0}, temp_name("vec.drop.data"));
+        count = builder.CreateExtractValue(
+            header, {3}, temp_name("hashed.drop.used"));
+        floor = builder.CreateExtractValue(
+            header, {4}, temp_name("hashed.drop.first_live"));
+    } else {
+        const std::string vec_type = "Vec[" + std::string(element_type) + "]";
+        llvm::Value* value =
+            load_from(address, vec_type, temp_name("vec.drop.load"));
+        data = builder.CreateExtractValue(
+            value, {0}, temp_name("vec.drop.data"));
+        count = builder.CreateExtractValue(
+            value, {1}, temp_name("vec.drop.len"));
+    }
+    // Remaining live elements drop exactly once in reverse
+    // order (PRD section 22 point 5); an element moved out by
+    // pop/remove/replace is no longer live (Vec len, or a
+    // Set/Map hole), so it is never dropped here.
     llvm::Value* index_slot = create_entry_alloca(
         i64_type, 8, temp_name("vec.drop.index.addr"));
     builder.CreateStore(count, index_slot);
@@ -679,14 +699,16 @@ void FunctionBuilder::emit_vec_drop_loop(
     builder.SetInsertPoint(cond_block);
     llvm::Value* index = builder.CreateLoad(i64_type, index_slot, temp_name("vec.drop.index"));
     builder.CreateCondBr(
-        builder.CreateICmpSGT(index, builder.getInt64(0), temp_name("vec.drop.more")),
+        builder.CreateICmpSGT(index, floor, temp_name("vec.drop.more")),
         body_block, done_block);
     builder.SetInsertPoint(body_block);
     llvm::Value* slot_index =
         builder.CreateSub(index, builder.getInt64(1), temp_name("vec.drop.slot.index"));
     builder.CreateStore(slot_index, index_slot);
     // Set/Map slots are wider than the element (trailing stored
-    // hash); the element itself still sits at the slot base.
+    // hash / hole marker); the element itself still sits at
+    // the slot base, and a hole (marker 0) drops nothing: its
+    // owned parts were dropped or moved out at remove time.
     llvm::Value* slot = hashed_slots
         ? builder.CreateInBoundsGEP(
               llvm::Type::getInt8Ty(module_builder.context), data,
@@ -699,6 +721,24 @@ void FunctionBuilder::emit_vec_drop_loop(
         : builder.CreateInBoundsGEP(
               slot_abi_type(element_type), data, {slot_index},
               temp_name("vec.drop.element.addr"));
+    if (hashed_slots) {
+        const DirectTypeInfo slot_info = type_info(element_type);
+        llvm::Value* hash_ptr = builder.CreateInBoundsGEP(
+            llvm::Type::getInt8Ty(module_builder.context), slot,
+            {builder.getInt64(static_cast<std::int64_t>(
+                direct_hash_slot_offset(slot_info)))},
+            temp_name("hashed.drop.hash.ptr"));
+        llvm::LoadInst* stored_hash = builder.CreateLoad(
+            i64_type, hash_ptr, temp_name("hashed.drop.stored.hash"));
+        stored_hash->setAlignment(llvm::Align(8));
+        llvm::BasicBlock* drop_block = inline_block("hashed.drop.live");
+        builder.CreateCondBr(
+            builder.CreateICmpSLT(
+                stored_hash, builder.getInt64(0),
+                temp_name("hashed.drop.is_live")),
+            drop_block, cond_block);
+        builder.SetInsertPoint(drop_block);
+    }
     emit_owned_drop(element_type, slot);
     builder.CreateBr(cond_block);
     builder.SetInsertPoint(done_block);

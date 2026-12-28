@@ -238,6 +238,14 @@ if(BUILD_TESTING)
         --compiler "$<TARGET_FILE:claw>"
         --artifacts "${CMAKE_CURRENT_BINARY_DIR}/native-alloc-fault-artifacts"
         ${claw_alloc_fault_cc_args})
+    # Set/Map dense berlubang model fuzz (i48): seeded mixed
+    # insert/remove/get/get_mut vs a naive insertion-order
+    # model, exact in debug+release.
+    add_test(NAME native-smq-dense-fuzz COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/compiler/claw_tests/codegen/native/run_smq_dense_fuzz_tests.py"
+        --compiler "$<TARGET_FILE:claw>"
+        --artifacts "${CMAKE_CURRENT_BINARY_DIR}/native-smq-dense-fuzz-artifacts")
+    set_tests_properties(native-smq-dense-fuzz PROPERTIES TIMEOUT 300)
     # PRD section 22 points 12-13: overflow panic in debug+release on
     # native backends, checked_/wrapping_/saturating_ exact results.
     add_test(NAME native-overflow COMMAND "${Python3_EXECUTABLE}"

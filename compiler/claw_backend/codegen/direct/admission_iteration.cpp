@@ -35,10 +35,11 @@ IterableInfo require_iterable(
         result.kind == DirectTypeKind::Span || result.kind == DirectTypeKind::Vec ||
         result.kind == DirectTypeKind::Set || result.kind == DirectTypeKind::Map ||
         result.kind == DirectTypeKind::Queue) {
-        // Set/Map/Queue share the Vec {ptr, len, cap} buffer;
-        // Map's element is the Tuple[K, V] pair, so scan binds
-        // `entry: ref Tuple[K, V]` in insertion order, Set binds
-        // `ref T` in insertion order, Queue binds `ref T` FIFO.
+        // Set/Map scan the dense berlubang slots in insertion
+        // order, skipping holes (i48); Map's element is the
+        // Tuple[K, V] pair, so scan binds `entry: ref Tuple[K, V]`,
+        // Set binds `ref T`, Queue binds `ref T` FIFO over its
+        // Vec {ptr, len, cap} buffer.
         result.element_type = stripped->element_type;
         result.array_length = stripped->array_length;
         result.element_owned_drop =

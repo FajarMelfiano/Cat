@@ -69,17 +69,39 @@ def gen():
     return 0
 }}
 """
-    # Map removal patterns (i47): back = remove last dense
-    # slot repeatedly, front = remove first repeatedly
-    # (insertion order preserved, so the dense shift and the
-    # shifted index entries are O(n) per removal), even =
-    # remove half the keys ascending, then scan the rest.
+    # Map removal patterns (i47, dense berlubang i48): back =
+    # remove last slot repeatedly, front = remove first
+    # repeatedly, mid = remove median outward, even = remove
+    # half the keys ascending then scan the rest, first =
+    # scan+stop take-first then remove repeatedly (first_live),
+    # mixed = churn rounds (remove front half, reinsert,
+    # remove evens, reinsert, scan).
     for name, n, body in [
         ("rt_map_rm_back100000", 100000,
          "scan j over 0..100000 { val i = 99999 - j\n"
          "        pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }"),
         ("rt_map_rm_front30000", 30000,
          "scan i over 0..30000 { pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }"),
+        ("rt_map_rm_front100000", 100000,
+         "scan i over 0..100000 { pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }"),
+        ("rt_map_rm_mid100000", 100000,
+         "val mid = 50000\n    scan j over 0..100000 { var i = mid\n"
+         "        if j == 0 { i = mid } else { if j % 2 == 1 { i = mid + (j + 1) / 2 } else { i = mid - j / 2 } }\n"
+         "        pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }"),
+        ("rt_map_rm_first100000", 100000,
+         "scan _ over 0..100000 {\n        var first_key = 0 - 1\n"
+         "        scan entry over m { first_key = entry.0\n            stop }\n"
+         "        pick m.remove(ref first_key) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }"),
+        ("rt_map_rm_mixed100000", 100000,
+         "scan _ over 0..4 {\n"
+         "        scan i over 0..50000 { pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }\n"
+         "        scan i over 0..50000 { val _ = m.insert(i, i) }\n"
+         "        scan j over 0..50000 { val i = j * 2\n"
+         "            pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }\n"
+         "        scan j over 0..50000 { val i = j * 2\n"
+         "            val _ = m.insert(i, i) }\n"
+         "        scan entry over m { total = total + (entry.0 as Int64) }\n"
+         "    }"),
         ("rt_map_rm_even100000", 100000,
          "scan j over 0..50000 { val i = j * 2\n"
          "        pick m.remove(ref i) { Some(x) { total = total + (x as Int64) } None { total = total + 1 } } }\n"

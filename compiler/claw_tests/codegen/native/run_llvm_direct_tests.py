@@ -1087,6 +1087,31 @@ ADMITTED = {
         "800\n319200\n400\n42748145\n559200\n200\n"
         "80000\n5000\n2500\n1250\ntrue\nfalse\n"
         "6250\n5000\n0\nq0\nq4999\n23883\n"),
+    # Dense berlubang + proportional compaction (i48): remove
+    # leaves a hole, holes > live compacts/shrinks, first_live
+    # take-first, middle/even holes, constant-hash cluster,
+    # owned String/Vec and closure values moved bitwise,
+    # Set[String] churn after a peak, zero-size key/value/
+    # element, empty churn. Exact debug+release; also in the
+    # default-matrix sanitizer subset.
+    "smq-dense-holes-native": (
+        FIXTURES / "revise_smq_dense_holes_native.cat",
+        "12000\n40504500\n3000\n49513499000\n31501500\n"
+        "true\n112000\n3100\n99\n9500500\n2100\n"
+        "22686899300\n3000\n18004499500\n2\n2999\n"
+        "17995499500\n11998\n3\n424242\n200\n14727400\n"
+        "279800\n1000\n7000\ntrue\nfalse\n500\n879750\n"
+        "100\n100\n500\n11\n1\n22\n0\ntrue\n33\n10\n"
+        "true\nfalse\ntrue\n0\ntrue\n1\n0\n"
+        "10\n100\n955\n10\n5\n445\n7\n70\n"),
+    # Dense berlubang across a module boundary: shared manual
+    # Hash/Equal key, shared build/drain helpers returning and
+    # mutating the hashed header, remove past the compaction
+    # threshold, reinsert at end, Set order checksum.
+    "smq-dense-holes-workspace": (
+        FIXTURES / "revise_smq_dense_holes_workspace" / "main.cat",
+        "4000\n4501500\n1000\n1834833000\n3500500\n"
+        "1100\n99\n500\n229541500\n"),
     "span-owned-elements": (
         FIXTURES / "revise_span_owned_elements.cat",
         "4\n2\n4\n9\n5\n3\nfalse\n3\n5\n-1\n1\n3\n3\n4\n1\n-2\n"),
