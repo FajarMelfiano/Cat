@@ -21,7 +21,7 @@ Help is one surface with three spellings, all printing the same text to stdout w
 claw (C@ compiler) 0.3.0 (development build; language surface v0.1-v0.3; LLVM backend)
 ```
 
-A no-LLVM build prints the frontend-only variant instead of `LLVM backend`; it supports `check`/`fmt`/`doc`/`mir-check` and IR inspection, and rejects native `build`/`run` honestly (rebuild with the exact LLVM SDK 23.1.3). The number is a development version matching the documented v0.1–v0.3 language surface, not a tagged or stable release claim; see [implementation status](../compiler/STATUS.md). There is no implemented `test` or package-install command in this CLI. Mandatory commands: `build`, `build --release` (optimized; warnings are errors), `check`, `run`, `clean`, `fmt`, `doc`. Calling Claw without sufficient arguments, or with an unknown command, prints a named error plus usage to stderr and exits 1.
+A no-LLVM build prints the frontend-only variant instead of `LLVM backend`; it supports `check`/`fmt`/`doc`/`mir-check` and IR inspection, and rejects native `build`/`run` honestly (rebuild with the exact LLVM SDK 23.1.3). The number is a development version matching the documented v0.1–v0.3 language surface, not a tagged or stable release claim; see [implementation status](../compiler/STATUS.md). There is no implemented `test` or package-install command in this CLI. Mandatory commands: `build`, `build --release` (optimized, stripped; warnings are errors), `check`, `run`, `clean`, `fmt`, `doc`. Calling Claw without sufficient arguments, or with an unknown command, prints a named error plus usage to stderr and exits 1.
 
 ## Commands and stages
 
@@ -97,7 +97,7 @@ A compiler built as the explicit no-LLVM variant (`-DCLAW_WITHOUT_LLVM=ON`, see 
 
 The only backend currently targets GNU/Linux x86_64 only, the only proven target. Windows has no native backend until a product Windows backend exists, and Windows CI stays parked disabled; no cross-compilation is exposed.
 
-CMake's `Debug`/`Release` controls how Claw itself is built. Independently, plain `claw build` selects the native debug/unoptimized optimization profile and `claw build --release` selects optimized code. `--release` belongs to `build`, `run`, and `llvm`; it may appear before or after the input/output arguments. These are optimization profiles: PRD debug overflow checks, complete debug metadata, and other unaccepted language-level profile behavior are not implied. No general user-selectable linker flags are exposed.
+CMake's `Debug`/`Release` controls how Claw itself is built. Independently, plain `claw build` selects the native debug/unoptimized optimization profile and `claw build --release` selects optimized, stripped code (symbol table and `.comment` removed at link time; build-id and `.eh_frame` kept; debug builds are never stripped). `--release` belongs to `build`, `run`, and `llvm`; it may appear before or after the input/output arguments. These are optimization profiles: PRD debug overflow checks, complete debug metadata, and other unaccepted language-level profile behavior are not implied. No general user-selectable linker flags are exposed.
 
 ## Compact build progress
 

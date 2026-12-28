@@ -32,13 +32,16 @@ cat_object_sdk_query(flags --cppflags)
 # are used directly by the release whole-program merge (llvm::Linker,
 # internalize, globaldce) and irreader by the test-only whole-program
 # sanitizer IR path (llvm::parseIRFile); all were already pulled in
-# transitively.
+# transitively. objcopy is used directly by the release strip
+# (elf_linker.cpp removes .comment through the LLVM ObjCopy ELF API
+# in-process; LLD --strip-all alone keeps .comment and no external
+# objcopy is ever spawned).
 # all-targets
 # is deliberately NOT requested: Cat only emits x86_64, and the LLD
 # driver's InitializeAllTargets references to non-X86 initializers are
 # satisfied by compiler/claw_backend/linker/target_stubs.cpp instead of linking all
 # 97 non-X86 backend archives (+87 MB measured, 13 Dec 2026 probe).
-cat_object_sdk_query(archives --link-static --libfiles core asmparser passes codegen mc target x86codegen x86desc x86info x86asmparser lto dtlto option linker ipo irreader)
+cat_object_sdk_query(archives --link-static --libfiles core asmparser passes codegen mc target x86codegen x86desc x86info x86asmparser lto dtlto option linker ipo irreader objcopy)
 cat_object_sdk_query(system_libs --link-static --system-libs)
 if(NOT host MATCHES "^x86_64.*linux.*gnu" OR NOT EXISTS "${headers}/llvm/Config/llvm-config.h")
     message(FATAL_ERROR "The LLVM SDK must provide native GNU/Linux x86_64 headers and archives")

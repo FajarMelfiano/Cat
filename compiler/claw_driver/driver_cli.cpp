@@ -61,7 +61,7 @@ const std::vector<HelpCommand>& helpCommands() {
     static const std::vector<HelpCommand> commands = {
         {"build", "build [--release] <input> [output]",
          "Compile a program into a native executable",
-         {{"--release", "Build with optimizations; warnings are errors"},
+         {{"--release", "Build with optimizations, stripped; warnings are errors"},
           {"-h, --help", "Print this help"}},
          {"There is one native backend and no flag selects it: LIR is built",
           "directly into an LLVM module, the runtime is emitted as LLVM IR,",
@@ -85,7 +85,7 @@ const std::vector<HelpCommand>& helpCommands() {
           "file defaults to build/<name> beside it."}},
         {"run", "run [--release] [input] [output]",
          "Build and run a project or a single .cat file",
-         {{"--release", "Build with optimizations; warnings are errors"},
+         {{"--release", "Build with optimizations, stripped; warnings are errors"},
           {"-h, --help", "Print this help"}},
          {"With no [input], the current folder must be a project root",
           "(claw.toml). A standalone .cat file runs directly; a folder",
