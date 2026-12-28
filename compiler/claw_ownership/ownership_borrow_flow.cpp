@@ -48,17 +48,17 @@ struct BorrowFlowProof {
 
     const std::vector<CarrierLivenessEvent>& events;
     const std::vector<CarrierExitEvent>& exits;
-    const std::unordered_map<const void*, CarrierContextInfo>& contexts;
-    const std::unordered_map<const void*, CarrierAltGroup>& altGroups;
+    const FlatMemoMap<const void*, CarrierContextInfo>& contexts;
+    const FlatMemoMap<const void*, CarrierAltGroup>& altGroups;
     std::string_view bindingKey;
-    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
-                       FlowSegmentKeyHash>& segmentCache;
+    FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
+                FlowSegmentKeyHash>& segmentCache;
     // Shared cache for segments holding none of this
     // carrier's events (see flowSharedSegmentCache).
-    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
-                       FlowSegmentKeyHash>& sharedSegmentCache;
-    std::unordered_map<FlowCrossingKey, bool,
-                       FlowCrossingKeyHash>& crossingCache;
+    FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
+                FlowSegmentKeyHash>& sharedSegmentCache;
+    FlatMemoMap<FlowCrossingKey, bool,
+                FlowCrossingKeyHash>& crossingCache;
     // Scratch context-prefix stack for segment(): the
     // first prefixLen entries name the segment's context
     // chain. Child segments overwrite the slot at their
@@ -68,19 +68,19 @@ struct BorrowFlowProof {
     // proof queries: allocating and copying the chain
     // per query was the same quadratic term one level up.
     std::vector<const void*>& prefix;
-    std::unordered_map<const void*, bool>& chainFailsClosed;
+    FlatMemoMap<const void*, bool>& chainFailsClosed;
 
     BorrowFlowProof(const std::vector<CarrierLivenessEvent>& eventStream,
                     const std::vector<CarrierExitEvent>& exitStream,
-                    const std::unordered_map<const void*, CarrierContextInfo>& contextMap,
-                    const std::unordered_map<const void*, CarrierAltGroup>& groupMap,
+                    const FlatMemoMap<const void*, CarrierContextInfo>& contextMap,
+                    const FlatMemoMap<const void*, CarrierAltGroup>& groupMap,
                     std::string_view key,
                     FlowCarrierCache& cache,
-                    std::unordered_map<FlowSegmentKey,
-                                       FlowSegmentCacheEntry,
-                                       FlowSegmentKeyHash>& sharedCache,
+                    FlatMemoMap<FlowSegmentKey,
+                                FlowSegmentCacheEntry,
+                                FlowSegmentKeyHash>& sharedCache,
                     std::vector<const void*>& prefixScratch,
-                    std::unordered_map<const void*, bool>&
+                    FlatMemoMap<const void*, bool>&
                         failsClosedMemo)
         : events(eventStream), exits(exitStream),
           contexts(contextMap), altGroups(groupMap),
@@ -110,8 +110,7 @@ struct BorrowFlowProof {
     }
 
     const CarrierContextInfo* contextInfo(const void* id) const {
-        const auto it = contexts.find(id);
-        return it == contexts.end() ? nullptr : &it->second;
+        return contexts.find(id);
     }
 
     // Memoized segment transform: it depends only on the
@@ -154,10 +153,9 @@ struct BorrowFlowProof {
                 lo, hi, prefixLen,
                 prefixLen == 0 ? nullptr
                                : prefix[prefixLen - 1]};
-            if (const auto found =
-                    sharedSegmentCache.find(key);
-                found != sharedSegmentCache.end()) {
-                return found->second;
+            if (const auto* found =
+                    sharedSegmentCache.find(key)) {
+                return *found;
             }
             Segment result = segmentImpl(prefixLen, lo, hi);
             sharedSegmentCache.emplace(key, result);
@@ -166,9 +164,8 @@ struct BorrowFlowProof {
         const FlowSegmentKey key{
             entryIndexAt(lo), entryIndexAt(hi), prefixLen,
             prefixLen == 0 ? nullptr : prefix[prefixLen - 1]};
-        if (const auto found = segmentCache.find(key);
-            found != segmentCache.end()) {
-            return found->second;
+        if (const auto* found = segmentCache.find(key)) {
+            return *found;
         }
         Segment result = segmentImpl(prefixLen, lo, hi);
         segmentCache.emplace(key, result);
@@ -287,12 +284,13 @@ struct BorrowFlowProof {
             bool itemLive = true;
             switch (info->kind) {
             case CarrierContextKind::AltBranch: {
-                const auto groupIt = altGroups.find(info->group);
-                if (groupIt == altGroups.end()) {
+                const CarrierAltGroup* groupPtr =
+                    altGroups.find(info->group);
+                if (!groupPtr) {
                     result.mayUse = true;
                     return result;
                 }
-                const CarrierAltGroup& group = groupIt->second;
+                const CarrierAltGroup& group = *groupPtr;
                 itemEnd = group.endSequence;
                 itemLive = false;
                 for (size_t branch = 0; branch < group.branches.size();
@@ -430,10 +428,9 @@ struct BorrowFlowProof {
         prefixFailsClosed = false;
         if (!stmtContext.empty()) {
             const void* innermost = stmtContext.back();
-            if (const auto found =
-                    chainFailsClosed.find(innermost);
-                found != chainFailsClosed.end()) {
-                prefixFailsClosed = found->second;
+            if (const auto* found =
+                    chainFailsClosed.find(innermost)) {
+                prefixFailsClosed = *found;
             } else {
                 for (const void* id : stmtContext) {
                     const CarrierContextInfo* info =
@@ -487,9 +484,8 @@ struct BorrowFlowProof {
             static_cast<uint8_t>((live ? 1 : 0) |
                                  (stopLive ? 2 : 0) |
                                  (skipLive ? 4 : 0))};
-        if (const auto found = crossingCache.find(key);
-            found != crossingCache.end()) {
-            return found->second;
+        if (const auto* found = crossingCache.find(key)) {
+            return *found;
         }
         const bool result =
             solveUncached(contextLen, pos, live, stopLive, skipLive);
@@ -531,8 +527,9 @@ struct BorrowFlowProof {
         pos = info->endSequence;
         switch (info->kind) {
         case CarrierContextKind::AltBranch: {
-            const auto groupIt = altGroups.find(info->group);
-            if (groupIt == altGroups.end()) {
+            const CarrierAltGroup* group =
+                altGroups.find(info->group);
+            if (!group) {
                 return false;
             }
             // A statement inside the branch a literal
@@ -544,15 +541,15 @@ struct BorrowFlowProof {
             // pool.reset(); None } else { ... }` stays
             // legal exactly as definite assignment trusts
             // the same literal.
-            if (groupIt->second.literal.has_value()) {
+            if (group->literal.has_value()) {
                 const size_t liveBranch =
-                    *groupIt->second.literal ? 0u : 1u;
-                if (liveBranch < groupIt->second.branches.size() &&
-                    groupIt->second.branches[liveBranch] != child) {
+                    *group->literal ? 0u : 1u;
+                if (liveBranch < group->branches.size() &&
+                    group->branches[liveBranch] != child) {
                     return true;
                 }
             }
-            pos = groupIt->second.endSequence;
+            pos = group->endSequence;
             break;
         }
         case CarrierContextKind::TryFail:
@@ -617,15 +614,15 @@ namespace ownership_detail {
 bool carrierNoUseBeforeKill(
     const std::vector<CarrierLivenessEvent>& events,
     const std::vector<CarrierExitEvent>& exits,
-    const std::unordered_map<const void*, CarrierContextInfo>& contexts,
-    const std::unordered_map<const void*, CarrierAltGroup>& altGroups,
+    const FlatMemoMap<const void*, CarrierContextInfo>& contexts,
+    const FlatMemoMap<const void*, CarrierAltGroup>& altGroups,
     std::string_view bindingKey, size_t stmtSequence,
     const std::vector<const void*>& stmtContext,
     FlowCarrierCache& carrierCache,
-    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
-                       FlowSegmentKeyHash>& sharedSegmentCache,
+    FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
+                FlowSegmentKeyHash>& sharedSegmentCache,
     std::vector<const void*>& prefixScratch,
-    std::unordered_map<const void*, bool>& chainFailsClosed) {
+    FlatMemoMap<const void*, bool>& chainFailsClosed) {
     BorrowFlowProof proof(events, exits, contexts, altGroups,
                           bindingKey, carrierCache,
                           sharedSegmentCache, prefixScratch,

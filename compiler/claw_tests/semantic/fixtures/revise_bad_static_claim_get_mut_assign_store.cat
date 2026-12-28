@@ -1,0 +1,18 @@
+// Integrasi43 audit: assigning a claimer through a
+// Map get_mut payload stores it in the map element;
+// extraction beside a live handle is CAT0202, not
+// an `already taken` panic.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn main() -> Int32 {
+    var m: Map[Int32, fn() -> USize] = map { 1: || 9 as USize }
+    val k = 1
+    pick m.get_mut(ref k) {
+        Some(slot) { slot = || claim_len() }
+        None { println(9) }
+    }
+    var h = pool.take()
+    pick m.get(ref k) { Some(f) { println(f()) } None { println(9) } }
+    println(h.len())
+    return 0
+}

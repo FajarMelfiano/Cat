@@ -18,81 +18,360 @@ namespace {
 using Summary = FnClaimSummary;
 using DispatchTerm = FnClaimSummary::DispatchTerm;
 
-std::string typeKey(const ResolvedType& type) {
-    std::string key = type.describeQualified();
-    key += type.isGeneric ? "?" : "!";
-    key += "|" + type.viewKind;
-    return key;
+// Structural comparison of summaries, dependencies,
+// and dispatch terms. The previous form built a
+// canonical key string for every comparison --
+// ClaimDep::operator< alone built two recursive key
+// strings (the dependency's argument summaries
+// included) per std::set comparison, and a bound
+// dispatch fixpoint inserts dependencies whose
+// arguments nest dispatch summaries, so one small
+// closure-bound program built 437k dependency keys
+// and spent ~7x its i42 check time in key strings
+// and their allocations (the integrasi43 ASan fuzz
+// timeout). Comparing field by field answers the
+// same equivalence -- every field the key spelled,
+// in a fixed order, with the same depth cap the key
+// truncated at -- without materializing anything;
+// the set/map order it induces differs from key
+// string order only where a number's decimal
+// spelling sorted differently from its value, which
+// no consumer reads (dependencies live in sets
+// precisely so walk order cannot matter).
+int compareSummary(const Summary& left,
+                   const Summary& right, int depth);
+int compareDep(const Summary::ClaimDep& left,
+               const Summary::ClaimDep& right, int depth);
+int compareDispatch(const DispatchTerm& left,
+                    const DispatchTerm& right, int depth);
+
+template <typename T>
+int compareValue(const T& left, const T& right) {
+    if (left < right) {
+        return -1;
+    }
+    if (right < left) {
+        return 1;
+    }
+    return 0;
 }
 
-std::string summaryKey(const Summary& summary, int depth);
-std::string depKey(const Summary::ClaimDep& dep, int depth);
-
-std::string dispatchKey(const DispatchTerm& term, int depth) {
-    std::string key = term.path + "\x1f" + term.resultPath +
-        "\x1f" + std::to_string(term.depthDelta) + ":" +
-        std::to_string(term.onlyDepth) + (term.effect ? "E" : "V") +
-        "\x1f" +
-        term.contractIdentity + "\x1f" + term.contractName +
-        "\x1f" + term.methodName + "\x1f" +
-        typeKey(term.receiverType);
-    for (const ResolvedType& arg : term.contractArgs) {
-        key += "\x1e" + typeKey(arg);
+int compareTypeKey(const ResolvedType& left,
+                   const ResolvedType& right) {
+    // The fields typeKey spelled: the qualified
+    // spelling's inputs (nominal identity or name,
+    // scope when no view kind hides it, view kind,
+    // parameters), the generic flag, and the view
+    // kind again as its own field.
+    const std::string& leftName =
+        left.nominalIdentity.empty() ? left.name
+                                     : left.nominalIdentity;
+    const std::string& rightName =
+        right.nominalIdentity.empty()
+            ? right.name
+            : right.nominalIdentity;
+    if (const int order = compareValue(leftName, rightName)) {
+        return order;
     }
-    key += "\x1f";
-    for (const Summary& input : term.inputs) {
-        key += summaryKey(input, depth + 1) + "\x1e";
+    const std::string empty;
+    const std::string& leftScope =
+        left.viewKind.empty() ? left.scopeName : empty;
+    const std::string& rightScope =
+        right.viewKind.empty() ? right.scopeName : empty;
+    if (const int order = compareValue(leftScope, rightScope)) {
+        return order;
     }
-    if (term.callArgs.has_value()) {
-        key += "\x1f" "C";
-        for (const Summary& arg : *term.callArgs) {
-            key += summaryKey(arg, depth + 1) + "\x1e";
+    if (const int order =
+            compareValue(left.viewKind, right.viewKind)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.isGeneric, right.isGeneric)) {
+        return order;
+    }
+    if (const int order = compareValue(left.params.size(),
+                                       right.params.size())) {
+        return order;
+    }
+    for (size_t i = 0; i < left.params.size(); ++i) {
+        if (const int order =
+                compareTypeKey(left.params[i],
+                               right.params[i])) {
+            return order;
         }
     }
-    return key;
+    return 0;
 }
 
-std::string summaryKey(const Summary& summary, int depth) {
+int compareDispatch(const DispatchTerm& left,
+                    const DispatchTerm& right, int depth) {
+    if (const int order = compareValue(left.path, right.path)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.resultPath, right.resultPath)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.depthDelta, right.depthDelta)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.onlyDepth, right.onlyDepth)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.effect, right.effect)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.storeTarget, right.storeTarget)) {
+        return order;
+    }
+    if (const int order = compareValue(left.contractIdentity,
+                                       right.contractIdentity)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.contractName, right.contractName)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.methodName, right.methodName)) {
+        return order;
+    }
+    if (const int order = compareTypeKey(left.receiverType,
+                                         right.receiverType)) {
+        return order;
+    }
+    if (const int order = compareValue(left.contractArgs.size(),
+                                       right.contractArgs.size())) {
+        return order;
+    }
+    for (size_t i = 0; i < left.contractArgs.size(); ++i) {
+        if (const int order =
+                compareTypeKey(left.contractArgs[i],
+                               right.contractArgs[i])) {
+            return order;
+        }
+    }
+    if (const int order =
+            compareValue(left.inputs.size(), right.inputs.size())) {
+        return order;
+    }
+    for (size_t i = 0; i < left.inputs.size(); ++i) {
+        if (const int order = compareSummary(left.inputs[i],
+                                             right.inputs[i],
+                                             depth + 1)) {
+            return order;
+        }
+    }
+    if (const int order = compareValue(left.callArgs.has_value(),
+                                       right.callArgs.has_value())) {
+        return order;
+    }
+    if (left.callArgs.has_value()) {
+        if (const int order = compareValue(left.callArgs->size(),
+                                           right.callArgs->size())) {
+            return order;
+        }
+        for (size_t i = 0; i < left.callArgs->size(); ++i) {
+            if (const int order =
+                    compareSummary((*left.callArgs)[i],
+                                   (*right.callArgs)[i],
+                                   depth + 1)) {
+                return order;
+            }
+        }
+    }
+    return 0;
+}
+
+int compareDep(const Summary::ClaimDep& left,
+               const Summary::ClaimDep& right, int depth) {
+    if (const int order = compareValue(left.path, right.path)) {
+        return order;
+    }
+    if (const int order = compareValue(left.input, right.input)) {
+        return order;
+    }
+    if (const int order = compareValue(left.delta, right.delta)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.placeholderId, right.placeholderId)) {
+        return order;
+    }
+    if (const int order = compareValue(left.identityPlaceholder,
+                                       right.identityPlaceholder)) {
+        return order;
+    }
+    if (const int order =
+            compareValue(left.args.size(), right.args.size())) {
+        return order;
+    }
+    if (!left.args.empty() &&
+        &left.args.vec() == &right.args.vec()) {
+        // Copies of one dependency share its recorded
+        // arguments; walking them to confirm equality
+        // at every claim depth was the quadratic term
+        // under the set inserts.
+        return 0;
+    }
+    for (size_t i = 0; i < left.args.size(); ++i) {
+        if (const int order = compareSummary(left.args[i],
+                                             right.args[i],
+                                             depth + 1)) {
+            return order;
+        }
+    }
+    return 0;
+}
+
+// Lexicographic compare of two ordered maps whose
+// values compare with `compareMapped`.
+template <typename Map, typename CompareMapped>
+int compareOrderedMap(const Map& left, const Map& right,
+                      const CompareMapped& compareMapped) {
+    auto leftIt = left.begin();
+    auto rightIt = right.begin();
+    while (leftIt != left.end() && rightIt != right.end()) {
+        if (const int order =
+                compareValue(leftIt->first, rightIt->first)) {
+            return order;
+        }
+        if (const int order =
+                compareMapped(leftIt->second, rightIt->second)) {
+            return order;
+        }
+        ++leftIt;
+        ++rightIt;
+    }
+    return compareValue(left.size(), right.size());
+}
+
+int compareSummary(const Summary& left, const Summary& right,
+                   int depth) {
+    if (&left == &right) {
+        return 0;
+    }
     if (depth > 512) {
-        return "<deep>";
+        // The key truncated here ("<deep>"): summaries
+        // differing only below the cap compared equal,
+        // and the fixpoint's termination argument
+        // rests on that, so keep it.
+        return 0;
     }
-    std::string key = summary.unknown ? "U" : "K";
-    for (const auto& [path, byDepth] : summary.claims) {
-        for (const auto& [claimDepth, roots] : byDepth) {
-            key += "\x1f" + path + ":" +
-                std::to_string(claimDepth) + ":";
-            for (const std::string& root : roots) {
-                key += root + ",";
-            }
+    if (const int order =
+            compareValue(left.unknown, right.unknown)) {
+        return order;
+    }
+    const int claimsOrder = compareOrderedMap(
+        left.claims, right.claims,
+        [](const std::map<size_t, std::set<std::string>>& a,
+           const std::map<size_t, std::set<std::string>>& b) {
+            return compareOrderedMap(
+                a, b,
+                [](const std::set<std::string>& rootsA,
+                   const std::set<std::string>& rootsB) {
+                    auto itA = rootsA.begin();
+                    auto itB = rootsB.begin();
+                    while (itA != rootsA.end() &&
+                           itB != rootsB.end()) {
+                        if (const int order =
+                                compareValue(*itA, *itB)) {
+                            return order;
+                        }
+                        ++itA;
+                        ++itB;
+                    }
+                    return compareValue(rootsA.size(),
+                                        rootsB.size());
+                });
+        });
+    if (claimsOrder != 0) {
+        return claimsOrder;
+    }
+    const auto compareDeps = [depth](
+                                 const std::map<
+                                     std::string,
+                                     std::map<
+                                         size_t,
+                                         std::set<
+                                             Summary::ClaimDep>>>&
+                                     a,
+                                 const std::map<
+                                     std::string,
+                                     std::map<
+                                         size_t,
+                                         std::set<
+                                             Summary::ClaimDep>>>&
+                                     b) {
+        return compareOrderedMap(
+            a, b,
+            [depth](const std::map<
+                        size_t, std::set<Summary::ClaimDep>>& byA,
+                    const std::map<
+                        size_t, std::set<Summary::ClaimDep>>& byB) {
+                return compareOrderedMap(
+                    byA, byB,
+                    [depth](
+                        const std::set<Summary::ClaimDep>& depsA,
+                        const std::set<Summary::ClaimDep>& depsB) {
+                        auto itA = depsA.begin();
+                        auto itB = depsB.begin();
+                        while (itA != depsA.end() &&
+                               itB != depsB.end()) {
+                            if (const int order = compareDep(
+                                    *itA, *itB, depth)) {
+                                return order;
+                            }
+                            ++itA;
+                            ++itB;
+                        }
+                        return compareValue(depsA.size(),
+                                            depsB.size());
+                    });
+            });
+    };
+    if (const int order =
+            compareDeps(left.paramDeps, right.paramDeps)) {
+        return order;
+    }
+    if (const int order =
+            compareDeps(left.callDeps, right.callDeps)) {
+        return order;
+    }
+    // Dispatch terms are a multiset (the key sorted
+    // the term keys): compare the sorted sequences.
+    if (const int order = compareValue(left.dispatches.size(),
+                                       right.dispatches.size())) {
+        return order;
+    }
+    std::vector<const DispatchTerm*> leftTerms;
+    std::vector<const DispatchTerm*> rightTerms;
+    leftTerms.reserve(left.dispatches.size());
+    rightTerms.reserve(right.dispatches.size());
+    for (const DispatchTerm& term : left.dispatches) {
+        leftTerms.push_back(&term);
+    }
+    for (const DispatchTerm& term : right.dispatches) {
+        rightTerms.push_back(&term);
+    }
+    const auto byDispatch = [depth](const DispatchTerm* a,
+                                    const DispatchTerm* b) {
+        return compareDispatch(*a, *b, depth) < 0;
+    };
+    std::sort(leftTerms.begin(), leftTerms.end(), byDispatch);
+    std::sort(rightTerms.begin(), rightTerms.end(), byDispatch);
+    for (size_t i = 0; i < leftTerms.size(); ++i) {
+        if (const int order = compareDispatch(*leftTerms[i],
+                                              *rightTerms[i],
+                                              depth)) {
+            return order;
         }
     }
-    for (const auto& [path, byDepth] : summary.paramDeps) {
-        for (const auto& [claimDepth, deps] : byDepth) {
-            key += "\x1f@" + path + ":" +
-                std::to_string(claimDepth) + ":";
-            for (const auto& dep : deps) {
-                key += depKey(dep, depth) + ",";
-            }
-        }
-    }
-    for (const auto& [path, byDepth] : summary.callDeps) {
-        for (const auto& [claimDepth, deps] : byDepth) {
-            key += "\x1f#" + path + ":" +
-                std::to_string(claimDepth) + ":";
-            for (const auto& dep : deps) {
-                key += depKey(dep, depth) + ",";
-            }
-        }
-    }
-    std::vector<std::string> terms;
-    for (const DispatchTerm& term : summary.dispatches) {
-        terms.push_back(dispatchKey(term, depth));
-    }
-    std::sort(terms.begin(), terms.end());
-    for (const std::string& term : terms) {
-        key += "\x1f" "D" + term;
-    }
-    return key;
+    return 0;
 }
 
 bool pathHasPrefix(const std::string& path,
@@ -132,11 +411,10 @@ std::string suffixAfter(const std::string& path,
     return rest;
 }
 
-void addDispatch(Summary& target, DispatchTerm term) {
-    const std::string key = dispatchKey(term, 0);
+bool addDispatch(Summary& target, DispatchTerm term) {
     for (const DispatchTerm& existing : target.dispatches) {
-        if (dispatchKey(existing, 0) == key) {
-            return;
+        if (compareDispatch(existing, term, 0) == 0) {
+            return false;
         }
     }
     if (target.dispatches.size() >= 64) {
@@ -145,67 +423,90 @@ void addDispatch(Summary& target, DispatchTerm term) {
         // proven: poison instead of guessing.
         target.unknown = true;
         target.dispatches.clear();
-        return;
+        return true;
     }
     target.dispatches.push_back(std::move(term));
     std::sort(target.dispatches.begin(), target.dispatches.end(),
               [](const DispatchTerm& left,
                  const DispatchTerm& right) {
-                  return dispatchKey(left, 0) <
-                      dispatchKey(right, 0);
+                  return compareDispatch(left, right, 0) < 0;
               });
-}
-
-} // namespace
-
-namespace {
-
-std::string depKey(const Summary::ClaimDep& dep, int depth) {
-    std::string key = dep.path + "\x1f" +
-        std::to_string(dep.input) + "+" +
-        std::to_string(dep.delta) + "\x1f" +
-        dep.placeholderId +
-        (dep.identityPlaceholder ? "!" : "");
-    for (const Summary& arg : dep.args) {
-        key += "\x1e" + summaryKey(arg, depth + 1);
-    }
-    return key;
+    return true;
 }
 
 } // namespace
 
 bool FnClaimSummary::ClaimDep::operator<(
     const ClaimDep& other) const {
-    return depKey(*this, 0) < depKey(other, 0);
+    return compareDep(*this, other, 0) < 0;
 }
 
 bool FnClaimSummary::operator==(const FnClaimSummary& other) const {
-    return summaryKey(*this, 0) == summaryKey(other, 0);
+    return compareSummary(*this, other, 0) == 0;
 }
 
 namespace {
 
-std::string effectKeyString(const ClaimEffectSummary::Key& key) {
-    if (key.kind == ClaimEffectSummary::Key::Kind::Root) {
-        return "R\x1f" + key.root;
+// The effect key's old string form ordered Dispatch
+// ("D") before Param ("P") before Root ("R") and
+// spelled only the fields compared here -- the
+// recorded invocation arguments and the dispatch
+// live maximum were never part of it.
+int compareEffectKey(const ClaimEffectSummary::Key& left,
+                     const ClaimEffectSummary::Key& right) {
+    const auto kindRank = [](ClaimEffectSummary::Key::Kind kind) {
+        switch (kind) {
+            case ClaimEffectSummary::Key::Kind::Dispatch:
+                return 0;
+            case ClaimEffectSummary::Key::Kind::Param:
+                return 1;
+            case ClaimEffectSummary::Key::Kind::Root:
+                return 2;
+        }
+        return 3;
+    };
+    if (const int order =
+            compareValue(kindRank(left.kind),
+                         kindRank(right.kind))) {
+        return order;
     }
-    if (key.kind == ClaimEffectSummary::Key::Kind::Param) {
-        const auto& [path, input, delta] = key.dep;
-        return "P\x1f" + path + "\x1f" + std::to_string(input) +
-            "\x1f" + std::to_string(delta);
+    switch (left.kind) {
+        case ClaimEffectSummary::Key::Kind::Root:
+            return compareValue(left.root, right.root);
+        case ClaimEffectSummary::Key::Kind::Param: {
+            const auto& [leftPath, leftInput, leftDelta] =
+                left.dep;
+            const auto& [rightPath, rightInput, rightDelta] =
+                right.dep;
+            if (const int order =
+                    compareValue(leftPath, rightPath)) {
+                return order;
+            }
+            if (const int order =
+                    compareValue(leftInput, rightInput)) {
+                return order;
+            }
+            return compareValue(leftDelta, rightDelta);
+        }
+        case ClaimEffectSummary::Key::Kind::Dispatch:
+            if (const int order = compareDispatch(
+                    left.dispatch.term, right.dispatch.term, 0)) {
+                return order;
+            }
+            return compareValue(left.dispatch.depth,
+                                right.dispatch.depth);
     }
-    return "D\x1f" + dispatchKey(key.dispatch.term, 0) + "\x1f" +
-        std::to_string(key.dispatch.depth);
+    return 0;
 }
 
 } // namespace
 
 bool ClaimEffectSummary::Key::operator==(const Key& other) const {
-    return effectKeyString(*this) == effectKeyString(other);
+    return compareEffectKey(*this, other) == 0;
 }
 
 bool ClaimEffectSummary::Key::operator<(const Key& other) const {
-    return effectKeyString(*this) < effectKeyString(other);
+    return compareEffectKey(*this, other) < 0;
 }
 
 bool ClaimEffectSummary::operator==(
@@ -237,21 +538,43 @@ bool ClaimEffectSummary::operator==(
             }
         }
     }
-    std::vector<std::string> left;
-    std::vector<std::string> right;
+    // Dispatch effects as a multiset, as the sorted
+    // key strings compared them.
+    std::vector<const DispatchEffect*> left;
+    std::vector<const DispatchEffect*> right;
+    left.reserve(dispatches.size());
+    right.reserve(other.dispatches.size());
     for (const DispatchEffect& effect : dispatches) {
-        left.push_back(dispatchKey(effect.term, 0) + ":" +
-                       std::to_string(effect.depth) + ":" +
-                       std::to_string(effect.liveMax));
+        left.push_back(&effect);
     }
     for (const DispatchEffect& effect : other.dispatches) {
-        right.push_back(dispatchKey(effect.term, 0) + ":" +
-                        std::to_string(effect.depth) + ":" +
-                        std::to_string(effect.liveMax));
+        right.push_back(&effect);
     }
-    std::sort(left.begin(), left.end());
-    std::sort(right.begin(), right.end());
-    return left == right;
+    const auto compareEffect =
+        [](const DispatchEffect& a, const DispatchEffect& b) {
+            if (const int order =
+                    compareDispatch(a.term, b.term, 0)) {
+                return order;
+            }
+            if (const int order =
+                    compareValue(a.depth, b.depth)) {
+                return order;
+            }
+            return compareValue(a.liveMax, b.liveMax);
+        };
+    const auto byEffect = [&compareEffect](
+                              const DispatchEffect* a,
+                              const DispatchEffect* b) {
+        return compareEffect(*a, *b) < 0;
+    };
+    std::sort(left.begin(), left.end(), byEffect);
+    std::sort(right.begin(), right.end(), byEffect);
+    for (size_t i = 0; i < left.size(); ++i) {
+        if (compareEffect(*left[i], *right[i]) != 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 Summary unknownClaimSummary() {
@@ -260,29 +583,60 @@ Summary unknownClaimSummary() {
     return summary;
 }
 
-void unionClaimSummary(Summary& target, const Summary& source) {
+bool unionClaimSummary(Summary& target, const Summary& source) {
+    bool changed = source.unknown && !target.unknown;
     target.unknown = target.unknown || source.unknown;
     for (const auto& [path, byDepth] : source.claims) {
         for (const auto& [depth, roots] : byDepth) {
-            target.claims[path][depth].insert(
-                roots.begin(), roots.end());
+            const auto pathIt = target.claims.find(path);
+            if (pathIt == target.claims.end() ||
+                !pathIt->second.contains(depth)) {
+                changed = true;
+            }
+            std::set<std::string>& into =
+                target.claims[path][depth];
+            for (const std::string& root : roots) {
+                changed = into.insert(root).second || changed;
+            }
         }
     }
-    for (const auto& [path, byDepth] : source.paramDeps) {
-        for (const auto& [depth, deps] : byDepth) {
-            target.paramDeps[path][depth].insert(
-                deps.begin(), deps.end());
+    const auto unionDeps = [&changed](
+                               std::map<
+                                   std::string,
+                                   std::map<
+                                       size_t,
+                                       std::set<
+                                           Summary::ClaimDep>>>&
+                                   into,
+                               const std::map<
+                                   std::string,
+                                   std::map<
+                                       size_t,
+                                       std::set<
+                                           Summary::ClaimDep>>>&
+                                   from) {
+        for (const auto& [path, byDepth] : from) {
+            for (const auto& [depth, deps] : byDepth) {
+                const auto pathIt = into.find(path);
+                if (pathIt == into.end() ||
+                    !pathIt->second.contains(depth)) {
+                    changed = true;
+                }
+                std::set<Summary::ClaimDep>& target =
+                    into[path][depth];
+                for (const Summary::ClaimDep& dep : deps) {
+                    changed =
+                        target.insert(dep).second || changed;
+                }
+            }
         }
-    }
-    for (const auto& [path, byDepth] : source.callDeps) {
-        for (const auto& [depth, deps] : byDepth) {
-            target.callDeps[path][depth].insert(
-                deps.begin(), deps.end());
-        }
-    }
+    };
+    unionDeps(target.paramDeps, source.paramDeps);
+    unionDeps(target.callDeps, source.callDeps);
     for (const DispatchTerm& term : source.dispatches) {
-        addDispatch(target, term);
+        changed = addDispatch(target, term) || changed;
     }
+    return changed;
 }
 
 Summary prefixedClaimSummary(const Summary& source,
@@ -595,6 +949,13 @@ Summary applyClaimSummary(
     Summary result;
     result.unknown = callee.unknown;
     result.claims = callee.claims;
+    // Recorded invocation arguments substituted once
+    // per distinct argument list: a wildcard
+    // dependency re-derives them at every claim depth
+    // otherwise, and copies of the dependency share
+    // the list, so its address names it.
+    std::map<const std::vector<Summary>*, std::vector<Summary>>
+        invocationCache;
     // How the returned value claims through its own
     // call arguments does not depend on the maker's
     // inputs; it rides through unchanged.
@@ -653,10 +1014,21 @@ Summary applyClaimSummary(
                 // parameter seed) records them on its
                 // identity dependency.
                 std::vector<Summary> invocationArgs;
-                for (const Summary& arg : dep.args) {
-                    invocationArgs.push_back(
-                        applyClaimSummary(arg, inputs,
-                                          typeBindings));
+                if (!dep.args.empty()) {
+                    const auto cached =
+                        invocationCache.find(&dep.args.vec());
+                    if (cached != invocationCache.end()) {
+                        invocationArgs = cached->second;
+                    } else {
+                        for (const Summary& arg : dep.args) {
+                            invocationArgs.push_back(
+                                applyClaimSummary(
+                                    arg, inputs,
+                                    typeBindings));
+                        }
+                        invocationCache.emplace(
+                            &dep.args.vec(), invocationArgs);
+                    }
                 }
                 // Every subpath of the input value flows
                 // under the result path: an identity or
@@ -1109,10 +1481,20 @@ Summary substituteSeedDeps(const Summary& arg,
                     for (const auto& dep : deps) {
                         if (dep.placeholderId.empty()) {
                             Summary::ClaimDep kept = dep;
-                            for (Summary& nested : kept.args) {
-                                nested = substituteSeedDeps(
-                                    nested, inputs,
-                                    depth + 1);
+                            if (!kept.args.empty()) {
+                                std::vector<Summary>
+                                    substituted;
+                                substituted.reserve(
+                                    kept.args.size());
+                                for (const Summary& nested :
+                                     kept.args) {
+                                    substituted.push_back(
+                                        substituteSeedDeps(
+                                            nested, inputs,
+                                            depth + 1));
+                                }
+                                kept.args =
+                                    std::move(substituted);
                             }
                             target[path][depDepth].insert(
                                 std::move(kept));

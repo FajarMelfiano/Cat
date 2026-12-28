@@ -2214,10 +2214,16 @@ void OwnershipChecker::markPlainMakerTransfer(
     // binding: the value itself, tuple/Array/Vec
     // elements, shape fields, and the payload of a
     // `Some`/`Ok`/`Err`/choice-variant/`Anchor.new`
-    // constructor, recursively. A user call, a branch
-    // merge, a set/map literal (a duplicate or replaced
-    // entry drops), or any other shape is not a proven
-    // wrap and keeps the ordinary move conflict.
+    // constructor, recursively. A set/map literal is a
+    // proven wrap only when no entry can drop: a single
+    // entry, or every key/element a distinct literal
+    // (canonical decimal int, string, char, or bool),
+    // so no duplicate replaces or drops an entry that
+    // may own a sibling closure's environment. A user
+    // call, a branch merge, a set/map literal with
+    // possibly-duplicate keys, or any other shape is
+    // not a proven wrap and keeps the ordinary move
+    // conflict.
     std::vector<IdentExpr*> elements;
     bool provenWrap = true;
     const std::function<void(Expr*)> collect =
@@ -2240,8 +2246,80 @@ void OwnershipChecker::markPlainMakerTransfer(
             if (auto* array =
                     dynamic_cast<ArrayExpr*>(node)) {
                 if (array->isSet || array->isMap) {
-                    provenWrap = false;
-                    return;
+                    // The literal key/element identity, or
+                    // empty when the node is not a literal
+                    // whose equality is textual: canonical
+                    // decimal ints (optionally negated),
+                    // strings, chars, and bools. Other
+                    // spellings (hex, underscores, suffixes,
+                    // floats) stay unproven rather than
+                    // guessed equal or distinct.
+                    const auto literalKey =
+                        [](const Expr* key) -> std::string {
+                        if (const auto* boolean =
+                                dynamic_cast<const BoolExpr*>(
+                                    key)) {
+                            return boolean->value ? "b:1"
+                                                  : "b:0";
+                        }
+                        if (const auto* text =
+                                dynamic_cast<const StringExpr*>(
+                                    key)) {
+                            return "s:" + text->value;
+                        }
+                        if (const auto* ch =
+                                dynamic_cast<const CharExpr*>(
+                                    key)) {
+                            return "c:" +
+                                std::to_string(ch->value);
+                        }
+                        const IntExpr* integer =
+                            dynamic_cast<const IntExpr*>(key);
+                        std::string sign;
+                        if (const auto* unary =
+                                dynamic_cast<const UnaryExpr*>(
+                                    key);
+                            unary && unary->op == "-") {
+                            integer = dynamic_cast<
+                                const IntExpr*>(
+                                unary->operand.get());
+                            sign = "-";
+                        }
+                        if (!integer || integer->value.empty() ||
+                            !std::all_of(
+                                integer->value.begin(),
+                                integer->value.end(),
+                                [](char c) {
+                                    return c >= '0' &&
+                                           c <= '9';
+                                }) ||
+                            (integer->value.size() > 1 &&
+                             integer->value.front() == '0')) {
+                            return {};
+                        }
+                        return "i:" + sign + integer->value;
+                    };
+                    const size_t stride =
+                        array->isMap ? 2 : 1;
+                    if (array->elements.size() % stride != 0) {
+                        provenWrap = false;
+                        return;
+                    }
+                    if (array->elements.size() > stride) {
+                        std::set<std::string> seen;
+                        for (size_t i = 0;
+                             i < array->elements.size();
+                             i += stride) {
+                            const std::string key =
+                                literalKey(
+                                    array->elements[i].get());
+                            if (key.empty() ||
+                                !seen.insert(key).second) {
+                                provenWrap = false;
+                                return;
+                            }
+                        }
+                    }
                 }
                 for (auto& element : array->elements) {
                     collect(element.get());
@@ -2296,6 +2374,17 @@ void OwnershipChecker::markPlainMakerTransfer(
                 }
                 for (auto& arg : call->args) {
                     collect(arg.get());
+                }
+                return;
+            }
+            // A non-capturing closure literal beside the
+            // guarded element (`map { 1: m, 2: || true }`)
+            // owns no environment the guard tracks; a
+            // capturing one may hold the sibling itself.
+            if (const auto* closure =
+                    dynamic_cast<ClosureExpr*>(node)) {
+                if (!closure->captures.empty()) {
+                    provenWrap = false;
                 }
                 return;
             }
@@ -5105,8 +5194,9 @@ void OwnershipChecker::stampAggregateEnvGuard(
     }
 }
 
-std::vector<std::pair<std::string, std::string>>
-OwnershipChecker::successorUltimateRoots(
+std::vector<std::tuple<std::string, std::string,
+                       std::string>>
+OwnershipChecker::successorUltimatePlaces(
     const IdentExpr* rootIdent) const {
     if (!rootIdent) {
         return {};
@@ -5124,7 +5214,8 @@ OwnershipChecker::successorUltimateRoots(
             rootState.backendBindingKey.empty()) {
             return {};
         }
-        return {{rootState.backendBindingKey, rootIdent->name}};
+        return {{rootState.backendBindingKey, rootIdent->name,
+                 std::string{}}};
     }
     if (rootState.backendBindingKey.empty()) {
         return {};
@@ -5151,38 +5242,59 @@ OwnershipChecker::successorUltimateRoots(
     // poisons the whole successor: the caller may call
     // the stored closure after this frame changes the
     // source.
-    std::vector<std::pair<std::string, std::string>> roots;
+    std::vector<std::tuple<std::string, std::string,
+                           std::string>>
+        roots;
     std::unordered_set<std::string> visitedKeys;
-    std::vector<std::string> worklist{
-        rootState.backendBindingKey};
+    // Each work item carries the claim place path
+    // inside the carrier place, so an alias of an
+    // alias composes (`v` over `bag.fs`, then a store
+    // at `v[]` lands at `.fs[]` of `bag`).
+    std::vector<std::pair<std::string, std::string>>
+        worklist{{rootState.backendBindingKey, std::string{}}};
     bool poisoned = false;
     bool sawTarget = false;
     while (!worklist.empty() && !poisoned) {
-        const std::string carrierKey = worklist.back();
+        const auto [carrierKey, innerPath] = worklist.back();
         worklist.pop_back();
-        if (!visitedKeys.insert(carrierKey).second) {
+        if (!visitedKeys.insert(carrierKey + "\x1f" + innerPath)
+                 .second) {
             continue;
         }
         // The alias binding's own lexical token plus every
         // active token tagged with its key (branch joins
         // keep both branch tokens active).
-        std::vector<BorrowToken> candidates;
+        // The carrier binding's own lexical token names
+        // its ultimate place even when its kind is
+        // `ref`: a writable Span binding and a Map
+        // `get_mut` payload both carry a shared-kind
+        // token over the ultimate container (their
+        // writability is proven separately), and
+        // skipping it left the store guard/claim on
+        // the carrier binding that dies with its
+        // branch (integrasi43 audit). Active-token
+        // candidates stay `ref mut` only: shared
+        // capture-guard clones tagged with the carrier
+        // name captured owners, not the successor
+        // place.
+        std::vector<std::pair<BorrowToken, bool>> candidates;
         for (const auto& [name, state] : varStates) {
             (void)name;
             if (state.backendBindingKey == carrierKey &&
                 state.lexicalBorrow.has_value()) {
-                candidates.push_back(*state.lexicalBorrow);
+                candidates.emplace_back(*state.lexicalBorrow,
+                                        true);
             }
             for (const BorrowToken& active :
                  state.activeBorrows) {
                 if (active.carrierBindingKey == carrierKey &&
                     active.viewKind == "ref mut") {
-                    candidates.push_back(active);
+                    candidates.emplace_back(active, false);
                 }
             }
         }
-        for (const BorrowToken& token : candidates) {
-            if (token.viewKind != "ref mut") {
+        for (const auto& [token, lexical] : candidates) {
+            if (token.viewKind != "ref mut" && !lexical) {
                 continue;
             }
             if (token.rootBindingIdentity.rfind(
@@ -5210,10 +5322,17 @@ OwnershipChecker::successorUltimateRoots(
                 poisoned = true;
                 break;
             }
+            std::string placePath;
+            for (const std::string& segment :
+                 token.accessPath) {
+                placePath +=
+                    segment == "[]" ? "[]" : "." + segment;
+            }
+            placePath += innerPath;
             if (targetState->type->isView() ||
                 isBorrowCarrierType(targetState->type)) {
-                worklist.push_back(
-                    targetState->backendBindingKey);
+                worklist.emplace_back(
+                    targetState->backendBindingKey, placePath);
                 continue;
             }
             if (!typeContainsFnDeep(targetState->type) &&
@@ -5223,8 +5342,10 @@ OwnershipChecker::successorUltimateRoots(
                 // successor place.
                 continue;
             }
-            const std::pair<std::string, std::string> root{
-                targetState->backendBindingKey, targetName};
+            const std::tuple<std::string, std::string,
+                             std::string>
+                root{targetState->backendBindingKey, targetName,
+                     placePath};
             if (std::find(roots.begin(), roots.end(), root) ==
                 roots.end()) {
                 roots.push_back(root);
@@ -5233,6 +5354,23 @@ OwnershipChecker::successorUltimateRoots(
     }
     if (poisoned || !sawTarget) {
         return {};
+    }
+    return roots;
+}
+
+std::vector<std::pair<std::string, std::string>>
+OwnershipChecker::successorUltimateRoots(
+    const IdentExpr* rootIdent) const {
+    std::vector<std::pair<std::string, std::string>> roots;
+    for (const auto& [key, name, path] :
+         successorUltimatePlaces(rootIdent)) {
+        (void)path;
+        const std::pair<std::string, std::string> root{key,
+                                                       name};
+        if (std::find(roots.begin(), roots.end(), root) ==
+            roots.end()) {
+            roots.push_back(root);
+        }
     }
     return roots;
 }
@@ -5770,6 +5908,8 @@ void OwnershipChecker::adoptClosureValue(
                         stateIt->second.bindingIdentity;
                     token.borrowId = nextBorrowId++;
                     token.carrierBindingKey = carrierKey;
+                    token.selfGuard = true;
+                    hasSelfGuardTokens = true;
                     acquireBorrowToken(token, source);
                 }
             } else {

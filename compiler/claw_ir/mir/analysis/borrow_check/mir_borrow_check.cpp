@@ -3140,26 +3140,60 @@ MirBorrowCheckResult checkMirBorrows(
                                    : joinCaches[b];
             if (cache.valid &&
                 cache.candidates.size() == candidateCount) {
-                std::vector<size_t> changed;
+                // Changed slots on the stack in the
+                // common case (a predecessor grew by a
+                // carrier slot or two): a heap vector
+                // per join was allocation traffic
+                // proportional to worklist pops.
+                // Overflow spills to a vector with the
+                // same contents and order.
+                std::array<size_t, 16> stackChanged;
+                std::vector<size_t> heapChanged;
+                size_t changedCount = 0;
+                const auto changedSlots = [&]() {
+                    return heapChanged.empty()
+                               ? stackChanged.data()
+                               : heapChanged.data();
+                };
                 for (size_t i = 0; i < candidateCount; ++i) {
                     cache.candidates[i].diffSlots(
                         candidates[i],
                         [&](size_t slot,
                             const std::shared_ptr<
                                 const ProvState>*) {
-                            if (std::find(changed.begin(),
-                                          changed.end(),
-                                          slot) ==
-                                changed.end()) {
-                                changed.push_back(slot);
+                            const size_t* slots =
+                                changedSlots();
+                            if (std::find(slots,
+                                          slots +
+                                              changedCount,
+                                          slot) !=
+                                slots + changedCount) {
+                                return;
                             }
+                            if (!heapChanged.empty()) {
+                                heapChanged.push_back(slot);
+                            } else if (changedCount <
+                                       stackChanged.size()) {
+                                stackChanged[changedCount] =
+                                    slot;
+                            } else {
+                                heapChanged.assign(
+                                    stackChanged.begin(),
+                                    stackChanged.end());
+                                heapChanged.push_back(slot);
+                            }
+                            ++changedCount;
                         });
                 }
-                if (changed.empty()) {
+                if (changedCount == 0) {
                     return cache.joined;
                 }
                 ProvStateMap result = cache.joined;
-                for (const size_t slot : changed) {
+                for (size_t changedIndex = 0;
+                     changedIndex < changedCount;
+                     ++changedIndex) {
+                    const size_t slot =
+                        changedSlots()[changedIndex];
                     std::shared_ptr<const ProvState> value;
                     bool have = false;
                     const auto foldCandidate =

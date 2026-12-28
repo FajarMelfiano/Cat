@@ -1,0 +1,19 @@
+// Integrasi43 audit: the same dispatch-created
+// claimer forwarded through a concrete helper.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+shape Holder { fs: Vec[fn() -> USize] }
+contract Armer { fn arm(self: ref mut) }
+implements Holder with Armer {
+    fn arm(self: ref mut) { self.fs.push(|| claim_len()) }
+}
+fn run_arm[T](v: ref mut T) with T: Armer { v.arm() }
+fn helper(holder: ref mut Holder) { run_arm(holder) }
+fn main() -> Int32 {
+    var holder = Holder { fs: vec[] }
+    helper(ref mut holder)
+    var h = pool.take()
+    println(holder.fs[0]())
+    println(h.len())
+    return 0
+}

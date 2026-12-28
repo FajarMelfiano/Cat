@@ -296,12 +296,39 @@ private:
         std::string methodName;
         std::optional<ResolvedType> receiverType;
         std::vector<ResolvedType> contractArgs;
+        // Type arguments of a generic callee at this
+        // call (`run_arm[Holder](h)` inside a concrete
+        // helper, `run_arm[T](v)` inside a generic
+        // one): composing the forward must
+        // re-evaluate the callee's equation at these
+        // bindings, or a dispatch inside the callee
+        // stays unresolved and the wrapper's effect
+        // is unproven, which ownership adoption then
+        // cannot guard as a self-store (integrasi43
+        // audit).
+        std::vector<ResolvedType> calleeTypeArgs;
+        // Place of the target input inside its root
+        // binding (`ref mut h.fs` forwards at path
+        // `fs`), when the root is a plain owned/parameter
+        // binding and the descent is member/index only.
+        // Nullopt when the root is an alias/carrier whose
+        // ultimate place this summary cannot name: the
+        // composed store place stays unknown.
+        std::optional<std::vector<std::string>>
+            targetPlacePath;
     };
     struct StoreEffectEquation {
         ViewSourceExpr sources;
         std::vector<std::string> sourceLocalKeys;
         std::vector<StoreForward> forwards;
         const AstNode* node = nullptr;
+        // Direct-store slots inside the target parameter
+        // (see StoreEffect::placePaths). Nullopt once any
+        // direct store could not name its slot; an empty
+        // set means no direct store recorded yet, so the
+        // place is decided by the forwards alone.
+        std::optional<std::set<std::vector<std::string>>>
+            placePaths = std::set<std::vector<std::string>>{};
     };
     std::map<size_t, StoreEffectEquation>
         currentStoreEffectEquations;
@@ -313,6 +340,13 @@ private:
     std::unordered_map<std::string,
                        std::vector<StoreForward>>
         currentLocalStoreForwards;
+    // Direct-store slots inside each local container,
+    // keyed by binding key (nullopt = a store could not
+    // name its slot).
+    std::unordered_map<
+        std::string,
+        std::optional<std::set<std::vector<std::string>>>>
+        currentLocalStorePlacePaths;
     std::vector<std::string> currentReturnedLocalKeys;
     struct StoreEffectRecord {
         std::map<size_t, StoreEffectEquation> effects;
@@ -324,6 +358,10 @@ private:
         std::unordered_map<std::string,
                            std::vector<StoreForward>>
             localForwards;
+        std::unordered_map<
+            std::string,
+            std::optional<std::set<std::vector<std::string>>>>
+            localPlacePaths;
         std::vector<std::string> returnedLocalKeys;
     };
     std::unordered_map<std::string, StoreEffectRecord>

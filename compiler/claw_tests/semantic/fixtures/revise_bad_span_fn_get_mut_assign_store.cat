@@ -1,0 +1,19 @@
+// Integrasi43 audit: assigning a provenance
+// closure through a Map get_mut payload guards its
+// captured owner until the container's last call.
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn main() -> Int32 {
+    var m: Map[Int32, fn() -> Int32] = map { 1: || 9 }
+    var a = vec[7]
+    val k = 1
+    pick m.get_mut(ref k) {
+        Some(slot) { slot = make(ref a) }
+        None { println(9) }
+    }
+    scan i over 0..64 { a.push(100 + i) }
+    pick m.get(ref k) { Some(f) { println(f()) } None { println(9) } }
+    return 0
+}

@@ -1,0 +1,160 @@
+// Integrasi43 false-reject: resetting a method's own
+// Arena[fn]/Pool[fn] field (direct, alias, holder
+// parameter) drops stored closures without calling
+// them, a bound dispatch forwarded through a second
+// generic layer resolves the admitted non-storing
+// implementation, a self-store guard releases at the
+// stored closure's last call so the sibling may grow
+// afterwards (a later header read of the slot
+// container included), a guarded sibling wraps into
+// a Map literal with proven-distinct keys, and a
+// 70-deep claiming closure invoked only partially
+// beside a live handle does not claim yet. Exact
+// debug and release; the dangerous pairs stay
+// CAT0202 (bad fixtures).
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+
+fn claim_len() -> USize {
+    var h = pool.take()
+    return h.len()
+}
+
+fn sink[T](_: T) -> USize {
+    return 1
+}
+
+shape ArenaHolder {
+    a: Arena[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+shape PoolHolder {
+    p: Pool[fn() -> Int32, 4]
+    xs: Vec[Int32]
+}
+
+implements ArenaHolder {
+    fn clear(self: ref mut) -> Int32 {
+        self.a.reset()
+        return self.xs[0]
+    }
+    fn clear_alias(self: ref mut) -> Int32 {
+        val a = ref mut self.a
+        a.reset()
+        return self.xs[0]
+    }
+}
+
+implements PoolHolder {
+    fn clear(self: ref mut) -> Int32 {
+        self.p.reset()
+        return self.xs[0]
+    }
+}
+
+fn clear_param(h: ref mut ArenaHolder) -> Int32 {
+    h.a.reset()
+    return h.xs[0]
+}
+
+contract Sink {
+    fn put(self: ref mut, f: fn() -> Int32) -> Int32
+}
+
+shape Caller {
+    n: Int32
+}
+
+implements Caller with Sink {
+    fn put(self: ref mut, f: fn() -> Int32) -> Int32 {
+        self.n = self.n + 1
+        return f()
+    }
+}
+
+fn go[T](t: ref mut T, f: fn() -> Int32) -> Int32
+    with T: Sink {
+    return t.put(f)
+}
+
+fn go2[T](t: ref mut T, f: fn() -> Int32) -> Int32
+    with T: Sink {
+    return go(ref mut t, f)
+}
+
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+
+implements Holder {
+    fn arm(self: ref mut) {
+        self.fs.push(make(ref self.xs))
+    }
+}
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+fn map_wrap(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var makers: Map[Int32, fn() -> fn() -> Bool] =
+        map { 1: m, 2: || (|| true) }
+    println(makers.len())
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var h = ArenaHolder {
+        a: Arena[fn() -> Int32].new(), xs: vec[7] }
+    val _ = h.a.alloc(|| 1)
+    println(h.clear())
+    val id2 = h.a.alloc(|| 2)
+    pick h.a.try_get(id2) {
+        Ok(g) { println(g()) }
+        Fail(_) { println(0) }
+    }
+    println(h.clear_alias())
+    println(clear_param(ref mut h))
+    var ph = PoolHolder {
+        p: Pool[fn() -> Int32, 4].new(), xs: vec[9] }
+    val _ = ph.p.alloc(|| 3)
+    println(ph.clear())
+
+    var xs = vec[7]
+    val s = xs.span()
+    val f = move || s[0]
+    var c = Caller { n: 0 }
+    println(go2(ref mut c, f))
+    xs.push(8)
+    println(c.n)
+    println(xs[1])
+
+    var holder = Holder { fs: vec[], xs: vec[7] }
+    holder.arm()
+    println(holder.fs[0]())
+    scan i over 0..64 {
+        holder.xs.push(100 + i)
+    }
+    println(holder.fs.len())
+    println(holder.xs[0])
+    println(holder.xs.len())
+
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val shown = m()
+    println(map_wrap((m, shown)))
+
+    val deep = || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || || claim_len()
+    var handle = pool.take()
+    println(sink(deep()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()()) + handle.len())
+    return 0
+}

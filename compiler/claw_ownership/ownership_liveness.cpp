@@ -124,10 +124,10 @@ struct LastUseWalker {
     std::unordered_set<std::string>& loopConditionUseNames;
     std::unordered_map<std::string, std::vector<CarrierLivenessEvent>>& eventsByName;
     std::vector<CarrierExitEvent>& exits;
-    std::unordered_map<const void*, CarrierContextInfo>& contexts;
-    std::unordered_map<const void*, CarrierAltGroup>& altGroups;
-    std::unordered_map<const Stmt*, size_t>& stmtSequence;
-    std::unordered_map<const Stmt*, CarrierContextChain>& stmtContext;
+    FlatMemoMap<const void*, CarrierContextInfo>& contexts;
+    FlatMemoMap<const void*, CarrierAltGroup>& altGroups;
+    FlatMemoMap<const Stmt*, size_t>& stmtSequence;
+    FlatMemoMap<const Stmt*, CarrierContextChain>& stmtContext;
     const SemanticAnalyzer* semantic = nullptr;
     // Local declarations whose plain-Span return is
     // proven writable from their body (ownership
@@ -144,8 +144,46 @@ struct LastUseWalker {
     // use may store, return, or capture the closure, so its
     // capture borrow stays lexical.
     bool identUseAllowed = false;
+    // Set while walking the receiver of a builtin
+    // header read (`len`/`is_empty`/`capacity`).
+    bool metadataUse = false;
     bool callArgUseAllowed = false;
     bool inLoopCondition = false;
+    // Projection segments of the place currently being
+    // descended (`h.fs[0]` pushes `[]` then `fs`), so a
+    // use event records its path inside the root binding
+    // for the self-guard release. Scoped to place
+    // descent: cleared for index subexpressions, call
+    // callees that are method names, and closure bodies.
+    std::vector<std::string> projectionStack;
+    template <typename Body>
+    void withProjection(const std::string& segment,
+                        Body&& body) {
+        projectionStack.push_back(segment);
+        body();
+        projectionStack.pop_back();
+    }
+    template <typename Body>
+    void withClearedProjection(Body&& body) {
+        std::vector<std::string> saved;
+        saved.swap(projectionStack);
+        body();
+        projectionStack.swap(saved);
+    }
+    // Walk a place object: only a place-shaped object
+    // continues the projection; anything else (a call
+    // temporary) is walked with a cleared stack so its
+    // inner uses record their own paths.
+    void exprPlaceObject(const Expr* node) {
+        if (dynamic_cast<const IdentExpr*>(node) ||
+            dynamic_cast<const MemberExpr*>(node) ||
+            dynamic_cast<const IndexExpr*>(node) ||
+            dynamic_cast<const BorrowExpr*>(node)) {
+            expr(node);
+        } else {
+            withClearedProjection([&] { expr(node); });
+        }
+    }
     // Captures of the closure bodies currently being walked,
     // innermost last: (name, isMove). Sema's capture list is
     // authoritative: an identifier inside a closure body that
@@ -292,9 +330,16 @@ struct LastUseWalker {
             spanBefore(existing->second, ident->span)) {
             lastUseByName[ident->name] = ident->span;
         }
-        eventsByName[ident->name].push_back(CarrierLivenessEvent{
-            nextSequence++, CarrierEventKind::Use,
-            ident->backendBindingKey, context});
+        CarrierLivenessEvent event;
+        event.sequence = nextSequence++;
+        event.kind = CarrierEventKind::Use;
+        event.bindingKey = ident->backendBindingKey;
+        event.context = context;
+        event.usePath.assign(projectionStack.rbegin(),
+                             projectionStack.rend());
+        event.metadataOnly = metadataUse;
+        eventsByName[ident->name].push_back(
+            std::move(event));
     }
 
     void noteKill(const std::string& name, const std::string& bindingKey) {
@@ -544,16 +589,21 @@ struct LastUseWalker {
             identUseAllowed = saved;
         } else if (const auto* member =
                        dynamic_cast<const MemberExpr*>(node)) {
-            exprRootAllowed(member->object.get());
+            withProjection(member->member, [&] {
+                exprRootAllowed(member->object.get());
+            });
         } else if (const auto* index =
                        dynamic_cast<const IndexExpr*>(node)) {
-            exprRootAllowed(index->object.get());
-            expr(index->index.get());
+            withProjection("[]", [&] {
+                exprRootAllowed(index->object.get());
+            });
+            withClearedProjection(
+                [&] { expr(index->index.get()); });
         } else if (const auto* borrow =
                        dynamic_cast<const BorrowExpr*>(node)) {
             exprRootAllowed(borrow->target.get());
         } else {
-            expr(node);
+            withClearedProjection([&] { expr(node); });
         }
     }
 
@@ -1581,10 +1631,28 @@ struct LastUseWalker {
                     call->callee.get());
                 if (!methodSignature->function.externalInfo
                          .has_value()) {
+                    const bool metadata =
+                        methodSignature->isBuiltin &&
+                        call->args.empty() &&
+                        (member->member == "len" ||
+                         member->member == "is_empty" ||
+                         member->member == "capacity");
+                    const bool savedMetadata = metadataUse;
+                    metadataUse = metadata;
                     placeRootAllowed(member->object.get());
+                    metadataUse = savedMetadata;
                 } else {
                     expr(member->object.get());
                 }
+            } else if (const auto* member =
+                           dynamic_cast<const MemberExpr*>(
+                               call->callee.get())) {
+                // A callee member here is a method name,
+                // not a field projection: the receiver is
+                // a whole-root use for path purposes.
+                withClearedProjection([&] {
+                    exprPlaceObject(member->object.get());
+                });
             } else {
                 expr(call->callee.get());
             }
@@ -1737,13 +1805,18 @@ struct LastUseWalker {
                 !containsFnDeep(*fieldType)) {
                 exprRootAllowed(member);
             } else {
-                expr(member->object.get());
+                withProjection(member->member, [&] {
+                    exprPlaceObject(member->object.get());
+                });
             }
         } else if (const auto* index = dynamic_cast<const IndexExpr*>(node)) {
-            expr(index->object.get());
-            expr(index->index.get());
+            withProjection("[]", [&] {
+                exprPlaceObject(index->object.get());
+            });
+            withClearedProjection(
+                [&] { expr(index->index.get()); });
         } else if (const auto* borrow = dynamic_cast<const BorrowExpr*>(node)) {
-            expr(borrow->target.get());
+            exprPlaceObject(borrow->target.get());
         } else if (const auto* closure = dynamic_cast<const ClosureExpr*>(node)) {
             // Sema's capture list is authoritative; only a
             // borrow capture marks the carrier
@@ -1770,8 +1843,10 @@ struct LastUseWalker {
             }
             withUnknownAliases(paramNames, [&] {
                 inContext(closure, info, [&] {
-                    expr(closure->bodyExpr.get());
-                    block(closure->bodyBlock.get());
+                    withClearedProjection([&] {
+                        expr(closure->bodyExpr.get());
+                        block(closure->bodyBlock.get());
+                    });
                 });
             });
             inClosure = outer;
@@ -2039,6 +2114,7 @@ void OwnershipChecker::collectLastUses(const BlockStmt* body) {
     flowSharedSegmentCache.clear();
     flowChainFailsClosed.clear();
     releasedLexicalGuards.clear();
+    hasSelfGuardTokens = false;
     LastUseWalker walker{lastUseByName, closureMentionedNames,
                          escapingUseNames, loopConditionUseNames,
                          carrierEventsByName, carrierExits, carrierContexts,
@@ -2079,10 +2155,122 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
     if (!stmt || !stmt->span.isValid()) {
         return;
     }
-    const auto stmtSeq = stmtSequence.find(stmt);
-    const auto stmtCtx = stmtContext.find(stmt);
-    const bool haveStmtPos = stmtSeq != stmtSequence.end() &&
-                             stmtCtx != stmtContext.end();
+    const size_t* stmtSeq = stmtSequence.find(stmt);
+    const CarrierContextChain* stmtCtx =
+        stmtContext.find(stmt);
+    const bool haveStmtPos = stmtSeq != nullptr &&
+                             stmtCtx != nullptr;
+
+    // Phase 0: self-store guards with a named slot
+    // (`h.arm()` stored into `h.fs[]`, guarding `h.xs`)
+    // release once no later use touches that slot or
+    // the whole root, even while a disjoint sibling is
+    // still used: after the stored closure's last call,
+    // pushing the sibling cannot stale a buffer nothing
+    // reads again (call-then-push). The proof is the
+    // carrier flow proof over the root's events filtered
+    // to whole-root and slot-overlapping uses plus
+    // kills of the exact binding, so a later call,
+    // extraction, alias derivation, whole-root hand-off,
+    // or a loop back edge to any of those keeps the
+    // guard. A clone on an alias/extraction carrier is
+    // not released here (its carrier is not the root
+    // binding; it keeps its own liveness and still
+    // conflicts), and a closure-mentioned root never
+    // releases early: a captured root may be read when
+    // the closure runs, after any later statement.
+    if (haveStmtPos && hasSelfGuardTokens) {
+        const auto pathsOverlap =
+            [](const std::vector<std::string>& left,
+               const std::vector<std::string>& right) {
+                const size_t common =
+                    std::min(left.size(), right.size());
+                for (size_t i = 0; i < common; ++i) {
+                    if (left[i] != right[i]) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+        for (auto& [name, state] : varStates) {
+            if (state.backendBindingKey.empty()) {
+                continue;
+            }
+            const auto infoIt = carrierNameInfo.find(name);
+            if (infoIt != carrierNameInfo.end() &&
+                infoIt->second.closureMentioned) {
+                continue;
+            }
+            const auto eventsIt =
+                carrierEventsByName.find(name);
+            if (eventsIt == carrierEventsByName.end()) {
+                continue;
+            }
+            std::vector<size_t> deadIds;
+            for (const BorrowToken& token :
+                 state.activeBorrows) {
+                if (!token.selfGuard ||
+                    !token.carrierAccessPath.has_value() ||
+                    token.carrierBindingKey !=
+                        state.backendBindingKey.str()) {
+                    continue;
+                }
+                std::vector<CarrierLivenessEvent> filtered;
+                for (const CarrierLivenessEvent& event :
+                     eventsIt->second) {
+                    if (event.bindingKey !=
+                        state.backendBindingKey.str()) {
+                        continue;
+                    }
+                    if (event.metadataOnly &&
+                        event.usePath.size() <
+                            token.carrierAccessPath->size() &&
+                        pathsOverlap(
+                            event.usePath,
+                            *token.carrierAccessPath)) {
+                        continue;
+                    }
+                    if (event.kind ==
+                            CarrierEventKind::Kill ||
+                        event.usePath.empty() ||
+                        pathsOverlap(
+                            event.usePath,
+                            *token.carrierAccessPath)) {
+                        filtered.push_back(event);
+                    }
+                }
+                std::string cacheKey =
+                    state.backendBindingKey.str() +
+                    "|selfguard|";
+                for (const std::string& segment :
+                     *token.carrierAccessPath) {
+                    cacheKey += segment;
+                    cacheKey += '/';
+                }
+                if (ownership_detail::carrierNoUseBeforeKill(
+                        filtered, carrierExits,
+                        carrierContexts, carrierAltGroups,
+                        state.backendBindingKey.str(),
+                        *stmtSeq, **stmtCtx,
+                        flowSegmentCache[cacheKey],
+                        flowSharedSegmentCache,
+                        flowPrefixScratch,
+                        flowChainFailsClosed)) {
+                    deadIds.push_back(token.borrowId);
+                }
+            }
+            if (!deadIds.empty()) {
+                state.activeBorrows.eraseIf(
+                    [&](const BorrowToken& token) {
+                        return std::find(
+                                   deadIds.begin(),
+                                   deadIds.end(),
+                                   token.borrowId) !=
+                               deadIds.end();
+                    });
+            }
+        }
+    }
 
     // Phase 1: decide which carriers are dead at this
     // statement (textual last use, cached proof, or a
@@ -2181,7 +2369,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
         // the flow proof, which sees the deferred use.
         const bool useEventAfterStmt =
             haveStmtPos && info && info->hasUseEvent &&
-            info->lastUseSequence > stmtSeq->second;
+            info->lastUseSequence > *stmtSeq;
         const bool textualDead =
             !outerCarrierInLoop && !useEventAfterStmt &&
             (!info || !info->hasLastUse ||
@@ -2214,18 +2402,18 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
             const bool proofCacheHit =
                 state.proofValid &&
                 state.proofGeneration == walkerGeneration &&
-                stmtSeq->second < state.proofValidUntil &&
+                *stmtSeq < state.proofValidUntil &&
                 ((state.proofContextSize ==
-                      stmtCtx->second->size() &&
+                      (*stmtCtx)->size() &&
                   state.proofInnermost ==
-                      (stmtCtx->second->empty()
+                      ((*stmtCtx)->empty()
                            ? nullptr
-                           : stmtCtx->second->back())) ||
+                           : (*stmtCtx)->back())) ||
                  (state.proofResult &&
                   state.proofContextSize <=
-                      stmtCtx->second->size() &&
+                      (*stmtCtx)->size() &&
                   (state.proofContextSize == 0 ||
-                   (*stmtCtx->second)
+                   (**stmtCtx)
                            [state.proofContextSize - 1] ==
                        state.proofInnermost)));
             if (proofCacheHit) {
@@ -2244,7 +2432,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                         events->second, carrierExits,
                         carrierContexts, carrierAltGroups,
                         state.backendBindingKey.str(),
-                        stmtSeq->second, *stmtCtx->second,
+                        *stmtSeq, **stmtCtx,
                         flowSegmentCache
                             [state.backendBindingKey.str()],
                         flowSharedSegmentCache,
@@ -2258,7 +2446,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                     std::numeric_limits<size_t>::max();
                 for (const CarrierLivenessEvent& event :
                      events->second) {
-                    if (event.sequence <= stmtSeq->second) {
+                    if (event.sequence <= *stmtSeq) {
                         continue;
                     }
                     if (!noUseBeforeKill ||
@@ -2272,7 +2460,7 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                 }
                 for (const CarrierExitEvent& exit :
                      carrierExits) {
-                    if (exit.sequence > stmtSeq->second) {
+                    if (exit.sequence > *stmtSeq) {
                         validUntil =
                             std::min(validUntil, exit.sequence);
                         break;
@@ -2281,11 +2469,11 @@ void OwnershipChecker::releaseDeadLexicalBorrows(const Stmt* stmt) {
                 state.proofValid = true;
                 state.proofResult = noUseBeforeKill;
                 state.proofInnermost =
-                    stmtCtx->second->empty()
+                    (*stmtCtx)->empty()
                         ? nullptr
-                        : stmtCtx->second->back();
+                        : (*stmtCtx)->back();
                 state.proofContextSize =
-                    stmtCtx->second->size();
+                    (*stmtCtx)->size();
                 state.proofValidUntil = validUntil;
                 state.proofGeneration = walkerGeneration;
                 dead = noUseBeforeKill;

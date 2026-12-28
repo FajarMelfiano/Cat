@@ -1,0 +1,23 @@
+// Integrasi43 audit: a contract implementation
+// creating a claimer and storing it through a
+// `ref mut Span[T]` parameter (the ratified Span
+// contract form) claims beside a live handle.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+contract Storer { fn put(self: ref mut, v: ref mut Span[fn() -> USize]) }
+shape Dummy { n: Int32 }
+implements Dummy with Storer {
+    fn put(self: ref mut, v: ref mut Span[fn() -> USize]) { v[0] = || claim_len() }
+}
+fn go[T](t: ref mut T, v: ref mut Span[fn() -> USize]) with T: Storer { t.put(v) }
+fn main() -> Int32 {
+    var d = Dummy { n: 1 }
+    println(d.n)
+    var fs = vec[|| 9 as USize]
+    var v = fs.span()
+    go(ref mut d, ref mut v)
+    var h = pool.take()
+    println(fs[0]())
+    println(h.len())
+    return 0
+}

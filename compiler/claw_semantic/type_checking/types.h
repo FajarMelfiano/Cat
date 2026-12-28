@@ -408,6 +408,77 @@ std::optional<std::set<size_t>> evaluateViewSources(
 // resolves the one admitted implementation at the
 // instantiation instead of guessing a root.
 struct FnClaimSummary {
+    // A dependency's recorded invocation arguments,
+    // shared copy-on-write: dependencies are copied
+    // into a set per claim depth (a wildcard
+    // dependency materializes at every depth up to
+    // the saturation cap), per fixpoint pass, and per
+    // union, and a plain vector deep-copied every
+    // argument summary -- maps, sets, and nested
+    // dependencies included -- on each copy. The
+    // arguments are only ever replaced whole or
+    // appended to before the dependency is published,
+    // so sharing with detach-on-append is exact.
+    class SharedClaimArgs {
+        std::shared_ptr<const std::vector<FnClaimSummary>>
+            args_;
+
+    public:
+        SharedClaimArgs() = default;
+        SharedClaimArgs(
+            const std::vector<FnClaimSummary>& args)
+            : args_(args.empty()
+                        ? nullptr
+                        : std::make_shared<
+                              const std::vector<
+                                  FnClaimSummary>>(args)) {}
+        SharedClaimArgs(std::vector<FnClaimSummary>&& args)
+            : args_(args.empty()
+                        ? nullptr
+                        : std::make_shared<
+                              const std::vector<
+                                  FnClaimSummary>>(
+                              std::move(args))) {}
+        SharedClaimArgs& operator=(
+            const std::vector<FnClaimSummary>& args) {
+            *this = SharedClaimArgs(args);
+            return *this;
+        }
+        SharedClaimArgs& operator=(
+            std::vector<FnClaimSummary>&& args) {
+            *this = SharedClaimArgs(std::move(args));
+            return *this;
+        }
+        bool empty() const { return !args_ || args_->empty(); }
+        size_t size() const { return args_ ? args_->size() : 0; }
+        const FnClaimSummary& operator[](size_t index) const {
+            return (*args_)[index];
+        }
+        auto begin() const {
+            static const std::vector<FnClaimSummary> none;
+            return args_ ? args_->begin() : none.begin();
+        }
+        auto end() const {
+            static const std::vector<FnClaimSummary> none;
+            return args_ ? args_->end() : none.end();
+        }
+        void push_back(const FnClaimSummary& arg) {
+            std::vector<FnClaimSummary> next =
+                args_ ? *args_
+                      : std::vector<FnClaimSummary>{};
+            next.push_back(arg);
+            *this = SharedClaimArgs(std::move(next));
+        }
+        // The plain vector, for the places that store
+        // the arguments in their own container.
+        const std::vector<FnClaimSummary>& vec() const {
+            static const std::vector<FnClaimSummary> none;
+            return args_ ? *args_ : none;
+        }
+        operator const std::vector<FnClaimSummary>&() const {
+            return vec();
+        }
+    };
     struct DispatchTerm {
         std::string path;
         std::string resultPath;
@@ -422,6 +493,18 @@ struct FnClaimSummary {
         // nested summary: a dispatch returning a view
         // that claims through the implementation.
         bool effect = false;
+        // When >= 0, this term names what the dispatch
+        // may have stored into that input place (the
+        // receiver counting as input 0), not the
+        // returned value: the implementation's store
+        // summary for that place, read at `resultPath`
+        // inside it. An implementation that creates a
+        // claimer itself and stores it into its
+        // receiver (`arm` pushing `|| claim()`) names
+        // no argument summary, so unioning argument
+        // summaries into the receiver lost the claim
+        // entirely (integrasi43 audit).
+        int storeTarget = -1;
         std::string contractName;
         std::string contractIdentity;
         std::string methodName;
@@ -463,7 +546,7 @@ struct FnClaimSummary {
         std::string path;
         size_t input = 0;
         int delta = 0;
-        std::vector<FnClaimSummary> args;
+        SharedClaimArgs args;
         std::string placeholderId;
         // True only for the seed identity dependency
         // itself, before any invocation is recorded on
@@ -641,12 +724,24 @@ struct ClaimEffectSummary {
 // at the cap, so a full invocation beside a live
 // handle still rejects. Saturation is conservative
 // only for a partial invocation that stops exactly
-// at the cap while the claim sits deeper; the cap
-// is far past ordinary nesting so that shape stays
-// exact for realistic programs.
-inline constexpr size_t kMaxClaimDepth = 64;
+// at the cap while the claim sits deeper. The cap
+// matches the parser's source-nesting limit (256):
+// a claim depth a program can spell is bounded by
+// the nested closure literals or the nested `fn`
+// return type that carries it, both of which the
+// parser already bounds at 256, so every spellable
+// partial invocation is exact and saturation only
+// absorbs depths a recursive summary composition
+// invents past anything the source can name.
+inline constexpr size_t kMaxClaimDepth = 256;
 FnClaimSummary unknownClaimSummary();
-void unionClaimSummary(FnClaimSummary& target,
+// Unions source into target; returns whether target
+// changed, so fixpoint callers need not copy the
+// whole summary to compare before and after (a
+// saturated summary carries a dependency set per
+// claim depth, and the copy plus compare per pass
+// per declaration was allocation traffic of its own).
+bool unionClaimSummary(FnClaimSummary& target,
                        const FnClaimSummary& source);
 FnClaimSummary prefixedClaimSummary(const FnClaimSummary& source,
                                     const std::string& prefix);
@@ -865,6 +960,19 @@ struct FunctionSignature {
         // than of a named input.
         std::set<std::vector<std::string>> selfPaths;
         std::set<std::string> staticClaims;
+        // Places inside the target parameter the stored
+        // value may land in (`arm` stores into `self.fs`
+        // at path `fs[]`), when every store in the
+        // defining body named its slot exactly. Nullopt
+        // is unknown (a carrier write-through, an
+        // unproven import): the caller then guards the
+        // whole target root. A known place lets the
+        // self-guard release once that place's last use
+        // passes, even while a disjoint sibling field of
+        // the root is still used (call-then-push after
+        // `arm`).
+        std::optional<std::set<std::vector<std::string>>>
+            placePaths;
     };
     std::map<size_t, StoreEffect> storeEffects;
     bool storeEffectsProven = false;

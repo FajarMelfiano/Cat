@@ -117,6 +117,24 @@ struct BorrowToken {
     // not. Excluded from operator== like the fields
     // above.
     bool storedElementGuard = false;
+    // A self-store guard (`h.arm()` installs a closure
+    // borrowing `h.xs` into `h.fs`): the token guards the
+    // borrowed sibling path (accessPath) and its carrier
+    // is the root binding itself. When the store summary
+    // named the exact slot the closure landed in,
+    // carrierAccessPath is that place inside the root
+    // (`fs[]`); the guard may then release once no later
+    // use touches that place or the whole root, even
+    // while a disjoint sibling is still used
+    // (call-then-push). Nullopt is an unnamed slot: the
+    // guard stays lexical on the whole root. Only a
+    // token whose carrier is the root binding itself may
+    // release this way; a clone on an alias/extraction
+    // carrier keeps its own liveness. Excluded from
+    // operator== like the fields above.
+    bool selfGuard = false;
+    std::optional<std::vector<std::string>>
+        carrierAccessPath;
 
     // Diagnostic metadata travels with the active token through branch snapshots.
     // It is deliberately excluded from semantic borrow identity.
@@ -1118,6 +1136,19 @@ struct CarrierLivenessEvent {
     CarrierEventKind kind = CarrierEventKind::Use;
     std::string bindingKey;
     CarrierContextChain context;
+    // Projection path of a use inside its root binding
+    // (`h.fs[0]` records `fs[]`, `h.xs` records `xs`);
+    // an empty path is a whole-root use. Only the
+    // self-guard release reads it: a use disjoint from
+    // the stored closure's slot does not keep that
+    // guard alive. Kill events carry no path.
+    std::vector<std::string> usePath;
+    // A builtin `len`/`is_empty`/`capacity` receiver
+    // read: it reads the container header only, never
+    // an element, so it does not keep a self-store
+    // guard on a slot inside that container alive.
+    // The carrier flow proof still counts it as a use.
+    bool metadataOnly = false;
 };
 
 // One return/stop/skip exit in a function body, with the same
@@ -1164,6 +1195,113 @@ struct CarrierAltGroup {
     std::optional<bool> literal;
     size_t startSequence = 0;
     size_t endSequence = 0;
+};
+
+// Flat open-addressing memo table for the last-use
+// release records: the flow proof's segment/crossing
+// caches, the walker's context tables, and the
+// statement position records. An unordered_map entry
+// is a heap node, and at carrier-per-level nesting
+// these tables take one entry per carrier per nesting
+// level (crossings) or per statement, so node
+// allocation and pointer-chasing finds were a
+// measurable share of every shape. Slots live in one
+// vector, a find probes it directly, and a copy (the
+// synthetic-check save/restore) is one vector copy.
+// No erase and no iteration: entries only accumulate
+// until the per-function clear, which is exactly how
+// every table below is used. The hash is mixed before
+// masking because pointer keys arrive with their low
+// bits already zero.
+template <typename Key, typename Value,
+          typename Hash = std::hash<Key>>
+class FlatMemoMap {
+    struct Slot {
+        Key key{};
+        Value value{};
+        bool occupied = false;
+    };
+    std::vector<Slot> slots_;
+    size_t size_ = 0;
+
+    static size_t mixedHash(const Key& key) {
+        size_t hash = Hash{}(key);
+        hash ^= hash >> 33;
+        hash *= 0xff51afd7ed558ccdULL;
+        hash ^= hash >> 33;
+        return hash;
+    }
+    size_t probe(const Key& key) const {
+        const size_t mask = slots_.size() - 1;
+        size_t index = mixedHash(key) & mask;
+        while (slots_[index].occupied &&
+               !(slots_[index].key == key)) {
+            index = (index + 1) & mask;
+        }
+        return index;
+    }
+    void grow() {
+        std::vector<Slot> old = std::move(slots_);
+        slots_.assign(old.empty() ? 16 : old.size() * 2,
+                      Slot{});
+        for (Slot& slot : old) {
+            if (slot.occupied) {
+                slots_[probe(slot.key)] = std::move(slot);
+            }
+        }
+    }
+
+public:
+    bool empty() const { return size_ == 0; }
+    size_t size() const { return size_; }
+    void clear() {
+        slots_.clear();
+        size_ = 0;
+    }
+    const Value* find(const Key& key) const {
+        if (slots_.empty()) {
+            return nullptr;
+        }
+        const Slot& slot = slots_[probe(key)];
+        return slot.occupied ? &slot.value : nullptr;
+    }
+    Value* find(const Key& key) {
+        if (slots_.empty()) {
+            return nullptr;
+        }
+        Slot& slot = slots_[probe(key)];
+        return slot.occupied ? &slot.value : nullptr;
+    }
+    // Insert when absent; an existing entry keeps its
+    // value, as unordered_map::emplace did at the call
+    // sites this replaces.
+    void emplace(const Key& key, const Value& value) {
+        if (slots_.empty() ||
+            (size_ + 1) * 10 >= slots_.size() * 7) {
+            grow();
+        }
+        Slot& slot = slots_[probe(key)];
+        if (!slot.occupied) {
+            slot.key = key;
+            slot.value = value;
+            slot.occupied = true;
+            ++size_;
+        }
+    }
+    Value& operator[](const Key& key) {
+        if (slots_.empty() ||
+            (size_ + 1) * 10 >= slots_.size() * 7) {
+            grow();
+        }
+        Slot& slot = slots_[probe(key)];
+        if (!slot.occupied) {
+            slot.key = key;
+            slot.value = Value{};
+            slot.occupied = true;
+            ++size_;
+        }
+        return slot.value;
+    }
 };
 
 // FnClaimSummary lives in types.h: the summary travels
@@ -1235,12 +1373,11 @@ struct FlowCrossingKeyHash {
 // query hashes the (long) binding key once, not once
 // per table.
 struct FlowCarrierCache {
-    std::unordered_map<FlowSegmentKey,
-                       FlowSegmentCacheEntry,
-                       FlowSegmentKeyHash>
+    FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
+                FlowSegmentKeyHash>
         segments;
-    std::unordered_map<FlowCrossingKey, bool,
-                       FlowCrossingKeyHash>
+    FlatMemoMap<FlowCrossingKey, bool,
+                FlowCrossingKeyHash>
         crossings;
 };
 
@@ -1305,11 +1442,16 @@ private:
     // flow-proof results (below) are only reused under
     // the walker data they were proved with.
     size_t walkerGeneration = 0;
+    // Set when a self-store guard token is acquired in
+    // this body, so releaseDeadLexicalBorrows only scans
+    // active tokens for the self-guard release in bodies
+    // that have one. Cleared per body in collectLastUses.
+    bool hasSelfGuardTokens = false;
     std::vector<CarrierExitEvent> carrierExits;
-    std::unordered_map<const void*, CarrierContextInfo> carrierContexts;
-    std::unordered_map<const void*, CarrierAltGroup> carrierAltGroups;
-    std::unordered_map<const Stmt*, size_t> stmtSequence;
-    std::unordered_map<const Stmt*, CarrierContextChain> stmtContext;
+    FlatMemoMap<const void*, CarrierContextInfo> carrierContexts;
+    FlatMemoMap<const void*, CarrierAltGroup> carrierAltGroups;
+    FlatMemoMap<const Stmt*, size_t> stmtSequence;
+    FlatMemoMap<const Stmt*, CarrierContextChain> stmtContext;
     // Memoized structured-segment transforms of the flow
     // proof, keyed by carrier binding key, sequence range,
     // and innermost context. A segment transform depends
@@ -1331,8 +1473,8 @@ private:
     // the body segment of each of depth nesting levels
     // that contain no event of its own. Same
     // clearing/save-restore as flowSegmentCache.
-    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
-                       FlowSegmentKeyHash>
+    FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
+                FlowSegmentKeyHash>
         flowSharedSegmentCache;
     // Scratch context-prefix stack reused by every flow
     // proof query (the proof never re-enters release, so
@@ -1346,8 +1488,7 @@ private:
     // is the unique structured path to its innermost
     // context, so that id keys the whole chain.
     std::vector<const void*> flowPrefixScratch;
-    std::unordered_map<const void*, bool>
-        flowChainFailsClosed;
+    FlatMemoMap<const void*, bool> flowChainFailsClosed;
     // Lexical guards last-use release has already ended,
     // by carrier binding key. Release resets the carrier's
     // lexical borrow, so without this record a loop/scan
@@ -2052,6 +2193,17 @@ private:
     // release a guard on, so the store stays escaping.
     std::vector<std::pair<std::string, std::string>>
     successorUltimateRoots(const IdentExpr* rootIdent) const;
+    // The same ultimate roots with the claim place path
+    // of the successor inside each root (`.fs`, `[]`):
+    // a store through a Span/get_mut carrier lands at
+    // that place of the ultimate container, and
+    // recording its claim summary at the carrier (or
+    // at the root with no path) lost/misplaced it so
+    // extraction through the container never saw it
+    // (integrasi43 audit).
+    std::vector<std::tuple<std::string, std::string,
+                           std::string>>
+    successorUltimatePlaces(const IdentExpr* rootIdent) const;
     void releaseClosureCaptureTokens(const std::string& carrierKey);
     // Record the source ids a set of ending capture tokens
     // was cloned from, so last-use release can tell the

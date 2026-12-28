@@ -1768,6 +1768,27 @@ ADMITTED = {
     "self-store-provenance-native": (
         FIXTURES / "revise_self_store_provenance_native.cat",
         "42\n7\n11\n7\n7\n42\n"),
+    # Integrasi43 audit legal pairs: owned arm
+    # through a helper around bound dispatch,
+    # dispatch-created claimer once, get_mut and
+    # Span parameter provenance stores called
+    # before the owner changes; exact both modes.
+    "dispatch-store-workspace": (
+        FIXTURES / "revise_dispatch_store_workspace" / "main.cat",
+        "42\n"),
+    "store-carrier-dispatch-legal-native": (
+        FIXTURES / "revise_store_carrier_dispatch_legal_native.cat",
+        "42\n0\n7\n8\n7\n9\n"),
+    # Integrasi43 false-reject: own-field Arena/Pool
+    # reset, two-layer generic dispatch forwarding,
+    # call-then-push sibling growth after arm (header
+    # read after), Map-literal sibling wrap with
+    # distinct keys, 70-deep partial claim; exact in
+    # both modes.
+    "i43-false-reject-native": (
+        FIXTURES / "revise_i43_false_reject_native.cat",
+        "7\n2\n7\n7\n9\n7\n1\n8\n7\n1\n7\n65\n"
+        "2\ntrue\n0\n1\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

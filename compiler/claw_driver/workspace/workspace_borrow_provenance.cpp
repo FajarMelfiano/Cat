@@ -815,6 +815,105 @@ public:
         return prove(*sibling.fn, frame, sibling.paramPatterns);
     }
 
+    // A sibling generic forwarded at a concrete
+    // instantiation (`helper` calling `run_arm(h)` with
+    // `h: Holder`): re-prove its body with the type
+    // parameters bound from the call's actual patterns,
+    // so the bound dispatch inside resolves to the
+    // admitted implementation exactly as sema
+    // re-evaluates the forwarded equation. Proving
+    // only the generic body left the dispatch store
+    // unrecorded in the exported summary, and an
+    // imported maker/helper pair let `go` read the
+    // stale buffer / a claimer panic beside a live
+    // handle (integrasi43 audit). Bindings that stay
+    // generic keep the bound, remapped to the caller's
+    // parameter name.
+    ProveResult proveSiblingAt(
+        const BorrowSibling& sibling,
+        const std::optional<ResolvedType>& receiverPattern,
+        const std::vector<std::optional<ResolvedType>>&
+            argPatterns) {
+        if (sibling.typeParams.empty()) {
+            return proveSibling(sibling);
+        }
+        std::unordered_map<std::string, ResolvedType>
+            bindings;
+        const std::function<void(const ResolvedType&,
+                                 const ResolvedType&)>
+            unify = [&](const ResolvedType& pattern,
+                        const ResolvedType& actual) {
+                if (pattern.isGeneric &&
+                    std::find(sibling.typeParams.begin(),
+                              sibling.typeParams.end(),
+                              pattern.name) !=
+                        sibling.typeParams.end()) {
+                    bindings.try_emplace(
+                        pattern.name, stripPatternView(actual));
+                    return;
+                }
+                const size_t count = std::min(
+                    pattern.params.size(), actual.params.size());
+                for (size_t i = 0; i < count; ++i) {
+                    unify(pattern.params[i], actual.params[i]);
+                }
+            };
+        if (sibling.receiverPattern.has_value() &&
+            receiverPattern.has_value()) {
+            unify(*sibling.receiverPattern, *receiverPattern);
+        }
+        for (size_t i = 0;
+             i < sibling.paramPatterns.size() &&
+             i < argPatterns.size();
+             ++i) {
+            if (argPatterns[i].has_value()) {
+                unify(sibling.paramPatterns[i],
+                      *argPatterns[i]);
+            }
+        }
+        if (bindings.empty()) {
+            return proveSibling(sibling);
+        }
+        Frame frame;
+        for (const std::string& param : sibling.typeParams) {
+            const auto found = bindings.find(param);
+            if (found == bindings.end()) {
+                frame.typeParams.push_back(param);
+            } else if (found->second.isGeneric) {
+                frame.typeParams.push_back(found->second.name);
+            }
+        }
+        for (BoundInfo bound : sibling.bounds) {
+            const auto found = bindings.find(bound.param);
+            if (found != bindings.end()) {
+                if (!found->second.isGeneric) {
+                    continue;
+                }
+                bound.param = found->second.name;
+            }
+            for (ResolvedType& arg : bound.contractArgs) {
+                arg = substituteType(arg, bindings);
+            }
+            frame.bounds.push_back(std::move(bound));
+        }
+        frame.selfType = sibling.implType;
+        if (sibling.receiverPattern.has_value()) {
+            frame.selfPattern = stripPatternView(
+                substituteType(*sibling.receiverPattern,
+                               bindings));
+            if (!frame.selfPattern->isGeneric) {
+                frame.selfType = frame.selfPattern->name;
+            }
+        }
+        std::vector<ResolvedType> patterns;
+        for (const ResolvedType& pattern :
+             sibling.paramPatterns) {
+            patterns.push_back(
+                substituteType(pattern, bindings));
+        }
+        return prove(*sibling.fn, frame, patterns);
+    }
+
 private:
     struct Frame {
         std::vector<std::string> typeParams;
@@ -4859,7 +4958,8 @@ private:
                 if (siblings->second.size() == 1) {
                     const BorrowSibling& sibling =
                         siblings->second.front();
-                    const ProveResult proven = proveSibling(sibling);
+                    const ProveResult proven = proveSiblingAt(
+                        sibling, std::nullopt, argPatterns);
                     recordProvenCallStores(
                         proven.storeEffectsProven &&
                                 !visiting.contains(sibling.fn)
@@ -5200,7 +5300,8 @@ private:
                         siblings->second.front();
                     const bool hasSelf =
                         objectIsValue && siblingHasSelf(sibling);
-                    const ProveResult proven = proveSibling(sibling);
+                    const ProveResult proven = proveSiblingAt(
+                        sibling, receiverPattern, argPatterns);
                     if (hasSelf) {
                         recordProvenCallStores(
                             proven.storeEffectsProven &&
@@ -7512,8 +7613,36 @@ void deriveExportedViewReturnSource(
         BodyProvenance walk(context);
         const auto proven =
             walk.proveExported(*fn, selfType, signature);
-        signature.storeEffects = proven.storeEffects;
-        signature.storeEffectsProven = proven.storeEffectsProven;
+        // Union with the defining module's sema store
+        // effects instead of replacing them: sema
+        // re-evaluates a forwarded generic dispatch at
+        // its concrete instantiation (a concrete helper
+        // around `run_arm[Holder]`), which this walk
+        // cannot see through the bound, so replacing
+        // dropped the self-store guard at the importer
+        // and `go` read the stale buffer (integrasi43
+        // audit). The union of a proven complete set
+        // with a partial one stays sound and proven;
+        // extra entries only guard more.
+        for (const auto& [target, effect] :
+             proven.storeEffects) {
+            auto& merged = signature.storeEffects[target];
+            merged.sources.insert(effect.sources.begin(),
+                                  effect.sources.end());
+            for (const auto& [source, paths] :
+                 effect.sourcePaths) {
+                merged.sourcePaths[source].insert(
+                    paths.begin(), paths.end());
+            }
+            merged.selfPaths.insert(effect.selfPaths.begin(),
+                                    effect.selfPaths.end());
+            merged.staticClaims.insert(
+                effect.staticClaims.begin(),
+                effect.staticClaims.end());
+        }
+        signature.storeEffectsProven =
+            signature.storeEffectsProven ||
+            proven.storeEffectsProven;
         signature.storeClaimSummaries =
             proven.storeClaimSummaries;
         signature.storeClaimSummariesProven =

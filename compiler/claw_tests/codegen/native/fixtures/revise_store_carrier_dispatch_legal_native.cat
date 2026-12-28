@@ -1,0 +1,64 @@
+// Integrasi43 audit legal pairs, exact debug and
+// release: an owned arm forwarded through a helper
+// around bound dispatch, a dispatch-created
+// claimer claiming once, get_mut payload and Span
+// parameter stores of owned/provenance closures
+// called before the captured owner changes, and a
+// Span contract store.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+contract Armer { fn arm(self: ref mut) }
+implements Holder with Armer {
+    fn arm(self: ref mut) {
+        val base = 41
+        self.fs.push(move || base + 1)
+    }
+}
+implements Holder {
+    fn go(self: ref mut) -> Int32 {
+        scan i over 0..64 { self.xs.push(100 + i) }
+        return self.fs[0]()
+    }
+}
+fn run_arm[T](v: ref mut T) with T: Armer { v.arm() }
+fn helper(h: ref mut Holder) { run_arm(h) }
+shape ClaimHolder { fs: Vec[fn() -> USize] }
+contract ClaimArmer { fn arm(self: ref mut) }
+implements ClaimHolder with ClaimArmer {
+    fn arm(self: ref mut) { self.fs.push(|| claim_len()) }
+}
+fn run_claim_arm[T](v: ref mut T) with T: ClaimArmer { v.arm() }
+fn store_span(v: ref mut Span[fn() -> Int32], f: fn() -> Int32) { v[0] = f }
+fn main() -> Int32 {
+    var h = Holder { fs: vec[], xs: vec[7] }
+    helper(ref mut h)
+    println(h.go())
+    var claimer = ClaimHolder { fs: vec[] }
+    run_claim_arm(ref mut claimer)
+    println(claimer.fs[0]())
+    var m: Map[Int32, fn() -> Int32] = map { 1: || 9 }
+    var a = vec[7]
+    val k = 1
+    pick m.get_mut(ref k) {
+        Some(slot) { slot = make(ref a) }
+        None { println(9) }
+    }
+    pick m.get(ref k) { Some(f) { println(f()) } None { println(9) } }
+    a.push(8)
+    println(a[1])
+    var fs = vec[|| 9]
+    var v = fs.span()
+    store_span(ref mut v, make(ref a))
+    println(fs[0]())
+    a.push(9)
+    println(a[2])
+    return 0
+}

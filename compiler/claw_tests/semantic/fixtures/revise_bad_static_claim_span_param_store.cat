@@ -1,0 +1,16 @@
+// Integrasi43 audit: storing a claimer through a
+// `ref mut Span` parameter lands in the spanned
+// container; extraction beside a live handle is
+// CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+fn store(v: ref mut Span[fn() -> USize], f: fn() -> USize) { v[0] = f }
+fn main() -> Int32 {
+    var fs = vec[|| 9 as USize]
+    var v = fs.span()
+    store(ref mut v, || claim_len())
+    var h = pool.take()
+    println(fs[0]())
+    println(h.len())
+    return 0
+}

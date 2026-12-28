@@ -39,15 +39,15 @@ bool typeContainsFn(const ResolvedType& type);
 bool carrierNoUseBeforeKill(
     const std::vector<CarrierLivenessEvent>& events,
     const std::vector<CarrierExitEvent>& exits,
-    const std::unordered_map<const void*, CarrierContextInfo>& contexts,
-    const std::unordered_map<const void*, CarrierAltGroup>& altGroups,
+    const FlatMemoMap<const void*, CarrierContextInfo>& contexts,
+    const FlatMemoMap<const void*, CarrierAltGroup>& altGroups,
     std::string_view bindingKey, size_t stmtSequence,
     const std::vector<const void*>& stmtContext,
     FlowCarrierCache& carrierCache,
-    std::unordered_map<FlowSegmentKey, FlowSegmentCacheEntry,
-                       FlowSegmentKeyHash>& sharedSegmentCache,
+    FlatMemoMap<FlowSegmentKey, FlowSegmentCacheEntry,
+                FlowSegmentKeyHash>& sharedSegmentCache,
     std::vector<const void*>& prefixScratch,
-    std::unordered_map<const void*, bool>& chainFailsClosed);
+    FlatMemoMap<const void*, bool>& chainFailsClosed);
 
 bool isBorrowRootType(const ResolvedType& type);
 
