@@ -1,0 +1,24 @@
+// A self-store through a Span alias releases its
+// guard only at the stored closure's last call:
+// growing the sibling before that call (the closure
+// still reads the old buffer afterwards) stays
+// CAT0202.
+shape Holder {
+    fs: Vec[fn() -> Int32]
+    xs: Vec[Int32]
+}
+fn make(xs: ref Vec[Int32]) -> fn() -> Int32 {
+    val s = xs.span()
+    return move || s[0]
+}
+fn main() -> Int32 {
+    var h = Holder { fs: vec[|| 0], xs: vec[7] }
+    val fs = ref mut h.fs
+    var v = fs.span()
+    v[0] = make(ref h.xs)
+    scan i over 0..64 {
+        h.xs.push(100 + i)
+    }
+    println(v[0]())
+    return 0
+}

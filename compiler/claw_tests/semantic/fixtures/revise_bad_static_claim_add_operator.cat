@@ -1,0 +1,22 @@
+// Integrasi44 audit: The + operator runs the add implementation;
+// claiming there beside a live handle is
+// CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Bag { f: fn() -> USize }
+contract Add { fn add(self: ref, other: ref Bag) -> Bag }
+implements Bag with Add {
+    fn add(self: ref, other: ref Bag) -> Bag {
+        val n = self.f() + other.f()
+        return Bag { f: move || n }
+    }
+}
+fn main() -> Int32 {
+    val a = Bag { f: || claim_len() }
+    val b = Bag { f: || 9 as USize }
+    var h = pool.take()
+    val c = a + b
+    println(c.f() + h.len())
+    return 0
+}

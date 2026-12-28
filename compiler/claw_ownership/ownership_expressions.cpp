@@ -956,6 +956,7 @@ void OwnershipChecker::checkClosureExpr(
     const ResolvedType returnType = closureType.params.size() > closure->params.size()
         ? closureType.params.back()
         : (closure->bodyExpr ? typeOfExpr(closure->bodyExpr.get()) : makeUnknownType());
+    ++closureBodyDepth;
     if (closure->bodyExpr) {
         const size_t closureFrameDepth =
             pendingClosureCaptureFrames.size();
@@ -984,6 +985,7 @@ void OwnershipChecker::checkClosureExpr(
             checkStmt(statement);
         }
     }
+    --closureBodyDepth;
     exitScope();
     varStates = outerStates;
     pathReachable = outerReachable;
@@ -1107,6 +1109,11 @@ void OwnershipChecker::checkBinaryExpr(
         if (!provFrame.aliases.empty()) {
             provParamDeferStack.pop_back();
         }
+        // The implicit operator call claims through
+        // its implementation (integrasi44 audit).
+        checkImplicitClaimExpr(
+            binary,
+            {binary->left.get(), binary->right.get()});
         return;
     }
 
@@ -1116,6 +1123,11 @@ void OwnershipChecker::checkBinaryExpr(
         // not a value, and the test does not consume the choice.
         checkExpr(binary->right.get(), false);
     }
+    // A bound-generic or derived operator method is
+    // still an implicit call (integrasi44 audit).
+    checkImplicitClaimExpr(
+        binary,
+        {binary->left.get(), binary->right.get()});
     return;
 }
 void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
@@ -1134,11 +1146,16 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
     if (auto* fstring = dynamic_cast<FStringExpr*>(expr)) {
         // Interpolation borrows each value for its Show conversion;
         // it never consumes the interpolated owner.
+        std::vector<const Expr*> inputs;
         for (auto& part : fstring->parts) {
             if (part.expr) {
                 checkExpr(part.expr.get(), false);
+                inputs.push_back(part.expr.get());
             }
         }
+        // The Show conversion runs user code and may
+        // claim a static Pool (integrasi44 audit).
+        checkImplicitClaimExpr(fstring, inputs);
         return;
     }
 
@@ -1171,9 +1188,16 @@ void OwnershipChecker::checkExpr(Expr* expr, bool isConsume) {
             }
             markAggregateTransfers(elements);
         }
+        std::vector<const Expr*> inputs;
         for (auto& element : array->elements) {
             const ResolvedType elementType = typeOfExpr(element.get());
             checkExpr(element.get(), elementType.isOwned());
+            inputs.push_back(element.get());
+        }
+        // A Set/Map literal hashes and compares its
+        // keys as it builds (integrasi44 audit).
+        if (array->isSet || array->isMap) {
+            checkImplicitClaimExpr(array, inputs);
         }
         return;
     }

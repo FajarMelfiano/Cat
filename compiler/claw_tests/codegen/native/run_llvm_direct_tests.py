@@ -1779,6 +1779,18 @@ ADMITTED = {
     "store-carrier-dispatch-legal-native": (
         FIXTURES / "revise_store_carrier_dispatch_legal_native.cat",
         "42\n0\n7\n8\n7\n9\n"),
+    # Integrasi44 audit legal pairs: implicit
+    # invocations claiming a static Pool exactly
+    # once (Hash insert, f-string Show, + and ==
+    # operators, derived Show), a Hash claiming a
+    # different Pool beside a live handle, and
+    # claim-free generic scalar Show / Set[Int32]
+    # insert beside the handle; exact both modes.
+    "implicit-dispatch-claim-legal-native": (
+        FIXTURES /
+        "revise_implicit_dispatch_claim_legal_native.cat",
+        "true\n1\n0\n1\ntrue\n"
+        "OuterE { bag: 0 }\ntrue\n42\ntrue\n0\n"),
     # Integrasi43 false-reject: own-field Arena/Pool
     # reset, two-layer generic dispatch forwarding,
     # call-then-push sibling growth after arm (header
@@ -1789,6 +1801,17 @@ ADMITTED = {
         FIXTURES / "revise_i43_false_reject_native.cat",
         "7\n2\n7\n7\n9\n7\n1\n8\n7\n1\n7\n65\n"
         "2\ntrue\n0\n1\n"),
+    # Integrasi44 false-reject: sibling assign into a
+    # known-harmless element/field/Span place, proven
+    # keeping helper store (plain/generic/forwarding),
+    # self-store local/Span/arm/get_mut call-then-grow,
+    # claimer reset beside a live handle and called
+    # after its last use; exact in both modes.
+    "i44-false-reject-native": (
+        FIXTURES / "revise_i44_false_reject_native.cat",
+        "true\ntrue\n0\n" * 7
+        + "7\n65\n" * 6
+        + "0\n"),
     "closure-identity-wrapper-native": (
         FIXTURES / "revise_closure_identity_wrapper_native.cat",
         "2\nfalse\ntrue\ntrue\n1\n10\n2\n20\n3\n30\n"

@@ -1989,7 +1989,72 @@ void SemanticAnalyzer::recordProvenanceStore(
             }
             equation.sources = unionViewSources(
                 std::move(equation.sources), joined);
-            equation.placePaths = std::nullopt;
+            // The exact slot inside the parameter place
+            // when the carrier's provenance names it:
+            // a Span over `self.fs` written at `v[0]`
+            // lands at `fs[]`, a `get_mut` payload
+            // assigned through lands at the payload
+            // place itself. Naming the slot lets the
+            // caller's self-guard release after the
+            // stored closure's last call (call-then-push
+            // through Span/get_mut stores, integrasi44);
+            // an unnamed carrier place stays unknown.
+            {
+                std::vector<std::string> descent;
+                const Expr* placeExpr = target;
+                bool descentKnown = true;
+                while (placeExpr &&
+                       !dynamic_cast<const IdentExpr*>(
+                           placeExpr)) {
+                    if (const auto* member =
+                            dynamic_cast<
+                                const MemberExpr*>(
+                                placeExpr)) {
+                        descent.insert(descent.begin(),
+                                       member->member);
+                        placeExpr = member->object.get();
+                    } else if (const auto* index =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       placeExpr)) {
+                        descent.insert(descent.begin(),
+                                       "[]");
+                        placeExpr = index->object.get();
+                    } else if (const auto* borrow =
+                                   dynamic_cast<
+                                       const BorrowExpr*>(
+                                       placeExpr)) {
+                        placeExpr = borrow->target.get();
+                    } else {
+                        descentKnown = false;
+                        break;
+                    }
+                }
+                const auto pathsIt =
+                    symbol->viewSources->paramPaths.find(
+                        place);
+                if (!descentKnown || !placeExpr ||
+                    pathsIt ==
+                        symbol->viewSources->paramPaths
+                            .end() ||
+                    pathsIt->second.empty()) {
+                    equation.placePaths = std::nullopt;
+                } else if (equation.placePaths.has_value()) {
+                    for (const auto& base :
+                         pathsIt->second) {
+                        std::vector<std::string> full =
+                            base;
+                        full.insert(full.end(),
+                                    descent.begin(),
+                                    descent.end());
+                        full.insert(full.end(),
+                                    slotSuffix.begin(),
+                                    slotSuffix.end());
+                        equation.placePaths->insert(
+                            std::move(full));
+                    }
+                }
+            }
             if (const auto* valueIdent =
                     dynamic_cast<const IdentExpr*>(value)) {
                 if (const auto valueSymbol =

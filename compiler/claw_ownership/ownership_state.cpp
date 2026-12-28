@@ -113,6 +113,8 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
          source.provenIndependentTuple) &&
         (!target.provenWritableSpan ||
          source.provenWritableSpan) &&
+        target.knownHarmlessPlaces ==
+            source.knownHarmlessPlaces &&
         (!source.isClosureCapture || target.isClosureCapture) &&
         (!source.declaredUninitialized ||
          target.declaredUninitialized) &&
@@ -139,6 +141,19 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
     target.provenWritableSpan =
         target.provenWritableSpan &&
         source.provenWritableSpan;
+    if (target.knownHarmlessPlaces.has_value() &&
+        source.knownHarmlessPlaces.has_value()) {
+        std::set<std::vector<std::string>> joined;
+        for (const auto& place :
+             *target.knownHarmlessPlaces) {
+            if (source.knownHarmlessPlaces->count(place)) {
+                joined.insert(place);
+            }
+        }
+        target.knownHarmlessPlaces = std::move(joined);
+    } else {
+        target.knownHarmlessPlaces = std::nullopt;
+    }
     // If either branch still holds the closure capture, a later move
     // may move the capture, so the merged binding stays a capture.
     target.isClosureCapture = target.isClosureCapture || source.isClosureCapture;

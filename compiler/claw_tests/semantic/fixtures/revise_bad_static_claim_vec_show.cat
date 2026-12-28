@@ -1,0 +1,18 @@
+// Integrasi44 audit: A Vec Show runs each element Show;
+// claiming there beside a live handle is
+// CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Bag { f: fn() -> USize }
+implements Bag with Show {
+    fn show(self: ref) -> String { return f"{self.f()}" }
+}
+
+fn main() -> Int32 {
+    val bags = vec[Bag { f: || claim_len() }]
+    var h = pool.take()
+    println(f"{bags}")
+    println(h.len())
+    return 0
+}

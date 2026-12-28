@@ -672,6 +672,20 @@ Summary OwnershipChecker::resolveClaimDispatches(
     result.claims = summary.claims;
     result.paramDeps = summary.paramDeps;
     result.callDeps = summary.callDeps;
+    // Substitute first, then drop duplicate terms:
+    // resolving one term and unioning its result is
+    // idempotent, so a duplicate contributes nothing
+    // the first copy did not. Without this a derived
+    // implementation over a branching shape
+    // (`Pair[T] { a: T, b: T }` deriving Show)
+    // synthesizes two identical field terms per
+    // nesting level and resolution expands 2^depth
+    // terms -- depth 32 timed out the robustness
+    // suite in both CI builds (integrasi44), while
+    // the distinct terms are one per level. Summary
+    // union already deduplicates dispatch terms;
+    // the synthesized terms below bypassed it.
+    std::vector<Summary::DispatchTerm> terms;
     for (auto term : summary.dispatches) {
         term.receiverType =
             substituteType(term.receiverType, claimTypeBindings);
@@ -682,6 +696,13 @@ Summary OwnershipChecker::resolveClaimDispatches(
             input = substituteClaimSummaryTypes(
                 std::move(input), claimTypeBindings);
         }
+        if (std::find(terms.begin(), terms.end(), term) ==
+            terms.end()) {
+            terms.push_back(std::move(term));
+        }
+    }
+    for (auto& termRef : terms) {
+        auto term = std::move(termRef);
         if (term.receiverType.isGeneric ||
             term.receiverType.isUnknown()) {
             result.dispatches.push_back(std::move(term));
@@ -720,6 +741,197 @@ Summary OwnershipChecker::resolveClaimDispatches(
             }
             matches.emplace(signature.identity,
                             std::make_pair(&signature, bound));
+        }
+        if (matches.empty() && term.effect) {
+            // A derived or builtin implementation has
+            // no declaration whose summary could travel:
+            // `@derive(Show)` on a shape runs each
+            // field's Show, a container Show runs the
+            // element Show, and a scalar/text Show,
+            // Hash, or Equal claims nothing. Synthesize
+            // the field/element dispatch terms the
+            // generated implementation performs, or the
+            // claim inside a field implementation is
+            // lost (integrasi44 audit: derived
+            // `outer.show()` beside a live handle
+            // panicked `already taken`).
+            Summary synth;
+            bool synthesized = false;
+            const auto addTerm = [&](
+                const std::string& contractName,
+                const std::string& contractIdentity,
+                const std::string& methodName,
+                const ResolvedType& receiverType,
+                std::vector<Summary> inputs) {
+                Summary::DispatchTerm fieldTerm;
+                fieldTerm.contractName = contractName;
+                fieldTerm.contractIdentity =
+                    contractIdentity;
+                fieldTerm.methodName = methodName;
+                fieldTerm.receiverType = receiverType;
+                fieldTerm.inputs = std::move(inputs);
+                fieldTerm.effect = true;
+                fieldTerm.onlyDepth = 1;
+                synth.dispatches.push_back(
+                    std::move(fieldTerm));
+            };
+            static const std::unordered_set<std::string>
+                claimFree = {
+                    "Int8", "Int16", "Int32", "Int64",
+                    "Int128", "UInt8", "UInt16", "UInt32",
+                    "UInt64", "UInt128", "USize", "ISize",
+                    "Float32", "Float64", "Float128",
+                    "Bool", "Char", "Unit", "Str",
+                    "String"};
+            const Summary selfInput =
+                term.inputs.empty() ? Summary{}
+                                    : term.inputs[0];
+            if (claimFree.contains(receiver.name)) {
+                synthesized = true;
+            } else if (term.contractName == "Show" &&
+                       (receiver.name == "Vec" ||
+                        receiver.name == "Array" ||
+                        receiver.name == "Span" ||
+                        receiver.name == "Maybe" ||
+                        receiver.name == "Anchor") &&
+                       receiver.params.size() == 1) {
+                synthesized = true;
+                addTerm(
+                    "Show", "builtin::Show", "show",
+                    receiver.params[0],
+                    {claimSummaryAtPath(selfInput, "[]")});
+            } else if (term.contractName == "Show" &&
+                       receiver.name == "Result" &&
+                       receiver.params.size() == 2) {
+                synthesized = true;
+                for (const ResolvedType& payload :
+                     receiver.params) {
+                    addTerm(
+                        "Show", "builtin::Show", "show",
+                        payload,
+                        {claimSummaryAtPath(
+                            selfInput, "[]")});
+                }
+            } else if (term.contractName == "Show" &&
+                       receiver.name == "Tuple") {
+                synthesized = true;
+                for (size_t i = 0;
+                     i < receiver.params.size(); ++i) {
+                    addTerm(
+                        "Show", "builtin::Show", "show",
+                        receiver.params[i],
+                        {claimSummaryAtPath(
+                            selfInput,
+                            "." + std::to_string(i))});
+                }
+            } else if (const ShapeInfo* shape =
+                           semantic->lookupShapeForType(
+                               receiver);
+                       shape &&
+                       std::find(
+                           shape->derivedContracts.begin(),
+                           shape->derivedContracts.end(),
+                           term.contractName) !=
+                           shape->derivedContracts.end()) {
+                synthesized = true;
+                std::unordered_map<std::string,
+                                   ResolvedType>
+                    bindings;
+                for (size_t i = 0;
+                     i < shape->typeParams.size() &&
+                     i < receiver.params.size();
+                     ++i) {
+                    bindings[shape->typeParams[i]] =
+                        receiver.params[i];
+                }
+                for (const std::string& fieldName :
+                     shape->fieldOrder) {
+                    const auto field =
+                        shape->fields.find(fieldName);
+                    if (field == shape->fields.end()) {
+                        continue;
+                    }
+                    std::vector<Summary> inputs;
+                    if (term.contractName != "Default") {
+                        inputs.push_back(
+                            claimSummaryAtPath(
+                                selfInput,
+                                "." + fieldName));
+                        if (term.inputs.size() > 1) {
+                            inputs.push_back(
+                                claimSummaryAtPath(
+                                    term.inputs[1],
+                                    "." + fieldName));
+                        }
+                    }
+                    addTerm(
+                        term.contractName,
+                        term.contractIdentity,
+                        term.methodName,
+                        substituteType(field->second,
+                                       bindings),
+                        std::move(inputs));
+                }
+            } else if (const ChoiceInfo* choice =
+                           semantic->lookupChoiceForType(
+                               receiver);
+                       choice &&
+                       std::find(
+                           choice->derivedContracts.begin(),
+                           choice->derivedContracts.end(),
+                           term.contractName) !=
+                           choice->derivedContracts.end()) {
+                synthesized = true;
+                std::unordered_map<std::string,
+                                   ResolvedType>
+                    bindings;
+                for (size_t i = 0;
+                     i < choice->typeParams.size() &&
+                     i < receiver.params.size();
+                     ++i) {
+                    bindings[choice->typeParams[i]] =
+                        receiver.params[i];
+                }
+                for (const std::string& variantName :
+                     choice->variantOrder) {
+                    const auto variant =
+                        choice->variants.find(variantName);
+                    if (variant == choice->variants.end()) {
+                        continue;
+                    }
+                    for (const ResolvedType& payload :
+                         variant->second.payloadTypes) {
+                        std::vector<Summary> inputs;
+                        if (term.contractName !=
+                            "Default") {
+                            inputs.push_back(
+                                claimSummaryAtPath(
+                                    selfInput, "[]"));
+                            if (term.inputs.size() > 1) {
+                                inputs.push_back(
+                                    claimSummaryAtPath(
+                                        term.inputs[1],
+                                        "[]"));
+                            }
+                        }
+                        addTerm(
+                            term.contractName,
+                            term.contractIdentity,
+                            term.methodName,
+                            substituteType(payload,
+                                           bindings),
+                            std::move(inputs));
+                    }
+                }
+            }
+            if (synthesized) {
+                Summary applied = resolveClaimDispatches(
+                    std::move(synth), depth + 1);
+                applied = prefixedClaimSummary(
+                    applied, term.path);
+                unionClaimSummary(result, applied);
+                continue;
+            }
         }
         if (matches.size() != 1) {
             result.unknown = true;
@@ -990,6 +1202,387 @@ std::optional<Summary> dispatchSummaryForCall(
 
 } // namespace
 
+// Integrasi44 audit: implicit invocations claim too.
+//
+// An operator method, an f-string Show conversion,
+// the Hash/Equal calls inside a Set/Map literal or
+// search/store builtin, and a derived/builtin
+// show/hash/equal call all run user code exactly as
+// an explicit call does, but none of them carried a
+// claim event: a Hash implementation claiming a
+// static Pool beside a live handle passed
+// check/validate/llvm/build and panicked
+// `already taken` in debug and release, while the
+// direct `token.hash()` beside the same handle was
+// rejected. The event below names each such site as
+// the dispatch term the explicit call would carry,
+// so summary collection, instantiation recheck, and
+// the live-claim site check all see one fact.
+namespace {
+
+bool implicitClaimFreeType(const ResolvedType& type) {
+    static const std::unordered_set<std::string> free = {
+        "Int8", "Int16", "Int32", "Int64", "Int128",
+        "UInt8", "UInt16", "UInt32", "UInt64", "UInt128",
+        "USize", "ISize", "Float32", "Float64",
+        "Float128", "Bool", "Char", "Unit", "Str",
+        "String"};
+    return !type.isGeneric && free.contains(type.name);
+}
+
+Summary implicitDispatchEvent(
+    const std::string& contractName,
+    const std::string& contractIdentity,
+    const std::string& methodName,
+    const ResolvedType& receiverType,
+    std::vector<Summary> inputs) {
+    Summary summary;
+    Summary::DispatchTerm term;
+    term.contractName = contractName;
+    term.contractIdentity = contractIdentity;
+    term.methodName = methodName;
+    term.receiverType = receiverType;
+    term.inputs = std::move(inputs);
+    term.effect = true;
+    term.onlyDepth = 1;
+    summary.dispatches.push_back(std::move(term));
+    return summary;
+}
+
+// The Show event of one interpolated value: builtin
+// container/tuple Show recurses into the element
+// Show, a scalar/text value claims nothing, and any
+// other type names its Show dispatch (manual,
+// derived, or bound-generic; resolution decides).
+Summary implicitShowEvent(const ResolvedType& rawType,
+                          const Summary& input,
+                          size_t depth) {
+    if (depth > 64) {
+        return unknownClaimSummary();
+    }
+    const ResolvedType type = stripClaimView(rawType);
+    if (implicitClaimFreeType(type)) {
+        return Summary{};
+    }
+    if (!type.isGeneric && !type.isUnknown() &&
+        (type.name == "Vec" || type.name == "Array" ||
+         type.name == "Span" || type.name == "Maybe" ||
+         type.name == "Anchor") &&
+        type.params.size() == 1) {
+        return implicitShowEvent(
+            type.params[0],
+            claimSummaryAtPath(input, "[]"), depth + 1);
+    }
+    if (!type.isGeneric && !type.isUnknown() &&
+        type.name == "Result" && type.params.size() == 2) {
+        Summary merged = implicitShowEvent(
+            type.params[0],
+            claimSummaryAtPath(input, "[]"), depth + 1);
+        unionClaimSummary(
+            merged,
+            implicitShowEvent(
+                type.params[1],
+                claimSummaryAtPath(input, "[]"),
+                depth + 1));
+        return merged;
+    }
+    if (!type.isGeneric && !type.isUnknown() &&
+        type.name == "Tuple") {
+        Summary merged;
+        for (size_t i = 0; i < type.params.size(); ++i) {
+            unionClaimSummary(
+                merged,
+                implicitShowEvent(
+                    type.params[i],
+                    claimSummaryAtPath(
+                        input, "." + std::to_string(i)),
+                    depth + 1));
+        }
+        return merged;
+    }
+    if (type.name == "Fn") {
+        // A closure has no Show; sema rejects the
+        // interpolation, so no event is owed here.
+        return Summary{};
+    }
+    return implicitDispatchEvent(
+        "Show", "builtin::Show", "show", type, {input});
+}
+
+// The Hash+Equal event of one key value entering or
+// probing a Set/Map: both implementations may run
+// (hash always, equal on a hash match), so both
+// terms ride.
+Summary implicitKeyEvent(const ResolvedType& rawType,
+                         const Summary& input,
+                         const Summary& other) {
+    const ResolvedType type = stripClaimView(rawType);
+    if (implicitClaimFreeType(type)) {
+        return Summary{};
+    }
+    Summary merged = implicitDispatchEvent(
+        "Hash", "builtin::Hash", "hash", type, {input});
+    unionClaimSummary(
+        merged,
+        implicitDispatchEvent(
+            "Equal", "builtin::Equal", "equal", type,
+            {input, other}));
+    return merged;
+}
+
+} // namespace
+
+Summary OwnershipChecker::implicitClaimEventSummaryIn(
+    const Expr* expr, const ClaimEnv& env,
+    size_t depth) const {
+    if (!expr || depth > 512) {
+        return Summary{};
+    }
+    if (const auto* binary =
+            dynamic_cast<const BinaryExpr*>(expr)) {
+        std::string opMethod;
+        if (binary->op == "+") opMethod = "add";
+        else if (binary->op == "-") opMethod = "sub";
+        else if (binary->op == "*") opMethod = "mul";
+        else if (binary->op == "/") opMethod = "div";
+        else if (binary->op == "%") opMethod = "rem";
+        else if (binary->op == "==" ||
+                 binary->op == "!=") opMethod = "equal";
+        else if (binary->op == "<" || binary->op == ">" ||
+                 binary->op == "<=" ||
+                 binary->op == ">=") opMethod = "compare";
+        if (opMethod.empty()) {
+            return Summary{};
+        }
+        const ResolvedType leftType =
+            stripClaimView(typeOfExpr(binary->left.get()));
+        if (implicitClaimFreeType(leftType)) {
+            return Summary{};
+        }
+        const FunctionSignature* sig =
+            resolveOperatorSignature(binary);
+        if (!sig && !leftType.isGeneric &&
+            !leftType.isUnknown() &&
+            leftType.name != "Fn") {
+            // No operator method exists for this type;
+            // sema rejects the expression, so the
+            // implicit call never runs.
+            return Summary{};
+        }
+        std::vector<Summary> inputs;
+        inputs.push_back(claimSummaryIn(
+            binary->left.get(), env, depth + 1));
+        inputs.push_back(claimSummaryIn(
+            binary->right.get(), env, depth + 1));
+        std::string contractName =
+            sig ? sig->contractName : "";
+        std::string contractIdentity =
+            sig ? sig->contractIdentity : "";
+        if (contractName.empty() && opMethod == "equal") {
+            contractName = "Equal";
+            contractIdentity = "builtin::Equal";
+        }
+        Summary event = implicitDispatchEvent(
+            contractName, contractIdentity, opMethod,
+            leftType, std::move(inputs));
+        return substituteClaimSummaryTypes(
+            event, claimTypeBindings);
+    }
+    if (const auto* fstring =
+            dynamic_cast<const FStringExpr*>(expr)) {
+        Summary merged;
+        for (const FStringPart& part : fstring->parts) {
+            if (!part.expr) {
+                continue;
+            }
+            unionClaimSummary(
+                merged,
+                implicitShowEvent(
+                    typeOfExpr(part.expr.get()),
+                    claimSummaryIn(
+                        part.expr.get(), env, depth + 1),
+                    0));
+        }
+        return substituteClaimSummaryTypes(
+            merged, claimTypeBindings);
+    }
+    if (const auto* array =
+            dynamic_cast<const ArrayExpr*>(expr)) {
+        if (!array->isSet && !array->isMap) {
+            return Summary{};
+        }
+        const ResolvedType type =
+            stripClaimView(typeOfExpr(expr));
+        if (type.params.empty()) {
+            return Summary{};
+        }
+        Summary merged;
+        for (size_t i = 0; i < array->elements.size();
+             ++i) {
+            if (array->isMap && i % 2 == 1) {
+                continue; // values are not hashed
+            }
+            const Summary input = claimSummaryIn(
+                array->elements[i].get(), env, depth + 1);
+            unionClaimSummary(
+                merged,
+                implicitKeyEvent(
+                    type.params[0], input, input));
+        }
+        return substituteClaimSummaryTypes(
+            merged, claimTypeBindings);
+    }
+    if (const auto* call =
+            dynamic_cast<const CallExpr*>(expr)) {
+        const auto* member =
+            dynamic_cast<const MemberExpr*>(
+                call->callee.get());
+        if (!member) {
+            return Summary{};
+        }
+        const ResolvedType receiverType =
+            stripClaimView(
+                typeOfExpr(member->object.get()));
+        // Derived/builtin show/hash/equal: the
+        // synthesized signature carries no local
+        // declaration to recheck and no claim
+        // effects, so the direct call claimed beside
+        // a live handle exactly as the implicit
+        // sites did. A manual implementation resolves
+        // through its own signature and is not named
+        // here twice.
+        if (member->member == "show" ||
+            member->member == "hash" ||
+            member->member == "equal") {
+            const auto methodSignature =
+                resolveMethodSignature(call->callee.get());
+            const FunctionSignature* sig =
+                methodSignature.has_value()
+                    ? &methodSignature->function
+                    : resolveCallSignature(
+                          call->callee.get());
+            const bool synthesized =
+                methodSignature.has_value() &&
+                methodSignature->isBuiltin &&
+                (!sig || sig->identity.empty() ||
+                 !fnDeclsByIdentity.contains(
+                     sig->identity));
+            if (!synthesized) {
+                return Summary{};
+            }
+            const Summary input = claimSummaryIn(
+                member->object.get(), env, depth + 1);
+            if (member->member == "show") {
+                return substituteClaimSummaryTypes(
+                    implicitShowEvent(
+                        receiverType, input, 0),
+                    claimTypeBindings);
+            }
+            if (implicitClaimFreeType(receiverType)) {
+                return Summary{};
+            }
+            std::vector<Summary> inputs{input};
+            if (!call->args.empty()) {
+                inputs.push_back(claimSummaryIn(
+                    call->args[0].get(), env,
+                    depth + 1));
+            }
+            const bool isHash = member->member == "hash";
+            return substituteClaimSummaryTypes(
+                implicitDispatchEvent(
+                    isHash ? "Hash" : "Equal",
+                    isHash ? "builtin::Hash"
+                           : "builtin::Equal",
+                    member->member, receiverType,
+                    std::move(inputs)),
+                claimTypeBindings);
+        }
+        // Set/Map search and store builtins hash and
+        // compare the key type.
+        if ((receiverType.name == "Set" ||
+             receiverType.name == "Map") &&
+            !receiverType.params.empty() &&
+            (member->member == "insert" ||
+             member->member == "get" ||
+             member->member == "get_mut" ||
+             member->member == "remove" ||
+             member->member == "contains")) {
+            const Summary receiver = claimSummaryIn(
+                member->object.get(), env, depth + 1);
+            const Summary stored =
+                claimSummaryAtPath(receiver, "[]");
+            Summary key = stored;
+            if (!call->args.empty()) {
+                key = claimSummaryIn(
+                    call->args[0].get(), env,
+                    depth + 1);
+            }
+            Summary merged = implicitKeyEvent(
+                receiverType.params[0], key, stored);
+            // The stored key's own implementations run
+            // for `equal` as well.
+            unionClaimSummary(
+                merged,
+                implicitKeyEvent(
+                    receiverType.params[0], stored, key));
+            return substituteClaimSummaryTypes(
+                merged, claimTypeBindings);
+        }
+        return Summary{};
+    }
+    return Summary{};
+}
+
+// The live-claim check for one implicit invocation
+// site, mirroring checkClosureClaimCall: a resolved
+// claim root the caller already holds live across
+// the site is the same CAT0202 a second explicit
+// claim reports, and a conservative unknown beside
+// a live claim conflicts rather than guessing the
+// implementation claims nothing. A symbolic term
+// (bound-generic receiver) keeps its known roots
+// only; the instantiation recheck decides the rest.
+void OwnershipChecker::checkImplicitClaimExpr(
+    Expr* expr, const std::vector<const Expr*>& inputs) {
+    if (!expr || !pathReachable) {
+        return;
+    }
+    ClaimEnv env;
+    const Summary event = resolveClaimDispatches(
+        implicitClaimEventSummaryIn(expr, env, 0));
+    if (!event.unknown && !event.hasClaims() &&
+        event.dispatches.empty()) {
+        return;
+    }
+    const bool symbolicUnknown = event.unknown &&
+        (!event.paramDeps.empty() ||
+         !event.callDeps.empty() ||
+         !event.dispatches.empty());
+    const bool conservativeUnknown =
+        event.unknown && !symbolicUnknown;
+    std::set<std::string> claimRoots =
+        rootsAtClaimDepth(event, 1);
+    if (claimRoots.empty() && !conservativeUnknown) {
+        return;
+    }
+    std::set<std::string> liveRoots =
+        liveClaimRootsForCall(nullptr, inputs);
+    if (conservativeUnknown) {
+        claimRoots.insert(liveRoots.begin(),
+                          liveRoots.end());
+    }
+    for (const std::string& root : claimRoots) {
+        if (!liveRoots.contains(root)) {
+            continue;
+        }
+        BorrowToken token;
+        token.rootName = root;
+        token.viewKind = "ref mut";
+        token.rootBindingIdentity = "static:" + root;
+        reportError(expr, borrowConflictMessage(token, token));
+    }
+}
+
 // The claim obtaining this value makes, at depth 1.
 Summary OwnershipChecker::claimEventSummaryIn(
     const Expr* expr, const ClaimEnv& env, size_t depth) const {
@@ -1083,6 +1676,19 @@ Summary OwnershipChecker::claimEventSummaryIn(
                 summary.claims[""][1].insert(
                     nominalTypeIdentity(moduleName, ident->name));
                 return summary;
+            }
+        }
+        // An implicit invocation at this call (the
+        // Hash/Equal a Set/Map builtin runs on its key
+        // type, a derived/builtin show/hash/equal)
+        // claims exactly as the explicit dispatch
+        // would (integrasi44 audit).
+        {
+            const Summary implicit =
+                implicitClaimEventSummaryIn(
+                    call, env, depth + 1);
+            if (!implicit.dispatches.empty()) {
+                return implicit;
             }
         }
         // Obtaining an extracted closure/container makes
@@ -1394,6 +2000,60 @@ Summary OwnershipChecker::claimEventSummaryIn(
     }
     if (dynamic_cast<const StringExpr*>(expr)) {
         return Summary{};
+    }
+    // An implicit invocation node (operator method,
+    // f-string Show, Set/Map literal Hash/Equal):
+    // obtaining its value claims what its operands
+    // claim plus what the implicit implementation
+    // claims (integrasi44 audit).
+    if (const auto* binary =
+            dynamic_cast<const BinaryExpr*>(expr)) {
+        Summary merged = claimEventSummaryIn(
+            binary->left.get(), env, depth + 1);
+        if (binary->op != "is") {
+            unionClaimSummary(
+                merged,
+                claimEventSummaryIn(
+                    binary->right.get(), env, depth + 1));
+        }
+        unionClaimSummary(
+            merged,
+            implicitClaimEventSummaryIn(
+                expr, env, depth + 1));
+        return merged;
+    }
+    if (const auto* fstring =
+            dynamic_cast<const FStringExpr*>(expr)) {
+        Summary merged;
+        for (const FStringPart& part : fstring->parts) {
+            if (part.expr) {
+                unionClaimSummary(
+                    merged,
+                    claimEventSummaryIn(
+                        part.expr.get(), env, depth + 1));
+            }
+        }
+        unionClaimSummary(
+            merged,
+            implicitClaimEventSummaryIn(
+                expr, env, depth + 1));
+        return merged;
+    }
+    if (const auto* array =
+            dynamic_cast<const ArrayExpr*>(expr);
+        array && (array->isSet || array->isMap)) {
+        Summary merged;
+        for (const auto& element : array->elements) {
+            unionClaimSummary(
+                merged,
+                claimEventSummaryIn(
+                    element.get(), env, depth + 1));
+        }
+        unionClaimSummary(
+            merged,
+            implicitClaimEventSummaryIn(
+                expr, env, depth + 1));
+        return merged;
     }
     return unknownClaimSummary();
 }
@@ -3421,6 +4081,17 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                             expr)) {
                         return;
                     }
+                    // Implicit invocations (operator
+                    // method, f-string Show, Set/Map
+                    // literal Hash/Equal) are claim
+                    // events of this body exactly as
+                    // explicit calls are (integrasi44
+                    // audit); subexpressions collect
+                    // separately below.
+                    unionClaimSummary(
+                        events,
+                        implicitClaimEventSummaryIn(
+                            expr, env, 1));
                     if (const auto* binary =
                             dynamic_cast<const BinaryExpr*>(
                                 expr)) {
@@ -3685,6 +4356,29 @@ void OwnershipChecker::computeFnClaimSummaries(ModuleDecl* module) {
                 [&](const Expr* expr) {
                 if (!expr) {
                     return;
+                }
+                {
+                    // An implicit invocation may claim
+                    // through its implementation
+                    // (integrasi44 audit).
+                    ClaimEnv implicitEnv;
+                    const Summary implicit =
+                        resolveClaimDispatches(
+                            implicitClaimEventSummaryIn(
+                                expr, implicitEnv, 0));
+                    if (implicit.unknown ||
+                        implicit.hasClaims() ||
+                        !implicit.dispatches.empty() ||
+                        !implicit.paramDeps.empty()) {
+                        mayClaim = true;
+                    }
+                    if (implicit.unknown) {
+                        claimRootsUnknown = true;
+                    }
+                    const std::set<std::string> roots =
+                        rootsAtClaimDepth(implicit, 1);
+                    claimRoots.insert(roots.begin(),
+                                      roots.end());
                 }
                 if (const auto* call =
                         dynamic_cast<const CallExpr*>(expr)) {
@@ -4132,6 +4826,20 @@ std::set<std::string> OwnershipChecker::heldClaimRootsOf(
 std::set<std::string> OwnershipChecker::liveClaimRootsForCall(
     const CallExpr* call,
     const std::vector<const Expr*>& inputs) const {
+    // Inside a closure literal body the call runs at
+    // invocation, not at creation: a handle live in the
+    // outer frame now may be dead (or the closure
+    // dropped uncalled, `alloc` then `reset`) by then.
+    // The closure's claim summary names the root at its
+    // invocation depth, and every invocation site --
+    // direct, extracted, through a helper parameter, or
+    // dispatch -- checks it against the roots live
+    // there, so seeding the outer frame's roots here
+    // only rejected the legal create/store/drop and
+    // call-after-handle forms.
+    if (closureBodyDepth > 0) {
+        return {};
+    }
     std::set<std::string> transferredKeys;
     for (const Expr* input : inputs) {
         const auto* ident =
@@ -4368,6 +5076,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedEnvKnowledge = closureEnvKnowledgeByKey;
     const auto savedLoopEdges = loopEdgeStack;
     const size_t savedLoopDepth = loopDepth;
+    const size_t savedClosureBodyDepth = closureBodyDepth;
     const size_t savedDeadDepth = deadBranchDepth;
     const auto savedTypeBindings = claimTypeBindings;
 
@@ -4410,6 +5119,7 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     closureEnvKnowledgeByKey = savedEnvKnowledge;
     loopEdgeStack = savedLoopEdges;
     loopDepth = savedLoopDepth;
+    closureBodyDepth = savedClosureBodyDepth;
     deadBranchDepth = savedDeadDepth;
     claimTypeBindings = savedTypeBindings;
 }

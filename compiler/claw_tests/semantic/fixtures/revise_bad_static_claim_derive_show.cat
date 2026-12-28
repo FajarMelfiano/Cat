@@ -1,0 +1,19 @@
+// Integrasi44 audit: A derived Show runs each field Show; a
+// claiming field implementation beside a live
+// handle is CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Bag { f: fn() -> USize }
+implements Bag with Show {
+    fn show(self: ref) -> String { return f"{self.f()}" }
+}
+@derive(Show)
+shape Outer { bag: Bag }
+fn main() -> Int32 {
+    val outer = Outer { bag: Bag { f: || claim_len() } }
+    var h = pool.take()
+    println(outer.show())
+    println(h.len())
+    return 0
+}

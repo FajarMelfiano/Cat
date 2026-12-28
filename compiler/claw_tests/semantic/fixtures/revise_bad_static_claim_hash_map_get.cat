@@ -1,0 +1,20 @@
+// Integrasi44 audit: Map get hashes the probe key; a claiming
+// Hash beside a live handle is CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+shape Token { id: Int32 }
+implements Token with Hash {
+    fn hash(self: ref) -> UInt64 { return claim_len() as UInt64 }
+}
+implements Token with Equal {
+    fn equal(self: ref, other: ref Token) -> Bool { return self.id == other.id }
+}
+fn main() -> Int32 {
+    var m: Map[Token, Int32] = Map[Token, Int32].default()
+    var h = pool.take()
+    val probe = Token { id: 0 }
+    pick m.get(ref probe) { Some(v) { println(v) } None { println(9) } }
+    println(h.len())
+    return 0
+}
