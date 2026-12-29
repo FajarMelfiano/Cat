@@ -261,7 +261,11 @@ if(BUILD_TESTING)
         --artifacts "${CMAKE_CURRENT_BINARY_DIR}/native-stack-guard-artifacts")
     set_tests_properties(native-stack-guard PROPERTIES TIMEOUT 300)
     set_tests_properties(native-alloc-fault PROPERTIES TIMEOUT 240)
-    set_tests_properties(native-object-api native-direct-integration native-direct-lld-integration PROPERTIES TIMEOUT 240)
+    set_tests_properties(native-object-api native-direct-lld-integration PROPERTIES TIMEOUT 240)
+    # ASan native-direct-integration measured 206.95s locally against a
+    # 240s cap and timed out on a slower CI runner; same 600s budget as
+    # property-fuzz/overflow. No case is skipped or weakened.
+    set_tests_properties(native-direct-integration PROPERTIES TIMEOUT 600)
     set_tests_properties(native-direct-sweep PROPERTIES TIMEOUT 1200)
     if(EXISTS "${bindir}/clang")
         set_tests_properties(native-object-api
