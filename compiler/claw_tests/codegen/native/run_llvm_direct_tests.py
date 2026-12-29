@@ -1967,6 +1967,19 @@ ADMITTED = {
         + ("true\nfalse\nabcd\n0\n") * 2
         + "true\nfalse\n" * 3 + "abcd\n0\n"
         + "true\n" * 4 + "false\n0\n"),
+    # Integrasi55 audit legal pairs: a second
+    # bound-result store into a frozen container
+    # (another index, same index, branch tail,
+    # two-store aggregate, push argument, plain
+    # value, second Map insert); exact both modes.
+    "i55-second-bound-store-native": (
+        FIXTURES /
+        "revise_i55_second_bound_store_native.cat",
+        "true\ntrue\nfalse\ntrue\n0\n"
+        + "true\ntrue\nfalse\ntrue\ntrue\n0\n"
+        + "true\ntrue\nfalse\ntrue\n0\n" * 3
+        + "true\nfalse\ntrue\n0\n"
+        + "true\ntrue\ntrue\ntrue\nfalse\ntrue\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

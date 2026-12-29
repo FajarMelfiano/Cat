@@ -5490,6 +5490,29 @@ run_check_fail "i55 loop pop old" \
   "error[CAT0202]"
 run_check_fail "i55 loop assign container elem" \
   "$FIXTURE_DIR/revise_bad_i55_loop_assign_container_elem.cat" \
+# Integrasi55 audit: a second bound-result store
+# into a container an earlier sibling store froze
+# is exact when its handed-back element lands in a
+# keeping place; popping or assigning over that
+# element, popping the container, a consuming
+# result, or an argument that mutates the
+# container first stays CAT0202.
+run_check_pass "i55 second bound store legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i55_second_bound_store_native.cat"
+run_check_fail "i55 second pop old2" \
+  "$FIXTURE_DIR/revise_bad_i55_second_pop_old2.cat" \
+  "error[CAT0202]"
+run_check_fail "i55 second assign over old2" \
+  "$FIXTURE_DIR/revise_bad_i55_second_assign_over_old2.cat" \
+  "error[CAT0202]"
+run_check_fail "i55 second pop container" \
+  "$FIXTURE_DIR/revise_bad_i55_second_pop_container.cat" \
+  "error[CAT0202]"
+run_check_fail "i55 second unbound" \
+  "$FIXTURE_DIR/revise_bad_i55_second_unbound.cat" \
+  "error[CAT0202]"
+run_check_fail "i55 second arg smash" \
+  "$FIXTURE_DIR/revise_bad_i55_second_arg_smash.cat" \
   "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \

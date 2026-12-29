@@ -419,8 +419,11 @@ private:
     // borrow is exempt from exactly those guards (the
     // store keeps the element and hands the old one
     // to the bound result the guard also retargets
-    // to), never from a guard an earlier store left
-    // on the container. Cleared when the enclosing
+    // to). A guard an earlier store left on the
+    // container is exempt only node-scoped, through
+    // siblingStoreGuardExemptions, for a second
+    // bound-result store whose keeping place also
+    // takes that guard. Cleared when the enclosing
     // call finishes acquiring its receiver.
     std::unordered_set<size_t> boundStoreGuardExemptIds;
     // Keeping stores whose element guard retargeted to

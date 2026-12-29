@@ -871,6 +871,56 @@ void OwnershipChecker::markStoredSiblingTransfer(
     if (!rootIdent) {
         return;
     }
+    // A second bound-result store into a container an
+    // earlier sibling store already froze
+    // (`val old1 = bags.replace(0, Bag { fs: vec[m] })`
+    // then `val old2 = bags.replace(1, Bag { fs:
+    // vec[m2] })`, the branch-tail and two-store
+    // aggregate forms alike) keeps every frozen
+    // element reachable exactly as the first store
+    // did: the element this store hands back lands
+    // in the keeping place the bound result names,
+    // and the element it stores stays in the
+    // container under the guard already there. The
+    // receiver borrow is therefore exempt from the
+    // earlier guards (node-scoped to this receiver,
+    // so an argument that mutates the container
+    // first still conflicts), and each earlier guard
+    // also retargets to the keeping place, so
+    // consuming the handed-back element before the
+    // earlier carrier's last use conflicts whether
+    // or not it is the frozen element (the index or
+    // key is not tracked). A consuming result never
+    // reaches here: `boundStoreTargets` only holds
+    // keeping contexts. `try_push` hands the
+    // incoming element back and drops nothing stored,
+    // so growth exemption already covers it and no
+    // earlier guard clones to its result.
+    if (boundResult &&
+        methodSignature->name != "try_push") {
+        const auto containerIt =
+            varStates.find(rootIdent->name);
+        if (containerIt != varStates.end()) {
+            std::vector<BorrowToken> earlierGuards;
+            for (const BorrowToken& active :
+                 containerIt->second.activeBorrows) {
+                if (active.storedElementGuard) {
+                    earlierGuards.push_back(active);
+                }
+            }
+            for (const BorrowToken& guard :
+                 earlierGuards) {
+                siblingStoreGuardExemptions.insert(
+                    {member->object.get(),
+                     guard.borrowId});
+            }
+            if (!earlierGuards.empty()) {
+                pendingBoundStoreTransfers.push_back(
+                    {call, earlierGuards,
+                     boundTarget->second});
+            }
+        }
+    }
     // The stored value is the guarded sibling itself
     // (`makers.push(m)`) or an aggregate literal
     // wrapping it (`bags.push(Bag { fs: vec[m] })`,
