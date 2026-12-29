@@ -1002,9 +1002,13 @@ void OwnershipChecker::checkClosureExpr(
         const size_t closureFrameDepth =
             pendingClosureCaptureFrames.size();
         markSelfGuardedTransfer(closure->bodyExpr.get());
+        const auto returnBoundCalls =
+            registerReturnBoundStores(
+                closure->bodyExpr.get());
         checkExpr(closure->bodyExpr.get(), returnType.isOwned());
         checkReturnClosureEscape(
             closure, closure->bodyExpr.get(), closureFrameDepth);
+        unregisterReturnBoundStores(returnBoundCalls);
     }
     if (closure->bodyBlock) {
         for (size_t i = 0; i < closure->bodyBlock->statements.size(); ++i) {
@@ -1015,10 +1019,15 @@ void OwnershipChecker::checkClosureExpr(
                     if (tailType.isOwned()) {
                         const size_t closureFrameDepth =
                             pendingClosureCaptureFrames.size();
+                        const auto returnBoundCalls =
+                            registerReturnBoundStores(
+                                tail->expr.get());
                         checkExpr(tail->expr.get(), true);
                         checkReturnClosureEscape(
                             tail, tail->expr.get(),
                             closureFrameDepth);
+                        unregisterReturnBoundStores(
+                            returnBoundCalls);
                         continue;
                     }
                 }

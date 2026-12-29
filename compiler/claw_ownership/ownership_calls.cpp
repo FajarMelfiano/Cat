@@ -542,6 +542,24 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             // the ordinary move conflict there.
             std::vector<const Expr*> boundCalls;
             std::string boundRoot;
+            // A bound-result outer store (`insert`/
+            // `replace`) keeps a nested bound-result
+            // store's handed-back element in its
+            // container only while its own result is
+            // kept: a consuming outer result
+            // (`drop_bag(bags2.replace(0,
+            // bags.replace(0, ...)))`) drops the outer
+            // handed-back element before the carrier's
+            // last use, so registering the inner store
+            // against the outer container there let the
+            // whole form pass check where the
+            // same-container form already conflicted
+            // (integrasi57 audit). A keeping outer
+            // store is already registered against its
+            // keeping place by the enclosing context
+            // (outermost wins), and growth
+            // `push`/`alloc` keeps its argument
+            // outright, so both still register.
             if (storingBuiltinMethod &&
                 methodSignature.has_value() &&
                 paramType.isOwned() &&
@@ -551,9 +569,11 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                  (methodSignature->name == "insert" &&
                   methodSignature->receiverType.name ==
                       "Map" &&
-                  i == 1) ||
+                  i == 1 &&
+                  boundStoreTargets.count(call)) ||
                  (methodSignature->name == "replace" &&
-                  i == 1))) {
+                  i == 1 &&
+                  boundStoreTargets.count(call)))) {
                 if (const auto* member =
                         dynamic_cast<const MemberExpr*>(
                             call->callee.get())) {

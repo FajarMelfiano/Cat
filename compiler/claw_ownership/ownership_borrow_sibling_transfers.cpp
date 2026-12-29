@@ -1257,6 +1257,7 @@ OwnershipChecker::markHelperSiblingTransfer(
             store;
         std::string targetName;
         const Stmt* storeStmt = nullptr;
+        std::vector<const Stmt*> growthStmts;
         const auto noteStore =
             [&](size_t targetIndex,
                 std::vector<std::string> path,
@@ -1319,7 +1320,35 @@ OwnershipChecker::markHelperSiblingTransfer(
                     if (!aggregateMovesValueOnce(
                             innerCall->args[0].get(),
                             valueName)) {
-                        return false;
+                        // Another keeping growth store
+                        // in the same body
+                        // (`stash_two(a, b, olds)` pushes
+                        // both arguments) drops nothing
+                        // stored, so it does not defeat
+                        // the proof for this value while
+                        // it mentions neither the value
+                        // nor a call that could reach the
+                        // container through a capture or
+                        // an alias parameter (integrasi57
+                        // audit: the two-argument helper
+                        // store rejected CAT0202 where
+                        // the one-argument form is
+                        // exact). The target-mention
+                        // scan below still rejects a
+                        // growth argument that mentions
+                        // the proven target itself.
+                        if (exprMentionsName(
+                                innerCall->args[0].get(),
+                                valueName) ||
+                            exprMentionsName(
+                                member->object.get(),
+                                valueName) ||
+                            exprHasCall(
+                                innerCall->args[0].get())) {
+                            return false;
+                        }
+                        growthStmts.push_back(stmt);
+                        return true;
                     }
                     const auto place = placeRootAndPath(
                         member->object.get());
@@ -1480,12 +1509,33 @@ OwnershipChecker::markHelperSiblingTransfer(
             return std::nullopt;
         }
         // The target may be mentioned only in the store
-        // statement and in header reads of its place;
+        // statement, in header reads of its place, and
+        // as the receiver of another keeping growth
+        // store whose argument does not mention it;
         // any other mention (a pop, a reset, a hand-off,
         // an extraction) could drop the element.
         for (const auto& stmtPtr : fn->body->statements) {
             const Stmt* stmt = stmtPtr.get();
             if (stmt == storeStmt) {
+                continue;
+            }
+            if (std::find(growthStmts.begin(),
+                          growthStmts.end(), stmt) !=
+                growthStmts.end()) {
+                const auto* exprStmt =
+                    dynamic_cast<const ExprStmt*>(stmt);
+                const auto* growthCall =
+                    exprStmt
+                        ? dynamic_cast<const CallExpr*>(
+                              exprStmt->expr.get())
+                        : nullptr;
+                if (!growthCall ||
+                    growthCall->args.size() != 1 ||
+                    exprMentionsName(
+                        growthCall->args[0].get(),
+                        targetName)) {
+                    return std::nullopt;
+                }
                 continue;
             }
             const Expr* stmtExpr = nullptr;
@@ -1602,29 +1652,115 @@ void OwnershipChecker::applyBoundStoreTransfers(
             remaining.push_back(std::move(transfer));
             continue;
         }
-        for (const BorrowToken& guard : transfer.guards) {
-            BorrowToken retargeted = guard;
-            retargeted.rootName = targetName;
-            retargeted.rootBindingIdentity =
-                targetIt->second.bindingIdentity;
-            retargeted.accessPath.clear();
-            retargeted.storedElementGuard = true;
-            retargeted.borrowId = nextBorrowId++;
-            retargeted.reborrowAncestorIds.push_back(
-                guard.borrowId);
-            bool present = false;
-            for (const BorrowToken& active :
-                 targetIt->second.activeBorrows) {
-                present = present ||
-                    (active.storedElementGuard &&
-                     active.carrierBindingKey ==
-                         retargeted.carrierBindingKey &&
-                     active.rootBindingIdentity ==
-                         retargeted.rootBindingIdentity);
+        const auto applyTo =
+            [&](const std::string& placeName) {
+                const auto placeIt =
+                    varStates.find(placeName);
+                if (placeIt == varStates.end()) {
+                    return;
+                }
+                for (const BorrowToken& guard :
+                     transfer.guards) {
+                    BorrowToken retargeted = guard;
+                    retargeted.rootName = placeName;
+                    retargeted.rootBindingIdentity =
+                        placeIt->second.bindingIdentity;
+                    retargeted.accessPath.clear();
+                    retargeted.storedElementGuard = true;
+                    retargeted.borrowId = nextBorrowId++;
+                    retargeted.reborrowAncestorIds
+                        .push_back(guard.borrowId);
+                    bool present = false;
+                    for (const BorrowToken& active :
+                         placeIt->second.activeBorrows) {
+                        present = present ||
+                            (active.storedElementGuard &&
+                             active.carrierBindingKey ==
+                                 retargeted
+                                     .carrierBindingKey &&
+                             active.rootBindingIdentity ==
+                                 retargeted
+                                     .rootBindingIdentity);
+                    }
+                    if (!present) {
+                        placeIt->second.activeBorrows
+                            .push_back(
+                                std::move(retargeted));
+                    }
+                }
+            };
+        applyTo(targetName);
+        // A bound-result store nested in another
+        // keeping bound-result store's value argument
+        // (`val old = bags2.replace(0,
+        // bags.replace(0, Bag { fs: vec[m] }))`) hands
+        // its element to that outer store, which keeps
+        // it in the outer container: the carrier may
+        // borrow the handed-back element's
+        // environment, so the guard clones to every
+        // intermediate container on the nesting chain
+        // exactly as it clones to the keeping place.
+        // The same-container form was already covered
+        // by the inner container's own guard, which
+        // masked the missing outer guard when the
+        // containers differed (integrasi57 audit:
+        // popping, assigning over, removing from, or
+        // dropping the outer container before the
+        // carrier's last use passed check).
+        for (const Expr* outer : calls) {
+            if (outer == transfer.call) {
+                continue;
             }
-            if (!present) {
-                targetIt->second.activeBorrows.push_back(
-                    std::move(retargeted));
+            const auto* outerCall =
+                dynamic_cast<const CallExpr*>(outer);
+            const auto* member =
+                outerCall
+                    ? dynamic_cast<const MemberExpr*>(
+                          outerCall->callee.get())
+                    : nullptr;
+            if (!member) {
+                continue;
+            }
+            const size_t valueIndex =
+                member->member == "try_push" ? 0 : 1;
+            if (valueIndex >= outerCall->args.size()) {
+                continue;
+            }
+            std::vector<const Expr*> nested;
+            collectBoundStoreCalls(
+                outerCall->args[valueIndex].get(),
+                nested);
+            if (std::find(nested.begin(), nested.end(),
+                          transfer.call) ==
+                nested.end()) {
+                continue;
+            }
+            const Expr* root = member->object.get();
+            while (root) {
+                if (const auto* innerMember =
+                        dynamic_cast<const MemberExpr*>(
+                            root)) {
+                    root = innerMember->object.get();
+                } else if (const auto* innerIndex =
+                               dynamic_cast<
+                                   const IndexExpr*>(
+                                   root)) {
+                    root = innerIndex->object.get();
+                } else if (const auto* borrow =
+                               dynamic_cast<
+                                   const BorrowExpr*>(
+                                   root)) {
+                    root = borrow->target.get();
+                } else {
+                    break;
+                }
+            }
+            if (const auto* rootIdent =
+                    dynamic_cast<const IdentExpr*>(
+                        root)) {
+                if (rootIdent->name != targetName) {
+                    applyTo(rootIdent->name);
+                }
             }
         }
     }

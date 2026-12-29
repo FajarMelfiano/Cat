@@ -1,0 +1,395 @@
+// Integrasi57 residual legal pairs, exact debug and
+// release: a bound-result store in a return value
+// (`return bags.replace(0, Bag { fs: vec[m] })` and
+// its branch, pick-arm, aggregate, Some, Vec-wrap,
+// early-return, second-store, and implicit-tail
+// forms) hands the replaced element to
+// the caller while the carrier's last use precedes
+// the return, and a carrier assigned in a branch
+// (`carrier = m()`) whose maker a keeping store in
+// the same branch lands in an outer container is
+// exact exactly as the no-branch form already was.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+shape Holder {
+    old: Bag
+}
+fn stash(bag: Bag, kept: ref mut Vec[Bag]) {
+    kept.push(bag)
+}
+
+fn return_store() -> Bag {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    println(f())
+    return bags.replace(0, Bag { fs: vec[m] })
+}
+
+fn return_branch(c: Bool) -> Bag {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    println(f())
+    return if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[m] }
+    }
+}
+
+fn return_pick_arm(c: Maybe[Int32]) -> Bag {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    println(f())
+    return pick c {
+        Some(_) { bags.replace(0, Bag { fs: vec[m] }) }
+        None { Bag { fs: vec[m] } }
+    }
+}
+
+fn return_nested_agg() -> Holder {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    println(f())
+    return Holder {
+        old: bags.replace(0, Bag { fs: vec[m] })
+    }
+}
+
+fn return_vec_wrap() -> Vec[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    println(f())
+    return vec[bags.replace(0, Bag { fs: vec[m] })]
+}
+
+fn return_some_wrap() -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    println(f())
+    return Some(bags.replace(0, Bag { fs: vec[m] }))
+}
+
+fn return_early_branch(c: Bool) -> Bag {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    if c {
+        return bags.replace(0, Bag { fs: vec[m] })
+    }
+    println(f())
+    return Bag { fs: vec[m] }
+}
+
+fn return_second_store() -> Bag {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[move || || true] }]
+    val first = bags.replace(0, Bag { fs: vec[m] })
+    println(f())
+    println(first.fs[0]()())
+    return bags.replace(1, first)
+}
+
+fn return_tail() -> Bag {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    println(f())
+    bags.replace(0, Bag { fs: vec[m] })
+}
+
+fn carrier_branch_push(c: Bool) -> Int32 {
+    var olds: Vec[Bag] = vec[]
+    var carrier = move || false
+    if c {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds.push(Bag { fs: vec[m] })
+    } else {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds.push(Bag { fs: vec[m] })
+    }
+    println(carrier())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn carrier_branch_bound_store(c: Bool) -> Int32 {
+    var olds: Vec[Bag] = vec[]
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var carrier = move || false
+    if c {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds.push(bags.replace(0, Bag { fs: vec[m] }))
+    } else {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds.push(Bag { fs: vec[m] })
+    }
+    println(carrier())
+    println(olds[0].fs[0]()())
+    println(bags[0].fs[0]()())
+    return 0
+}
+
+fn carrier_pick_arm(c: Maybe[Int32]) -> Int32 {
+    var olds: Vec[Bag] = vec[]
+    var carrier = move || false
+    pick c {
+        Some(_) {
+            var text = "abcd".to_string()
+            val m = move || make_show(ref text)
+            carrier = m()
+            olds.push(Bag { fs: vec[m] })
+        }
+        None {
+            var text = "abcd".to_string()
+            val m = move || make_show(ref text)
+            carrier = m()
+            olds.push(Bag { fs: vec[m] })
+        }
+    }
+    println(carrier())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn carrier_one_branch(c: Bool) -> Int32 {
+    var olds: Vec[Bag] = vec[]
+    var carrier = move || false
+    if c {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds.push(Bag { fs: vec[m] })
+    }
+    println(carrier())
+    return 0
+}
+
+fn carrier_nested_branch(c: Bool, d: Bool) -> Int32 {
+    var olds: Vec[Bag] = vec[]
+    var carrier = move || false
+    if c {
+        if d {
+            var text = "abcd".to_string()
+            val m = move || make_show(ref text)
+            carrier = m()
+            olds.push(Bag { fs: vec[m] })
+        } else {
+            var text = "abcd".to_string()
+            val m = move || make_show(ref text)
+            carrier = m()
+            olds.push(Bag { fs: vec[m] })
+        }
+    } else {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds.push(Bag { fs: vec[m] })
+    }
+    println(carrier())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn carrier_assign_outer_var(c: Bool) -> Int32 {
+    var kept = Bag { fs: vec[move || || true] }
+    var carrier = move || false
+    if c {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        kept = Bag { fs: vec[m] }
+    } else {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        kept = Bag { fs: vec[m] }
+    }
+    println(carrier())
+    println(kept.fs[0]()())
+    return 0
+}
+
+fn carrier_helper_stash(c: Bool) -> Int32 {
+    var olds: Vec[Bag] = vec[]
+    var carrier = move || false
+    if c {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        stash(Bag { fs: vec[m] }, ref mut olds)
+    } else {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        stash(Bag { fs: vec[m] }, ref mut olds)
+    }
+    println(carrier())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn carrier_loop() -> Int32 {
+    var olds: Vec[Bag] = vec[]
+    var carrier = move || false
+    var i = 0
+    loop i < 3 {
+        if i == 0 {
+            var text = "abcd".to_string()
+            val m = move || make_show(ref text)
+            carrier = m()
+            olds.push(Bag { fs: vec[m] })
+        } else {
+            var text = "abcd".to_string()
+            val m = move || make_show(ref text)
+            carrier = m()
+            olds.push(Bag { fs: vec[m] })
+        }
+        println(carrier())
+        i = i + 1
+    }
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn carrier_rebind_inside(c: Bool) -> Int32 {
+    var carrier = move || false
+    if c {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        println(carrier())
+        carrier = move || true
+        println(m()())
+    }
+    println(carrier())
+    return 0
+}
+
+fn carrier_capture_text_outer(c: Bool) -> Int32 {
+    var texts: Vec[String] = vec[]
+    var carrier = move || false
+    if c {
+        var text = "abcd".to_string()
+        carrier = || text.as_str() == "abcd"
+        texts.push(text)
+    } else {
+        var text = "abcd".to_string()
+        carrier = || text.as_str() == "abcd"
+        texts.push(text)
+    }
+    println(carrier())
+    println(texts[0].as_str())
+    return 0
+}
+
+fn carrier_place_assign_outer(c: Bool) -> Int32 {
+    var olds: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    var carrier = move || false
+    if c {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds[0] = Bag { fs: vec[m] }
+    } else {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds[0] = Bag { fs: vec[m] }
+    }
+    println(carrier())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn main() -> Int32 {
+    val a = return_store()
+    println(a.fs[0]()())
+    val b = return_branch(true)
+    println(b.fs[0]()())
+    val c = return_branch(false)
+    println(c.fs[0]()())
+    val d = return_pick_arm(Some(1))
+    println(d.fs[0]()())
+    val e = return_pick_arm(None)
+    println(e.fs[0]()())
+    val holder = return_nested_agg()
+    println(holder.old.fs[0]()())
+    val wrapped = return_vec_wrap()
+    println(wrapped[0].fs[0]()())
+    val some = return_some_wrap()
+    pick some {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(false) }
+    }
+    val early = return_early_branch(true)
+    println(early.fs[0]()())
+    val late = return_early_branch(false)
+    println(late.fs[0]()())
+    val second = return_second_store()
+    println(second.fs[0]()())
+    val tail = return_tail()
+    println(tail.fs[0]()())
+    println(carrier_branch_push(true))
+    println(carrier_branch_push(false))
+    println(carrier_branch_bound_store(true))
+    println(carrier_branch_bound_store(false))
+    println(carrier_pick_arm(Some(1)))
+    println(carrier_pick_arm(None))
+    println(carrier_one_branch(true))
+    println(carrier_one_branch(false))
+    println(carrier_nested_branch(true, true))
+    println(carrier_nested_branch(true, false))
+    println(carrier_nested_branch(false, false))
+    println(carrier_assign_outer_var(true))
+    println(carrier_assign_outer_var(false))
+    println(carrier_helper_stash(true))
+    println(carrier_helper_stash(false))
+    println(carrier_loop())
+    println(carrier_rebind_inside(true))
+    println(carrier_rebind_inside(false))
+    println(carrier_capture_text_outer(true))
+    println(carrier_capture_text_outer(false))
+    println(carrier_place_assign_outer(true))
+    println(carrier_place_assign_outer(false))
+    return 0
+}

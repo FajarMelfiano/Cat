@@ -1,0 +1,26 @@
+// Integrasi57 residual: exactly one CAT0202.
+// Popping the container that keeps the maker
+// before the carrier's last call stays rejected
+// beside a returned handed-back element.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn run() -> Bag {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    val old = bags.replace(0, Bag { fs: vec[m] })
+    val popped = bags.pop()
+    println(f())
+    return old
+}
+fn main() -> Int32 {
+    val old = run()
+    println(old.fs[0]()())
+    return 0
+}

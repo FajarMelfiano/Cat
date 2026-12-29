@@ -74,6 +74,12 @@ void OwnershipChecker::check(ModuleDecl* module, const SemanticAnalyzer& semanti
     nextBorrowId = 1;
     ownershipResult = OwnershipResult{};
     orphanedCaptureTokens.clear();
+    deferredCarrierScopeEscapes.clear();
+    reportedEscapeOwnerIdentities.clear();
+    reportedDeferredEscapeKeys.clear();
+    reportedDeferredCarrierKeys.clear();
+    returnBoundStoreCalls.clear();
+    deferCarrierScopeEscape = false;
     claimSummaryByKey.clear();
     claimSummaryUnknownKeys.clear();
     claimSummaryByName.clear();
@@ -139,6 +145,12 @@ void OwnershipChecker::checkDecl(Decl* decl) {
 void OwnershipChecker::checkFnDecl(FnDecl* fn) {
     varStates.clear();
     orphanedCaptureTokens.clear();
+    deferredCarrierScopeEscapes.clear();
+    reportedEscapeOwnerIdentities.clear();
+    reportedDeferredEscapeKeys.clear();
+    reportedDeferredCarrierKeys.clear();
+    returnBoundStoreCalls.clear();
+    deferCarrierScopeEscape = false;
     // Provenance cached under this body's expressions
     // belongs to the previous check of it (a definition
     // check, or the caller an instantiation recheck was
@@ -340,6 +352,9 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
                         const size_t closureFrameDepth =
                             pendingClosureCaptureFrames.size();
                         markSelfGuardedTransfer(tail->expr.get());
+                        const auto returnBoundCalls =
+                            registerReturnBoundStores(
+                                tail->expr.get());
                         ++fnExtractionTransferDepth;
                         checkExpr(tail->expr.get(), true);
                         --fnExtractionTransferDepth;
@@ -350,6 +365,8 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
                         // cannot outlive this frame.
                         checkReturnClosureEscape(
                             tail, tail->expr.get(), closureFrameDepth);
+                        unregisterReturnBoundStores(
+                            returnBoundCalls);
                         continue;
                     }
                 }

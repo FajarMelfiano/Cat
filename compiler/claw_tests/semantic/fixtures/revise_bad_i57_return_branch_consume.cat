@@ -1,0 +1,35 @@
+// Integrasi57 residual: exactly one CAT0202. The
+// else branch consumes the sibling and then calls
+// the carrier, so the return branch store does
+// not launder the dropped maker.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+fn consume(bag: Bag) -> Bag {
+    println(bag.fs[0]()())
+    return Bag { fs: vec[move || || true] }
+}
+
+fn run(c: Bool) -> Bag {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    return if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        val _ = consume(Bag { fs: vec[m] })
+        println(f())
+        Bag { fs: vec[move || || true] }
+    }
+}
+fn main() -> Int32 {
+    val a = run(true)
+    println(a.fs[0]()())
+    val b = run(false)
+    println(b.fs[0]()())
+    return 0
+}
