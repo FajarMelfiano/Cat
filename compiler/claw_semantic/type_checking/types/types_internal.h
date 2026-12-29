@@ -31,8 +31,6 @@ bool isPlainConcreteTupleField(const ResolvedType& type);
 
 bool isSupportedTupleField(const ResolvedType& type);
 
-bool containsOwnedTupleValue(const ResolvedType& type);
-
 std::string canonicalTypeKey(const ResolvedType& type);
 
 std::optional<TypeLayoutInfo> scalarLayout(const std::string& name, size_t size, size_t align);

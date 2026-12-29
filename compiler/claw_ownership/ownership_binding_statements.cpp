@@ -379,12 +379,13 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
                 false);
         }
         {
-            const Expr* savedBoundStore =
-                expectedBoundStoreCall;
-            expectedBoundStoreCall = bind->value.get();
+            const auto boundCalls =
+                registerBoundStoreTargets(
+                    bind->value.get(), bind->name);
             checkExpr(bind->value.get(),
                       consumeInitializer);
-            expectedBoundStoreCall = savedBoundStore;
+            unregisterBoundStoreTargets(boundCalls,
+                                        bind->name);
         }
         if (!pathReachable) {
             return;

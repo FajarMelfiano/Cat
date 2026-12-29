@@ -285,13 +285,6 @@ bool hasNestedTuplePattern(const PickPattern* pattern) {
     });
 }
 
-bool containsOwnedTupleValue(const ResolvedType& type) {
-    if (type.name == "Tuple" && type.isOwned()) {
-        return true;
-    }
-    return std::any_of(type.params.begin(), type.params.end(), containsOwnedTupleValue);
-}
-
 std::optional<size_t> parseTupleProjectionIndex(std::string_view text) {
     if (text.empty()) {
         return std::nullopt;

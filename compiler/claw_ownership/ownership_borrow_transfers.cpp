@@ -644,6 +644,102 @@ void OwnershipChecker::markPlainMakerTransfer(
     }
 }
 
+// Bound-result store calls nested in a keeping
+// aggregate grammar: the call itself, a shape/tuple/
+// array/Map/Set literal element or field, or a
+// one-payload wrapper constructor argument
+// (`Some(...)`, `Ok(...)`, `Anchor.new(...)`). A
+// consuming call, projection, closure, or branch
+// between the store and the keeping place drops or
+// hides the handed-back element, so the walk stops
+// there and that form keeps the move conflict.
+void OwnershipChecker::collectBoundStoreCalls(
+    Expr* expr, std::vector<const Expr*>& calls) {
+    if (!expr) {
+        return;
+    }
+    if (auto* call = dynamic_cast<CallExpr*>(expr)) {
+        const auto method = resolveMethodSignature(
+            call->callee.get());
+        if (method.has_value() && method->isBuiltin &&
+            (method->name == "try_push" ||
+             method->name == "insert" ||
+             method->name == "replace")) {
+            calls.push_back(call);
+            for (auto& arg : call->args) {
+                collectBoundStoreCalls(arg.get(),
+                                       calls);
+            }
+            return;
+        }
+        bool wrapper = false;
+        if (const auto* ident =
+                dynamic_cast<const IdentExpr*>(
+                    call->callee.get())) {
+            wrapper =
+                !ident->name.empty() &&
+                ident->name.front() >= 'A' &&
+                ident->name.front() <= 'Z';
+        } else if (const auto* member =
+                       dynamic_cast<const MemberExpr*>(
+                           call->callee.get())) {
+            wrapper = member->member == "new";
+        }
+        if (wrapper) {
+            for (auto& arg : call->args) {
+                collectBoundStoreCalls(arg.get(),
+                                       calls);
+            }
+        }
+        return;
+    }
+    if (auto* shape =
+            dynamic_cast<ShapeInitExpr*>(expr)) {
+        for (auto& field : shape->fields) {
+            collectBoundStoreCalls(
+                field.value.get(), calls);
+        }
+        return;
+    }
+    if (auto* tuple = dynamic_cast<TupleExpr*>(expr)) {
+        for (auto& element : tuple->elements) {
+            collectBoundStoreCalls(element.get(),
+                                   calls);
+        }
+        return;
+    }
+    if (auto* array = dynamic_cast<ArrayExpr*>(expr)) {
+        for (auto& element : array->elements) {
+            collectBoundStoreCalls(element.get(),
+                                   calls);
+        }
+        return;
+    }
+}
+
+std::vector<const Expr*>
+OwnershipChecker::registerBoundStoreTargets(
+    Expr* value, const std::string& targetName) {
+    std::vector<const Expr*> calls;
+    collectBoundStoreCalls(value, calls);
+    for (const Expr* call : calls) {
+        boundStoreTargets[call] = targetName;
+    }
+    return calls;
+}
+
+void OwnershipChecker::unregisterBoundStoreTargets(
+    const std::vector<const Expr*>& calls,
+    const std::string& targetName) {
+    for (const Expr* call : calls) {
+        const auto found = boundStoreTargets.find(call);
+        if (found != boundStoreTargets.end() &&
+            found->second == targetName) {
+            boundStoreTargets.erase(found);
+        }
+    }
+}
+
 void OwnershipChecker::markStoredSiblingTransfer(
     CallExpr* call, Expr* arg) {
     if (!call || !arg) {
@@ -667,12 +763,15 @@ void OwnershipChecker::markStoredSiblingTransfer(
     // back in the result, and `Map.insert` /
     // `Vec.replace` / `Array.replace` keep it in the
     // container and hand the replaced old element out
-    // in the result, so those qualify only when that
-    // result is directly bound (expectedBoundStoreCall)
-    // and the guard can retarget to both places: the
-    // carrier may borrow the stored element's
-    // environment or the old element's, so consuming
-    // either place before its last use conflicts.
+    // in the result, so those qualify only when a
+    // keeping context holds that result
+    // (boundStoreTargets: a direct or aggregate
+    // bind/assign, a place assign, or a keeping store
+    // argument) and the guard can retarget to both
+    // places: the carrier may borrow the stored
+    // element's environment or the old element's, so
+    // consuming either place before its last use
+    // conflicts.
     // `try_alloc` can drop the element on failure and
     // `Set.insert` drops the incoming element on a
     // duplicate, so those keep the move conflict, as
@@ -684,7 +783,10 @@ void OwnershipChecker::markStoredSiblingTransfer(
         methodSignature->name == "try_push" ||
         methodSignature->name == "insert" ||
         methodSignature->name == "replace";
-    if (boundResult && expectedBoundStoreCall != call) {
+    const auto boundTarget =
+        boundStoreTargets.find(call);
+    if (boundResult &&
+        boundTarget == boundStoreTargets.end()) {
         return;
     }
     if ((methodSignature->name == "insert" ||
@@ -755,15 +857,19 @@ void OwnershipChecker::markStoredSiblingTransfer(
         return;
     }
     for (Expr* element : guardedElements) {
-        retargetSiblingGuards(element, rootIdent,
-                              boundResult, call);
+        retargetSiblingGuards(
+            element, rootIdent, boundResult, call,
+            nullptr,
+            boundResult ? boundTarget->second
+                        : std::string{});
     }
 }
 
 bool OwnershipChecker::retargetSiblingGuards(
     Expr* arg, const IdentExpr* rootIdent,
     bool boundResult, const Expr* storeCall,
-    const void* exemptNode) {
+    const void* exemptNode,
+    const std::string& boundTargetName) {
     const auto* ident = dynamic_cast<const IdentExpr*>(arg);
     if (!ident || !rootIdent ||
         rootIdent->name == ident->name) {
@@ -1075,7 +1181,8 @@ bool OwnershipChecker::retargetSiblingGuards(
         // element before the carrier's last use
         // conflicts exactly as dropping the container
         // would.
-        pendingBoundStoreTransfers.push_back({storeCall, guards});
+        pendingBoundStoreTransfers.push_back(
+            {storeCall, guards, boundTargetName});
     }
     return true;
 }

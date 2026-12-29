@@ -1,36 +1,36 @@
 {
   "G2-PRD-0-DOC": {
-    "source_anchor": "docs/design/prd/PRD.md#0-pengaman-lintas-masalah-menutup-risiko-di-semua-bagian",
+    "source_anchor": "docs/design/prd/PRD.md#0-cross-cutting-safeguards-closing-risk-in-every-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-0-ERROR": {
-    "source_anchor": "docs/design/prd/PRD.md#0-pengaman-lintas-masalah-menutup-risiko-di-semua-bagian",
+    "source_anchor": "docs/design/prd/PRD.md#0-cross-cutting-safeguards-closing-risk-in-every-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-0-STATUS-SEPARATION": {
-    "source_anchor": "docs/design/prd/PRD.md#0-pengaman-lintas-masalah-menutup-risiko-di-semua-bagian",
+    "source_anchor": "docs/design/prd/PRD.md#0-cross-cutting-safeguards-closing-risk-in-every-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-0-NEGATIVE-TESTS": {
-    "source_anchor": "docs/design/prd/PRD.md#0-pengaman-lintas-masalah-menutup-risiko-di-semua-bagian",
+    "source_anchor": "docs/design/prd/PRD.md#0-cross-cutting-safeguards-closing-risk-in-every-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-0-TABLE-DRIVEN": {
-    "source_anchor": "docs/design/prd/PRD.md#0-pengaman-lintas-masalah-menutup-risiko-di-semua-bagian",
+    "source_anchor": "docs/design/prd/PRD.md#0-cross-cutting-safeguards-closing-risk-in-every-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-0-DEFERRED-REGISTER": {
-    "source_anchor": "docs/design/prd/PRD.md#0-pengaman-lintas-masalah-menutup-risiko-di-semua-bagian",
+    "source_anchor": "docs/design/prd/PRD.md#0-cross-cutting-safeguards-closing-risk-in-every-section",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-1-NEW": {
-    "source_anchor": "docs/design/prd/PRD.md#1-konstruksi-shape-dan-named-arguments",
+    "source_anchor": "docs/design/prd/PRD.md#1-shape-construction-and-named-arguments",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_cross_module_methods/main.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_cross_module_shape_literal/main.cat",
@@ -57,12 +57,12 @@
     ]
   },
   "G2-PRD-1-POS": {
-    "source_anchor": "docs/design/prd/PRD.md#1-konstruksi-shape-dan-named-arguments",
+    "source_anchor": "docs/design/prd/PRD.md#1-shape-construction-and-named-arguments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-1-SHAPE": {
-    "source_anchor": "docs/design/prd/PRD.md#1-konstruksi-shape-dan-named-arguments",
+    "source_anchor": "docs/design/prd/PRD.md#1-shape-construction-and-named-arguments",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_cross_module_view_literal/main.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_cross_module_shape_literal/main.cat"
@@ -79,17 +79,17 @@
     ]
   },
   "G2-PRD-1-SHAPE-FIELDS": {
-    "source_anchor": "docs/design/prd/PRD.md#1-konstruksi-shape-dan-named-arguments",
+    "source_anchor": "docs/design/prd/PRD.md#1-shape-construction-and-named-arguments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-1-SHAPE-DUPLICATE": {
-    "source_anchor": "docs/design/prd/PRD.md#1-konstruksi-shape-dan-named-arguments",
+    "source_anchor": "docs/design/prd/PRD.md#1-shape-construction-and-named-arguments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-1-SHAPE-TYPE": {
-    "source_anchor": "docs/design/prd/PRD.md#1-konstruksi-shape-dan-named-arguments",
+    "source_anchor": "docs/design/prd/PRD.md#1-shape-construction-and-named-arguments",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_nested_scoped_generic_field_mismatch.cat"
     ],
@@ -101,7 +101,7 @@
     ]
   },
   "G2-PRD-2-ARRAY-ASSIGN": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_fixed_array_index_assignment.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_fixed_array_index_assignment_oob.cat"
@@ -125,7 +125,7 @@
     ]
   },
   "G2-PRD-2-ARRAY-I32": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_fixed_array.cat"
     ],
@@ -140,7 +140,7 @@
     ]
   },
   "G2-PRD-2-ARRAY-OOB": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_fixed_array_oob.cat"
     ],
@@ -152,7 +152,7 @@
     ]
   },
   "G2-PRD-2-ARRAY-U8": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_fixed_array_uint8.cat"
     ],
@@ -167,22 +167,22 @@
     ]
   },
   "G2-PRD-2-COLLECTION-KEYWORD": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-2-CONST-N": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-2-EMPTY": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-2-EQUALITY": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_set_map_queue_native.cat",
       "compiler/claw_tests/semantic/fixtures/revise_smq_manual_hash_equal.cat"
@@ -199,7 +199,7 @@
     ]
   },
   "G2-PRD-2-HASH-EQUALITY": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_set_map_queue_native.cat",
       "compiler/claw_tests/semantic/fixtures/revise_smq_manual_hash_equal.cat"
@@ -216,12 +216,12 @@
     ]
   },
   "G2-PRD-2-HOMOGENEITY": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-2-MAP": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_set_map_queue_native.cat",
       "compiler/claw_tests/semantic/fixtures/revise_smq_set_map_queue.cat",
@@ -243,7 +243,7 @@
     ]
   },
   "G2-PRD-2-QUEUE": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_set_map_queue_native.cat",
       "compiler/claw_tests/semantic/fixtures/revise_smq_set_map_queue.cat",
@@ -270,7 +270,7 @@
     ]
   },
   "G2-PRD-2-SET": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_set_map_queue_native.cat",
       "compiler/claw_tests/semantic/fixtures/revise_smq_set_map_queue.cat",
@@ -292,32 +292,32 @@
     ]
   },
   "G2-PRD-2-VEC": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-2-ARRAY-INFER-LENGTH": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-2-INTEGER-TYPE-ARG": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-2-COLLECTION-CONSTRUCTOR-REMOVAL": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-2-SPAN-TYPE": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-2-ARRAY-LENGTH-MISMATCH": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_fixed_array_length_mismatch.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_fixed_array_uint8_length.cat"
@@ -334,12 +334,12 @@
     ]
   },
   "G2-PRD-3-EXHAUST": {
-    "source_anchor": "docs/design/prd/PRD.md#3-if-dan-pick-sebagai-expression",
+    "source_anchor": "docs/design/prd/PRD.md#3-if-and-pick-as-expressions",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-3-IF": {
-    "source_anchor": "docs/design/prd/PRD.md#3-if-dan-pick-sebagai-expression",
+    "source_anchor": "docs/design/prd/PRD.md#3-if-and-pick-as-expressions",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_if_pick_values.cat"
     ],
@@ -351,12 +351,12 @@
     ]
   },
   "G2-PRD-3-NEVER": {
-    "source_anchor": "docs/design/prd/PRD.md#3-if-dan-pick-sebagai-expression",
+    "source_anchor": "docs/design/prd/PRD.md#3-if-and-pick-as-expressions",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-3-PICK": {
-    "source_anchor": "docs/design/prd/PRD.md#3-if-dan-pick-sebagai-expression",
+    "source_anchor": "docs/design/prd/PRD.md#3-if-and-pick-as-expressions",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_if_pick_values.cat"
     ],
@@ -368,7 +368,7 @@
     ]
   },
   "G2-PRD-3-POSITION": {
-    "source_anchor": "docs/design/prd/PRD.md#3-if-dan-pick-sebagai-expression",
+    "source_anchor": "docs/design/prd/PRD.md#3-if-and-pick-as-expressions",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_if_pick_values.cat"
     ],
@@ -380,22 +380,22 @@
     ]
   },
   "G2-PRD-3-IF-ELSE": {
-    "source_anchor": "docs/design/prd/PRD.md#3-if-dan-pick-sebagai-expression",
+    "source_anchor": "docs/design/prd/PRD.md#3-if-and-pick-as-expressions",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-3-IF-ELSE-IF": {
-    "source_anchor": "docs/design/prd/PRD.md#3-if-dan-pick-sebagai-expression",
+    "source_anchor": "docs/design/prd/PRD.md#3-if-and-pick-as-expressions",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-3-BRANCH-TYPE": {
-    "source_anchor": "docs/design/prd/PRD.md#3-if-dan-pick-sebagai-expression",
+    "source_anchor": "docs/design/prd/PRD.md#3-if-and-pick-as-expressions",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-BUILTIN": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_builtin_type_name_case.cat"
     ],
@@ -407,22 +407,22 @@
     ]
   },
   "G2-PRD-4-LAST-WILDCARD": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-PATTERN": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-UNREACHABLE": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-USER": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_builtin_user_type_case.cat"
     ],
@@ -434,7 +434,7 @@
     ]
   },
   "G2-PRD-4-VARIANT": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_choice_variant_case.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_case_custom_variant.cat"
@@ -451,7 +451,7 @@
     ]
   },
   "G2-PRD-4-CONSTRUCTOR-CASE": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_builtin_type_case_all.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_builtin_case_native.cat"
@@ -468,32 +468,32 @@
     ]
   },
   "G2-PRD-4-RESULT-VARIANTS": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-LOWERCASE-IDENT": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-WILDCARD-NOBIND": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-NONVARIANT-NOFALLBACK": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-BINDING-NONCHOICE": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-PATTERN-PAYLOAD": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_pick_nested_patterns.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_pick_nested_non_exhaustive.cat"
@@ -510,22 +510,22 @@
     ]
   },
   "G2-PRD-4-TYPE-CAPITAL": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-4-SCALAR-ALIAS": {
-    "source_anchor": "docs/design/prd/PRD.md#4-aturan-huruf-dan-grammar-pattern-pick",
+    "source_anchor": "docs/design/prd/PRD.md#4-letter-rules-and-pick-pattern-grammar",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-5-ELSE": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-5-ELSE-NONTERMINAL": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_try_else_nonterminal.cat"
     ],
@@ -537,7 +537,7 @@
     ]
   },
   "G2-PRD-5-IDENTITY": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_try_alias_cross_module/main.cat"
     ],
@@ -549,7 +549,7 @@
     ]
   },
   "G2-PRD-5-INIT": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_try_contract.cat"
     ],
@@ -561,7 +561,7 @@
     ]
   },
   "G2-PRD-5-OWNED": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_try_owned_result.cat"
     ],
@@ -576,7 +576,7 @@
     ]
   },
   "G2-PRD-5-RETURN-REJECT": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_try_return_expr.cat"
     ],
@@ -588,12 +588,12 @@
     ]
   },
   "G2-PRD-5-SINGLE-TRY": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-5-VAR-REJECT": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_try_var.cat"
     ],
@@ -605,7 +605,7 @@
     ]
   },
   "G2-PRD-5-IDENTITY-GENERIC": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_try_alias_generic_mismatch/main.cat"
     ],
@@ -617,7 +617,7 @@
     ]
   },
   "G2-PRD-5-ERROR-MISMATCH": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_try_error_type.cat"
     ],
@@ -629,17 +629,17 @@
     ]
   },
   "G2-PRD-5-ERROR-IDENTITY": {
-    "source_anchor": "docs/design/prd/PRD.md#5-bentuk-try-parsial-menunggu-acceptance",
+    "source_anchor": "docs/design/prd/PRD.md#5-the-try-form-partial-awaiting-acceptance",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-BITWISE-INT": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-KEPUTUSAN-FE1": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_bitwise_is_annotation.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bitwise_operators.cat",
@@ -666,7 +666,7 @@
     ]
   },
   "G2-PRD-6-COMPOUND": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_operator_index_compound.cat"
     ],
@@ -678,12 +678,12 @@
     ]
   },
   "G2-PRD-6-DIV-MIN": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-DIV-NONZERO": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_operator_groups_ab.cat"
     ],
@@ -695,22 +695,22 @@
     ]
   },
   "G2-PRD-6-DIV-ZERO": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-IS-REF": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-NONASSOC": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-OP-GROUP": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_operator_groups_ab.cat"
     ],
@@ -722,12 +722,12 @@
     ]
   },
   "G2-PRD-6-PRECEDENCE": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-SHORT": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_operator_short_circuit_ownership.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_operator_groups_ab.cat"
@@ -744,62 +744,62 @@
     ]
   },
   "G2-PRD-6-ASSOCIATIVITY": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-RANGE-NONASSOC": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-ASSIGN-RIGHT": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-ASSIGN-STATEMENT": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-DIV-ZERO-COMPOUND": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-DIV-ZERO-CONTEXT": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-DIV-ZERO-TERMINATION": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-DIV-ZERO-LLVM": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-FLOAT-IEEE": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-6-OP-STAGING": {
-    "source_anchor": "docs/design/prd/PRD.md#6-operator-presedensi-asosiativitas",
+    "source_anchor": "docs/design/prd/PRD.md#6-operators-precedence-associativity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-7-CHAR": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-7-RANGE": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_int32_range_scan.cat"
     ],
@@ -811,7 +811,7 @@
     ]
   },
   "G2-PRD-7-SCAN": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_int32_range_scan.cat"
     ],
@@ -823,7 +823,7 @@
     ]
   },
   "G2-PRD-7-U8": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_uint8_range.cat"
     ],
@@ -835,37 +835,37 @@
     ]
   },
   "G2-PRD-7-RANGE-TYPE": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-7-RANGE-USES": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-7-SCAN-ANY-ITERABLE": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-7-LEXER-DOT": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-7-LEXER-INCLUSIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-7-RANGE-INCLUSIVE-STEP": {
-    "source_anchor": "docs/design/prd/PRD.md#7-range-dan-scan-item-i",
+    "source_anchor": "docs/design/prd/PRD.md#7-ranges-and-scan-item-i",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-8-NESTED": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_tuple_nested_destructuring.cat"
     ],
@@ -880,7 +880,7 @@
     ]
   },
   "G2-PRD-8-OWNED": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_tuple_owned_destructuring.cat"
     ],
@@ -895,12 +895,12 @@
     ]
   },
   "G2-PRD-8-PARTIAL": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-8-PICK": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_tuple_pick.cat"
     ],
@@ -912,7 +912,7 @@
     ]
   },
   "G2-PRD-8-PLAIN": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_tuples.cat"
     ],
@@ -924,27 +924,27 @@
     ]
   },
   "G2-PRD-8-SINGLETON-UNIT": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-8-UNIT": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-8-WILDCARD-DROP": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-8-TYPE": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-8-PROJECTION": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_tuples.cat"
     ],
@@ -956,12 +956,12 @@
     ]
   },
   "G2-PRD-8-PROJECTION-LEXER": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-8-DESTRUCTURE-BASE": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_tuple_destructuring.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_tuple_destructuring_reuse.cat"
@@ -978,12 +978,12 @@
     ]
   },
   "G2-PRD-8-LINT-SHAPE": {
-    "source_anchor": "docs/design/prd/PRD.md#8-tuple",
+    "source_anchor": "docs/design/prd/PRD.md#8-tuples",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-9-BORROW-NEG": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_discarded_borrowed_receiver.cat"
     ],
@@ -995,52 +995,52 @@
     ]
   },
   "G2-PRD-9-DATAFLOW": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-9-ELISION-MULTI": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-9-ELISION-SINGLE": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-9-REFMUT": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-9-MUTABLE-OVERLAP": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-9-OWNER-MOVE": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-9-OWNER-MUTATE": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-9-NO-LIFETIME-ANNOTATION": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-9-SAFE-SUITE": {
-    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-klaim-yang-akurat-dan-dataflow",
+    "source_anchor": "docs/design/prd/PRD.md#9-lifetime-an-accurate-claim-and-dataflow",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-10-ASSIGN": {
-    "source_anchor": "docs/design/prd/PRD.md#10-inisialisasi-default",
+    "source_anchor": "docs/design/prd/PRD.md#10-default-initialization",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_operator_compound_field_uninitialized.cat"
     ],
@@ -1052,7 +1052,7 @@
     ]
   },
   "G2-PRD-10-READ": {
-    "source_anchor": "docs/design/prd/PRD.md#10-inisialisasi-default",
+    "source_anchor": "docs/design/prd/PRD.md#10-default-initialization",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_operator_compound_uninitialized.cat"
     ],
@@ -1064,7 +1064,7 @@
     ]
   },
   "G2-PRD-10-LATER-ASSIGN": {
-    "source_anchor": "docs/design/prd/PRD.md#10-inisialisasi-default",
+    "source_anchor": "docs/design/prd/PRD.md#10-default-initialization",
     "fixtures": [
       "docs/design/prd/PRD.md"
     ],
@@ -1076,12 +1076,12 @@
     ]
   },
   "G2-PRD-10-DEFAULT-API": {
-    "source_anchor": "docs/design/prd/PRD.md#10-inisialisasi-default",
+    "source_anchor": "docs/design/prd/PRD.md#10-default-initialization",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-CHAR": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_char_out_of_range.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_char_surrogate.cat"
@@ -1098,17 +1098,17 @@
     ]
   },
   "G2-PRD-11-FLOAT-MATERIALIZE": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-FLOAT128": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-RADIX": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_integer_radix_literals.cat"
     ],
@@ -1124,92 +1124,92 @@
     ]
   },
   "G2-PRD-11-CHAR-WIDTH": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-CHAR-UTF8": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-CHAR-ESCAPE": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-FLOAT128-LLVM": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-RADIX-BINARY": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-RADIX-OCTAL": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-DECIMAL-SEPARATOR": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-SUFFIX": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-SUFFIX-CANONICAL": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-SUFFIX-FALLBACK": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-SUFFIX-INVALID": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-11-LITERAL-RANGE": {
-    "source_anchor": "docs/design/prd/PRD.md#11-literal-numerik-dan-char",
+    "source_anchor": "docs/design/prd/PRD.md#11-numeric-literals-and-char",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-CONTAINER-STORAGE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DOC-ATTACH": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DOC-CLAW": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DOC-ORPHAN": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DOC-PRIVATE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-ESCAPE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_string_escapes.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_string_unknown_escape.cat"
@@ -1226,17 +1226,17 @@
     ]
   },
   "G2-PRD-12-FSTRING": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-SHAPE-STORAGE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STR-OWN": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_string_temporary_cleanup.cat"
     ],
@@ -1251,7 +1251,7 @@
     ]
   },
   "G2-PRD-12-STR-VIEW": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_string_owner.cat"
     ],
@@ -1266,7 +1266,7 @@
     ]
   },
   "G2-PRD-12-STR-STRING-CONVERSION": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_str_string_conversion.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_str_string_workspace/main.cat",
@@ -1293,92 +1293,92 @@
     ]
   },
   "G2-PRD-12-STRING-CLONE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-MOVE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-STORAGE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-TEMP": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-OOM": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STR-ALIAS": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STR-LAYOUT": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-ALIAS": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-IMMUTABLE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-MOVE-ONLY": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-LAYOUT": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-SIZE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-ALIGN": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-LITERAL-TYPE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-LITERAL-NOALLOC": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-LITERAL-NOCOPY": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-NO-IMPLICIT-OWNED": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-FROM": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_string_from_str_literal.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_string_from_char.cat",
@@ -1400,137 +1400,137 @@
     ]
   },
   "G2-PRD-12-STRING-PARAM": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-RETURN": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STR-NO-DESTRUCTOR": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STR-NO-FREE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-BORROW-INFER": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-VIEW-ESCAPE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-VIEW-AFTER-MOVE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-VIEW-AFTER-MUTATE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-TEMP-NO-STORE": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-TEMP-NO-RETURN": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-TEMP-NO-JOIN": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-CONTAINER-OWNED": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-CHOICE-STRING": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-SHAPE-STRING": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-MAYBE-VIEW": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STATIC-NODISPATCH": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-EXPLICIT-ALLOC": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DIAG-LOCATION": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DIAG-REASON": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DIAG-HINT": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DIAG-COLOR": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DIAG-NO-COLOR": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-DIAG-WINDOWS": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-NO-RAW": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-STRING-BUILDER": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-12-FSTRING-MODES": {
-    "source_anchor": "docs/design/prd/PRD.md#12-string-interpolasi-dan-komentar-dokumen",
+    "source_anchor": "docs/design/prd/PRD.md#12-strings-interpolation-and-doc-comments",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-13-CONTRACT-LOCALITY": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_contract_locality_shape_module/main.cat",
       "compiler/claw_tests/semantic/fixtures/revise_contract_locality_contract_module/main.cat"
@@ -1547,7 +1547,7 @@
     ]
   },
   "G2-PRD-13-DUPLICATE": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_contract_duplicate_cross_module/main.cat"
     ],
@@ -1559,7 +1559,7 @@
     ]
   },
   "G2-PRD-13-METHOD-LOCALITY": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_implements.cat"
     ],
@@ -1571,12 +1571,12 @@
     ]
   },
   "G2-PRD-13-OPERATOR": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-13-THIRD-MODULE": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_contract_third_module/main.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_cross_module_contract_orphan/main.cat"
@@ -1593,27 +1593,27 @@
     ]
   },
   "G2-PRD-13-WITH": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-13-WITH-AND": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-13-WITH-OPTIONAL": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-13-WITH-KEYWORD": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-13-ORPHAN-GRAPH": {
-    "source_anchor": "docs/design/prd/PRD.md#13-generic-contract-with-dan-lokasi-implements",
+    "source_anchor": "docs/design/prd/PRD.md#13-generic-contracts-with-and-implements-location",
     "fixtures": [],
     "assertions": []
   },
@@ -1732,87 +1732,87 @@
     "assertions": []
   },
   "G2-PRD-15-ANNOTATION-CONSTRUCTOR": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-ANNOTATION-DEPRECATED": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-ANNOTATION-TEST": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-FFI": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-REWRITE": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-CONFIG-LINK": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-CONFIG-DUPLICATE": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-FFI-CONTRACT": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-FFI-RAW": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-FFI-SAFE-WRAPPER": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-ANNOTATION-TOKEN": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-ANNOTATION-CLOSED": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-ANNOTATION-GOVERNANCE": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-ANNOTATION-CONSTRUCTOR-LOCALITY": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-15-REWRITE-POSTFIX": {
-    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotation-dan-rewrite",
+    "source_anchor": "docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-16-SOURCE": {
-    "source_anchor": "docs/design/prd/PRD.md#16-sinkronisasi-dua-prd",
+    "source_anchor": "docs/design/prd/PRD.md#16-synchronizing-the-two-prds",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-CYCLE": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_module_cycle/main.cat"
     ],
@@ -1824,17 +1824,17 @@
     ]
   },
   "G2-PRD-17-MODULE": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-PRIVATE": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-SUPER": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_super_import/main.cat"
     ],
@@ -1846,7 +1846,7 @@
     ]
   },
   "G2-PRD-17-SHARE": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_bad_private_item_import/main.cat"
     ],
@@ -1858,7 +1858,7 @@
     ]
   },
   "G2-PRD-17-SHARE-CONTRACT": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_cross_module_contracts/main.cat",
       "compiler/claw_tests/semantic/fixtures/revise_cross_module_contract_bounds/main.cat",
@@ -1890,7 +1890,7 @@
     ]
   },
   "G2-PRD-17-NAMESPACE": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_module_aliases/main.cat"
     ],
@@ -1902,7 +1902,7 @@
     ]
   },
   "G2-PRD-17-DIRECT-ITEM": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_pkg/main.cat"
     ],
@@ -1914,7 +1914,7 @@
     ]
   },
   "G2-PRD-17-BASENAME-ALIAS": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_module_aliases/main.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_duplicate_module_aliases/main.cat"
@@ -1931,142 +1931,142 @@
     ]
   },
   "G2-PRD-17-FOLDER": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-NO-MODULES-FILE": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-NO-PUB": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-SRC-OTHER": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-LLVM-SYMBOL": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-LLVM-SHARE": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-LLVM-PRIVATE": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-17-LLVM-MERGE": {
-    "source_anchor": "docs/design/prd/PRD.md#17-modularitas",
+    "source_anchor": "docs/design/prd/PRD.md#17-modularity",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-18-BOUNDS-ELISION": {
-    "source_anchor": "docs/design/prd/PRD.md#18-rencana-milestone",
+    "source_anchor": "docs/design/prd/PRD.md#18-milestone-plan",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-18-SAFE": {
-    "source_anchor": "docs/design/prd/PRD.md#18-rencana-milestone",
+    "source_anchor": "docs/design/prd/PRD.md#18-milestone-plan",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-18-SIMPLE": {
-    "source_anchor": "docs/design/prd/PRD.md#18-rencana-milestone",
+    "source_anchor": "docs/design/prd/PRD.md#18-milestone-plan",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-18-NO-BOILERPLATE": {
-    "source_anchor": "docs/design/prd/PRD.md#18-rencana-milestone",
+    "source_anchor": "docs/design/prd/PRD.md#18-milestone-plan",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-18-FAST": {
-    "source_anchor": "docs/design/prd/PRD.md#18-rencana-milestone",
+    "source_anchor": "docs/design/prd/PRD.md#18-milestone-plan",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-18-NO-HIDDEN-COST": {
-    "source_anchor": "docs/design/prd/PRD.md#18-rencana-milestone",
+    "source_anchor": "docs/design/prd/PRD.md#18-milestone-plan",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-18-SELFHOST-PREREQS": {
-    "source_anchor": "docs/design/prd/PRD.md#18-rencana-milestone",
+    "source_anchor": "docs/design/prd/PRD.md#18-milestone-plan",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-19-ARENA": {
-    "source_anchor": "docs/design/prd/PRD.md#19-keputusan-dari-celah-di-luar-proposal",
+    "source_anchor": "docs/design/prd/PRD.md#19-decisions-from-gaps-outside-the-proposal",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-19-BOUNDS": {
-    "source_anchor": "docs/design/prd/PRD.md#19-keputusan-dari-celah-di-luar-proposal",
+    "source_anchor": "docs/design/prd/PRD.md#19-decisions-from-gaps-outside-the-proposal",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-19-CHECKED": {
-    "source_anchor": "docs/design/prd/PRD.md#19-keputusan-dari-celah-di-luar-proposal",
+    "source_anchor": "docs/design/prd/PRD.md#19-decisions-from-gaps-outside-the-proposal",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-19-NOALIAS": {
-    "source_anchor": "docs/design/prd/PRD.md#19-keputusan-dari-celah-di-luar-proposal",
+    "source_anchor": "docs/design/prd/PRD.md#19-decisions-from-gaps-outside-the-proposal",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-19-SATURATING": {
-    "source_anchor": "docs/design/prd/PRD.md#19-keputusan-dari-celah-di-luar-proposal",
+    "source_anchor": "docs/design/prd/PRD.md#19-decisions-from-gaps-outside-the-proposal",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-19-WRAP": {
-    "source_anchor": "docs/design/prd/PRD.md#19-keputusan-dari-celah-di-luar-proposal",
+    "source_anchor": "docs/design/prd/PRD.md#19-decisions-from-gaps-outside-the-proposal",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-19-WRAPPING": {
-    "source_anchor": "docs/design/prd/PRD.md#19-keputusan-dari-celah-di-luar-proposal",
+    "source_anchor": "docs/design/prd/PRD.md#19-decisions-from-gaps-outside-the-proposal",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-19-DEBUG": {
-    "source_anchor": "docs/design/prd/PRD.md#19-keputusan-dari-celah-di-luar-proposal",
+    "source_anchor": "docs/design/prd/PRD.md#19-decisions-from-gaps-outside-the-proposal",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-CLOSURE-CAPTURE": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-CLOSURE-MOVE": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-CLOSURE-RETURN": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-DEFAULT": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-NARROW-CHAR": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_float_nan_cast_char_from.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_char_from_arg.cat"
@@ -2087,7 +2087,7 @@
     ]
   },
   "G2-PRD-20-NARROW-FLOAT": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_float_nan_cast_char_from.cat"
     ],
@@ -2103,12 +2103,12 @@
     ]
   },
   "G2-PRD-20-NARROW-INT": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-NARROW-MAYBE": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_to_conversion.cat"
     ],
@@ -2120,17 +2120,17 @@
     ]
   },
   "G2-PRD-20-SEND": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-SHOW": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-STATIC": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_static.cat"
     ],
@@ -2142,32 +2142,32 @@
     ]
   },
   "G2-PRD-20-SYNC": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-MAYBE-TYPE": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-MAYBE-SOME": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-MAYBE-NONE": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-NARROW-INT-RELEASE": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-20-NARROW-FLOAT-NAN": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_float_nan_cast_char_from.cat"
     ],
@@ -2183,7 +2183,7 @@
     ]
   },
   "G2-PRD-20-NARROW-FLOAT-LLVM": {
-    "source_anchor": "docs/design/prd/PRD.md#20-keputusan-penutup-diputuskan-agar-tidak-ada-yang-menggantung",
+    "source_anchor": "docs/design/prd/PRD.md#20-closing-decisions-decided-so-nothing-hangs",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_float_nan_cast_char_from.cat"
     ],
@@ -3248,7 +3248,7 @@
     "assertions": []
   },
   "G2-ARENA-HEAP-PLAIN": {
-    "source_anchor": "docs/design/prd/PRD.md#19-keputusan-dari-celah-di-luar-proposal",
+    "source_anchor": "docs/design/prd/PRD.md#19-decisions-from-gaps-outside-the-proposal",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/arena_final/revise_arena_final_basic.cat"
     ],
@@ -3260,7 +3260,7 @@
     ]
   },
   "G2-ARENA-FINAL": {
-    "source_anchor": "docs/design/prd/PRD.md#21-arena-final-arenat-dan-idt",
+    "source_anchor": "docs/design/prd/PRD.md#21-final-arena-arenat-and-idt",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/arena_final/revise_arena_final_basic.cat",
       "compiler/claw_tests/semantic/fixtures/arena_final/revise_arena_final_error_cases.cat",
@@ -3287,7 +3287,7 @@
     ]
   },
   "G2-POOL-FRONTEND": {
-    "source_anchor": "docs/design/prd/PRD.md#21-arena-final-arenat-dan-idt",
+    "source_anchor": "docs/design/prd/PRD.md#21-final-arena-arenat-and-idt",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/arena_final/revise_pool_basic.cat",
       "compiler/claw_tests/semantic/fixtures/arena_final/revise_pool_field_param.cat"
@@ -3304,7 +3304,7 @@
     ]
   },
   "G2-POOL-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_pool_native.cat",
       "compiler/claw_tests/semantic/fixtures/arena_final/revise_pool_basic.cat",
@@ -3329,7 +3329,7 @@
     ]
   },
   "G2-STATIC-TAKE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_pool_static_take.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_pool_static_take_twice.cat",
@@ -3372,7 +3372,7 @@
     ]
   },
   "G2-CLOSURE-FRONTEND": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/closure_fstring/revise_closure_basic.cat"
     ],
@@ -3384,7 +3384,7 @@
     ]
   },
   "G2-CLOSURE-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_closure_native.cat"
     ],
@@ -3396,7 +3396,7 @@
     ]
   },
   "G2-FSTRING-FRONTEND": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/closure_fstring/revise_fstring_basic.cat"
     ],
@@ -3408,7 +3408,7 @@
     ]
   },
   "G2-FSTRING-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_fstring_native.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_fstring_rejected.cat",
@@ -3430,7 +3430,7 @@
     ]
   },
   "G2-PRD-2-VEC-GROWTH": {
-    "source_anchor": "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array",
+    "source_anchor": "docs/design/prd/PRD.md#2-collection-literals-and-array-length",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_vec_push_pop.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_vec_push_span_reborrow_ref_mut.cat"
@@ -3451,7 +3451,7 @@
     ]
   },
   "G2-PRD-22-GENERIC-FN": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/generic_contracts/generic_fn_show.cat"
     ],
@@ -3463,7 +3463,7 @@
     ]
   },
   "G2-PRD-22-GENERIC-IMPLEMENTS": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/generic_contracts/generic_implements.cat"
     ],
@@ -3475,7 +3475,7 @@
     ]
   },
   "G2-PRD-22-BUILTIN-CONTRACTS": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/generic_contracts/derive_show_default.cat",
       "compiler/claw_tests/semantic/fixtures/generic_contracts/bad_derive_default_choice.cat",
@@ -3497,7 +3497,7 @@
     ]
   },
   "G2-MONOMORPH-SCALAR-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_monomorph_scalar.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_monomorph_ref_carrier_native.cat",
@@ -3524,7 +3524,7 @@
     ]
   },
   "G2-MONOMORPH-METHOD-OWNED-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_monomorph_method_owned.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_monomorph_ref_carrier_native.cat",
@@ -3551,7 +3551,7 @@
     ]
   },
   "G2-MONOMORPH-CLOSURE-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_monomorph_closure.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_monomorph_ref_carrier_native.cat",
@@ -3583,7 +3583,7 @@
     ]
   },
   "G2-GENERIC-SHAPE-LITERAL-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_generic_shape_literal_native.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_generic_shape_literal_workspace/main.cat",
@@ -3610,7 +3610,7 @@
     ]
   },
   "G2-DERIVE-DEFAULT-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_derive_default_native.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_builtin_show_default_rejected.cat"
@@ -3627,7 +3627,7 @@
     ]
   },
   "G2-DERIVE-SHOW-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_derive_show_native.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_derive_show_workspace/main.cat",
@@ -3649,7 +3649,7 @@
     ]
   },
   "G2-CONTAINER-SHOW-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_container_show_native.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_derive_show_workspace/main.cat",
@@ -3682,7 +3682,7 @@
     ]
   },
   "G2-ANCHOR-SHOW-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_anchor_show_native.cat",
       "compiler/claw_tests/semantic/fixtures/generic_contracts/anchor_show.cat",
@@ -3719,7 +3719,7 @@
     ]
   },
   "G2-DEFAULT-DISPATCH-NATIVE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/codegen/native/fixtures/revise_default_dispatch_native.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_default_dispatch_workspace/main.cat",
@@ -3741,7 +3741,7 @@
     ]
   },
   "G2-PRD-22-SPAN": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_span_range_frontend.cat",
       "compiler/claw_tests/codegen/native/fixtures/revise_span_range.cat",
@@ -3783,7 +3783,7 @@
     ]
   },
   "G2-PRD-22-COLLECTION-ELEMENTS": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_span_range_frontend.cat"
     ],
@@ -3795,7 +3795,7 @@
     ]
   },
   "G2-PRD-22-FOREIGN": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/foreign_c/revise_foreign_c_basic.cat",
       "compiler/claw_tests/semantic/fixtures/foreign_c/revise_foreign_c_cstr.cat",
@@ -3817,37 +3817,37 @@
     ]
   },
   "G2-PRD-22-ANNOTATION": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-22-CHOICE-PAYLOAD": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-22-BITWISE-IS": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-22-CLOSURE": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-22-FSTRING": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-22-CHAR-STRING-UNIT": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [],
     "assertions": []
   },
   "G2-PRD-22-OVERFLOW": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/revise_overflow_checked_methods.cat",
       "compiler/claw_tests/semantic/fixtures/revise_bad_checked_float_receiver.cat",
@@ -3869,12 +3869,12 @@
     ]
   },
   "G2-PRD-22-POOL": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [],
     "assertions": []
   },
   "G2-SCALAR-FINAL": {
-    "source_anchor": "docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena",
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [
       "compiler/claw_tests/semantic/fixtures/scalar_final/revise_unit_value.cat",
       "compiler/claw_tests/semantic/fixtures/scalar_final/revise_overflow_methods.cat"

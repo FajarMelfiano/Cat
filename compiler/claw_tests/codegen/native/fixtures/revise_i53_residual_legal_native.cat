@@ -1,0 +1,219 @@
+// Integrasi53 residual legal pairs, exact debug and
+// release: counter once-guards (`i == 0`, `i < 1`,
+// `i == 1`, a step inside the guard, a counter
+// guard-stop, a one-iteration `loop i < 1`, and a
+// downward counter) each claim exactly once; an
+// owned-field tuple spelled in a Vec, Maybe, Result,
+// Map value, Queue, Arena, shape field, choice
+// payload, and generic argument stores, scans, and
+// drops exactly; a bound-result store whose result
+// a keeping place holds (a `push` argument, a field
+// assign, an aggregate binding) is exact while the
+// carrier reads after it.
+static pool_a: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_b: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_c: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_d: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_e: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_f: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_g: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_a() -> USize {
+    var handle = pool_a.take()
+    return handle.len()
+}
+fn claim_b() -> USize {
+    var handle = pool_b.take()
+    return handle.len()
+}
+fn claim_c() -> USize {
+    var handle = pool_c.take()
+    return handle.len()
+}
+fn claim_d() -> USize {
+    var handle = pool_d.take()
+    return handle.len()
+}
+fn claim_e() -> USize {
+    var handle = pool_e.take()
+    return handle.len()
+}
+fn claim_f() -> USize {
+    var handle = pool_f.take()
+    return handle.len()
+}
+fn claim_g() -> USize {
+    var handle = pool_g.take()
+    return handle.len()
+}
+
+shape PairHolder {
+    pair: (fn() -> Int32, Int32)
+}
+choice PairChoice {
+    some_pair((fn() -> Int32, Int32))
+    no_pair
+}
+shape Box[T] {
+    value: T
+}
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+shape Holder {
+    old: Bag
+}
+
+fn push_replace_result(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var olds: Vec[Bag] = vec[]
+    olds.push(bags.replace(0, Bag { fs: vec[m] }))
+    println(bags[0].fs[0]()())
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn field_assign_replace(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var holder = Holder {
+        old: Bag { fs: vec[move || || true] }
+    }
+    holder.old = bags.replace(0, Bag { fs: vec[m] })
+    println(bags[0].fs[0]()())
+    println(f())
+    println(holder.old.fs[0]()())
+    return 0
+}
+
+fn aggregate_bind_replace(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val olds = vec[bags.replace(0, Bag { fs: vec[m] })]
+    println(bags[0].fs[0]()())
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn main() -> Int32 {
+    var i: Int32 = 0
+    loop i < 3 {
+        if i == 0 { println(claim_a()) }
+        i = i + 1
+    }
+    var j: Int32 = 0
+    loop j < 3 {
+        if j < 1 { println(claim_b()) }
+        j += 1
+    }
+    var k: Int32 = 0
+    loop k < 1 {
+        println(claim_c())
+        k = k + 1
+    }
+    var n: Int32 = 0
+    loop {
+        if n != 0 { stop }
+        println(claim_d())
+        n = n + 1
+    }
+    var s: Int32 = 0
+    scan _ over vec[1, 2, 3] {
+        if s == 0 {
+            println(claim_e())
+            s += 1
+        }
+    }
+    var t: Int32 = 0
+    loop t < 3 {
+        if t == 1 { println(claim_f()) }
+        t = t + 1
+    }
+    var u: Int32 = 2
+    loop u > 0 {
+        if u == 2 { println(claim_g()) }
+        u = u - 1
+    }
+
+    var xs: Vec[(fn() -> Int32, Int32)] =
+        vec[(|| 7, 1)]
+    xs.push((|| 8, 2))
+    scan pair over xs { println(pair.0()) }
+    val last = xs.pop()
+    pick last {
+        Some(pair) { println(pair.0()) }
+        None { println(0) }
+    }
+    val old_pair = xs.replace(0, (|| 9, 3))
+    println(old_pair.0())
+    println(xs[0].0())
+
+    val maybe_pair: Maybe[(fn() -> Int32, Int32)] =
+        Some((|| 10, 4))
+    pick maybe_pair {
+        Some(pair) { println(pair.0()) }
+        None { println(0) }
+    }
+    val result_pair: Result[(fn() -> Int32, Int32), Int32] =
+        Ok((|| 11, 5))
+    pick result_pair {
+        Ok(pair) { println(pair.0()) }
+        Fail(e) { println(e) }
+    }
+    var table: Map[Int32, (fn() -> Int32, Int32)] =
+        Map[Int32, (fn() -> Int32, Int32)].default()
+    val _ = table.insert(1, (|| 12, 6))
+    val key = 1
+    pick table.get(ref key) {
+        Some(pair) { println(pair.0()) }
+        None { println(0) }
+    }
+    var queue: Queue[(fn() -> Int32, Int32)] =
+        Queue[(fn() -> Int32, Int32)].default()
+    queue.push((|| 13, 7))
+    val queued = queue.pop()
+    pick queued {
+        Some(pair) { println(pair.0()) }
+        None { println(0) }
+    }
+    var arena: Arena[(fn() -> Int32, Int32)] =
+        Arena[(fn() -> Int32, Int32)].new()
+    val id = arena.alloc((|| 14, 8))
+    println(arena.get(id).0())
+    val holder = PairHolder { pair: (|| 15, 9) }
+    println(holder.pair.0())
+    val picked: PairChoice = some_pair((|| 16, 10))
+    pick picked {
+        some_pair(pair) { println(pair.0()) }
+        no_pair { println(0) }
+    }
+    val boxed: Box[(fn() -> Int32, Int32)] =
+        Box { value: (|| 17, 11) }
+    println(boxed.value.0())
+
+    var text = "abcd".to_string()
+    val m1 = move || make_show(ref text)
+    val f1 = m1()
+    println(push_replace_result((m1, f1)))
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(field_assign_replace((m2, f2)))
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(aggregate_bind_replace((m3, f3)))
+    return 0
+}

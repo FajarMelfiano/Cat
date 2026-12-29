@@ -83,7 +83,6 @@ void inheritMaybeStrViewScope(ResolvedType& maybeType, const ResolvedType& sourc
 bool isPlainTupleDestructuringField(const ResolvedType& type);
 bool isSupportedTupleDestructuringField(const ResolvedType& type);
 bool hasNestedTuplePattern(const PickPattern* pattern);
-bool containsOwnedTupleValue(const ResolvedType& type);
 std::optional<size_t> parseTupleProjectionIndex(std::string_view text);
 bool startsWithUppercase(const std::string& name);
 bool startsWithLowercase(const std::string& name);

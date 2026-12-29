@@ -148,8 +148,6 @@ run_mir_fail "owned tuple field cannot be replaced directly" "$FIXTURE_DIR/seman
 run_mir_fail "nested owned tuple projection cannot be partially destructured" "$FIXTURE_DIR/semantic/fixtures/revise_bad_tuple_owned_nested_projection.cat" "Cannot destructure an owned tuple projection"
 run_mir_fail "owned tuple pick patterns remain unsupported" "$FIXTURE_DIR/semantic/fixtures/revise_bad_tuple_owned_pick.cat" "Tuple pick patterns currently support only plain, concrete, non-view fields"
 run_mir_fail "pick cannot leak a temporary owned tuple through wildcard" "$FIXTURE_DIR/semantic/fixtures/revise_bad_tuple_owned_pick_temporary.cat" "Pick over a temporary owned tuple is unsupported"
-run_mir_fail "owned-field tuple cannot be embedded in a shape" "$FIXTURE_DIR/semantic/fixtures/revise_bad_tuple_owned_shape_field.cat" "Shape fields cannot contain tuples with owned fields"
-run_mir_fail "owned-field tuple cannot be embedded in a generic container" "$FIXTURE_DIR/semantic/fixtures/revise_bad_tuple_owned_container.cat" "Tuples with owned fields are supported only as direct tuple values"
 if ! "$CLAW_EXE" mir "$FIXTURE_DIR/semantic/fixtures/revise_static_str_return.cat" >/dev/null; then
   echo "static Str literal return did not pass MIR emission" >&2
   exit 1

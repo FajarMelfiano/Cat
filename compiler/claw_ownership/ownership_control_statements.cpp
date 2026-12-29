@@ -90,11 +90,25 @@ auto baseline = varStates;
         if (literalCondition == std::optional<bool>(true)) {
             ++deadBranchDepth;
         }
+        // An else-branch once-guard (`if done { } else
+        // { claim; done = true }`, integrasi53 audit)
+        // covers its block exactly as a then-branch
+        // guard does.
+        const bool elseGuarded =
+            onceGuardBlocks.count(ifStmt->elseBlock.get()) != 0;
+        if (elseGuarded) {
+            onceGuardStack.push_back(OnceGuardContext{
+                nextRepeatedClaimFrameId - 1,
+                closureBodyDepth});
+        }
         enterScope(ifStmt->elseBlock.get(), ScopeKind::Normal);
         for (auto& stmtInBlock : ifStmt->elseBlock->statements) {
             checkStmt(stmtInBlock.get());
         }
         exitScope();
+        if (elseGuarded) {
+            onceGuardStack.pop_back();
+        }
         if (literalCondition == std::optional<bool>(true)) {
             --deadBranchDepth;
         }

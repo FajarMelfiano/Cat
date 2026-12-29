@@ -1253,12 +1253,10 @@ void SemanticAnalyzer::validateNamedLayouts(const ModuleDecl* module) {
                     if (fieldIt == info->fields.end()) {
                         continue;
                     }
-                    if (containsOwnedTupleValue(fieldIt->second)) {
-                        reportError(
-                            field.span,
-                            "Shape fields cannot contain tuples with owned fields yet; cleanup of owned tuple fields inside a shape is not implemented. Hint: store the tuple fields as separate shape fields, or keep the tuple as a direct value.", "CAT0113");
-                        hadSpecificError = true;
-                    }
+                    // An owned-field tuple shape field is
+                    // exact: the shape drop glue drops the
+                    // tuple whole, owned fields once
+                    // (integrasi53 residual).
                     hadSpecificError = validateOwnedLayoutDependency(shape->name, fieldIt->second, field.span, stack) || hadSpecificError;
                 }
             }
