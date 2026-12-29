@@ -5089,6 +5089,38 @@ run_check_fail "i51 scan field push" \
 run_check_fail "i51 wrapper field assign over sibling" \
   "$FIXTURE_DIR/revise_bad_i51_wrapper_field_assign_over_sibling.cat" \
   "error[CAT0202]"
+# Integrasi52 audit: a guarded sibling nested in
+# an aggregate literal argument of a keeping store
+# (alloc/push/insert/replace/try_push of a shape
+# wrapping it, a proven helper/method store of
+# the aggregate or wrapping it inside) is exact
+# like the plain store (native fixture); popping,
+# assigning over, removing, or resetting the
+# stored sibling before the carrier's last call
+# stays CAT0202.
+run_check_pass "i52 aggregate store sibling" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i52_aggregate_store_sibling_native.cat"
+run_check_fail "i52 push shape pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_push_shape_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 push shape assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_push_shape_assign_over_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 alloc aggregate reset sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_alloc_aggregate_reset_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 insert shape remove sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_insert_shape_remove_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 helper take bag pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_helper_take_bag_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 helper wrap pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_helper_wrap_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 method store pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_method_store_pop_sibling.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a

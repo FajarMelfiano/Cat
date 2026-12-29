@@ -275,6 +275,17 @@ private:
     // this frame; anything else keeps the conflict.
     void markStoredSiblingTransfer(CallExpr* call,
                                    Expr* arg);
+    // Collect the guarded elements an aggregate
+    // literal value moves (the sibling itself, or
+    // nested in a shape/tuple/array/Map/Set literal
+    // or one-payload wrapper): false when the value
+    // shape leaves that grammar (a call result, a
+    // projection, a capturing closure leaf, a
+    // Map/Set literal whose keys are not proven
+    // distinct literals), so the store keeps the
+    // ordinary move conflict.
+    bool collectGuardedElements(
+        Expr* value, std::vector<Expr*>& guarded);
     // Shared core of every keeping sibling store: the
     // guarded element `arg` moves into the place rooted
     // at `targetRoot` and stays there (or lands in the

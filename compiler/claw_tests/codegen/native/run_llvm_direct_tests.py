@@ -2037,6 +2037,24 @@ ADMITTED = {
     # over the Array/wrapper sibling and mutating
     # the scan iterable stay CAT0202 in the
     # frontend suite.
+    # Integrasi52 audit: a guarded sibling nested
+    # in an aggregate literal argument of a keeping
+    # store (alloc of a Map/Vec/field shape, push,
+    # Map insert, Vec replace/try_push of a shape,
+    # a proven helper/method store of the aggregate
+    # or wrapping it inside) exact in both modes,
+    # plus a bounded-span/replace store at the end
+    # of a void helper; popping, assigning over,
+    # removing, or resetting it before the carrier's
+    # last call stays CAT0202 in the frontend suite.
+    "i52-aggregate-store-sibling-native": (
+        FIXTURES / "revise_i52_aggregate_store_sibling_native.cat",
+        "true\ntrue\n0\ntrue\ntrue\n0\n"
+        "true\ntrue\n0\ntrue\ntrue\n0\n"
+        "true\ntrue\n0\n1\ntrue\ntrue\n0\n"
+        "true\ntrue\nfalse\n0\n"
+        "true\ntrue\n0\ntrue\ntrue\n0\n"
+        "true\ntrue\n0\n9\n9\n7\n"),
     "i51-carrier-scan-wrapper-native": (
         FIXTURES / "revise_i51_carrier_scan_wrapper_native.cat",
         "false\nfalse\ntrue\ntrue\n0\n"
