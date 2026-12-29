@@ -462,15 +462,50 @@ bool harmlessPlaceUnder(
     return true;
 }
 
+} // namespace ownership_detail
+
 // Evaluation of this expression may call user code
-// (a closure literal's body does not run).
-bool harmlessExprMayCall(const Expr* expr) {
+// (a closure literal's body does not run). A
+// one-payload wrapper constructor (`Some(x)` /
+// `Ok(x)` / `Err(x)` / `Anchor.new(x)`) runs no
+// user code beyond its argument, exactly as the
+// harmless-place collection already treats it:
+// counting it as a call erased the whole proof of
+// an `alloc(Bag { fs: Some(vec[...]) })` literal,
+// so a later sibling assign into that wrapper
+// field through the carrier rejected where the
+// direct and plain-Vec forms were exact. The
+// constructor names cannot be user functions
+// (a user `fn` name starts lowercase); `new` can
+// be a user method, so it qualifies only when the
+// result type is Anchor.
+bool OwnershipChecker::harmlessExprMayCall(
+    const Expr* expr) const {
     if (!expr ||
         dynamic_cast<const ClosureExpr*>(expr)) {
         return false;
     }
-    if (dynamic_cast<const CallExpr*>(expr)) {
-        return true;
+    if (const auto* call =
+            dynamic_cast<const CallExpr*>(expr)) {
+        const auto* calleeIdent =
+            dynamic_cast<const IdentExpr*>(
+                call->callee.get());
+        const auto* member =
+            dynamic_cast<const MemberExpr*>(
+                call->callee.get());
+        const bool wrapperCall =
+            call->args.size() == 1 &&
+            ((calleeIdent &&
+              (calleeIdent->name == "Some" ||
+               calleeIdent->name == "Ok" ||
+               calleeIdent->name == "Err")) ||
+             (member && member->member == "new" &&
+              typeOfExpr(expr).name == "Anchor"));
+        if (!wrapperCall) {
+            return true;
+        }
+        return harmlessExprMayCall(
+            call->args.front().get());
     }
     if (const auto* member =
             dynamic_cast<const MemberExpr*>(expr)) {
@@ -523,8 +558,6 @@ bool harmlessExprMayCall(const Expr* expr) {
     }
     return false;
 }
-
-} // namespace ownership_detail
 
 void OwnershipChecker::recordGrowthStoreHarmless(
     CallExpr* call) {

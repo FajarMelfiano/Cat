@@ -1,0 +1,44 @@
+// Integrasi51 audit: assigning over a guarded
+// sibling stored in an Array field of an Arena slot
+// carrier drops its environment under the carrier's
+// last call, so it stays CAT0202 like the direct
+// and Vec forms; the slot-step harmless proof must
+// end at the sibling store.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape BagArr {
+    fs: Array[fn() -> fn() -> Bool, 2]
+}
+
+shape BagMaybe {
+    fs: Maybe[Vec[fn() -> fn() -> Bool]]
+}
+
+fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[BagArr] = Arena[BagArr].new()
+    val id = arena.alloc(BagArr { fs: [move || || false, move || || false] })
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            g.fs[1] = m
+            g.fs[1] = move || || true
+        }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(run((m, f)))
+    return 0
+}

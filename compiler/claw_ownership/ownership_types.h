@@ -1172,6 +1172,15 @@ struct TrackedVar {
     // intersect. A place is a path of field names and
     // "[]" element steps from this binding.
     SharedHarmlessPlaces knownHarmlessPlaces;
+    // This collection binding is proven to hold at most
+    // one element (a literal of length 0/1, an
+    // `Array[T, 0|1]`, a copy/span/clone of a proven
+    // binding), so a scan over it enters its body at
+    // most once and a static claim in that body claims
+    // exactly once. Any length-changing mutation or
+    // unproven assignment clears it; branch joins AND
+    // it, exactly as the other proofs above.
+    bool provenAtMostOneElement = false;
 };
 
 struct ScopeBinding {

@@ -5052,6 +5052,43 @@ run_check_fail "i50 map carrier field assign sibling" \
 run_check_fail "i50 arena carrier whole assign sibling" \
   "$FIXTURE_DIR/revise_bad_i50_arena_carrier_whole_assign_sibling.cat" \
   "error[CAT0202]"
+# Integrasi51 audit: scanning a carrier field and a
+# sibling assign into a wrapper field are exact
+# (native fixture); assigning over the guarded
+# sibling in an Array field (element/whole
+# field/whole slot, Pool/Map carriers, helper),
+# mutating the iterable inside the scan body, and
+# assigning over a wrapper-field sibling stay
+# CAT0202.
+run_check_pass "i51 carrier scan wrapper" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i51_carrier_scan_wrapper_native.cat"
+run_check_fail "i51 array field assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_array_field_assign_over_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 array field whole assign sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_array_field_whole_assign_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 array carrier whole assign sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_array_carrier_whole_assign_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 pool array field assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_pool_array_field_assign_over_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 map array field assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_map_array_field_assign_over_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 array field helper overwrite sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_array_field_helper_overwrite_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 scan field pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_scan_field_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 scan field push" \
+  "$FIXTURE_DIR/revise_bad_i51_scan_field_push.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 wrapper field assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_wrapper_field_assign_over_sibling.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a
@@ -5232,6 +5269,29 @@ run_check_fail "static claim generic fn param literal then direct" \
   "error[CAT0202]"
 run_check_fail "static claim plain fn param literal" \
   "$FIXTURE_DIR/revise_bad_static_claim_plain_fn_param_literal.cat" \
+  "error[CAT0202]"
+# Integrasi51 residual (Koda g1/g7/g11): a generic
+# accessor returning its extractor's claiming
+# closure or Holder, called twice while both claims
+# live, and a static claim in a scan/loop body that
+# may run again all stay CAT0202; the legal once
+# pairs run exact in the native fixture.
+run_check_pass "accessor claim legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_accessor_claim_legal_native.cat"
+run_check_fail "static claim generic accessor fn" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_accessor_fn.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim generic accessor holder" \
+  "$FIXTURE_DIR/revise_bad_static_claim_generic_accessor_holder.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim plain accessor fn" \
+  "$FIXTURE_DIR/revise_bad_static_claim_plain_accessor_fn.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim scan repeat" \
+  "$FIXTURE_DIR/revise_bad_static_claim_scan_repeat.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim loop repeat" \
+  "$FIXTURE_DIR/revise_bad_static_claim_loop_repeat.cat" \
   "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \

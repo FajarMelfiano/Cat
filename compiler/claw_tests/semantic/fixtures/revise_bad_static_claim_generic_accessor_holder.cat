@@ -1,0 +1,25 @@
+// Integrasi51 residual (Koda g7): the same generic
+// accessor returning a Holder carrying the claiming
+// closure, called twice while both claims live, is
+// CAT0202 at check instead of aborting
+// `already taken` at runtime.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+shape Holder { f: fn() -> ref Pool[Int32, 4] }
+fn make_holder() -> Holder {
+    return Holder { f: || claim() }
+}
+fn get_any[T, U](h: ref T, get: fn(ref T) -> U) -> U {
+    return get(ref h)
+}
+fn main() -> Int32 {
+    val h = make_holder()
+    val a = get_any[Holder, Holder](ref h, |x| Holder { f: x.f }).f()
+    val b = get_any[Holder, Holder](ref h, |x| Holder { f: x.f }).f()
+    println(a.len())
+    println(b.len())
+    return 0
+}

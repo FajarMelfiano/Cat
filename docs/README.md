@@ -108,7 +108,5 @@ the English text. Still in that queue: the G2 ledger
 already-translated sources and its link anchors move with those
 sources; its own row text moves with the ledger slice),
 `docs/design/prd/PRD.md` with its generated `PRD-RINGKAS.md`,
-`docs/language/syntax-appendix.md`,
-`docs/design/memory-safety-invariants.md`,
-`docs/compiler/frontend-syntax-inventory.md`, and the historical summaries under
+`docs/language/syntax-appendix.md`, and the historical summaries under
 `docs/design/archive/` and `docs/archive/`.

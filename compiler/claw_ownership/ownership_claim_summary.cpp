@@ -628,9 +628,43 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
                 : Summary{};
         }
         // Calling a closure value that returns a closure:
-        // shift its summary down one depth.
-        return shiftedDownClaimSummary(
+        // shift its summary down one depth. The identity
+        // dependency on the callee itself (a `fn`
+        // parameter seed) records this call's arguments,
+        // exactly as the claim event of the same call
+        // does: a generic accessor returning what its
+        // extractor parameter returns
+        // (`get_any[T, U](h: ref T, get: fn(ref T) -> U)
+        // -> U { return get(ref h) }`) otherwise lost
+        // which holder the extractor was invoked on, so
+        // the returned claimer/holder carried no claim
+        // root and a second live claim through it passed
+        // `check` to abort `already taken`, while the
+        // direct extractor call was CAT0202.
+        Summary result = shiftedDownClaimSummary(
             claimSummaryIn(call->callee.get(), env, depth + 1));
+        if (const auto pathIt = result.paramDeps.find("");
+            pathIt != result.paramDeps.end()) {
+            if (const auto depthIt = pathIt->second.find(0);
+                depthIt != pathIt->second.end()) {
+                std::vector<Summary> argSummaries;
+                for (const auto& arg : call->args) {
+                    argSummaries.push_back(claimSummaryIn(
+                        arg.get(), env, depth + 1));
+                }
+                std::set<Summary::ClaimDep> recorded;
+                for (auto dep : depthIt->second) {
+                    if (dep.identityPlaceholder &&
+                        dep.args.empty()) {
+                        dep.identityPlaceholder = false;
+                        dep.args = argSummaries;
+                    }
+                    recorded.insert(std::move(dep));
+                }
+                depthIt->second = std::move(recorded);
+            }
+        }
+        return result;
     }
     if (const auto* binary = dynamic_cast<const BinaryExpr*>(expr)) {
         const FunctionSignature* signature =
