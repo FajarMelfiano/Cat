@@ -89,6 +89,40 @@ void OwnershipChecker::checkHelperDropMutation(
                     }
                     return std::nullopt;
                 };
+                // A generic place spelling (`Vec[T]`)
+                // may hold an fn element at the call
+                // site even though the spelling names
+                // none: the guarded check at the call
+                // already proved the actual place
+                // holds a stored element, so a generic
+                // parameter counts as fn-holding here
+                // (integrasi58 audit: a generic helper
+                // popping, assigning over, or
+                // discard-overwriting an intermediate
+                // container passed check where the
+                // plain helper conflicts).
+                const std::function<bool(
+                    const ResolvedType&)>
+                    mayHoldFn =
+                        [this](const ResolvedType& type) {
+                    std::function<bool(
+                        const ResolvedType&)>
+                        hasGeneric =
+                            [&](const ResolvedType& t) {
+                        if (t.isGeneric) {
+                            return true;
+                        }
+                        for (const ResolvedType& param :
+                             t.params) {
+                            if (hasGeneric(param)) {
+                                return true;
+                            }
+                        }
+                        return false;
+                    };
+                    return typeContainsFnDeep(type) ||
+                           hasGeneric(type);
+                };
                 // May this body drop an element of the
                 // named parameter place (or an alias
                 // of it)? Conservative on forwarding
@@ -152,7 +186,7 @@ void OwnershipChecker::checkHelperDropMutation(
                                             "reset",
                                             "insert"};
                                 if (recvAlias &&
-                                    typeContainsFnDeep(
+                                    mayHoldFn(
                                         typeOfExpr(
                                             member->object
                                                 .get())) &&
@@ -254,7 +288,7 @@ void OwnershipChecker::checkHelperDropMutation(
                                     !byValue) {
                                     continue;
                                 }
-                                if (!typeContainsFnDeep(
+                                if (!mayHoldFn(
                                         typeOfExpr(
                                             place))) {
                                     continue;
@@ -495,7 +529,7 @@ void OwnershipChecker::checkHelperDropMutation(
                             if (targetRoot.has_value() &&
                                 aliases.count(
                                     *targetRoot) &&
-                                typeContainsFnDeep(
+                                mayHoldFn(
                                     typeOfExpr(
                                         assign->target
                                             .get()))) {
@@ -743,6 +777,111 @@ void OwnershipChecker::checkHelperDropMutation(
                                 "disjoint place directly.");
                         break;
                     }
+                }
+            }
+        } else if (helperSig &&
+                   !(helperMethod.has_value() &&
+                     helperMethod->isBuiltin)) {
+            // No body to prove (an imported `share`
+            // helper): a generic parameter spelling
+            // (`ref mut Vec[T]`) evaded the argument
+            // borrow conflict the plain spelling
+            // takes, so handing it a place an
+            // intermediate store froze passed check
+            // while the imported body dropped the
+            // element (integrasi58 audit). The
+            // plain spelling already conflicts at
+            // the argument, so only the generic
+            // spelling reports here, exactly once;
+            // growth into a frozen place through an
+            // imported helper was already
+            // conservative the same way.
+            const std::function<bool(
+                const ResolvedType&)>
+                hasGeneric =
+                    [&](const ResolvedType& t) {
+                if (t.isGeneric) {
+                    return true;
+                }
+                for (const ResolvedType& param :
+                     t.params) {
+                    if (hasGeneric(param)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            const size_t offset =
+                helperMethod.has_value() &&
+                        helperSig->paramTypes.size() ==
+                            call->args.size() + 1
+                    ? 1
+                    : 0;
+            for (size_t i = 0;
+                 i < call->args.size(); ++i) {
+                if (i + offset >=
+                        helperSig->paramTypes.size() ||
+                    !hasGeneric(
+                        helperSig
+                            ->paramTypes[i + offset])) {
+                    continue;
+                }
+                Expr* input = call->args[i].get();
+                const auto* borrow =
+                    dynamic_cast<const BorrowExpr*>(
+                        input);
+                if (!borrow || !borrow->isMutable) {
+                    continue;
+                }
+                const Expr* place =
+                    borrow->target.get();
+                while (place &&
+                       !dynamic_cast<
+                           const IdentExpr*>(place)) {
+                    if (const auto* member =
+                            dynamic_cast<
+                                const MemberExpr*>(
+                                place)) {
+                        place = member->object.get();
+                    } else if (const auto* index =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       place)) {
+                        place = index->object.get();
+                    } else {
+                        place = nullptr;
+                    }
+                }
+                const auto* rootIdent =
+                    dynamic_cast<const IdentExpr*>(
+                        place);
+                if (!rootIdent) {
+                    continue;
+                }
+                const auto rootIt =
+                    varStates.find(rootIdent->name);
+                if (rootIt == varStates.end()) {
+                    continue;
+                }
+                bool guarded = false;
+                for (const BorrowToken& active :
+                     rootIt->second.activeBorrows) {
+                    guarded = guarded ||
+                        active.storedElementGuard;
+                }
+                if (guarded) {
+                    reportError(
+                        call,
+                        "Cannot mutate `" +
+                            rootIdent->name +
+                            "` through this call "
+                            "while a closure that "
+                            "borrows a stored element "
+                            "is still alive. Hint: "
+                            "finish using the closure "
+                            "first, or mutate a "
+                            "disjoint place directly.");
+                    break;
                 }
             }
         }

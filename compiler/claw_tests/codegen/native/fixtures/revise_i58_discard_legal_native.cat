@@ -1,0 +1,112 @@
+// Integrasi58 audit legal pairs, exact debug and
+// release: a discard binding is not a keeping
+// place, so discarding a guarded aggregate or a
+// second store's handed-back element is exact
+// only after the carrier's last call; the
+// first-store discard (the maker stays in its
+// container, only the replaced element drops)
+// and a second store whose handed-back element
+// is kept intact stay exact with the carrier
+// still live.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+fn grow_g[T](bag: T, kept: ref mut Vec[T]) {
+    kept.push(bag)
+}
+fn drain_g[T](kept: ref mut Vec[T]) {
+    val popped = kept.pop()
+    pick popped {
+        Some(_) { println(1) }
+        None { println(0) }
+    }
+}
+
+fn discard_after_carrier() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    val old = bags2.replace(
+        0, bags.replace(0, Bag { fs: vec[m] }))
+    println(f())
+    val _ = bags2.replace(
+        0, Bag { fs: vec[move || || true] })
+    println(old.fs[0]()())
+    println(bags2[0].fs[0]()())
+    return 0
+}
+
+fn first_store_discard() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val _ = bags.replace(0, Bag { fs: vec[m] })
+    println(f())
+    println(bags[0].fs[0]()())
+    return 0
+}
+
+fn plain_discard_after_carrier() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(f())
+    val _ = Bag { fs: vec[m] }
+    println(1)
+    return 0
+}
+
+fn second_store_kept() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    val old = bags2.replace(
+        0, bags.replace(0, Bag { fs: vec[m] }))
+    val old2 = bags2.replace(
+        0, Bag { fs: vec[move || || true] })
+    println(f())
+    println(old.fs[0]()())
+    println(old2.fs[0]()())
+    return 0
+}
+
+fn generic_growth_and_drain_after() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    val old = bags2.replace(
+        0, bags.replace(0, Bag { fs: vec[m] }))
+    grow_g(Bag { fs: vec[move || || true] },
+           ref mut bags2)
+    println(f())
+    println(old.fs[0]()())
+    println(bags2.len())
+    drain_g(ref mut bags2)
+    return 0
+}
+
+fn main() -> Int32 {
+    println(discard_after_carrier())
+    println(first_store_discard())
+    println(plain_discard_after_carrier())
+    println(second_store_kept())
+    println(generic_growth_and_drain_after())
+    return 0
+}

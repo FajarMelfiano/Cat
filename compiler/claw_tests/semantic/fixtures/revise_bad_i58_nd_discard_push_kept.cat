@@ -1,0 +1,22 @@
+// Integrasi58 audit: exactly one CAT0202.
+// The nested store kept by a push, then the
+// intermediate container discard-overwritten.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
+    var olds: Vec[Bag] = vec[]
+    olds.push(bags2.replace(0, bags.replace(0, Bag { fs: vec[m] })))
+    val _ = bags2.replace(0, Bag { fs: vec[move || || true] })
+    println(f())
+    return 0
+}

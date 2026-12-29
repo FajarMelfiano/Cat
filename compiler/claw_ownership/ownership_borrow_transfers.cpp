@@ -176,7 +176,20 @@ void OwnershipChecker::markPlainMakerTransfer(
     Expr* value, const std::string& targetName,
     size_t targetDepth, bool targetIsParameter) {
     pendingPlainMakerTransfers.clear();
-    if (!value || targetIsParameter) {
+    if (!value || targetIsParameter ||
+        targetName == "_") {
+        // A discard binding (`val _ = Bag { fs:
+        // vec[m] }`) drops its value at the end of
+        // the statement, not at scope exit, so it is
+        // not a keeping place: the guarded element
+        // keeps the ordinary move conflict while its
+        // carrier is still used afterwards
+        // (integrasi58 audit: the discard form
+        // passed check where dropping the same
+        // aggregate through a helper argument or an
+        // inner scope already conflicted). A discard
+        // after the carrier's last use stays legal
+        // through the ordinary liveness release.
         return;
     }
     // Collect the element idents a plain move or an
@@ -981,14 +994,24 @@ void OwnershipChecker::markStoredSiblingTransfer(
     // consuming the handed-back element before the
     // earlier carrier's last use conflicts whether
     // or not it is the frozen element (the index or
-    // key is not tracked). A consuming result never
-    // reaches here: `boundStoreTargets` only holds
-    // keeping contexts. `try_push` hands the
+    // key is not tracked). A discard binding is not
+    // a keeping context for this clone either:
+    // `val _ = bags2.replace(0, ...)` after a nested
+    // store froze `bags2` drops the handed-back
+    // element at the end of the statement, so the
+    // receiver keeps the ordinary conflict with the
+    // earlier guards instead of the exemption
+    // (integrasi58 audit: the discard overwrite of
+    // every intermediate container passed check
+    // where popping it already conflicted; the
+    // first-store discard stays exact because no
+    // earlier guard is cloned). `try_push` hands the
     // incoming element back and drops nothing stored,
     // so growth exemption already covers it and no
     // earlier guard clones to its result.
     if (boundResult &&
-        methodSignature->name != "try_push") {
+        methodSignature->name != "try_push" &&
+        boundTarget->second != "_") {
         const auto containerIt =
             varStates.find(rootIdent->name);
         if (containerIt != varStates.end()) {

@@ -1,0 +1,3 @@
+share fn overwrite[T](kept: ref mut Vec[T], value: T) {
+    val _ = kept.replace(0, value)
+}

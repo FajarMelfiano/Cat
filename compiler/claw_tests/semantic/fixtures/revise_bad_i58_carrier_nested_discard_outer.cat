@@ -1,0 +1,27 @@
+// Integrasi58 audit: exactly one CAT0202.
+// A carrier assigned in a branch whose maker a
+// nested keeping store lands in an outer
+// container, then the intermediate container
+// discard-overwritten before the carrier call.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn main() -> Int32 {
+    var olds: Vec[Bag] = vec[]
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
+    var carrier = move || false
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds.push(bags2.replace(0, bags.replace(0, Bag { fs: vec[m] })))
+    }
+    val _ = bags2.replace(0, Bag { fs: vec[move || || true] })
+    println(carrier())
+    return 0
+}
