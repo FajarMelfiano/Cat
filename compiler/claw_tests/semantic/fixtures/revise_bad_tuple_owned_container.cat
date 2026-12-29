@@ -1,5 +1,0 @@
-fn accept(value: Maybe[(Anchor[Int32], Int32)]) {
-}
-
-fn main() {
-}
