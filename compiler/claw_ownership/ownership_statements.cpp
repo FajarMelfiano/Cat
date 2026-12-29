@@ -72,7 +72,7 @@ bool fnCategoryJoinDiffers(const ResolvedType& base,
 } // namespace
 
 void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIteration,
-                                         LoopEntry entry) {
+                                         LoopEntry entry, bool mayRepeat) {
     // Non-const: the fused pass below rewrites each
     // entry to its after-loop value and moves the map
     // into the after state, instead of building a
@@ -98,11 +98,36 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     const size_t diagnosticsBefore = diagnostics.size();
 
     loopEdgeStack.emplace_back();
+    repeatedClaimFrames.push_back(
+        RepeatedClaimFrame{mayRepeat, closureBodyDepth, {}});
     ++loopDepth;
     runIteration();
     --loopDepth;
     LoopEdgeCollector edges = std::move(loopEdgeStack.back());
     loopEdgeStack.pop_back();
+    RepeatedClaimFrame repeatedClaims =
+        std::move(repeatedClaimFrames.back());
+    repeatedClaimFrames.pop_back();
+    // A claim recorded in this body claims again on
+    // every later iteration the back edge reaches:
+    // the second `take()` panics `already taken`, so
+    // the repeated claim is the same CAT0202 a second
+    // live claim reports. No back edge (every path
+    // stops or returns after the claim) and a body
+    // proven to run at most once stay exact.
+    if (repeatedClaims.mayRepeat &&
+        entry != LoopEntry::NeverEnter &&
+        baselineReachable &&
+        (pathReachable || !edges.skipStates.empty())) {
+        for (const auto& [site, root] :
+             repeatedClaims.claims) {
+            BorrowToken token;
+            token.rootName = root;
+            token.viewKind = "ref mut";
+            token.rootBindingIdentity = "static:" + root;
+            reportError(site, borrowConflictMessage(token, token));
+        }
+    }
 
     // The body-end state is varStates itself until the
     // second pass replaces it; retaining a copy of every
@@ -496,6 +521,8 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                 a.provenIndependentTuple ==
                     b.provenIndependentTuple &&
                 a.provenWritableSpan == b.provenWritableSpan &&
+                a.provenAtMostOneElement ==
+                    b.provenAtMostOneElement &&
                 a.knownHarmlessPlaces ==
                     b.knownHarmlessPlaces;
         };

@@ -1,0 +1,183 @@
+// Integrasi51 audit: neighbours of the i50 carrier
+// field family. Scanning a place rooted at an
+// Arena/Pool slot carrier (`scan h over g.fs`, a
+// Queue/Set field, a Vec payload) is exact like the
+// direct and span forms; a sibling assign into a
+// wrapper field (`g.fs = Some(vec[..., m])`, Result
+// and Anchor forms) is exact like the plain Vec
+// field form; and an Array field sibling assign at
+// one literal index plus a harmless assign at a
+// disjoint index is exact. Assigning over the
+// guarded sibling in the Array field (element,
+// whole field, whole slot, Pool/Map carriers,
+// helper), mutating the iterable inside the scan
+// body, and assigning over a wrapper-field sibling
+// stay CAT0202 (bad fixtures).
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape BagQueue {
+    fs: Queue[fn() -> fn() -> Bool]
+}
+
+shape BagSet {
+    fs: Vec[fn() -> fn() -> Bool]
+    ns: Set[Int32]
+}
+
+shape BagArr {
+    fs: Array[fn() -> fn() -> Bool, 2]
+}
+
+shape BagMaybe {
+    fs: Maybe[Vec[fn() -> fn() -> Bool]]
+}
+
+shape BagResult {
+    fs: Result[Vec[fn() -> fn() -> Bool], Int32]
+}
+
+shape BagAnchor {
+    fs: Anchor[Vec[fn() -> fn() -> Bool]]
+}
+
+fn scan_field(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Bag] = Arena[Bag].new()
+    val id = arena.alloc(Bag { fs: vec[move || || false] })
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            scan h over g.fs { println(h()()) }
+            g.fs.push(m)
+            scan h over g.fs { println(h()()) }
+        }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn scan_queue_set_field(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[BagSet] = Arena[BagSet].new()
+    val id = arena.alloc(
+        BagSet { fs: vec[move || || false], ns: set(7) })
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            g.fs.push(m)
+            scan n over g.ns { println(n) }
+        }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    var queues: Arena[BagQueue] = Arena[BagQueue].new()
+    val qid = queues.alloc(
+        BagQueue { fs: Queue[fn() -> fn() -> Bool].default() })
+    pick queues.try_get_mut(qid) {
+        Ok(g) {
+            g.fs.push(move || || true)
+            scan h over g.fs { println(h()()) }
+        }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn array_field_disjoint(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[BagArr] = Arena[BagArr].new()
+    val id = arena.alloc(BagArr {
+        fs: [move || || false, move || || false]
+    })
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            g.fs[1] = m
+            g.fs[0] = move || || true
+            println(g.fs[0]()())
+            println(g.fs[1]()())
+        }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn wrapper_field_assign(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[BagMaybe] = Arena[BagMaybe].new()
+    val id = arena.alloc(
+        BagMaybe { fs: Some(vec[move || || false]) })
+    pick arena.try_get_mut(id) {
+        Ok(g) { g.fs = Some(vec[move || || false, m]) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    pick arena.try_get(id) {
+        Ok(g) {
+            pick g.fs {
+                Some(fs) { println(fs[1]()()) }
+                None { println(0) }
+            }
+        }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn result_anchor_field_assign(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[BagResult] = Arena[BagResult].new()
+    val id = arena.alloc(
+        BagResult { fs: Ok(vec[move || || false]) })
+    pick arena.try_get_mut(id) {
+        Ok(g) { g.fs = Ok(vec[move || || false, m]) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    var anchors: Arena[BagAnchor] = Arena[BagAnchor].new()
+    val aid = anchors.alloc(BagAnchor {
+        fs: Anchor.new(vec[move || || false])
+    })
+    pick anchors.try_get_mut(aid) {
+        Ok(g) {
+            g.fs = Anchor.new(vec[move || || true])
+            println(g.fs.get()[0]()())
+        }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(scan_field((m, f)))
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(scan_queue_set_field((m2, f2)))
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(array_field_disjoint((m3, f3)))
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    println(wrapper_field_assign((m4, f4)))
+    text = "abcd".to_string()
+    val m5 = move || make_show(ref text)
+    val f5 = m5()
+    println(result_anchor_field_assign((m5, f5)))
+    return 0
+}

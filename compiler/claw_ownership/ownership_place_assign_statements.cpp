@@ -1,3 +1,4 @@
+#include "claw_ownership/ownership_borrow_internal.h"
 #include "claw_ownership/ownership_internal.h"
 
 #include "claw_semantic/type_checking/sema.h"
@@ -246,13 +247,76 @@ void OwnershipChecker::checkPlaceAssignStmt(AssignStmt* assign) {
                         }
                     }
                 };
+            // Proofs standing before this assign, per
+            // ultimate root: a carrier landing below
+            // may only re-record a place an
+            // every-slot proof already covered, or
+            // one slot's harmless assign would claim
+            // every slot's element harmless.
+            std::map<std::string,
+                     std::set<std::vector<std::string>>>
+                proofBefore;
             for (const auto& [key, name, placePath] :
                  successorUltimatePlaces(rootIdent)) {
                 (void)key;
                 const auto it = varStates.find(name);
                 if (it != varStates.end()) {
-                    eraseOverlapping(it->second,
-                                     placePath);
+                    if (!proofBefore.count(name) &&
+                        it->second.knownHarmlessPlaces
+                            .has_value()) {
+                        proofBefore[name] =
+                            *it->second
+                                 .knownHarmlessPlaces;
+                    }
+                    // A slot-container ultimate
+                    // (Arena/Pool/Map/Set/Queue) names
+                    // its element place with the slot
+                    // step the carrier derivation does
+                    // not spell, so only that
+                    // composition is the true place:
+                    // erasing the spelled composition
+                    // too would kill disjoint literal
+                    // proofs (`v[0] = m; v[1] = n`
+                    // through a Span, whose ultimate
+                    // is the Vec itself, keeps the
+                    // spelled composition only).
+                    const bool slotContainer =
+                        it->second.type->name == "Arena" ||
+                        it->second.type->name == "Pool" ||
+                        it->second.type->name == "Map" ||
+                        it->second.type->name == "Set" ||
+                        it->second.type->name == "Queue";
+                    if (!slotContainer) {
+                        eraseOverlapping(it->second,
+                                         placePath);
+                    }
+                    // A slot carrier derivation
+                    // (`get_mut`/`try_get_mut` payload)
+                    // may name the container without
+                    // the element step, so an assign
+                    // through a field of the payload
+                    // (`g.fs[1] = m`) also ends the
+                    // proof at the slot-step
+                    // composition (`[] fs [1]`), exactly
+                    // as the assign-sibling proof and
+                    // the growth-store invalidation
+                    // compose it. Without this the
+                    // every-element proof under the slot
+                    // survived storing the guarded
+                    // sibling in an Array field, and a
+                    // second assign over that element
+                    // (or over the whole field/slot)
+                    // read it stale and dropped the
+                    // sibling under its carrier's last
+                    // call, while the direct and Vec
+                    // forms stayed CAT0202. Only the
+                    // composition the recorded places
+                    // actually spell acts; a disjoint
+                    // literal index keeps its proof.
+                    if (slotContainer) {
+                        eraseOverlapping(it->second,
+                                         placePath + "[]");
+                    }
                 }
             }
             const auto it =
@@ -277,10 +341,7 @@ void OwnershipChecker::checkPlaceAssignStmt(AssignStmt* assign) {
                     std::find(targetPath.begin(),
                               targetPath.end(),
                               "[]") ==
-                        targetPath.end() &&
-                    !it->second.type->isView() &&
-                    !isBorrowCarrierType(
-                        it->second.type)) {
+                        targetPath.end()) {
                     std::set<std::vector<std::string>>
                         valuePlaces;
                     if (const auto* valueIdent =
@@ -307,28 +368,171 @@ void OwnershipChecker::checkPlaceAssignStmt(AssignStmt* assign) {
                         valuePlaces = *places;
                     }
                     if (!valuePlaces.empty()) {
-                        if (!it->second
-                                 .knownHarmlessPlaces
-                                 .has_value()) {
-                            it->second
-                                .knownHarmlessPlaces =
-                                std::set<std::vector<
-                                    std::string>>{};
+                        // Landing targets: the owned
+                        // root itself, or every ultimate
+                        // root a carrier/view root may
+                        // write, at the slot-step
+                        // composition (`g.fs[1] =
+                        // move || true` through a slot
+                        // carrier records `[] fs [1]`),
+                        // so a later sibling assign at
+                        // exactly that place proves its
+                        // old value harmless as the
+                        // literal-initialized form does.
+                        // The invalidation above ended
+                        // the previous proof at both
+                        // compositions; recording only
+                        // the spelled one would leave
+                        // the harmless-then-sibling
+                        // sequence a false reject.
+                        std::vector<std::tuple<
+                            std::string,
+                            std::vector<std::string>,
+                            bool>>
+                            landing;
+                        if (!it->second.type->isView() &&
+                            !isBorrowCarrierType(
+                                it->second.type)) {
+                            landing.emplace_back(
+                                rootIdent->name,
+                                std::vector<std::string>{},
+                                false);
+                        } else {
+                            for (const auto&
+                                     [key, name,
+                                      placePath] :
+                                 successorUltimatePlaces(
+                                     rootIdent)) {
+                                (void)key;
+                                const auto parsed =
+                                    parseHarmlessPlacePath(
+                                        placePath);
+                                if (!parsed.has_value()) {
+                                    continue;
+                                }
+                                std::vector<std::string>
+                                    prefix = *parsed;
+                                const auto ultimateIt =
+                                    varStates.find(name);
+                                if (ultimateIt !=
+                                        varStates.end() &&
+                                    (ultimateIt->second
+                                             .type->name ==
+                                         "Arena" ||
+                                     ultimateIt->second
+                                             .type->name ==
+                                         "Pool" ||
+                                     ultimateIt->second
+                                             .type->name ==
+                                         "Map" ||
+                                     ultimateIt->second
+                                             .type->name ==
+                                         "Set" ||
+                                     ultimateIt->second
+                                             .type->name ==
+                                         "Queue")) {
+                                    prefix.push_back(
+                                        "[]");
+                                }
+                                landing.emplace_back(
+                                    name,
+                                    std::move(prefix),
+                                    true);
+                            }
                         }
-                        auto& places =
-                            it->second
-                                .knownHarmlessPlaces
-                                .mut();
-                        for (const auto& valuePlace :
-                             valuePlaces) {
-                            std::vector<std::string>
-                                landed = targetPath;
-                            landed.insert(
-                                landed.end(),
-                                valuePlace.begin(),
-                                valuePlace.end());
-                            places.insert(
-                                std::move(landed));
+                        for (const auto& [name, prefix,
+                                          carrierLanding] :
+                             landing) {
+                            const auto targetIt =
+                                varStates.find(name);
+                            if (targetIt ==
+                                varStates.end()) {
+                                continue;
+                            }
+                            if (!targetIt->second
+                                     .knownHarmlessPlaces
+                                     .has_value()) {
+                                targetIt->second
+                                    .knownHarmlessPlaces =
+                                    std::set<std::vector<
+                                        std::string>>{};
+                            }
+                            auto& places =
+                                targetIt->second
+                                    .knownHarmlessPlaces
+                                    .mut();
+                            for (const auto& valuePlace :
+                                 valuePlaces) {
+                                std::vector<std::string>
+                                    landed = prefix;
+                                landed.insert(
+                                    landed.end(),
+                                    targetPath.begin(),
+                                    targetPath.end());
+                                landed.insert(
+                                    landed.end(),
+                                    valuePlace.begin(),
+                                    valuePlace.end());
+                                if (carrierLanding) {
+                                    // Only a place an
+                                    // every-slot proof
+                                    // already covered
+                                    // (exact, every-
+                                    // element wildcard,
+                                    // or an ancestor
+                                    // proof) may be
+                                    // re-recorded: the
+                                    // other slots still
+                                    // hold their known
+                                    // literal and this
+                                    // slot now holds the
+                                    // harmless value.
+                                    bool covered = false;
+                                    const auto beforeIt =
+                                        proofBefore.find(
+                                            name);
+                                    if (beforeIt !=
+                                        proofBefore.end()) {
+                                        for (const auto&
+                                                 proof :
+                                             beforeIt
+                                                 ->second) {
+                                            if (proof.size() >
+                                                landed
+                                                    .size()) {
+                                                continue;
+                                            }
+                                            bool matches =
+                                                true;
+                                            for (size_t i =
+                                                     0;
+                                                 i <
+                                                 proof
+                                                     .size();
+                                                 ++i) {
+                                                if (!harmlessSegmentMatches(
+                                                        proof[i],
+                                                        landed[i]) &&
+                                                    !harmlessSegmentMatches(
+                                                        landed[i],
+                                                        proof[i])) {
+                                                    matches =
+                                                        false;
+                                                    break;
+                                                }
+                                            }
+                                            covered =
+                                                covered ||
+                                                matches;
+                                        }
+                                    }
+                                    if (!covered) {
+                                        continue;
+                                    }
+                                }
+                                places.insert(
+                                    std::move(landed));
+                            }
                         }
                     }
                 }

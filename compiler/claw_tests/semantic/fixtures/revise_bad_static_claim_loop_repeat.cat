@@ -1,0 +1,20 @@
+// Integrasi51 residual (Koda g11): a static claim
+// inside a loop body claims again on the second
+// iteration, where `take()` panics
+// `already taken`: CAT0202 at check. A claim after
+// which every path stops stays legal (the native
+// legal fixture).
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+fn main() -> Int32 {
+    var i: Int32 = 0
+    loop i < 2 {
+        val a = claim()
+        println(a.len())
+        i = i + 1
+    }
+    return 0
+}

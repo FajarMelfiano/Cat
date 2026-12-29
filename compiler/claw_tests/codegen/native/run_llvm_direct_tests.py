@@ -1904,6 +1904,13 @@ ADMITTED = {
     "nested-claim-legal-native": (
         FIXTURES / "revise_nested_claim_legal_native.cat",
         "0\n0\n0\n"),
+    # Integrasi51 residual legal pairs: generic
+    # accessor fn/Holder, one-element scan, and
+    # claim-then-stop loop each claim exactly once;
+    # exact both modes.
+    "accessor-claim-legal-native": (
+        FIXTURES / "revise_accessor_claim_legal_native.cat",
+        "0\n0\n0\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",
@@ -2016,6 +2023,20 @@ ADMITTED = {
     # the guarded sibling and arena reset under a
     # field Span or after a field sibling push stay
     # CAT0202 in the frontend suite.
+    # Integrasi51 audit: scan of a carrier field,
+    # Queue/Set field scan, Array field disjoint
+    # assigns, and Maybe/Result/Anchor wrapper-field
+    # sibling assigns exact in both modes; assigning
+    # over the Array/wrapper sibling and mutating
+    # the scan iterable stay CAT0202 in the
+    # frontend suite.
+    "i51-carrier-scan-wrapper-native": (
+        FIXTURES / "revise_i51_carrier_scan_wrapper_native.cat",
+        "false\nfalse\ntrue\ntrue\n0\n"
+        "7\ntrue\ntrue\n0\n"
+        "true\ntrue\ntrue\n0\n"
+        "true\ntrue\n0\n"
+        "true\ntrue\n0\n"),
     "i50-carrier-field-native": (
         FIXTURES / "revise_i50_carrier_field_native.cat",
         "true\ntrue\n0\ntrue\ntrue\n0\n"
