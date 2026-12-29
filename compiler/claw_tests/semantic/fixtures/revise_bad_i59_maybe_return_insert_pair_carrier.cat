@@ -1,0 +1,26 @@
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape Pair2 {
+    carrier: fn() -> Bool
+    old: Maybe[Bag]
+}
+fn go() -> Pair2 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    return Pair2 {
+        carrier: f,
+        old: table.insert(1, Bag { fs: vec[m] })
+    }
+}
+fn main() -> Int32 {
+    val r = go()
+    println(r.carrier())
+    return 0
+}

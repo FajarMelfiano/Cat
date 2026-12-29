@@ -1,0 +1,20 @@
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn stash_pop(bag: Bag, kept: ref mut Vec[Bag]) -> Maybe[Bag] {
+    kept.push(bag)
+    return kept.pop()
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val _ = stash_pop(Bag { fs: vec[m] }, ref mut olds)
+    println(f())
+    return 0
+}

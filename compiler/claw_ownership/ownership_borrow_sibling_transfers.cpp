@@ -775,136 +775,6 @@ bool OwnershipChecker::markAssignSiblingTransfer(
 
 namespace {
 
-// Does this expression mention `name` as a binding
-// (closure bodies included: a capture mentions it)?
-bool exprMentionsName(const Expr* expr,
-                      const std::string& name) {
-    if (!expr) {
-        return false;
-    }
-    if (const auto* ident =
-            dynamic_cast<const IdentExpr*>(expr)) {
-        return ident->name == name;
-    }
-    if (const auto* member =
-            dynamic_cast<const MemberExpr*>(expr)) {
-        return exprMentionsName(member->object.get(),
-                                name);
-    }
-    if (const auto* index =
-            dynamic_cast<const IndexExpr*>(expr)) {
-        return exprMentionsName(index->object.get(),
-                                name) ||
-            exprMentionsName(index->index.get(), name);
-    }
-    if (const auto* borrow =
-            dynamic_cast<const BorrowExpr*>(expr)) {
-        return exprMentionsName(borrow->target.get(),
-                                name);
-    }
-    if (const auto* call =
-            dynamic_cast<const CallExpr*>(expr)) {
-        if (exprMentionsName(call->callee.get(), name)) {
-            return true;
-        }
-        for (const auto& arg : call->args) {
-            if (exprMentionsName(arg.get(), name)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (const auto* binary =
-            dynamic_cast<const BinaryExpr*>(expr)) {
-        return exprMentionsName(binary->left.get(),
-                                name) ||
-            exprMentionsName(binary->right.get(), name);
-    }
-    if (const auto* unary =
-            dynamic_cast<const UnaryExpr*>(expr)) {
-        return exprMentionsName(unary->operand.get(),
-                                name);
-    }
-    if (const auto* tuple =
-            dynamic_cast<const TupleExpr*>(expr)) {
-        for (const auto& element : tuple->elements) {
-            if (exprMentionsName(element.get(), name)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (const auto* array =
-            dynamic_cast<const ArrayExpr*>(expr)) {
-        for (const auto& element : array->elements) {
-            if (exprMentionsName(element.get(), name)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (const auto* shape =
-            dynamic_cast<const ShapeInitExpr*>(expr)) {
-        for (const ShapeInitField& field : shape->fields) {
-            if (exprMentionsName(field.value.get(),
-                                 name)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (const auto* closure =
-            dynamic_cast<const ClosureExpr*>(expr)) {
-        for (const ClosureCapture& capture :
-             closure->captures) {
-            if (capture.name == name) {
-                return true;
-            }
-        }
-        if (exprMentionsName(closure->bodyExpr.get(),
-                             name)) {
-            return true;
-        }
-        if (closure->bodyBlock) {
-            for (const auto& stmt :
-                 closure->bodyBlock->statements) {
-                if (const auto* exprStmt =
-                        dynamic_cast<const ExprStmt*>(
-                            stmt.get())) {
-                    if (exprMentionsName(
-                            exprStmt->expr.get(), name)) {
-                        return true;
-                    }
-                } else if (const auto* ret =
-                               dynamic_cast<
-                                   const ReturnStmt*>(
-                                   stmt.get())) {
-                    if (exprMentionsName(ret->value.get(),
-                                         name)) {
-                        return true;
-                    }
-                } else {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-    if (const auto* fstring =
-            dynamic_cast<const FStringExpr*>(expr)) {
-        for (const auto& part : fstring->parts) {
-            if (part.expr &&
-                exprMentionsName(part.expr.get(), name)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    // If/pick expressions and anything unlisted: treat
-    // as mentioning, never guess a body is clean.
-    return true;
-}
-
 bool exprHasCall(const Expr* expr) {
     if (!expr) {
         return false;
@@ -963,38 +833,6 @@ bool exprHasCall(const Expr* expr) {
         return true;
     }
     return false;
-}
-
-// Place descent to a root ident: the root name and the
-// path inside it, or nullopt for a non-place.
-std::optional<std::pair<std::string,
-                        std::vector<std::string>>>
-placeRootAndPath(const Expr* place) {
-    std::vector<std::string> path;
-    while (place) {
-        if (const auto* member =
-                dynamic_cast<const MemberExpr*>(place)) {
-            path.insert(path.begin(), member->member);
-            place = member->object.get();
-        } else if (const auto* index =
-                       dynamic_cast<const IndexExpr*>(
-                           place)) {
-            path.insert(path.begin(), "[]");
-            place = index->object.get();
-        } else if (const auto* borrow =
-                       dynamic_cast<const BorrowExpr*>(
-                           place)) {
-            place = borrow->target.get();
-        } else {
-            break;
-        }
-    }
-    const auto* ident =
-        dynamic_cast<const IdentExpr*>(place);
-    if (!ident) {
-        return std::nullopt;
-    }
-    return std::pair{ident->name, std::move(path)};
 }
 
 // An aggregate literal that moves the named value
@@ -1213,7 +1051,13 @@ OwnershipChecker::markHelperSiblingTransfer(
     // the body (a call could reach the container
     // through a capture or an alias parameter).
     // Forwarding through another proven helper
-    // composes. Anything else keeps the conflict.
+    // composes. A body that returns a value is the
+    // same proof with a harmless return expression
+    // after the store (`kept.push(bag); return 7`,
+    // integrasi59 residual; see harmlessHelperExpr):
+    // a return before the store drops the value on
+    // that path and keeps the conflict. Anything
+    // else keeps the conflict.
     const std::function<std::optional<
         std::pair<size_t, std::vector<std::string>>>(
         FnDecl*, size_t, int)>
@@ -1455,6 +1299,7 @@ OwnershipChecker::markHelperSiblingTransfer(
         for (const auto& stmtPtr : fn->body->statements) {
             const Stmt* stmt = stmtPtr.get();
             const Expr* stmtExpr = nullptr;
+            bool isReturn = false;
             if (const auto* exprStmt =
                     dynamic_cast<const ExprStmt*>(stmt)) {
                 stmtExpr = exprStmt->expr.get();
@@ -1462,30 +1307,43 @@ OwnershipChecker::markHelperSiblingTransfer(
                            dynamic_cast<const BindingStmt*>(
                                stmt)) {
                 stmtExpr = bind->value.get();
-                if (bind->name == valueName) {
+                // A binding shadowing a parameter would
+                // make every later mention ambiguous:
+                // the store could land in the shadow
+                // while the proof names the parameter.
+                if (paramIndexOf(bind->name).has_value()) {
                     return std::nullopt;
                 }
             } else if (const auto* ret =
                            dynamic_cast<const ReturnStmt*>(
                                stmt)) {
                 stmtExpr = ret->value.get();
-                if (stmtExpr &&
-                    exprMentionsName(stmtExpr, valueName)) {
-                    return std::nullopt;
-                }
-                if (stmtExpr && exprHasCall(stmtExpr) &&
-                    !classifyCall(stmtExpr, stmt)) {
-                    return std::nullopt;
-                }
-                continue;
+                isReturn = true;
             } else if (const auto* assign =
                            dynamic_cast<const AssignStmt*>(
                                stmt)) {
-                if (exprMentionsName(assign->target.get(),
-                                     valueName) ||
-                    exprMentionsName(assign->value.get(),
-                                     valueName) ||
-                    exprHasCall(assign->value.get())) {
+                // An assign beside the store
+                // (`n = kept.len() as Int32` after it,
+                // `id = kept.alloc(bag)` as it): the
+                // target place is neither the value
+                // nor (by the target scan below) the
+                // proven container, and the value is
+                // the classified store/forwarding call
+                // or a harmless expression.
+                const auto place = placeRootAndPath(
+                    assign->target.get());
+                if (!place.has_value() ||
+                    place->first == valueName ||
+                    !harmlessHelperExpr(
+                        assign->target.get(), valueName)) {
+                    return std::nullopt;
+                }
+                const Expr* value = assign->value.get();
+                if (dynamic_cast<const CallExpr*>(value) &&
+                    classifyCall(value, stmt)) {
+                    continue;
+                }
+                if (!harmlessHelperExpr(value, valueName)) {
                     return std::nullopt;
                 }
                 continue;
@@ -1493,15 +1351,42 @@ OwnershipChecker::markHelperSiblingTransfer(
                 return std::nullopt;
             }
             if (!stmtExpr) {
-                continue;
-            }
-            if (dynamic_cast<const CallExpr*>(stmtExpr)) {
-                if (!classifyCall(stmtExpr, stmt)) {
+                // A bare `return` before the store
+                // drops the value on that path; after
+                // it, it is the Unit helper's exit.
+                if (isReturn && !store.has_value()) {
                     return std::nullopt;
                 }
-            } else if (exprMentionsName(stmtExpr,
-                                        valueName) ||
-                       exprHasCall(stmtExpr)) {
+                continue;
+            }
+            if (dynamic_cast<const CallExpr*>(stmtExpr) &&
+                classifyCall(stmtExpr, stmt)) {
+                // The store itself, a forwarding call
+                // returning the helper's value
+                // (`return stash_ret(bag, ref mut
+                // kept)`), another keeping growth
+                // store, or a header read. A return
+                // that classifies without noting the
+                // store (an early `return kept.len()`)
+                // drops the value on that path and
+                // keeps the conflict.
+                if (isReturn && !store.has_value()) {
+                    return std::nullopt;
+                }
+                continue;
+            }
+            // A harmless bind, tail, statement, or
+            // return value beside the store
+            // (integrasi59 residual: the returning
+            // helper). A return before the store
+            // drops the value however harmless its
+            // expression, so it keeps the conflict
+            // exactly as the early-return form did
+            // when every return failed the proof.
+            if (isReturn && !store.has_value()) {
+                return std::nullopt;
+            }
+            if (!harmlessHelperExpr(stmtExpr, valueName)) {
                 return std::nullopt;
             }
         }
@@ -1522,13 +1407,35 @@ OwnershipChecker::markHelperSiblingTransfer(
             if (std::find(growthStmts.begin(),
                           growthStmts.end(), stmt) !=
                 growthStmts.end()) {
-                const auto* exprStmt =
-                    dynamic_cast<const ExprStmt*>(stmt);
+                const Expr* growthExpr = nullptr;
+                if (const auto* exprStmt =
+                        dynamic_cast<const ExprStmt*>(
+                            stmt)) {
+                    growthExpr = exprStmt->expr.get();
+                } else if (const auto* bind =
+                               dynamic_cast<
+                                   const BindingStmt*>(
+                                   stmt)) {
+                    growthExpr = bind->value.get();
+                } else if (const auto* ret =
+                               dynamic_cast<
+                                   const ReturnStmt*>(
+                                   stmt)) {
+                    growthExpr = ret->value.get();
+                } else if (const auto* assign =
+                               dynamic_cast<
+                                   const AssignStmt*>(
+                                   stmt)) {
+                    if (exprMentionsName(
+                            assign->target.get(),
+                            targetName)) {
+                        return std::nullopt;
+                    }
+                    growthExpr = assign->value.get();
+                }
                 const auto* growthCall =
-                    exprStmt
-                        ? dynamic_cast<const CallExpr*>(
-                              exprStmt->expr.get())
-                        : nullptr;
+                    dynamic_cast<const CallExpr*>(
+                        growthExpr);
                 if (!growthCall ||
                     growthCall->args.size() != 1 ||
                     exprMentionsName(
@@ -1553,38 +1460,25 @@ OwnershipChecker::markHelperSiblingTransfer(
             } else if (const auto* assign =
                            dynamic_cast<const AssignStmt*>(
                                stmt)) {
+                // The assign target is never the
+                // proven container place, and its
+                // value mentions the target only as a
+                // header read's receiver
+                // (`n = kept.len() as Int32`).
                 if (exprMentionsName(assign->target.get(),
                                      targetName) ||
-                    exprMentionsName(assign->value.get(),
-                                     targetName)) {
+                    !targetOnlyHeaderRead(
+                        assign->value.get(), targetName)) {
                     return std::nullopt;
                 }
                 continue;
             }
             if (!stmtExpr ||
-                !exprMentionsName(stmtExpr, targetName)) {
+                targetOnlyHeaderRead(stmtExpr,
+                                     targetName)) {
                 continue;
             }
-            const auto* innerCall =
-                dynamic_cast<const CallExpr*>(stmtExpr);
-            const auto* member =
-                innerCall
-                    ? dynamic_cast<const MemberExpr*>(
-                          innerCall->callee.get())
-                    : nullptr;
-            const bool headerRead = member &&
-                (member->member == "len" ||
-                 member->member == "is_empty" ||
-                 member->member == "capacity");
-            if (!headerRead) {
-                return std::nullopt;
-            }
-            const auto place =
-                placeRootAndPath(member->object.get());
-            if (!place.has_value() ||
-                place->first != targetName) {
-                return std::nullopt;
-            }
+            return std::nullopt;
         }
         return store;
     };
@@ -1616,6 +1510,13 @@ OwnershipChecker::markHelperSiblingTransfer(
                 element, &rootIdent, false, call,
                 inputs[store->first]);
         }
+        // A maker whose carrier's last use already
+        // passed has no live guard to retarget; the
+        // proven helper store still decides its
+        // provenance alias exactly (integrasi59
+        // residual).
+        recordNoGuardStoreExemptions(call, arg,
+                                     &rootIdent);
     }
     // The proof stands even when the argument itself
     // moves no guarded element directly: a

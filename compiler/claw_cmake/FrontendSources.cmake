@@ -95,6 +95,7 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_ownership/ownership_borrow_transfers.cpp
     compiler/claw_ownership/ownership_borrow_harmless.cpp
     compiler/claw_ownership/ownership_borrow_sibling_transfers.cpp
+    compiler/claw_ownership/ownership_borrow_helper_proof.cpp
     compiler/claw_ownership/ownership_borrow_tuple.cpp
     compiler/claw_ownership/ownership_borrow_span.cpp
     compiler/claw_ownership/ownership_closure_captures.cpp

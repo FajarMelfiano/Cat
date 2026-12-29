@@ -1058,6 +1058,35 @@ void OwnershipChecker::markStoredSiblingTransfer(
             boundResult ? boundTarget->second
                         : std::string{});
     }
+    // A maker whose carrier's last use already passed
+    // has no live guard to retarget; the proven
+    // keeping store still decides its provenance
+    // alias exactly (integrasi59 residual).
+    recordNoGuardStoreExemptions(call, arg, rootIdent);
+    if (boundResult &&
+        methodSignature->name == "try_push" &&
+        boundTarget->second == "_") {
+        // A discard binding is not a keeping place for
+        // `try_push` (integrasi59 residual, beside the
+        // integrasi58 discard audit): unlike
+        // `insert`/`replace`, which always store the
+        // incoming element and hand the old one to the
+        // discard, `try_push` may hand the incoming
+        // element itself back, and the discard drops
+        // it at the end of the statement -- before a
+        // still-live carrier's last call, which then
+        // reads the freed environment. The guarded
+        // element keeps the ordinary move conflict
+        // (exactly one CAT0202; the retargeted guard
+        // and its exemption entry stay, so the
+        // provenance pair check does not re-report
+        // it). A discard after the carrier's last call
+        // stays exact through the no-guard exemption
+        // above.
+        for (Expr* element : guardedElements) {
+            aggregateTransferIdents.erase(element);
+        }
+    }
 }
 
 bool OwnershipChecker::retargetSiblingGuards(

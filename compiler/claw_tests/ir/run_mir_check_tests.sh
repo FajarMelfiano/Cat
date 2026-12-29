@@ -425,6 +425,13 @@ if [[ "$report" != *"untracked-borrow-bindings=0"* ]]; then
   echo "$report" >&2
   exit 1
 fi
+# Integrasi59 residual: Maybe bound-result stores in
+# return values, extraction returns, direct-maker
+# stores after the carrier's last call, and proven
+# helper stores returning a value lower through the
+# MIR gate with no definite findings.
+check_ok "i59-maybe-return-helper-ret" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i59_maybe_return_helper_ret_native.cat"
 mutate_fixture="$SCRIPT_DIR/fixtures/mir-scan-projection-mutate.cat"
 if gate_output="$("$CLAW_EXE" check "$mutate_fixture" 2>&1)"; then
   echo "check scan-projection mutate unexpectedly passed" >&2

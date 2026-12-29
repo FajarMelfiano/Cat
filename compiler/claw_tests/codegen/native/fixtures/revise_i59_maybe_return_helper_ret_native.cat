@@ -1,0 +1,652 @@
+// Integrasi59 residual legal pairs, exact debug and
+// release: a Maybe bound-result store in a return
+// value (Map insert and Vec/Queue try_push, direct,
+// branch, pick arm, aggregate, Some/Vec wrap, early
+// return, second store, implicit tail, parameter
+// container, direct maker), extraction returns
+// (pop/remove), a direct maker stored after the
+// carrier's last call in every keeping context, and
+// a proven helper store whose body returns a value.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+shape Holder {
+    old: Maybe[Bag]
+}
+fn stash_ret(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    kept.push(bag)
+    return 7
+}
+fn stash_ret_tail(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    kept.push(bag)
+    7
+}
+fn stash_ret_len(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    kept.push(bag)
+    return kept.len() as Int32
+}
+fn stash_ret_maybe(bag: Bag, kept: ref mut Vec[Bag]) -> Maybe[Int32] {
+    kept.push(bag)
+    return Some(kept.len() as Int32)
+}
+fn stash_ret_text(bag: Bag, kept: ref mut Vec[Bag]) -> String {
+    kept.push(bag)
+    return "kept".to_string()
+}
+fn stash_ret_bag(bag: Bag, kept: ref mut Vec[Bag]) -> Bag {
+    kept.push(bag)
+    return Bag { fs: vec[move || || true] }
+}
+fn stash_ret_bind(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    val before = kept.len() as Int32
+    kept.push(bag)
+    return before + 1
+}
+fn stash_ret_assign(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    var n = 0
+    kept.push(bag)
+    n = kept.len() as Int32
+    return n
+}
+fn stash_two_ret(a: Bag, b: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    kept.push(a)
+    kept.push(b)
+    return kept.len() as Int32
+}
+fn stash_gen_ret[T](x: T, kept: ref mut Vec[T]) -> Int32 {
+    kept.push(x)
+    return 7
+}
+fn stash_fwd_ret(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    return stash_ret(bag, ref mut kept)
+}
+fn stash_fwd_bind(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    val n = stash_ret(bag, ref mut kept)
+    return n + 1
+}
+shape Shelf {
+    bags: Vec[Bag]
+}
+implements Shelf {
+    fn add_ret(self: ref mut, bag: Bag) -> Int32 {
+        self.bags.push(bag)
+        return self.bags.len() as Int32
+    }
+}
+fn stash_maybe_ret(
+    x: Maybe[fn() -> fn() -> Bool],
+    kept: ref mut Vec[Maybe[fn() -> fn() -> Bool]]) -> Int32 {
+    kept.push(x)
+    return kept.len() as Int32
+}
+
+fn return_insert() -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    val seed: Maybe[Bag] =
+        table.insert(1, Bag { fs: vec[move || || true] })
+    println(f())
+    pick seed {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(false) }
+    }
+    return table.insert(1, Bag { fs: vec[m] })
+}
+fn return_insert_new() -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    println(f())
+    return table.insert(1, Bag { fs: vec[m] })
+}
+fn return_insert_branch(c: Bool) -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    val seed: Maybe[Bag] =
+        table.insert(1, Bag { fs: vec[move || || true] })
+    println(f())
+    pick seed {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(false) }
+    }
+    return if c {
+        table.insert(1, Bag { fs: vec[m] })
+    } else {
+        Some(Bag { fs: vec[m] })
+    }
+}
+fn return_insert_pick(c: Maybe[Int32]) -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    println(f())
+    return pick c {
+        Some(_) { table.insert(1, Bag { fs: vec[m] }) }
+        None { Some(Bag { fs: vec[m] }) }
+    }
+}
+fn return_insert_holder() -> Holder {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    println(f())
+    return Holder { old: table.insert(1, Bag { fs: vec[m] }) }
+}
+fn return_insert_some() -> Maybe[Maybe[Bag]] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    println(f())
+    return Some(table.insert(1, Bag { fs: vec[m] }))
+}
+fn return_insert_vec() -> Vec[Maybe[Bag]] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    println(f())
+    return vec[table.insert(1, Bag { fs: vec[m] })]
+}
+fn return_insert_early(c: Bool) -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    if c {
+        println(f())
+        return table.insert(1, Bag { fs: vec[m] })
+    }
+    println(f())
+    return Some(Bag { fs: vec[m] })
+}
+fn return_insert_second() -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    val first: Maybe[Bag] = table.insert(1, Bag { fs: vec[m] })
+    println(f())
+    pick first {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(true) }
+    }
+    return table.insert(2, Bag { fs: vec[move || || true] })
+}
+fn return_insert_tail() -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    println(f())
+    table.insert(1, Bag { fs: vec[m] })
+}
+fn return_insert_param(
+    table: ref mut Map[Int32, Bag]) -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(f())
+    return table.insert(1, Bag { fs: vec[m] })
+}
+fn return_insert_maker() -> Maybe[fn() -> fn() -> Bool] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, fn() -> fn() -> Bool] =
+        Map[Int32, fn() -> fn() -> Bool].default()
+    val seed = table.insert(1, move || || true)
+    println(f())
+    pick seed {
+        Some(g) { println(g()()) }
+        None { println(false) }
+    }
+    return table.insert(1, m)
+}
+fn return_try_push_bag() -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var q: Queue[Bag] = Queue[Bag].default()
+    println(f())
+    return q.try_push(Bag { fs: vec[m] })
+}
+fn return_try_push_maker() -> Maybe[fn() -> fn() -> Bool] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    println(f())
+    return makers.try_push(m)
+}
+fn return_try_push_queue_maker() -> Maybe[fn() -> fn() -> Bool] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Queue[fn() -> fn() -> Bool] =
+        Queue[fn() -> fn() -> Bool].default()
+    println(f())
+    return makers.try_push(m)
+}
+fn return_try_push_branch(c: Bool) -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[]
+    println(f())
+    return if c {
+        bags.try_push(Bag { fs: vec[m] })
+    } else {
+        Some(Bag { fs: vec[m] })
+    }
+}
+fn return_try_push_tail() -> Maybe[fn() -> fn() -> Bool] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    println(f())
+    makers.try_push(m)
+}
+fn return_pop_bag() -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[m] }]
+    println(f())
+    return bags.pop()
+}
+fn return_remove_bag() -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    val seed: Maybe[Bag] = table.insert(1, Bag { fs: vec[m] })
+    println(f())
+    pick seed {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(true) }
+    }
+    val key = 1
+    return table.remove(ref key)
+}
+fn return_pop_maker() -> Maybe[fn() -> fn() -> Bool] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[m]
+    println(f())
+    return makers.pop()
+}
+
+fn after_carrier_stores() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    println(f())
+    val kept = makers.try_push(m)
+    pick kept {
+        Some(g) { println(g()()) }
+        None { println(true) }
+    }
+    println(makers.len())
+    return 0
+}
+fn after_carrier_assign() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    var kept: Maybe[fn() -> fn() -> Bool] = None
+    println(f())
+    kept = makers.try_push(m)
+    pick kept {
+        Some(g) { println(g()()) }
+        None { println(true) }
+    }
+    return 0
+}
+fn after_carrier_push_arg() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    var olds: Vec[Maybe[fn() -> fn() -> Bool]] = vec[]
+    println(f())
+    olds.push(makers.try_push(m))
+    println(olds.len())
+    return 0
+}
+fn after_carrier_helper_arg() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    var olds: Vec[Maybe[fn() -> fn() -> Bool]] = vec[]
+    println(f())
+    val n = stash_maybe_ret(makers.try_push(m), ref mut olds)
+    println(n)
+    println(olds.len())
+    return 0
+}
+fn after_carrier_discard() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    println(f())
+    val _ = makers.try_push(m)
+    println(makers.len())
+    return 0
+}
+fn after_carrier_push_maker() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    println(f())
+    makers.push(m)
+    println(makers[0]()())
+    return 0
+}
+fn after_carrier_insert_maker() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, fn() -> fn() -> Bool] =
+        Map[Int32, fn() -> fn() -> Bool].default()
+    println(f())
+    val old = table.insert(1, m)
+    pick old {
+        Some(g) { println(g()()) }
+        None { println(true) }
+    }
+    return 0
+}
+fn after_carrier_replace_maker() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] =
+        vec[move || || false]
+    println(f())
+    val old = makers.replace(0, m)
+    println(old()())
+    println(makers[0]()())
+    return 0
+}
+
+fn helper_ret_forms() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_ret(Bag { fs: vec[m] }, ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_ret_stmt() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val _ = stash_ret(Bag { fs: vec[m] }, ref mut olds)
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_ret_tail_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_ret_tail(Bag { fs: vec[m] }, ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_ret_len_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_ret_len(Bag { fs: vec[m] }, ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_ret_maybe_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_ret_maybe(Bag { fs: vec[m] }, ref mut olds)
+    pick n {
+        Some(v) { println(v) }
+        None { println(0) }
+    }
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_ret_text_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_ret_text(Bag { fs: vec[m] }, ref mut olds)
+    println(n.as_str())
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_ret_bag_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_ret_bag(Bag { fs: vec[m] }, ref mut olds)
+    println(n.fs[0]()())
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_ret_bind_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_ret_bind(Bag { fs: vec[m] }, ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_ret_assign_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_ret_assign(Bag { fs: vec[m] }, ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_two_ret_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_two_ret(
+        Bag { fs: vec[m] },
+        Bag { fs: vec[move || || true] },
+        ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    println(olds[1].fs[0]()())
+    return 0
+}
+fn helper_gen_ret_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_gen_ret(Bag { fs: vec[m] }, ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_fwd_ret_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_fwd_ret(Bag { fs: vec[m] }, ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_fwd_bind_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_fwd_bind(Bag { fs: vec[m] }, ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+fn helper_method_ret_form() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var shelf = Shelf { bags: vec[] }
+    val n = shelf.add_ret(Bag { fs: vec[m] })
+    println(n)
+    println(f())
+    println(shelf.bags[0].fs[0]()())
+    return 0
+}
+fn helper_ret_bound_arg() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var olds: Vec[Bag] = vec[]
+    val n = stash_ret(
+        bags.replace(0, Bag { fs: vec[m] }), ref mut olds)
+    println(n)
+    println(f())
+    println(olds[0].fs[0]()())
+    println(bags[0].fs[0]()())
+    return 0
+}
+fn helper_ret_after_carrier_maker() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    println(f())
+    val n = stash_gen_ret(m, ref mut makers)
+    println(n)
+    println(makers[0]()())
+    return 0
+}
+
+fn print_maybe_bag(value: Maybe[Bag]) {
+    pick value {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(true) }
+    }
+}
+fn print_maybe_maker(value: Maybe[fn() -> fn() -> Bool]) {
+    pick value {
+        Some(g) { println(g()()) }
+        None { println(true) }
+    }
+}
+fn main() -> Int32 {
+    print_maybe_bag(return_insert())
+    print_maybe_bag(return_insert_new())
+    print_maybe_bag(return_insert_branch(true))
+    print_maybe_bag(return_insert_branch(false))
+    print_maybe_bag(return_insert_pick(Some(1)))
+    print_maybe_bag(return_insert_pick(None))
+    val holder = return_insert_holder()
+    pick ref holder.old {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(false) }
+    }
+    val some = return_insert_some()
+    pick some {
+        Some(inner) { print_maybe_bag(inner) }
+        None { println(false) }
+    }
+    val wrapped = return_insert_vec()
+    println(wrapped.len())
+    print_maybe_bag(return_insert_early(true))
+    print_maybe_bag(return_insert_early(false))
+    print_maybe_bag(return_insert_second())
+    print_maybe_bag(return_insert_tail())
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    val seed: Maybe[Bag] =
+        table.insert(1, Bag { fs: vec[move || || true] })
+    print_maybe_bag(seed)
+    print_maybe_bag(return_insert_param(ref mut table))
+    print_maybe_maker(return_insert_maker())
+    print_maybe_bag(return_try_push_bag())
+    print_maybe_maker(return_try_push_maker())
+    print_maybe_maker(return_try_push_queue_maker())
+    print_maybe_bag(return_try_push_branch(true))
+    print_maybe_bag(return_try_push_branch(false))
+    print_maybe_maker(return_try_push_tail())
+    print_maybe_bag(return_pop_bag())
+    print_maybe_bag(return_remove_bag())
+    print_maybe_maker(return_pop_maker())
+    println(after_carrier_stores())
+    println(after_carrier_assign())
+    println(after_carrier_push_arg())
+    println(after_carrier_helper_arg())
+    println(after_carrier_discard())
+    println(after_carrier_push_maker())
+    println(after_carrier_insert_maker())
+    println(after_carrier_replace_maker())
+    println(helper_ret_forms())
+    println(helper_ret_stmt())
+    println(helper_ret_tail_form())
+    println(helper_ret_len_form())
+    println(helper_ret_maybe_form())
+    println(helper_ret_text_form())
+    println(helper_ret_bag_form())
+    println(helper_ret_bind_form())
+    println(helper_ret_assign_form())
+    println(helper_two_ret_form())
+    println(helper_gen_ret_form())
+    println(helper_fwd_ret_form())
+    println(helper_fwd_bind_form())
+    println(helper_method_ret_form())
+    println(helper_ret_bound_arg())
+    println(helper_ret_after_carrier_maker())
+    return 0
+}

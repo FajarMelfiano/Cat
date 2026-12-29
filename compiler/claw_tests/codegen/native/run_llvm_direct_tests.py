@@ -2087,6 +2087,42 @@ ADMITTED = {
         "true\n1\n0\n"
         "true\ntrue\nfalse\n0\n"
         "true\ntrue\n2\n1\n0\n"),
+    # Integrasi59 audit legal pairs: helper
+    # derived views (get_mut slot, span view)
+    # read/rebind/scalar-assign with the carrier
+    # live and assign over the guarded element
+    # after its last call; exact both modes.
+    "i59-derived-view-legal-native": (
+        FIXTURES /
+        "revise_i59_derived_view_legal_native.cat",
+        "1\n1\n1\ntrue\ntrue\ntrue\n0\n"
+        "true\ntrue\ntrue\n1\n1\n0\n"
+        "2\ntrue\ntrue\n0\n"),
+    # Integrasi59 residual legal pairs: a Maybe
+    # bound-result store in a return value (Map
+    # insert, Vec/Queue try_push, extraction
+    # pop/remove returns), a direct maker stored
+    # after the carrier's last call, and a proven
+    # helper store returning a value; exact both
+    # modes, 147 stdout lines.
+    "i59-maybe-return-helper-ret-native": (
+        FIXTURES /
+        "revise_i59_maybe_return_helper_ret_native.cat",
+        "true\nfalse\n"
+        + "true\n" * 4
+        + "false\ntrue\ntrue\nfalse\n"
+        + "true\n" * 6
+        + "false\ntrue\ntrue\ntrue\n1\n"
+        + "true\n" * 13
+        + "false\n"
+        + "true\n" * 22
+        + "1\n0\ntrue\ntrue\n0\ntrue\n1\n0\ntrue\n1\n1\n0\ntrue\n1\n0\ntrue\ntrue\n"
+        + "0\ntrue\ntrue\n0\ntrue\nfalse\ntrue\n0\n7\ntrue\ntrue\n0\ntrue\ntrue\n"
+        + "0\n7\ntrue\ntrue\n0\n1\ntrue\ntrue\n0\n1\ntrue\ntrue\n0\nkept\n"
+        + "true\ntrue\n0\ntrue\ntrue\ntrue\n0\n1\ntrue\ntrue\n0\n1\ntrue\ntrue\n"
+        + "0\n2\ntrue\ntrue\ntrue\n0\n7\ntrue\ntrue\n0\n7\ntrue\ntrue\n0\n"
+        + "8\ntrue\ntrue\n0\n1\ntrue\ntrue\n0\n7\ntrue\nfalse\ntrue\n0\n"
+        + "true\n7\ntrue\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

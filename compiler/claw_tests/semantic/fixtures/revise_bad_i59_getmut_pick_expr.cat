@@ -1,0 +1,38 @@
+// Integrasi59 audit: exactly one CAT0202.
+// The `get_mut` slot overwrite inside a pick
+// expression branch is the same drop.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn overwrite_g[T](kept: ref mut Map[Int32, T], value: T) -> Int32 {
+    var key = 1
+    val n = pick kept.get_mut(ref key) {
+        Some(slot) {
+            slot = value
+            1
+        }
+        None { 0 }
+    }
+    return n
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
+    var table: Map[Int32, Bag] = map { 1: Bag { fs: vec[move || || true] } }
+    val old = table.insert(1, bags.replace(0, Bag { fs: vec[m] }))
+    println(overwrite_g(ref mut table, Bag { fs: vec[move || || true] }))
+    println(f())
+    pick old {
+        Some(b) { println(b.fs[0]()()) }
+        None { println(0) }
+    }
+    return 0
+}
