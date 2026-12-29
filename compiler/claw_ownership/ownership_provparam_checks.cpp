@@ -544,27 +544,22 @@ void OwnershipChecker::provParamCheckCall(
         // and the container freezes until the carrier's
         // last use, so this alias is exact and the
         // callee recheck (which cannot see the guard)
-        // must not re-report it.
+        // must not re-report it. The entry alone is
+        // that proof: a maker whose carrier's last use
+        // already passed has no live guard left on the
+        // container to find, and its keeping store
+        // (`println(f()); val kept =
+        // makers.try_push(m)`, integrasi59 residual)
+        // records the same entry with no guard to
+        // retarget.
         for (const auto& [entryCall, entryElement,
                           entryContainer] :
              storedSiblingExemptions) {
-            if (entryCall != call ||
-                entryElement !=
+            (void)entryContainer;
+            if (entryCall == call &&
+                entryElement ==
                     alias.candidate.rootBindingIdentity) {
-                continue;
-            }
-            for (const auto& [name, state] : varStates) {
-                (void)name;
-                if (state.bindingIdentity !=
-                    entryContainer) {
-                    continue;
-                }
-                for (const BorrowToken& active :
-                     state.activeBorrows) {
-                    if (active.storedElementGuard) {
-                        decided = true;
-                    }
-                }
+                decided = true;
             }
         }
         if (!decided && sig && !sig->identity.empty()) {

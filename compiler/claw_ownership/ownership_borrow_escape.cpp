@@ -646,8 +646,37 @@ void OwnershipChecker::checkReturnClosureEscape(
                 // stored argument still collects: a
                 // carrier stored into the dying
                 // container beside a returned sibling
-                // keeps its escape.
-                if (!returnBoundStoreCalls.count(call)) {
+                // keeps its escape. An extraction in
+                // the return value (`return bags.pop()`,
+                // `return table.remove(ref key)`,
+                // integrasi59 residual) is the same
+                // shape with no stored argument: the
+                // container stays in this frame and
+                // only the extracted element travels,
+                // so its receiver mention is not a
+                // carrier the returned value holds
+                // either. A carrier that also travels
+                // in the returned value, or one stashed
+                // into a parameter container before the
+                // extraction, still collects through
+                // its own mention or its pending token
+                // and keeps the escape.
+                const auto method =
+                    resolveMethodSignature(
+                        call->callee.get());
+                const bool extraction =
+                    method.has_value() &&
+                    method->isBuiltin &&
+                    ((method->name == "pop" &&
+                      (method->receiverType.name ==
+                           "Vec" ||
+                       method->receiverType.name ==
+                           "Queue")) ||
+                     (method->name == "remove" &&
+                      method->receiverType.name ==
+                          "Map"));
+                if (!returnBoundStoreCalls.count(call) &&
+                    !extraction) {
                     collect(call->callee.get());
                 }
                 for (const auto& arg : call->args) {

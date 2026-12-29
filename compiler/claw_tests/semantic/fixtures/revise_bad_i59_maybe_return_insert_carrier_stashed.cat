@@ -1,0 +1,25 @@
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn go(olds: ref mut Vec[fn() -> Bool]) -> Maybe[Bag] {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    olds.push(f)
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    return table.insert(1, Bag { fs: vec[m] })
+}
+fn main() -> Int32 {
+    var olds: Vec[fn() -> Bool] = vec[]
+    val r = go(ref mut olds)
+    println(olds[0]())
+    pick r {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(true) }
+    }
+    return 0
+}

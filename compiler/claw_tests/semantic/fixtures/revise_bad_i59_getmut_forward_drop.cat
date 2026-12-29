@@ -1,0 +1,37 @@
+// Integrasi59 audit: exactly one CAT0202.
+// Forwarding the `get_mut` slot to a helper that
+// assigns through it drops the element.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn drop_slot[T](slot: ref mut T, value: T) {
+    slot = value
+}
+fn overwrite_g[T](kept: ref mut Map[Int32, T], value: T) {
+    var key = 1
+    pick kept.get_mut(ref key) {
+        Some(slot) { drop_slot(ref mut slot, value) }
+        None { println(0) }
+    }
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
+    var table: Map[Int32, Bag] = map { 1: Bag { fs: vec[move || || true] } }
+    val old = table.insert(1, bags.replace(0, Bag { fs: vec[m] }))
+    overwrite_g(ref mut table, Bag { fs: vec[move || || true] })
+    println(f())
+    pick old {
+        Some(b) { println(b.fs[0]()()) }
+        None { println(0) }
+    }
+    return 0
+}

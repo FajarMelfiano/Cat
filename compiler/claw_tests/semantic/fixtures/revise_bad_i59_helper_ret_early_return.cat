@@ -1,0 +1,22 @@
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn stash_early(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    return 7
+    kept.push(bag)
+    return 8
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var olds: Vec[Bag] = vec[]
+    val n = stash_early(Bag { fs: vec[m] }, ref mut olds)
+    println(n)
+    println(f())
+    return 0
+}

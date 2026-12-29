@@ -51,6 +51,23 @@ bool harmlessPlaceUnder(
     const std::vector<std::string>& place,
     const std::vector<std::string>& prefix);
 
+// Helper-store proof grammar
+// (ownership_borrow_helper_proof.cpp), read by the
+// sibling-transfer marking: whether an expression
+// mentions a binding, the place root/path descent,
+// a harmless helper-body expression beside the
+// store, and a target mentioned only as a header
+// read's receiver.
+bool exprMentionsName(const Expr* expr,
+                      const std::string& name);
+std::optional<std::pair<std::string,
+                        std::vector<std::string>>>
+placeRootAndPath(const Expr* place);
+bool harmlessHelperExpr(const Expr* expr,
+                        const std::string& valueName);
+bool targetOnlyHeaderRead(const Expr* expr,
+                          const std::string& targetName);
+
 } // namespace ownership_detail
 
 } // namespace claw::frontend

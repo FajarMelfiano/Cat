@@ -1,0 +1,120 @@
+// Integrasi59 audit legal pairs, exact debug and
+// release: a helper view derived from a frozen
+// place (`get_mut` slot, `span` view) may read
+// and rebind while the carrier is live, assign
+// over a scalar element, and assign over the
+// guarded element only after the carrier's last
+// call.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+fn getmut_read_g[T](kept: ref mut Map[Int32, T]) -> USize {
+    var key = 1
+    pick kept.get_mut(ref key) {
+        Some(_) { println(1) }
+        None { println(0) }
+    }
+    return kept.len()
+}
+fn getmut_overwrite_g[T](kept: ref mut Map[Int32, T], value: T) {
+    var key = 1
+    pick kept.get_mut(ref key) {
+        Some(slot) { slot = value }
+        None { println(0) }
+    }
+}
+fn span_read_g[T](kept: ref mut Vec[T]) -> USize {
+    var view = kept.span()
+    view = kept.span()
+    return view.len()
+}
+fn span_overwrite_g[T](kept: ref mut Vec[T], value: T) {
+    var view = kept.span()
+    view[0] = value
+}
+fn span_assign_scalar(kept: ref mut Vec[Int32], value: Int32) {
+    var view = kept.span()
+    view[0] = value
+}
+
+fn derived_view_reads() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    var table: Map[Int32, Bag] =
+        map { 1: Bag { fs: vec[move || || true] } }
+    val old = table.insert(
+        1, bags.replace(0, Bag { fs: vec[m] }))
+    val old2 = bags2.replace(
+        0, Bag { fs: vec[move || || true] })
+    println(getmut_read_g(ref mut table))
+    println(span_read_g(ref mut bags2))
+    println(f())
+    pick old {
+        Some(b) { println(b.fs[0]()()) }
+        None { println(0) }
+    }
+    println(old2.fs[0]()())
+    return 0
+}
+
+fn derived_view_assign_after_carrier() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    var table: Map[Int32, Bag] =
+        map { 1: Bag { fs: vec[move || || true] } }
+    val old = table.insert(
+        1, bags.replace(0, Bag { fs: vec[m] }))
+    val old2 = bags2.replace(
+        0, Bag { fs: vec[move || || true] })
+    println(f())
+    getmut_overwrite_g(
+        ref mut table, Bag { fs: vec[move || || true] })
+    span_overwrite_g(
+        ref mut bags2, Bag { fs: vec[move || || true] })
+    pick old {
+        Some(b) { println(b.fs[0]()()) }
+        None { println(0) }
+    }
+    println(old2.fs[0]()())
+    println(table.len())
+    println(bags2.len())
+    return 0
+}
+
+fn scalar_span_assign() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    val old = bags2.replace(
+        0, bags.replace(0, Bag { fs: vec[m] }))
+    var nums: Vec[Int32] = vec[1]
+    span_assign_scalar(ref mut nums, 2)
+    println(nums[0])
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn main() -> Int32 {
+    println(derived_view_reads())
+    println(derived_view_assign_after_carrier())
+    println(scalar_span_assign())
+    return 0
+}

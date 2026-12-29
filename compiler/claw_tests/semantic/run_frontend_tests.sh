@@ -5738,6 +5738,95 @@ run_check_fail "i58 generic overwrite outer" \
 run_check_fail "i58 share generic overwrite outer" \
   "$FIXTURE_DIR/revise_bad_i58_share_generic_overwrite_workspace" \
   "error[CAT0202]"
+# Integrasi59 audit: a helper view derived from
+# a frozen place (Map `get_mut` slot, Vec `span`
+# view, Arena `get_mut` cell, and copies or
+# forwards of those views) assigns over the
+# guarded element exactly as the direct form
+# does: exactly one CAT0202 each, plain and
+# generic alike. Reading, rebinding, scalar
+# assigns, and assigning after the carrier's
+# last call stay exact in the legal fixture.
+run_check_pass "i59 derived view legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i59_derived_view_legal_native.cat"
+run_check_fail "i59 getmut map generic outer" \
+  "$FIXTURE_DIR/revise_bad_i59_getmut_map_generic_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 getmut map plain outer" \
+  "$FIXTURE_DIR/revise_bad_i59_getmut_map_plain_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 span assign generic outer" \
+  "$FIXTURE_DIR/revise_bad_i59_span_assign_generic_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 span assign plain outer" \
+  "$FIXTURE_DIR/revise_bad_i59_span_assign_plain_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 getmut alias assign" \
+  "$FIXTURE_DIR/revise_bad_i59_getmut_alias_assign.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 getmut forward drop" \
+  "$FIXTURE_DIR/revise_bad_i59_getmut_forward_drop.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 span alias bind" \
+  "$FIXTURE_DIR/revise_bad_i59_span_alias_bind.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 getmut slot field pop" \
+  "$FIXTURE_DIR/revise_bad_i59_getmut_slot_field_pop.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 span field holder" \
+  "$FIXTURE_DIR/revise_bad_i59_span_field_holder.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 getmut pick expr" \
+  "$FIXTURE_DIR/revise_bad_i59_getmut_pick_expr.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 getmut arena intermediate" \
+  "$FIXTURE_DIR/revise_bad_i59_getmut_arena_intermediate.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 span branch assign" \
+  "$FIXTURE_DIR/revise_bad_i59_span_branch_assign.cat" \
+  "error[CAT0202]"
+# Integrasi59 residual: a Maybe bound-result
+# store in a return value and a proven helper
+# store returning a value are exact in the legal
+# fixture; returning the store beside the carrier
+# or after stashing it, removing before the
+# carrier's last call, discarding a try_push
+# result (which may hand the element itself back)
+# while the carrier lives, and a returning helper
+# that pops/assigns over/returns before storing
+# stay exactly one CAT0202 each.
+run_check_pass "i59 maybe return helper ret legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i59_maybe_return_helper_ret_native.cat"
+run_check_fail "i59 maybe return insert pair carrier" \
+  "$FIXTURE_DIR/revise_bad_i59_maybe_return_insert_pair_carrier.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 maybe return insert carrier stashed" \
+  "$FIXTURE_DIR/revise_bad_i59_maybe_return_insert_carrier_stashed.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 maybe bound insert remove" \
+  "$FIXTURE_DIR/revise_bad_i59_maybe_bound_insert_remove.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 maybe discard try push bag" \
+  "$FIXTURE_DIR/revise_bad_i59_maybe_discard_try_push_bag.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 maybe discard try push maker" \
+  "$FIXTURE_DIR/revise_bad_i59_maybe_discard_try_push_maker.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 maybe discard try push branch" \
+  "$FIXTURE_DIR/revise_bad_i59_maybe_discard_try_push_branch.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 helper ret pop olds" \
+  "$FIXTURE_DIR/revise_bad_i59_helper_ret_pop_olds.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 helper ret early return" \
+  "$FIXTURE_DIR/revise_bad_i59_helper_ret_early_return.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 helper ret pop discard" \
+  "$FIXTURE_DIR/revise_bad_i59_helper_ret_pop_discard.cat" \
+  "error[CAT0202]"
+run_check_fail "i59 helper ret assign over" \
+  "$FIXTURE_DIR/revise_bad_i59_helper_ret_assign_over.cat" \
+  "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

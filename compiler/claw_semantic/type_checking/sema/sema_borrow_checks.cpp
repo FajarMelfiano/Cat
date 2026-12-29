@@ -1414,13 +1414,26 @@ std::optional<ViewSourceExpr> SemanticAnalyzer::resolveViewSources(
             // held, so a closure element carries exactly the
             // receiver place's implicit provenance;
             // `try_push` hands the argument back on failure.
-            // Without this the result provenance was unknown
-            // and returning a popped closure was CAT0202
-            // even when the container came from a parameter.
+            // Map `insert` hands the replaced old value
+            // back in its `Maybe`, exactly as `replace`
+            // hands the old element back, so its payload
+            // carries the receiver place's provenance too
+            // (integrasi59 residual: `return
+            // table.insert(1, Bag { fs: vec[m] })` rejected
+            // CAT0202 as an unproven escape where the
+            // `replace` and `try_push` returns were exact;
+            // a Set `insert` returns `Bool`, which carries
+            // no payload provenance). Without this the
+            // result provenance was unknown and returning
+            // a popped closure was CAT0202 even when the
+            // container came from a parameter.
             if (methodSignature->isBuiltin &&
                 (methodSignature->name == "pop" ||
                  methodSignature->name == "remove" ||
-                 methodSignature->name == "replace")) {
+                 methodSignature->name == "replace" ||
+                 (methodSignature->name == "insert" &&
+                  methodSignature->receiverType.name ==
+                      "Map"))) {
                 return resolveViewSources(receiverExpr);
             }
             if (methodSignature->isBuiltin &&

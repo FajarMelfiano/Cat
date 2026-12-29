@@ -292,6 +292,25 @@ private:
     // keeps the ordinary move conflict.
     bool collectGuardedElements(
         Expr* value, std::vector<Expr*>& guarded);
+    // A proven keeping store of a maker whose derived
+    // carrier's last use already passed
+    // (`println(f()); val kept = makers.try_push(m)`,
+    // integrasi59 residual): no live guard remains to
+    // retarget, so no storedSiblingExemptions entry
+    // was recorded and the plain-`fn` provenance pair
+    // check rejected the store conservatively, where
+    // the same store with the carrier still alive was
+    // exact. Record the exemption for every maker
+    // ident the aggregate grammar moves with no live
+    // borrow: the store keeps it in the container or
+    // hands it back to the keeping context, exactly
+    // as the retargeted form proves. A maker with a
+    // live borrow is the retarget path's, never this
+    // one's, so a dangerous store under a live
+    // carrier keeps its conflict.
+    void recordNoGuardStoreExemptions(
+        const Expr* call, Expr* arg,
+        const IdentExpr* containerRoot);
     // Shared core of every keeping sibling store: the
     // guarded element `arg` moves into the place rooted
     // at `targetRoot` and stays there (or lands in the
@@ -472,11 +491,14 @@ private:
     // call finishes acquiring its receiver.
     std::unordered_set<size_t> boundStoreGuardExemptIds;
     // Keeping stores whose element guard retargeted to
-    // the container, keyed by (call, element identity,
-    // container identity): the plain-`fn` provenance
-    // pair check for that call must not re-report the
-    // alias the retarget already decided exactly (the
-    // element is stored, not changed or dropped).
+    // the container (or whose maker had no live guard
+    // left to retarget, integrasi59 residual), keyed
+    // by (call, element identity, container identity):
+    // the plain-`fn` provenance pair check for that
+    // call must not re-report the alias the store
+    // already decided exactly (the element is stored
+    // or handed back to the keeping context, not
+    // changed or dropped).
     std::set<std::tuple<const Expr*, std::string,
                         std::string>>
         storedSiblingExemptions;
