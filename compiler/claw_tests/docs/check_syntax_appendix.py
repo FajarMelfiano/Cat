@@ -66,7 +66,7 @@ def check_basis(root: Path, text: str, basis: str) -> list[str]:
 
     # Consistency: pre-Delta basis mentions must all name the header
     # basis. Delta entries may cite the historical basis they landed on.
-    pre_delta = text.split("\n## Delta status", 1)[0]
+    pre_delta = text.split("\n## Status delta", 1)[0]
     for m in re.finditer(r"[Bb]asis:?(?: commit)? `([0-9a-f]{7,40})`",
                          pre_delta):
         if m.group(1) != basis:
@@ -140,7 +140,7 @@ def check(root: Path) -> list[str]:
             counts.setdefault(section, collections.Counter())
             in_counts = False
             continue
-        if line.startswith("## Hitungan"):
+        if line.startswith("## N/C/R counts"):
             section = None
             in_counts = True
             continue
@@ -152,7 +152,7 @@ def check(root: Path) -> list[str]:
             continue
         cells = split_row(line)
         if section is not None:
-            if cells and cells[0] == "Bentuk":
+            if cells and cells[0] == "Form":
                 continue
             if len(cells) != 4 or cells[2] not in STATUSES:
                 errors.append(
@@ -161,7 +161,7 @@ def check(root: Path) -> list[str]:
                 continue
             counts[section][cells[2]] += 1
         elif in_counts:
-            if cells and cells[0] in ("Kelompok",):
+            if cells and cells[0] in ("Group",):
                 continue
             nums = [c.strip("*") for c in cells[1:]]
             if len(cells) != 6 or not all(n.isdigit() for n in nums):
