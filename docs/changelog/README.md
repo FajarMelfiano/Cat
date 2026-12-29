@@ -4,6 +4,7 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-29-integrasi50-ci-timeout.md`](./2026-12-29-integrasi50-ci-timeout.md) — 2026-12-29 — integrasi50 CI timeout budget
 - [`2026-12-28-integrasi50-ergonomics.md`](./2026-12-28-integrasi50-ergonomics.md) — Integrasi50 ergonomics: workspace default input on every project verb — 2026-12-28
 - [`2026-12-28-docs-english-i50.md`](./2026-12-28-docs-english-i50.md) — Docs in English (i50 lane): normative semantics and the dated plans translated — 2026-12-28
 - [`2026-12-28-integrasi50-queue-head.md`](./2026-12-28-integrasi50-queue-head.md) — Integrasi50 perf: Queue head offset + kompaksi ambang — 28 Des 2026
