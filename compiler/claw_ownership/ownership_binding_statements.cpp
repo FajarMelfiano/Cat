@@ -444,6 +444,9 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
     state.storageState = bind->value ? StorageState::Initialized : StorageState::Uninitialized;
     state.backendBindingKey = bind->backendBindingKey;
     state.isStaticBorrow = bind->value && isStaticBorrowExpr(bind->value.get());
+    state.provenAtMostOneElement =
+        bind->value &&
+        provenAtMostOneElement(bind->value.get());
     if (typeCarriesBorrow(bindingType) && bind->value) {
         // The initializer moves a source Span binding, so a proven
         // mutable Span keeps its proof on the copy. A value

@@ -939,6 +939,7 @@ bool OwnershipChecker::provParamRecheck(
     const auto savedReturnUnknown = closureReturnClaimUnknownKeys;
     const auto savedEnvKnowledge = closureEnvKnowledgeByKey;
     const auto savedLoopEdges = loopEdgeStack;
+    const auto savedRepeatedClaims = repeatedClaimFrames;
     const size_t savedLoopDepth = loopDepth;
     const size_t savedClosureBodyDepth = closureBodyDepth;
     const size_t savedDeadDepth = deadBranchDepth;
@@ -1018,6 +1019,7 @@ bool OwnershipChecker::provParamRecheck(
     closureReturnClaimUnknownKeys = savedReturnUnknown;
     closureEnvKnowledgeByKey = savedEnvKnowledge;
     loopEdgeStack = savedLoopEdges;
+    repeatedClaimFrames = savedRepeatedClaims;
     loopDepth = savedLoopDepth;
     closureBodyDepth = savedClosureBodyDepth;
     deadBranchDepth = savedDeadDepth;

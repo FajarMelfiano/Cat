@@ -424,6 +424,10 @@ bool OwnershipChecker::checkIdentAssignStmt(AssignStmt* assign) {
                 }
                 if (assign->op == "=" &&
                     !writeThroughCarrier) {
+                    state.provenAtMostOneElement =
+                        assign->value &&
+                        provenAtMostOneElement(
+                            assign->value.get());
                     state.provenIndependentTuple =
                         provenIndependentTuple;
                     state.provenWritableSpan =

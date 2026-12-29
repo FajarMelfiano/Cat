@@ -1904,6 +1904,13 @@ ADMITTED = {
     "nested-claim-legal-native": (
         FIXTURES / "revise_nested_claim_legal_native.cat",
         "0\n0\n0\n"),
+    # Integrasi51 residual legal pairs: generic
+    # accessor fn/Holder, one-element scan, and
+    # claim-then-stop loop each claim exactly once;
+    # exact both modes.
+    "accessor-claim-legal-native": (
+        FIXTURES / "revise_accessor_claim_legal_native.cat",
+        "0\n0\n0\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

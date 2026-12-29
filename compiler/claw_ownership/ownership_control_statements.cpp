@@ -136,7 +136,7 @@ if (auto* loop = dynamic_cast<LoopStmt*>(stmt)) {
         if (entry == LoopEntry::NeverEnter) {
             --deadBranchDepth;
         }
-    }, entry);
+    }, entry, entry != LoopEntry::NeverEnter);
     return;
 }
 
@@ -276,7 +276,8 @@ if (auto* scan = dynamic_cast<ScanStmt*>(stmt)) {
     }, iterableType.name == "Array" ||
                scanIterableLiteralMustEnter(scan->iterable.get())
            ? LoopEntry::BodyEdgesExit
-           : LoopEntry::MaySkipBody);
+           : LoopEntry::MaySkipBody,
+       !provenAtMostOneElement(scan->iterable.get()));
     // The merged stop/skip edges may still carry the scan token;
     // the item ref is gone once the scan ends either way.
     releaseScanBorrow();

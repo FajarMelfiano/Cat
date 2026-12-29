@@ -9,6 +9,58 @@ namespace claw::frontend {
 using namespace ownership_detail;
 
 void OwnershipChecker::checkCallExpr(CallExpr* call) {
+    // A length-changing mutation ends the
+    // at-most-one-element proof of its receiver, and
+    // handing a collection out by `ref mut` may grow
+    // it inside the callee: both clear the proof
+    // before the call is checked, so a scan after
+    // either is a may-repeat scan again. `clear`
+    // proves the opposite (zero elements).
+    if (const auto* member =
+            dynamic_cast<const MemberExpr*>(
+                call->callee.get())) {
+        if (const auto* receiver =
+                dynamic_cast<const IdentExpr*>(
+                    member->object.get())) {
+            const auto found =
+                varStates.find(receiver->name);
+            if (found != varStates.end()) {
+                if (member->member == "clear") {
+                    found->second
+                        .provenAtMostOneElement = true;
+                } else if (
+                    member->member == "push" ||
+                    member->member == "try_push" ||
+                    member->member == "insert" ||
+                    member->member == "remove" ||
+                    member->member == "pop" ||
+                    member->member == "truncate" ||
+                    member->member == "alloc" ||
+                    member->member == "try_alloc" ||
+                    member->member == "reset") {
+                    found->second
+                        .provenAtMostOneElement = false;
+                }
+            }
+        }
+    }
+    for (const auto& arg : call->args) {
+        if (const auto* borrow =
+                dynamic_cast<const BorrowExpr*>(
+                    arg.get());
+            borrow && borrow->isMutable) {
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(
+                        borrow->target.get())) {
+                const auto found =
+                    varStates.find(ident->name);
+                if (found != varStates.end()) {
+                    found->second
+                        .provenAtMostOneElement = false;
+                }
+            }
+        }
+    }
     // Known-harmless element places (see
     // TrackedVar::knownHarmlessPlaces) survive plain
     // reads and growth stores of a known harmless

@@ -1,0 +1,24 @@
+// Integrasi51 residual: the plain (non-generic)
+// accessor returning its extractor's claiming
+// closure has the same claim: two live claims
+// reject CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] {
+    var handle = pool.take()
+    return ref handle
+}
+shape Holder { f: fn() -> ref Pool[Int32, 4] }
+fn make_holder() -> Holder {
+    return Holder { f: || claim() }
+}
+fn get_plain(h: ref Holder, get: fn(ref Holder) -> fn() -> ref Pool[Int32, 4]) -> fn() -> ref Pool[Int32, 4] {
+    return get(ref h)
+}
+fn main() -> Int32 {
+    val h = make_holder()
+    val a = get_plain(ref h, |x| x.f)()
+    val b = get_plain(ref h, |x| x.f)()
+    println(a.len())
+    println(b.len())
+    return 0
+}

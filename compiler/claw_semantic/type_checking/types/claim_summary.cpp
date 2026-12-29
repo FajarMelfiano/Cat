@@ -997,12 +997,9 @@ Summary applyClaimSummary(
     // depth, invocation list): a wildcard dependency
     // whose actual call dependencies sit at depth 0
     // composes the identical summary at every claim
-    // depth, and rebuilding the dependency set plus
-    // re-composing it per depth was allocation and
-    // comparison traffic of its own. Nullopt caches
-    // the empty composition.
+    // depth. Nullopt caches the empty composition.
     std::map<std::tuple<size_t, std::string, int, bool,
-                        size_t,
+                        size_t, std::string,
                         const std::vector<Summary>*>,
              std::optional<Summary>>
         composedCache;
@@ -1307,38 +1304,20 @@ Summary applyClaimSummary(
                     }
                 }
                 if (!dep.args.empty()) {
-                    // Only the actual call dependencies
-                    // at exactly the input path compose
-                    // (a longer path leaves a suffix and
-                    // is skipped below), so the shifted
-                    // depth matters only when that map
-                    // carries it; otherwise every
-                    // wildcard depth composes the same
-                    // depth-0 set and the cache hits.
-                    size_t effectiveShifted = 0;
-                    if (const auto callDepsAt =
-                            actual.callDeps.find(inputPath);
-                        callDepsAt != actual.callDeps.end() &&
-                        callDepsAt->second.contains(
-                            static_cast<size_t>(shifted))) {
-                        effectiveShifted =
-                            static_cast<size_t>(shifted);
-                    }
-                    const auto composedKey = std::tuple{
-                        input, inputPath, delta, wildcard,
-                        effectiveShifted, &dep.args.vec()};
-                    const auto cachedComposed =
-                        composedCache.find(composedKey);
-                    const Summary* composedPtr = nullptr;
-                    if (cachedComposed !=
-                        composedCache.end()) {
-                        if (cachedComposed->second
-                                .has_value()) {
-                            composedPtr =
-                                &*cachedComposed->second;
-                        }
-                    } else {
-                    std::set<Summary::ClaimDep> actualCallDeps;
+                    // Call dependencies at and below the
+                    // input path compose with the recorded
+                    // invocation arguments, the composed
+                    // claim landing under that suffix:
+                    // skipping suffixed dependencies
+                    // (`|x| Holder { f: x.f }` at `.f`)
+                    // lost a generic accessor's Holder
+                    // claim (integrasi51 residual). The
+                    // shifted depth matters only when a
+                    // composed map carries it.
+                    std::map<std::string,
+                             std::set<Summary::ClaimDep>>
+                        callDepsBySuffix;
+                    bool anyShifted = false;
                     for (const auto& [actualPath,
                                       actualByDepth] :
                          actual.callDeps) {
@@ -1352,14 +1331,12 @@ Summary applyClaimSummary(
                         } else {
                             continue;
                         }
-                        if (!suffix.empty()) {
-                            continue;
-                        }
                         if (const auto depthIt =
                                 actualByDepth.find(
                                     static_cast<size_t>(shifted));
                             depthIt != actualByDepth.end()) {
-                            actualCallDeps.insert(
+                            anyShifted = true;
+                            callDepsBySuffix[suffix].insert(
                                 depthIt->second.begin(),
                                 depthIt->second.end());
                         }
@@ -1367,13 +1344,33 @@ Summary applyClaimSummary(
                             if (const auto all =
                                     actualByDepth.find(0);
                                 all != actualByDepth.end()) {
-                                actualCallDeps.insert(
-                                    all->second.begin(),
-                                    all->second.end());
+                                callDepsBySuffix[suffix]
+                                    .insert(all->second.begin(),
+                                            all->second.end());
                             }
                         }
                     }
-                    if (!actualCallDeps.empty()) {
+                    for (const auto& [suffix, actualCallDeps] :
+                         callDepsBySuffix) {
+                    const size_t effectiveShifted =
+                        anyShifted
+                            ? static_cast<size_t>(shifted)
+                            : size_t{0};
+                    const auto composedKey = std::tuple{
+                        input, inputPath, delta, wildcard,
+                        effectiveShifted, suffix,
+                        &dep.args.vec()};
+                    const auto cachedComposed =
+                        composedCache.find(composedKey);
+                    const Summary* composedPtr = nullptr;
+                    if (cachedComposed !=
+                        composedCache.end()) {
+                        if (cachedComposed->second
+                                .has_value()) {
+                            composedPtr =
+                                &*cachedComposed->second;
+                        }
+                    } else if (!actualCallDeps.empty()) {
                         // The recorded invocation
                         // arguments are summaries in the
                         // callee's input namespace
@@ -1397,7 +1394,6 @@ Summary applyClaimSummary(
                         composedCache.emplace(composedKey,
                                               std::nullopt);
                     }
-                    }
                     if (composedPtr) {
                         const Summary& composed =
                             *composedPtr;
@@ -1410,8 +1406,9 @@ Summary applyClaimSummary(
                             if (const auto depthIt =
                                     byDepth.find(1);
                                 depthIt != byDepth.end()) {
-                                claimsTarget(path,
-                                             composedPath)
+                                claimsTarget(
+                                    path,
+                                    suffix + composedPath)
                                         [depth]
                                     .insert(depthIt->second.begin(),
                                             depthIt->second.end());
@@ -1426,7 +1423,7 @@ Summary applyClaimSummary(
                                 depsTarget(
                                     result.paramDeps,
                                     paramDepsTargetCache, path,
-                                    composedPath)[depth]
+                                    suffix + composedPath)[depth]
                                     .insert(depthIt->second.begin(),
                                             depthIt->second.end());
                             }
@@ -1440,19 +1437,21 @@ Summary applyClaimSummary(
                                 depsTarget(
                                     result.callDeps,
                                     callDepsTargetCache, path,
-                                    composedPath)[depth]
+                                    suffix + composedPath)[depth]
                                     .insert(depthIt->second.begin(),
                                             depthIt->second.end());
                             }
                         }
                         for (DispatchTerm term :
                              composed.dispatches) {
-                            term.path = path + term.path;
+                            term.path =
+                                path + suffix + term.path;
                             if (term.onlyDepth == 1) {
                                 term.onlyDepth = depth;
                             }
                             addDispatch(result, std::move(term));
                         }
+                    }
                     }
                 }
                 for (DispatchTerm term : actual.dispatches) {

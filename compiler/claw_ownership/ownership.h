@@ -813,6 +813,28 @@ private:
     // or one claim while the caller holds that root
     // live, reject CAT0202 at the call.
     void checkClosureClaimCall(CallExpr* call);
+    // A static claim inside a loop/scan body that may
+    // run again claims the same root on the next
+    // iteration, where `take()` panics `already
+    // taken`: the claim event is recorded on every
+    // enclosing repeated-body frame, and a frame whose
+    // body can reach its back edge reports it
+    // CAT0202. A body proven to run at most once (a
+    // scan over a proven at-most-one-element iterable,
+    // a `loop false`, a claim after which every path
+    // stops/returns) records nothing or reaches no
+    // back edge, so the one legal claim stays exact.
+    struct RepeatedClaimFrame {
+        bool mayRepeat = false;
+        size_t closureDepth = 0;
+        std::vector<std::pair<const Expr*, std::string>>
+            claims;
+    };
+    std::vector<RepeatedClaimFrame> repeatedClaimFrames;
+    void recordRepeatedClaim(const Expr* expr);
+    // True when `expr`'s value is proven to hold at
+    // most one element (see TrackedVar).
+    bool provenAtMostOneElement(const Expr* expr) const;
     void checkClaimEffects(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);
@@ -1161,7 +1183,8 @@ private:
     // back-edge state so a move in one iteration is caught when the next
     // iteration would reuse the value.
     void checkRepeatedBody(const std::function<void()>& runIteration,
-                           LoopEntry entry = LoopEntry::MaySkipBody);
+                           LoopEntry entry = LoopEntry::MaySkipBody,
+                           bool mayRepeat = true);
     void checkExpr(Expr* expr, bool isConsume);
     // Per-node-kind helpers split out of checkExpr (frame
     // size on deep chains; see ownership_expressions.cpp).
