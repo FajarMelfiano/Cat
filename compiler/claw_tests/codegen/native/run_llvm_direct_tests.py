@@ -1953,6 +1953,33 @@ ADMITTED = {
         + "true\ntrue\n0\n"
         + "true\nfalse\n0\n" * 2
         + "true\ntrue\ntrue\n0\n"),
+    # Integrasi55 residual legal pairs: owner
+    # reassign after an iteration-local bound-result
+    # sibling store (loop replace/branch/insert/
+    # assign/push-argument/aggregate, flag and
+    # counter once-guards, scan body, containers
+    # kept outside the loop); exact both modes.
+    "i55-loop-bound-store-native": (
+        FIXTURES /
+        "revise_i55_loop_bound_store_native.cat",
+        "true\nfalse\n" * 3 + "abcd\n0\n"
+        + ("true\nfalse\n" * 3 + "0\n") * 5
+        + ("true\nfalse\nabcd\n0\n") * 2
+        + "true\nfalse\n" * 3 + "abcd\n0\n"
+        + "true\n" * 4 + "false\n0\n"),
+    # Integrasi55 audit legal pairs: a second
+    # bound-result store into a frozen container
+    # (another index, same index, branch tail,
+    # two-store aggregate, push argument, plain
+    # value, second Map insert); exact both modes.
+    "i55-second-bound-store-native": (
+        FIXTURES /
+        "revise_i55_second_bound_store_native.cat",
+        "true\ntrue\nfalse\ntrue\n0\n"
+        + "true\ntrue\nfalse\ntrue\ntrue\n0\n"
+        + "true\ntrue\nfalse\ntrue\n0\n" * 3
+        + "true\nfalse\ntrue\n0\n"
+        + "true\ntrue\ntrue\ntrue\nfalse\ntrue\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",
