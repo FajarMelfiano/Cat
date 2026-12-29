@@ -42,6 +42,9 @@ struct ModuleBuilder {
     // Set/Map hashed header {ptr, live, cap, used, first_live}
     // (dense berlubang, i48; runtime_smq.cpp owns the layout).
     llvm::StructType* hashed_buffer_type = nullptr;
+    // Queue header {ptr, len, cap, head} (i50): live
+    // elements are [head, head + len); pop advances head.
+    llvm::StructType* queue_buffer_type = nullptr;
     std::unordered_map<std::string, llvm::Function*> functions_by_symbol;
     std::unordered_map<std::string, llvm::GlobalVariable*> statics_by_symbol;
     // One atomic taken-flag per static Pool, keyed by the static's
@@ -57,7 +60,7 @@ struct ModuleBuilder {
     // Arena[Node] }, Node { kids: Vec[Node] }), so their drop is a
     // real function call, never inline expansion: recursion depth
     // follows the data, not the type.
-    enum class DropGlueKind { Arena, Anchor, Vec, HashedBuffer };
+    enum class DropGlueKind { Arena, Anchor, Vec, HashedBuffer, Queue };
     std::unordered_map<std::string, llvm::Function*> arena_drop_functions;
     std::unordered_map<std::string, llvm::Function*> anchor_drop_functions;
     std::unordered_map<std::string, llvm::Function*> vec_drop_functions;
@@ -69,6 +72,9 @@ struct ModuleBuilder {
     // dense slots holds no owned values and is freed with the
     // one allocation.
     std::unordered_map<std::string, llvm::Function*> hashed_drop_functions;
+    // Queue buffers (i50): reverse live-order element drop
+    // over [head, head + len) at the plain element stride.
+    std::unordered_map<std::string, llvm::Function*> queue_drop_functions;
     std::vector<std::pair<DropGlueKind, std::string>> drop_function_queue;
 
     // Outlined derived-Show glue, keyed by type text: one
@@ -190,6 +196,7 @@ struct ModuleBuilder {
     llvm::Function* anchor_drop_function(std::string_view payload_type);
     llvm::Function* vec_drop_function(std::string_view element_type);
     llvm::Function* hashed_drop_function(std::string_view element_type);
+    llvm::Function* queue_drop_function(std::string_view element_type);
     void build_drop_functions();
 };
 
@@ -488,7 +495,7 @@ struct FunctionBuilder {
     // boundary. The address points at the buffer header.
     void emit_vec_drop_loop(
         llvm::Value* address, std::string_view element_type,
-        bool hashed_slots = false);
+        bool hashed_slots = false, bool queue_slots = false);
     void build_drop(const LirDropInst& drop);
     void set_drop_flag(const std::string& identity, bool value);
     void build_str_range_view(const LirStrRangeViewInst& view);

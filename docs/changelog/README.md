@@ -4,7 +4,11 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-28-integrasi50-ergonomics.md`](./2026-12-28-integrasi50-ergonomics.md) — Integrasi50 ergonomics: workspace default input on every project verb — 2026-12-28
+- [`2026-12-28-docs-english-i50.md`](./2026-12-28-docs-english-i50.md) — Docs in English (i50 lane): normative semantics and the dated plans translated — 2026-12-28
+- [`2026-12-28-integrasi50-queue-head.md`](./2026-12-28-integrasi50-queue-head.md) — Integrasi50 perf: Queue head offset + kompaksi ambang — 28 Des 2026
 - [`2026-12-28-strip-release.md`](./2026-12-28-strip-release.md) — Strip release aktif: `--strip-all` + `.comment` dibuang in-process — 28 Des 2026
+- [`2026-12-28-integrasi50-audit.md`](./2026-12-28-integrasi50-audit.md) — Integrasi50 audit: carrier field places exact, field/whole assign over a guarded sibling CAT0202 — 2026-12-28
 - [`2026-12-28-integrasi49-residual-audit.md`](./2026-12-28-integrasi49-residual-audit.md) — Integrasi49 residual/audit: Arena/Pool carrier stores exact, carrier pop/replace of a guarded sibling CAT0202 — 2026-12-28
 - [`2026-12-28-integrasi48-ast-logo.md`](./2026-12-28-integrasi48-ast-logo.md) — Integrasi48 ast+logo: `claw ast` berwarna/JSON + `a` logo teal — 28 Des 2026
 - [`2026-12-28-docs-english-i49.md`](./2026-12-28-docs-english-i49.md) — Docs in English (i49 lane): design plan, roadmap, arena contract, and compiler notes translated — 2026-12-28

@@ -124,19 +124,19 @@ See [workspace and module rules](spec/SPEC.md#modules-and-workspaces) and the [C
 
 | Command | Purpose |
 | --- | --- |
-| `claw build [--release] <input> [output]` | Lower and link a native executable (plus its `.cat.o`; no sibling `.ll`, no backend flag) |
+| `claw build [--release] [input] [output]` | Lower and link a native executable (plus its `.cat.o`; no sibling `.ll`, no backend flag; no input: current folder must be a project root) |
 | `claw --help` / `claw help [command]` | Colored help on a color TTY, exact plain text through a pipe, `NO_COLOR`, or `TERM` unset/empty/`dumb`; Windows always plain |
-| `claw check <input>` | Check parsing, types, ownership, and borrows |
-| `claw validate <input>` | The same checks, requiring a valid entry point; prints the workspace graph summary |
-| `claw llvm [--release] <input>` | Print LLVM IR on stdout (`--release`: exact whole-program release module); writes nothing, does not link |
+| `claw check [input]` | Check parsing, types, ownership, and borrows |
+| `claw validate [input]` | The same checks, requiring a valid entry point; prints the workspace graph summary |
+| `claw llvm [--release] [input]` | Print LLVM IR on stdout (`--release`: exact whole-program release module); writes nothing, does not link |
 | `claw init` | Create a minimal `claw.toml` + root `main.cat` in a folder |
-| `claw run [--release] [input] [output]` | Build, then run the produced binary (no input: current folder must be a project root) |
+| `claw run [--release] [input] [output]` | Build, then run the produced binary (no input: current folder must be a project root, the default every project command shares; `claw doc <source.cat>` alone keeps its file required) |
 | `claw clean [--cache \| --all] [path]` | Remove build artifacts: by default `target/debug/`, `target/release/`, and legacy `build/`; `--cache` only `target/build/cache/`; `--all` all of `target/` plus legacy `build/`; the path must be a project folder containing `claw.toml` (a file, the filesystem root, the home folder, or a folder without `claw.toml` is refused with nothing removed) |
 | `claw fmt [path] [--check]` | Format `.cat` source (a `.cat` file, or a folder traversed recursively) |
 | `claw doc <source.cat>` | Emit Markdown for documented shared declarations |
-| `claw ast [--json] <input> [output]` | Inspect the parsed AST (colored on a color terminal, plain through a pipe/`NO_COLOR`; `--json` and an `[output]` file are always plain) |
-| `claw hir` / `claw mir` / `claw lir <input>` | Inspect HIR, ownership-aware MIR, backend-facing LIR |
-| `claw mir-check <input>` | Validate MIR invariants |
+| `claw ast [--json] [input] [output]` | Inspect the parsed AST (colored on a color terminal, plain through a pipe/`NO_COLOR`; `--json` and an `[output]` file are always plain) |
+| `claw hir [input]` / `claw mir [input]` / `claw lir [input]` | Inspect HIR, ownership-aware MIR, backend-facing LIR |
+| `claw mir-check [input]` | Validate MIR invariants |
 
 Workspace output lives under `target/` in the project root: `target/build/` for cache and intermediates, `target/debug/` and `target/release/` for executables. A standalone file built without an output argument instead defaults to `build/<name>` beside the file (`.exe` suffix on Windows only); an explicit output path is used exactly as given. Native builds default to debug/unoptimized; `--release` is optimized and stricter. See the [CLI reference](docs/getting_started/CLI.md) for the full surface.
 

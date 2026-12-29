@@ -109,7 +109,6 @@ already-translated sources and its link anchors move with those
 sources; its own row text moves with the ledger slice),
 `docs/design/prd/PRD.md` with its generated `PRD-RINGKAS.md`,
 `docs/language/syntax-appendix.md`,
-`docs/design/memory-safety-invariants.md`, `spec/semantics/README.md`,
-`docs/compiler/frontend-syntax-inventory.md`, the dated plans under
-`docs/compiler/plans/`, and the historical summaries under
+`docs/design/memory-safety-invariants.md`,
+`docs/compiler/frontend-syntax-inventory.md`, and the historical summaries under
 `docs/design/archive/` and `docs/archive/`.

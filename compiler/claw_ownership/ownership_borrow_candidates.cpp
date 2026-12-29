@@ -1387,6 +1387,46 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                     break;
                 }
             }
+            // A place rooted at the carrier binding
+            // (`g.fs.push(...)`, `val fs = ref mut
+            // g.fs` where `g` is an Arena/Pool
+            // `try_get_mut` payload holding a shape
+            // with an fn field) names no candidate at
+            // the lexical path itself: the place
+            // candidate sits one field step deeper,
+            // and without naming it the family scan
+            // below never ran, so the receiver/alias
+            // reborrow conflicted with the carrier's
+            // own guard clone while the Map `get_mut`
+            // and direct forms were exact. The place
+            // candidate is the deepest candidate under
+            // the lexical path on the same root; only
+            // a carrier binding (view/carrier type)
+            // has a family to suspend this way.
+            if (!placeToken.has_value() &&
+                (sourceIt->second.type->isView() ||
+                 isBorrowCarrierType(
+                     sourceIt->second.type))) {
+                const BorrowToken& lexical =
+                    *sourceIt->second.lexicalBorrow;
+                for (const BorrowToken& candidate :
+                     candidates) {
+                    if (candidate.rootBindingIdentity ==
+                            lexical.rootBindingIdentity &&
+                        candidate.accessPath.size() >
+                            lexical.accessPath.size() &&
+                        std::equal(
+                            lexical.accessPath.begin(),
+                            lexical.accessPath.end(),
+                            candidate.accessPath.begin()) &&
+                        (!placeToken.has_value() ||
+                         candidate.accessPath.size() >
+                             placeToken->accessPath
+                                 .size())) {
+                        placeToken = candidate;
+                    }
+                }
+            }
         }
     }
     if (placeToken.has_value()) {
@@ -1480,6 +1520,23 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                 sourceKeys.push_back(
                     sourceIt->second.backendBindingKey
                         .str());
+            }
+            // A pick payload's guard clone is tagged
+            // with the pattern binding's key, which
+            // neither the ident nor the tracked
+            // state spells: the lexical token's own
+            // carrier key names it (the field-place
+            // receiver `g.fs.push(...)` conflicted
+            // with that clone while the direct
+            // receiver nested under it by source id).
+            if (sourceIt != varStates.end() &&
+                sourceIt->second.lexicalBorrow
+                    .has_value() &&
+                !sourceIt->second.lexicalBorrow
+                     ->carrierBindingKey.empty()) {
+                sourceKeys.push_back(
+                    sourceIt->second.lexicalBorrow
+                        ->carrierBindingKey);
             }
             for (const auto& [ownerName, ownerState] :
                  varStates) {
@@ -1716,13 +1773,29 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             std::equal(candidate.accessPath.begin(),
                        candidate.accessPath.end(),
                        placeToken->accessPath.begin()) &&
-            candidate.viewKind != "ref mut") {
+            (candidate.viewKind != "ref mut" ||
+             std::find(ancestorGuardIds.begin(),
+                       ancestorGuardIds.end(),
+                       sourceBorrowId) !=
+                 ancestorGuardIds.end())) {
             // Ancestor capture guard of the place token:
             // nest under the place borrow (acquired in
             // this loop, or the live carrier token it
             // derives from) so the alias/Span itself is
             // exact while sibling mutation still
-            // conflicts with the guard.
+            // conflicts with the guard. An Arena/Pool
+            // carrier's guard clone is `ref mut`-kind
+            // where a Map carrier's is shared, so the
+            // kind gate alone left the field-place
+            // receiver (`g.fs.push(...)`) conflicting
+            // with its own carrier family: a guard the
+            // family scan proved the source carrier's
+            // own (its source id is an ancestor guard)
+            // nests whatever its kind, and suspends
+            // the whole family exactly as the place
+            // clone does below. A stored-element guard
+            // is never in that scan, so extracting the
+            // guarded sibling still conflicts.
             const std::optional<size_t> ancestorId =
                 placeTokenId.has_value()
                     ? placeTokenId
@@ -1737,6 +1810,27 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                     candidate.reborrowAncestorIds.end()) {
                 candidate.reborrowAncestorIds.push_back(
                     *ancestorId);
+            }
+            if (std::find(ancestorGuardIds.begin(),
+                          ancestorGuardIds.end(),
+                          sourceBorrowId) !=
+                ancestorGuardIds.end()) {
+                for (const size_t guardId :
+                     ancestorGuardIds) {
+                    if (std::find(
+                            candidate
+                                .reborrowAncestorIds
+                                .begin(),
+                            candidate
+                                .reborrowAncestorIds
+                                .end(),
+                            guardId) ==
+                        candidate.reborrowAncestorIds
+                            .end()) {
+                        candidate.reborrowAncestorIds
+                            .push_back(guardId);
+                    }
+                }
             }
         }
         if (placeToken.has_value() &&

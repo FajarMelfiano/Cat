@@ -148,10 +148,15 @@ llvm::Type* ModuleBuilder::llvm_type(std::string_view normalized_type) {
         result = slice_type;
         break;
     case DirectTypeKind::Vec:
-    case DirectTypeKind::Queue:
         // Buffer header {ptr, len, cap}; the element type only
         // decides the slot stride and drop glue.
         result = buffer_type;
+        break;
+    case DirectTypeKind::Queue:
+        // Queue header {ptr, len, cap, head} (i50); the
+        // element type only decides the slot stride and drop
+        // glue.
+        result = queue_buffer_type;
         break;
     case DirectTypeKind::Set:
     case DirectTypeKind::Map:

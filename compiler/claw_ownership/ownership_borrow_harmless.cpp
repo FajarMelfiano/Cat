@@ -604,8 +604,32 @@ void OwnershipChecker::recordGrowthStoreHarmless(
             std::vector<std::string> full = *parsed;
             full.insert(full.end(), place->second.begin(),
                         place->second.end());
-            targets.emplace_back(targetName,
-                                 std::move(full));
+            targets.emplace_back(targetName, full);
+            // A slot carrier derivation (`get_mut` /
+            // `try_get_mut` payload) may name the
+            // container without the element step, so
+            // a store through a field of the payload
+            // (`g.fs.push(m)`) composes with the step
+            // inserted between the ultimate place and
+            // the receiver path, exactly as the
+            // assign-sibling proof composes it. Only
+            // the composition the recorded places
+            // actually spell acts below; the other
+            // matches no known place. Without this
+            // the every-element proof under the slot
+            // survived storing an unknown element
+            // through the field, and a later assign
+            // over the field read it stale and dropped
+            // the guarded sibling.
+            std::vector<std::string> slotFull = *parsed;
+            slotFull.push_back("[]");
+            slotFull.insert(slotFull.end(),
+                            place->second.begin(),
+                            place->second.end());
+            if (slotFull != full) {
+                targets.emplace_back(targetName,
+                                     std::move(slotFull));
+            }
         }
         if (targets.empty()) {
             return;
@@ -823,6 +847,20 @@ void OwnershipChecker::recordGrowthStoreHarmless(
             for (auto pit = places.begin();
                  pit != places.end();) {
                 bool erase = false;
+                // An ancestor place proof (`[]` for the
+                // whole slot, `[] fs` for the whole
+                // field container) claims everything
+                // under it harmless: storing an unknown
+                // element through the field ends it
+                // too, or a whole-slot assign through
+                // the carrier (`g = Bag { ... }` after
+                // `g.fs.push(m)`) read it stale and
+                // dropped the guarded sibling.
+                if (pit->size() <= targetPath.size() &&
+                    harmlessPlaceUnder(
+                        targetPath, *pit)) {
+                    erase = true;
+                }
                 if (pit->size() > targetPath.size() &&
                     harmlessPlaceUnder(
                         std::vector<std::string>(

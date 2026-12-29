@@ -1,474 +1,474 @@
-# Desain beku identitas native Cat — 11 Des 2026
+# Frozen Cat native identity design — 2026-12-11
 
-> **Banner (diperbarui 24 Des 2026):** dokumen rencana bertanggal ini historis. Runtime C dan jalur legacy `--native-backend=clang` sudah pensiun (flag ditolak sebagai opsi build tak dikenal generik, backend satu-satunya `llvm-direct-lld`); varian tanpa LLVM frontend-only; Fase 4 selesai 20 Des 2026: token `llvm-object`/`llvm-direct`, emitter teks, dan alias perintah IR lama pensiun (sejak 23 Des 2026 opsi/perintah tak dikenal generik), tanpa link `clang` eksternal. Sebutan legacy/runtime C di bawah dibaca sebagai keadaan saat rencana ditulis, bukan kontrak saat ini — lihat `docs/compiler/STATUS.md` dan `docs/getting_started/CLI.md`.
+> **Banner (updated 2026-12-24):** this dated plan document is historical. The C runtime and the legacy `--native-backend=clang` path are retired (the flag is rejected as a generic unknown build option; the only backend is `llvm-direct-lld`); the no-LLVM variant is frontend-only; Phase 4 finished on 2026-12-20: the `llvm-object`/`llvm-direct` tokens, the text emitter, and the old IR command aliases are retired (since 2026-12-23, generic unknown options/commands), with no external `clang` link. Mentions of legacy/the C runtime below read as the state when the plan was written, not the current contract — see `docs/compiler/STATUS.md` and `docs/getting_started/CLI.md`.
 
 
-Status: BEKU untuk irisan pertama. Acuan: ide + PRD penulis
+Status: FROZEN for the first slice. References: the author's ideas + PRD
 (`docs/design/prd/PRD.md`, `PRD-CHANGES-v0.1-to-v1.0.md`, `ROADMAP-v1-plus.md`),
-lalu `SPEC.md`, `docs/compiler/native-llvm-migration.md`, matriks v0.1–v0.3.
-Baseline Fase A (HEAD 830f4b3) tercatat di `~/workspace/cat-e2e-20261211/`:
-build default/object/baseline exit 0; `run_all_tests.sh` 16 suite exit 0
-(989 dtk); ctest object 2/2; llvm-object tests exit 0 (30 invokasi tercatat).
-Tidak ada konflik sintaks yang mengharuskan perubahan bahasa. Dua hal
-dieskalasi dan TIDAK dikerjakan diam-diam: overflow defect debug PRD
-(v0.8, emitter saat ini selalu wrapping, "debug" hanya O0) dan `noalias`
-untuk `ref mut` (v0.8, butuh bukti borrow dataflow v0.7). Irisan ini
-mereplikasi perilaku saat ini persis.
+then `SPEC.md`, `docs/compiler/native-llvm-migration.md`, the v0.1–v0.3 matrix.
+Phase A baseline (HEAD 830f4b3) recorded in `~/workspace/cat-e2e-20261211/`:
+default/object/baseline builds exit 0; `run_all_tests.sh` 16 suites exit 0
+(989 s); object ctest 2/2; llvm-object tests exit 0 (30 invocations recorded).
+No syntax conflict requires a language change. Two things are
+escalated and NOT done silently: PRD debug overflow defect
+(v0.8, the current emitter always wraps, "debug" is only O0) and `noalias`
+for `ref mut` (v0.8, needs v0.7 borrow dataflow evidence). This slice
+replicates current behaviour exactly.
 
 ## 1. Direct LIR -> LLVM Module API
 
-LIR (`compiler/claw_ir/lir/lir.h`, 334 baris) tidak tahu LLVM; batas itu dipertahankan.
-LIR masih stringly-typed: `LirValue{text,type,isUnit,bindingKey}`, op dan tipe
-adalah string, terminator tidak eksplisit, phi hanya penanda Control sintetis,
-cleanup direkonstruksi emitter dari string tipe, bindingKey opsional dengan
-fallback nama, parameter tanpa bindingKey. Karena itu admission eksplisit
-adalah inti desain, bukan tambahan.
+LIR (`compiler/claw_ir/lir/lir.h`, 334 lines) does not know LLVM; that boundary is kept.
+LIR is still stringly-typed: `LirValue{text,type,isUnit,bindingKey}`, ops and types
+are strings, terminators are not explicit, phi is only a synthetic Control marker,
+cleanup is reconstructed by the emitter from type strings, bindingKey is optional with
+a name fallback, parameters have no bindingKey. Explicit admission is therefore
+the core of the design, not an add-on.
 
-Struktur baru (folder nyata per tanggung jawab, ratified structure standard):
+New structure (real folders per responsibility, ratified structure standard):
 
-- `compiler/claw_backend/codegen/llvm_direct.h` — API publik tanpa tipe LLVM:
+- `compiler/claw_backend/codegen/llvm_direct.h` — public API with no LLVM types:
   `emitDirectNativeObject(const LirProgram&, output, optimize) -> std::string`
-  (IR hasil printer yang terverifikasi; kontrak artefak .ll jalur direct
-  memang hasil printer, berbeda dari jalur teks yang mempertahankan ejaan
-  asli — dinyatakan eksplisit di sini, bukan efek samping).
-- `compiler/claw_backend/codegen/direct/admission.h/.cpp` — validator murni atas
-  LirProgram, tanpa header LLVM; menolak di luar admission dengan diagnostik
-  yang menyebut fungsi/blok/konstruksi, sebelum artefak ditulis.
-- `compiler/claw_backend/codegen/direct/types.h/.cpp` — string tipe admitted -> llvm::Type*.
-- `compiler/claw_backend/codegen/direct/builder.h/.cpp` — konstruksi Module/Function/
-  BasicBlock/instruksi; state binding per fungsi dikunci bindingKey.
-- `compiler/claw_backend/codegen/native_object_internal.h` — titik bersama
+  (the verified printer IR; the direct path's .ll artifact contract
+  is indeed the printer output, unlike the text path which preserves the original
+  spelling — stated explicitly here, not a side effect).
+- `compiler/claw_backend/codegen/direct/admission.h/.cpp` — a pure validator over
+  LirProgram, with no LLVM headers; rejects outside admission with a diagnostic
+  naming the function/block/construct, before any artifact is written.
+- `compiler/claw_backend/codegen/direct/types.h/.cpp` — admitted type string -> llvm::Type*.
+- `compiler/claw_backend/codegen/direct/builder.h/.cpp` — Module/Function/
+  BasicBlock/instruction construction; per-function binding state keyed by bindingKey.
+- `compiler/claw_backend/codegen/native_object_internal.h` — the shared point
   `finishNativeModule(llvm::Module&&, output, optimize)`: triple/DataLayout/
-  verify pra+pasca pipeline O2 (bila optimize)/emit object/publikasi staging.
-  Jalur parse-teks dan jalur direct sama-sama lewat sini; tidak ada duplikasi
-  kontrak target.
-- CMake: sumber direct masuk library `claw_native_object` lewat
-  `compiler/claw_cmake/NativeObject.cmake`, bukan daftar `claw_frontend`.
-  Satu sumber kebenaran daftar source dipertahankan.
+  verify pre+post O2 pipeline (when optimize)/emit object/staging publication.
+  The text-parse path and the direct path both go through here; no duplicated
+  target contract.
+- CMake: direct sources enter the `claw_native_object` library via
+  `compiler/claw_cmake/NativeObject.cmake`, not the `claw_frontend` list.
+  One source of truth for the source list is kept.
 
-### Admission irisan pertama (lengkap di dalam, tolak keras di luar)
+### First-slice admission (complete inside, hard reject outside)
 
-- Deklarasi: `LirFunction` (linkage Internal/Shared, symbol unik global),
-  `LirStatic` hanya Int32/Char/Bool/Float32/Float64/Str. Shape/choice ditolak.
-- Tipe: Unit, Bool, Char, Int8/16/32/64/128, UInt8/16/32/64/128, USize,
-  Float32, Float64, Str. Param/return hanya passKind yang direct
-  (Scalar/Direct/Void sesuai ABI saat ini); Indirect/Borrow/Unknown ditolak.
-  `ref`/`ref mut` (scope atau tidak), prefix legacy `look`/`edit`, Float128,
-  tipe tak dikenal ditolak.
-- Instruksi: Object+Store (lokal skalar/Str), Unary (`-`, `not`),
-  Binary aritmetika/perbandingan termasuk guard div/rem persis emitter
-  (divisor nol -> `claw.runtime.defect.division_by_zero` noreturn +
-  unreachable; MIN/-1 tidak sampai sdiv/srem), Str eq/neq, Branch, Goto,
-  Break, Continue, Return, Discard, Defect, Phi hanya Control sintetis,
-  Call hanya Direct/ModuleDirect ter-resolve unik dan Runtime print/println
-  satu argumen dalam domain saat ini (signext/zeroext, slice by-pointer),
-  Drop hanya tipe tanpa owned-drop.
-- Ditolak: Field/StoreField/Index/StoreIndex/StrRangeView/ChoiceMake/
+- Declarations: `LirFunction` (Internal/Shared linkage, globally unique symbol),
+  `LirStatic` only Int32/Char/Bool/Float32/Float64/Str. Shape/choice rejected.
+- Types: Unit, Bool, Char, Int8/16/32/64/128, UInt8/16/32/64/128, USize,
+  Float32, Float64, Str. Param/return only direct passKinds
+  (Scalar/Direct/Void per the current ABI); Indirect/Borrow/Unknown rejected.
+  `ref`/`ref mut` (scoped or not), legacy `look`/`edit` prefixes, Float128,
+  unknown types rejected.
+- Instructions: Object+Store (scalar/Str locals), Unary (`-`, `not`),
+  arithmetic/comparison Binary including the emitter's exact div/rem guards
+  (zero divisor -> `claw.runtime.defect.division_by_zero` noreturn +
+  unreachable; MIN/-1 never reaches sdiv/srem), Str eq/neq, Branch, Goto,
+  Break, Continue, Return, Discard, Defect, Phi only synthetic Control,
+  Call only uniquely resolved Direct/ModuleDirect and Runtime print/println
+  with one argument in the current domain (signext/zeroext, slice by-pointer),
+  Drop only types without owned-drop.
+- Rejected: Field/StoreField/Index/StoreIndex/StrRangeView/ChoiceMake/
   Switch/Try/IterNext/RangeScanInit/BoundsCheck, Call Builtin/External/
-  Foreign, safety UnsafeBoundary, rawRegion, externalInfo, drop owned,
-  duplikat nama/symbol/label/bindingKey/result, callee ambigu, label
-  placeholder `<unresolved-*>`, terminator hilang/ganda/di tengah,
-  phi bukan Control, static di luar daftar (termasuk fallback `0` emitter).
-- Binding: bindingKey terisi+unik untuk object/store/drop/value lokal;
-  param unik dan tidak bertabrakan; result SSA unik; pemakaian ter-resolve
-  tepat satu definisi. Alloca di entry block, store di lokasi kontrol asli.
-- Kontrol: label unik, target ada, tepat satu terminator di akhir blok atau
-  fallthrough sah menurut predecessor (aturan emitter direplikasi),
-  phi Control inputs = himpunan predecessor.
-- Target: Linux x86_64 ELF + LLVM tepat 23.1.3 saja, sama seperti
-  native_object. Windows/macOS/AArch64/cross tidak diklaim.
-- Backend opt-in `--native-backend=llvm-direct`; default tetap clang;
-  tidak ada fallback direct -> teks/clang. Penolakan admission terjadi
-  sebelum .ll/object/executable ditulis atau ditimpa.
+  Foreign, safety UnsafeBoundary, rawRegion, externalInfo, owned drop,
+  duplicate name/symbol/label/bindingKey/result, ambiguous callee,
+  placeholder label `<unresolved-*>`, missing/double/mid-block terminator,
+  non-Control phi, statics outside the list (including the emitter's `0` fallback).
+- Bindings: bindingKey present+unique for object/store/drop/local value;
+  params unique and non-colliding; SSA results unique; uses resolve to
+  exactly one definition. Alloca in the entry block, store at the original control location.
+- Control: labels unique, targets exist, exactly one terminator at the block end or
+  a legal fallthrough per predecessor (the emitter's rule replicated),
+  Control phi inputs = the predecessor set.
+- Target: Linux x86_64 ELF + exactly LLVM 23.1.3 only, the same as
+  native_object. Windows/macOS/AArch64/cross not claimed.
+- Opt-in backend `--native-backend=llvm-direct`; default stays clang;
+  no direct -> text/clang fallback. Admission rejection happens
+  before any .ll/object/executable is written or overwritten.
 
-Urutan perluasan berikutnya: (a) agregat+choice+try+drop sebagai satu
-irisan ownership, (b) iterasi/index/Str-range/bounds, (c) builtin,
-(d) external/foreign setelah kontrak raw the author jelas.
+Next expansion order: (a) aggregates+choice+try+drop as one
+ownership slice, (b) iteration/index/Str-range/bounds, (c) builtins,
+(d) external/foreign once the author's raw contract is clear.
 
-### Gate ekuivalensi per fixture admitted (O0 dan O2)
-1. IR kanonis: parse .ll teks dan IR direct, samakan triple/DataLayout,
-   diff struktural; perbedaan diizinkan hanya yang terdaftar (datalayout,
-   urutan string global, ejaan konstanta printer, komentar hilang,
-   urutan alloca entry).
-2. Object: symbol+relokasi+section, ELF64 x86_64 relocatable.
-3. Eksekusi: stdout/stderr/exit exact sama vs jalur teks, termasuk
-   div-by-zero, MIN/-1 per lebar, shadowing bindingKey berbeda,
-   fallthrough join, static Str, print tiap lebar, defect.
-4. Negatif admission: satu fixture per kategori tolak; exit non-nol,
-   diagnostik menyebut konstruksi, artefak lama utuh, spy membuktikan
-   tidak ada fallback clang.
-Label G2 tidak naik karena backend baru.
+### Equivalence gate per admitted fixture (O0 and O2)
+1. Canonical IR: parse the text .ll and the direct IR, equalise triple/DataLayout,
+   structural diff; permitted differences only the registered ones (datalayout,
+   global string order, printer constant spelling, lost comments,
+   entry alloca order).
+2. Object: symbols+relocations+sections, ELF64 x86_64 relocatable.
+3. Execution: stdout/stderr/exit exactly the same as the text path, including
+   div-by-zero, MIN/-1 per width, shadowing with different bindingKeys,
+   fallthrough join, static Str, print at every width, defect.
+4. Admission negatives: one fixture per rejection category; non-zero exit,
+   diagnostic naming the construct, old artifacts intact, a spy proving
+   there is no clang fallback.
+G2 labels do not rise because of a new backend.
 
-## 2. Runtime tanpa clang eksternal
+## 2. Runtime without external clang
 
-Fakta: `compiler/claw_runtime/legacy/native_runtime.c` 460 baris, 46 simbol
-`claw.runtime.*`, hanya libc (tanpa pthread/libm/dl), float via
-`fprintf("%.9g"/"%.17g")` (locale-dependent), fflush tiap print,
-helper i128 implisit, GNU asm-label + __int128 (tidak portabel MSVC).
-Cat tidak menyediakan _start/CRT; wrapper `@main` dari codegen, _start
-dari CRT platform yang dipilih driver clang saat ini.
+Facts: `compiler/claw_runtime/legacy/native_runtime.c` 460 lines, 46 symbols
+`claw.runtime.*`, libc only (no pthread/libm/dl), float via
+`fprintf("%.9g"/"%.17g")` (locale-dependent), fflush per print,
+implicit i128 helpers, GNU asm-label + __int128 (not MSVC-portable).
+Cat provides no _start/CRT; the `@main` wrapper comes from codegen, _start
+from the platform CRT the clang driver currently selects.
 
-Keputusan urutan (bukan opsi termudah):
-- (a) Embed object runtime per target yang dibangun saat build Claw,
-  dengan manifest ABI (triple, PIC/PIE, glibc/musl, UCRT/MSVCRT, hash,
-  versi runtime) dan penolakan keras saat mismatch. Jembatan terukur,
-  disebut jujur sebagai transisi, bukan self-hosting.
-- (c) Port runtime ke Cat/IR langsung, bertahap fungsi demi fungsi,
-  menggantikan object C sampai bisa dihapus. Identitas akhir the author.
-  Biaya jujur: FFI libc tetap dipakai (wajar), format float round-trip
-  adalah pekerjaan serius, bootstrap subset bahasa harus matang.
-- (b) Kompilasi in-process via library clang DITOLAK sebagai keadaan
-  akhir: memuat frontend clang (libclang arsip 228 MB di SDK),
-  mengorbankan identitas Cat, tetap butuh sysroot/header.
-Struktur: `compiler/claw_native/src/` untuk manifest/embed/paritas ABI.
-Catatan kualitas runtime yang tidak ditutup diam-diam: arena_alloc
-overflow check, str_contains O(n*m), cek SIZE_MAX vakum di 64-bit.
+Order decision (not the easiest option):
+- (a) Embed a per-target runtime object built when Claw is built,
+  with an ABI manifest (triple, PIC/PIE, glibc/musl, UCRT/MSVCRT, hash,
+  runtime version) and hard rejection on mismatch. A measured bridge,
+  honestly called a transition, not self-hosting.
+- (c) Port the runtime to Cat/IR directly, gradually function by function,
+  replacing the C object until it can be deleted. The author's final identity.
+  Honest cost: libc FFI stays in use (reasonable), round-trip float formatting
+  is serious work, the language bootstrap subset must mature.
+- (b) In-process compilation via the clang library REJECTED as the end
+  state: it loads the clang frontend (228 MB libclang archive in the SDK),
+  sacrifices Cat's identity, still needs a sysroot/headers.
+Structure: `compiler/claw_native/src/` for manifest/embed/ABI parity.
+Runtime quality notes not silently closed: arena_alloc
+overflow check, str_contains O(n*m), the vacuous SIZE_MAX check on 64-bit.
 
-## 3. Linker LLD in-process
+## 3. In-process LLD linker
 
-Fakta SDK 23.1.3: hanya `lld/Common/Driver.h` publik;
+SDK 23.1.3 facts: only `lld/Common/Driver.h` is public;
 `lld::lldMain(args, stdoutOS, stderrOS, drivers) -> {retCode, canRunAgain}`,
-flavor Gnu/MinGW/WinLink/Darwin/Wasm, simbol elf/coff/macho::link ada.
-Arsip: liblldELF 6,3 MB, Common 405 KB, COFF/MachO masing-masing 2,4 MB.
-llvm-config tidak mengenal komponen lld: arsip LLD ditambah manual dengan
-validasi eksplisit ala NativeObject.cmake, plus komponen LLVM tambahan
-yang harus dibuktikan lewat percobaan link, bukan diklaim dari daftar.
-Struktur: `compiler/claw_backend/linker/` (per OS: elf dulu; coff/macho dirancang,
-tidak diklaim teruji).
-LLD bukan driver: Cat harus mereplikasi penemuan CRT/sysroot yang selama
-ini dilakukan clang driver (crt1/crti/crtn, crtbegin/crtend, dynamic
-linker, -pie konsisten PIC, --eh-frame-hdr, -z relro/now, build-id,
-libgcc/compiler-rt untuk helper i128). Ketergantungan pada instalasi
-glibc-dev/gcc di mesin user, bila ada, dinyatakan jujur ke user.
-Diagnostik: tangkap retCode+stderr LLD, tampilkan dengan konteks Cat,
-pertahankan .ll/.cat.o, link ke staging lalu rename, executable lama
-utuh saat gagal, hormati canRunAgain=false, tidak ada fallback clang.
-Lisensi Apache-2.0 WITH LLVM-exception, atribusi dari header.
-Gate klaim "tanpa clang": build+link dengan PATH tanpa clang dan spy
-membuktikan tidak ada proses clang/gcc/ld eksternal; matriks fixture
-identik byte-output vs baseline; readelf NEEDED/interpreter diperiksa;
-kegagalan link sengaja bersih; klaim dibatasi persis yang teruji
-(mis. "Linux x86_64 glibc"), bukan umum.
+flavours Gnu/MinGW/WinLink/Darwin/Wasm, elf/coff/macho::link symbols exist.
+Archives: liblldELF 6.3 MB, Common 405 KB, COFF/MachO 2.4 MB each.
+llvm-config does not know lld components: LLD archives are added manually with
+explicit validation in the NativeObject.cmake style, plus extra LLVM components
+that must be proven by a link experiment, not claimed from a list.
+Structure: `compiler/claw_backend/linker/` (per OS: elf first; coff/macho designed,
+not claimed tested).
+LLD is not a driver: Cat must replicate the CRT/sysroot discovery the
+clang driver has done so far (crt1/crti/crtn, crtbegin/crtend, dynamic
+linker, PIC-consistent -pie, --eh-frame-hdr, -z relro/now, build-id,
+libgcc/compiler-rt for i128 helpers). Dependence on a glibc-dev/gcc
+installation on the user's machine, if any, is stated honestly to the user.
+Diagnostics: capture LLD retCode+stderr, show with Cat context,
+keep .ll/.cat.o, link to staging then rename, old executable
+intact on failure, honour canRunAgain=false, no clang fallback.
+Licence Apache-2.0 WITH LLVM-exception, attribution from the headers.
+The "without clang" claim gate: build+link with a PATH without clang and a spy
+proving no external clang/gcc/ld process; fixture matrix
+byte-identical output vs baseline; readelf NEEDED/interpreter checked;
+deliberate link failure clean; the claim bounded to exactly what was tested
+(e.g. "Linux x86_64 glibc"), not general.
 
-## 4. Perapian struktur/nama (ratified design decision, ratified structure standard)
+## 4. Structure/name tidiness (ratified design decision, ratified structure standard)
 
-Fakta terverifikasi ulang: compiler 46 file, 24.145 baris, folder
+Re-verified facts: compiler 46 files, 24,145 lines, folders
 analysis/ast/codegen/diagnostics/driver/ir/lexer/parser/workspace.
-File terbesar: analysis/sema.cpp 5.077, ownership.cpp 1.792,
-ir/mir.cpp 1.783, parser.cpp 1.282, types.cpp 1.253, driver/main.cpp
-1.107, ir/lir.cpp 1.090, workspace.cpp 928, codegen/llvm_emit.cpp 914,
+Largest files: analysis/sema.cpp 5,077, ownership.cpp 1,792,
+ir/mir.cpp 1,783, parser.cpp 1,282, types.cpp 1,253, driver/main.cpp
+1,107, ir/lir.cpp 1,090, workspace.cpp 928, codegen/llvm_emit.cpp 914,
 llvm_values.cpp 862, llvm_types.cpp 753, llvm_control.cpp 706,
-llvm_internal.h 607. CMake: CMakeLists.txt 54 baris (daftar source
-claw_frontend di sana), cmake/NativeObject.cmake 87 baris.
-Kode native baru lahir rapi (direct/, native/link/, native/runtime/).
-Rename/split lama: worktree saja, git mv, semua referensi diperbarui,
-split per tanggung jawab nyata, tanpa ubah semantik/sintaks, build
-default+object+suite relevan vs baseline, diff perapian terpisah dari
-diff fitur. Split sema.cpp 5.077 baris TIDAK digabung irisan native
-pertama: slice perapian tersendiri dengan rencana/gate sendiri
-(lihat laporan akhir), karena mencampurnya membuat diff tidak bisa
-direview maintainer. Utang nama internal LirRealm/look/edit: rename adalah
-diff perapian terpisah; diagnostik direct tidak mengekspos "realm".
-Artefak tes di tree (backend .ll, native .ll/.exe) adalah perilaku
-yang disengaja menurut AGENTS.md untuk inspeksi/debugging, bukan bug:
-baseline ini mengubah 55 file artefak tracked + 195 untracked, dan
-sudah dibersihkan kembali ke keadaan awal setelah baseline tercatat.
-Konsekuensinya untuk maintainer: git status kotor setelah suite adalah
-normal di repo ini dan harus dibedakan dari diff fitur/perapian.
+llvm_internal.h 607. CMake: CMakeLists.txt 54 lines (the claw_frontend
+source list there), cmake/NativeObject.cmake 87 lines.
+New native code is born tidy (direct/, native/link/, native/runtime/).
+Old renames/splits: worktree only, git mv, every reference updated,
+split by real responsibility, no semantic/syntax change, default+object
+build + relevant suite vs baseline, tidiness diff separate from the
+feature diff. Splitting sema.cpp (5,077 lines) is NOT merged into the first
+native slice: its own tidiness slice with its own plan/gate
+(see the final report), because mixing it makes the diff unreviewable
+by the maintainer. Internal naming debt LirRealm/look/edit: renaming is a
+separate tidiness diff; direct diagnostics do not expose "realm".
+Test artifacts in the tree (backend .ll, native .ll/.exe) are intentional
+behaviour per AGENTS.md for inspection/debugging, not a bug:
+this baseline changed 55 tracked artifact files + 195 untracked, and
+was cleaned back to the initial state after the baseline was recorded.
+Consequence for the maintainer: a dirty git status after the suite is
+normal in this repo and must be distinguished from feature/tidiness diffs.
 
-## 5. Yang tetap celah setelah irisan pertama
-Agregat/choice/try/drop/iterasi/builtin/foreign di direct; runtime embed
-+ LLD belum terimplementasi (desain di atas, irisan berikutnya);
-Windows/macOS/AArch64/cross nol bukti; sanitizer compiler/target belum
-dijalankan pada SHA ini; koleksi/Arena/f-string/closure/bitwise/as-is/
-anotasi/rewrite tetap belum lengkap; gate v0.1-v0.3 belum lengkap,
-v0.4 NOT PASSED; merge tetap menunggu review independen + suite
-Release/sanitizer + Linux+Windows SHA sama + maintainer approval.
+## 5. What remains a gap after the first slice
+Aggregates/choice/try/drop/iteration/builtins/foreign in direct; runtime embed
++ LLD not yet implemented (design above, next slice);
+Windows/macOS/AArch64/cross zero evidence; compiler/target sanitizers not yet
+run on this SHA; collections/Arena/f-string/closure/bitwise/as-is/
+annotations/rewrite still incomplete; the v0.1-v0.3 gate incomplete,
+v0.4 NOT PASSED; merge still waits for independent review + Release/sanitizer
+suite + Linux+Windows on the same SHA + maintainer approval.
 
-## 6. Addendum Fase 2 ownership direct — 11 Des 2026 malam
+## 6. Addendum Phase 2 direct ownership — 2026-12-11 evening
 
-Atas urutan the author "perapian sampai selesai, lalu ownership", admission
-direct diperluas sebagai satu kesatuan: agregat shape/tuple + choice
-(termasuk Result/Maybe generik) + try + drop-owned, dengan ABI
-indirect (return slot/param ptr) dan borrow (ptr hanya shape/choice,
-nilai untuk lainnya) persis emitter teks. Builtin yang dituntut
-kesatuan ownership ikut masuk dan dicatat persis: `String.from`,
-`String.as_str`, `String.clone`, `Anchor.new`, `Anchor.get`; builtin
-lain tetap ditolak. Fixture `revise_string_owner` juga menuntut
-`Range[Int32]` + Str range view defect-on-invalid; itu diimplementasikan
-dan dicatat di sini, sedangkan safe Str range view, iterasi, index,
-bounds check, Array, Arena, view shape, dan external/foreign tetap
-ditolak sebelum artefak ditulis. Try auto-propagate ditolak: frontend
-menurunkannya menjadi blok fail eksplisit agar cleanup ownership jalan,
-jadi jalur sintetis emitter tidak direplikasi. Tipe rekursif by-value
-(termasuk lewat Anchor/choice) ditolak karena ekspansi drop emitter
-tidak terbatas di sana. Default tetap clang, tanpa fallback, tanpa
-push/PR/merge sebelum persetujuan maintainer.
+On the author's order "tidiness to completion, then ownership", direct admission
+is expanded as one unit: shape/tuple aggregates + choice
+(including generic Result/Maybe) + try + owned drop, with indirect ABI
+(return slot/param ptr) and borrow (ptr only for shape/choice,
+value otherwise) exactly as the text emitter. The builtins the ownership
+unit demands come in and are recorded exactly: `String.from`,
+`String.as_str`, `String.clone`, `Anchor.new`, `Anchor.get`; other builtins
+stay rejected. The `revise_string_owner` fixture also demands
+`Range[Int32]` + Str range view defect-on-invalid; that is implemented
+and recorded here, while safe Str range view, iteration, index,
+bounds check, Array, Arena, view shape, and external/foreign stay
+rejected before any artifact is written. Try auto-propagate is rejected: the frontend
+lowers it to an explicit fail block so ownership cleanup runs,
+so the emitter's synthetic path is not replicated. Recursive by-value types
+(including via Anchor/choice) are rejected because the emitter's drop expansion
+is unbounded there. Default stays clang, no fallback, no
+push/PR/merge before maintainer approval.
 
-## 7. Addendum iterasi/index/bounds direct — 11 Des 2026 malam
+## 7. Addendum direct iteration/index/bounds — 2026-12-11 evening
 
-Atas keputusan desain teratifikasi 23:45 WIB, admission direct diperluas sebagai satu
-kesatuan iterasi/index/bounds: scan `Range[T]` semua T integer
+On the ratified design decision at 23:45 WIB, direct admission is expanded as one
+iteration/index/bounds unit: `Range[T]` scan for every integer T
 Int8..Int128/UInt8..UInt128/USize/Char (plain + indexed USize,
-inclusive-max tanpa overflow, lompat surrogate Char, nested/shadowing,
-skip/stop, drop owned dalam body) dan binary `in`; tipe
-`Array[Int32,N]`/`Array[UInt8,N]` (literal field numerik, param/return
-Direct/Indirect persis emitter, scan plain+indexed termasuk temporary,
-index read, store-index plain, bounds trap defect); Str index byte
-read-only, scan Str plain byte UInt8, safe `Str.get(range)` ->
-`Maybe[ref Str]` Some/None; `Span[Int32]`/`Span[UInt8]` elemen skalar
-(scan plain, index read, store-index, compound index+binary+store
-dengan bounds dicek dua kali persis LIR), `ref`/`ref mut Span`
-stripped-by-value persis emitter sedangkan `ref Array` digate eksplisit
-karena belum ada fixture yang membuktikannya; `BoundsCheck` +
-builtin `Str.byte_at`/`first_byte`/`last_byte` persis emitter (cek
-ult/non-empty/slice, fail ke blok defect trap tanpa pesan). Validator
-baru `admission_iteration.cpp` dan builder baru
-`builder_iteration.cpp`, modular di bawah 900 baris per file.
+inclusive-max without overflow, Char surrogate skipping, nested/shadowing,
+skip/stop, owned drop in the body) and binary `in`; types
+`Array[Int32,N]`/`Array[UInt8,N]` (numeric field literal, Direct/Indirect
+param/return exactly as the emitter, plain+indexed scan including temporaries,
+index read, plain store-index, bounds trap defect); Str byte index
+read-only, plain Str scan byte UInt8, safe `Str.get(range)` ->
+`Maybe[ref Str]` Some/None; `Span[Int32]`/`Span[UInt8]` scalar elements
+(plain scan, index read, store-index, compound index+binary+store
+with bounds checked twice exactly as LIR), `ref`/`ref mut Span`
+stripped-by-value exactly as the emitter while `ref Array` is gated explicitly
+because no fixture proves it yet; `BoundsCheck` +
+builtins `Str.byte_at`/`first_byte`/`last_byte` exactly as the emitter (ult/non-empty/slice
+checks, fail to a defect trap block without a message). New validator
+`admission_iteration.cpp` and new builder
+`builder_iteration.cpp`, modular under 900 lines per file.
 
-Bug re-entry scan Array/Span/Str diperbaiki bersama di MIR/LIR +
-emitter teks + direct, bukan direplikasi: `RangeScanInit` digeneralisasi
-menjadi `ScanInit` (`scan_init` di format MIR/LIR, golden diperbarui)
-yang diemit untuk semua iterable dan mereset index/visible-index tiap
-masuk scan; Range tetap mereset start/end/inclusive/index/finished.
-Fixture baru `revise_scan_reentry` membuktikan scan Str/Array/indexed
-dalam loop dan nested scan berulang penuh, dan `revise_span_update`
-membuktikan admission+codegen Span (index/store/compound/scan
-re-entry) — eksekusi Span lewat main belum bisa diklaim karena
-konstruksi Span belum ada di bahasa native (`Array.span()` ditolak
-sema, `Vec` belum native). Indexed scan Str/Span tetap ditolak
-frontend (celah PRD bagian 7 vs SPEC dicatat, tidak diubah diam-diam
-di irisan direct ini). Tetap ditolak sebelum artefak ditulis:
-Vec/Set/Map/Queue, Arena, view shape/`ref[s]`, builtin lain termasuk
-`Str.len`/`is_empty`/`slice` dan `Span.slice` (emitter teks throw
-sesudah bounds check untuk Span.slice, celah PRD/SPEC dinyatakan),
-foreign/external/unsafe/raw, Array elemen selain Int32/UInt8, try
-auto-propagate, borrowed field, static non-skalar. Default tetap
-clang, tanpa fallback, tanpa push/PR/merge sebelum persetujuan maintainer.
+The Array/Span/Str scan re-entry bug is fixed jointly in MIR/LIR +
+text emitter + direct, not replicated: `RangeScanInit` is generalised
+into `ScanInit` (`scan_init` in the MIR/LIR format, goldens updated)
+emitted for every iterable, resetting index/visible-index on each
+scan entry; Range still resets start/end/inclusive/index/finished.
+New fixture `revise_scan_reentry` proves Str/Array/indexed scan
+inside loops and repeated nested scans in full, and `revise_span_update`
+proves Span admission+codegen (index/store/compound/scan
+re-entry) — Span execution via main cannot be claimed yet because
+Span construction does not exist in the native language (`Array.span()` rejected by
+sema, `Vec` not native yet). Indexed Str/Span scan stays rejected by the
+frontend (the PRD section 7 vs SPEC gap recorded, not silently changed
+in this direct slice). Still rejected before any artifact is written:
+Vec/Set/Map/Queue, Arena, view shape/`ref[s]`, other builtins including
+`Str.len`/`is_empty`/`slice` and `Span.slice` (the text emitter throws
+after the bounds check for Span.slice, the PRD/SPEC gap stated),
+foreign/external/unsafe/raw, Array elements other than Int32/UInt8, try
+auto-propagate, borrowed fields, non-scalar statics. Default stays
+clang, no fallback, no push/PR/merge before maintainer approval.
 
-## 8. Addendum builtin direct — 12 Des 2026
+## 8. Addendum direct builtins — 2026-12-12
 
-Atas keputusan desain teratifikasi 08:00 WIB, admission direct diperluas hanya ke
-keluarga builtin yang terbukti native di jalur teks: `Str.len/is_empty`,
-`String.len/is_empty/capacity`, `Span.len/is_empty` (eksekusi Span
-lewat main tetap tidak diklaim), dan `Str.starts_with/ends_with/
+On the ratified design decision at 08:00 WIB, direct admission is expanded only to the
+builtin families proven native on the text path: `Str.len/is_empty`,
+`String.len/is_empty/capacity`, `Span.len/is_empty` (Span execution
+via main still not claimed), and `Str.starts_with/ends_with/
 contains` via runtime `claw.runtime.str.*` (ptr slice, ptr slice)
--> i1 byte-exact UTF-8. Validator/builder builtin dipindah ke file
-modular `admission_builtin.cpp`/`builder_builtin.cpp`. Tetap ditolak
-sentinel utuh: `find_byte/count_byte/contains_byte`, `Span.slice`,
-`Str.slice`, `has_capacity/reserve/shrink_to_fit/clear`, builtin
-koleksi Vec/Map/Set/Queue (tipe/konstruksi belum native), Arena,
-view, foreign. Tidak ada builtin numerik/Char/Range/Array di sema.
+-> i1 byte-exact UTF-8. The builtin validator/builder move to modular files
+`admission_builtin.cpp`/`builder_builtin.cpp`. Still rejected as intact
+sentinels: `find_byte/count_byte/contains_byte`, `Span.slice`,
+`Str.slice`, `has_capacity/reserve/shrink_to_fit/clear`, the Vec/Map/Set/Queue
+collection builtins (types/construction not native yet), Arena,
+view, foreign. There are no numeric/Char/Range/Array builtins in sema.
 
-Bug bersama print Int128/UInt128 diperbaiki, bukan direplikasi:
-emitter teks dan direct sebelumnya mendeklarasikan
-`claw.runtime.print.i128(ptr)` dan mengirim alamat, sedangkan
-runtime mendefinisikan `print_i128(__int128 value)` — ABI mismatch
-yang mencetak sampah pointer; UInt128 juga dipetakan ke simbol
-signed. Sekarang i128 by-value di kedua jalur dan simbol baru
-`claw.runtime.print.u128/println.u128` untuk UInt128, dengan fixture
-regresi `revise_print_wide_integers` (desimal exact termasuk max
-UInt128 > 2^127) wired di native runner dan tes direct.
-Audit G2: sebagian besar method builtin tidak punya atom G2 sendiri
-di FEATURE-STATUS dan PRD kanonis tidak memuat inventaris method;
-label G2 tidak naik karena irisan direct ini.
+The shared Int128/UInt128 print bug is fixed, not replicated:
+the text emitter and direct previously declared
+`claw.runtime.print.i128(ptr)` and sent an address, while the
+runtime defines `print_i128(__int128 value)` — an ABI mismatch
+printing pointer garbage; UInt128 was also mapped to the signed
+symbol. Now i128 is by-value on both paths and new symbols
+`claw.runtime.print.u128/println.u128` serve UInt128, with regression
+fixture `revise_print_wide_integers` (exact decimal including max
+UInt128 > 2^127) wired into the native runner and direct tests.
+G2 audit: most builtin methods have no G2 atom of their own
+in FEATURE-STATUS and the canonical PRD carries no method inventory;
+G2 labels do not rise because of this direct slice.
 
-## 9. Addendum foreign direct — 12 Des 2026
+## 9. Addendum direct foreign — 2026-12-12
 
-Atas keputusan desain teratifikasi 10:09 WIB, audit dulu, bukan mengarang sintaks.
-Hasil audit untuk maintainer: sintaks resmi PRD `foreign c { fn strlen(s:
-raw CStr) -> USize }` dengan panggilan hanya di `raw { }` dibungkus
-fungsi safe adalah [diputuskan] K v0.6 (G2-PRD-15-FFI/-CONTRACT/
+On the ratified design decision at 10:09 WIB, audit first, do not invent syntax.
+Audit result for the maintainer: the official PRD syntax `foreign c { fn strlen(s:
+raw CStr) -> USize }` with calls only inside `raw { }` wrapped by a
+safe function is [diputuskan] K v0.6 (G2-PRD-15-FFI/-CONTRACT/
 -RAW/-SAFE-WRAPPER, G2-PRD-15-CONFIG-LINK/-DUPLICATE,
-G2-PLAN-M06/-FFI-NEGATIVE), belum diterima compiler: parser menolak
-`foreign c` di top level (probe terbukti), `raw CStr` dan
-`Str.as_c_str()` belum punya kontrak kepemilikan/NUL/lifetime.
+G2-PLAN-M06/-FFI-NEGATIVE), not yet accepted by the compiler: the parser rejects
+`foreign c` at top level (proven by probe), `raw CStr` and
+`Str.as_c_str()` have no ownership/NUL/lifetime contract yet.
 
-Permukaan yang benar-benar terbukti native hari ini sempit dan
-legacy: kontrak dependensi `claw.toml`
+The surface truly proven native today is narrow and
+legacy: the `claw.toml` dependency contract
 `libc = { abi = "c", abs = "safe fn abs(value: Int32) -> Int32" }`
-+ `import libc.{ abs }` lolos check, emitter teks mendeklarasikan
-`declare i32 @"abs"(i32)`, link clang menemukan simbol libc, dan
-eksekusi exact (probe abs/labs/isalpha/toupper). Kontrak `raw fn`
-lolos check di dalam `raw { }` tetapi lowering teks menolak
-raw-only/opaque; panggilan opaque tanpa deklarasi ditolak sema;
-`fabs` gagal link karena driver tidak punya opsi link `-lm`
-(konfigurasi link PRD belum ada). Ini bertentangan dengan PRD final
-yang melarang signature di claw.toml — [conflict] legacy vs PRD,
-keputusan migrasi milik penulis.
++ `import libc.{ abs }` passes check, the text emitter declares
+`declare i32 @"abs"(i32)`, the clang link finds the libc symbol, and
+execution is exact (abs/labs/isalpha/toupper probes). The `raw fn` contract
+passes check inside `raw { }` but text lowering rejects
+raw-only/opaque; an opaque call without a declaration is rejected by sema;
+`fabs` fails to link because the driver has no `-lm` link option
+(the PRD link configuration does not exist yet). This conflicts with the final PRD
+forbidding signatures in claw.toml — [conflict] legacy vs PRD,
+the migration decision belongs to the author.
 
-Admission direct irisan ini hanya keluarga terbukti itu: external
-call safe (bukan rawOnly/opaque, safety proven-safe), linkage name
-identifier bersih tanpa tabrakan simbol Cat/runtime/main, signature
-konsisten per simbol, parameter+return skalar FFI-stable
-(Bool/Char/Int8..128/UInt8..128/USize/Float32/Float64) atau Unit,
-by-value persis emitter tanpa atribut ekstensi. File modular
-`admission_foreign.cpp`/`builder_foreign.cpp`. Tetap ditolak
-sentinel utuh: raw-only/opaque, agregat/String/Str/Span/shape/
+This slice's direct admission is only that proven family: safe external
+call (not rawOnly/opaque, safety proven-safe), linkage name a
+clean identifier with no Cat/runtime/main symbol collision, signature
+consistent per symbol, FFI-stable scalar parameter+return
+(Bool/Char/Int8..128/UInt8..128/USize/Float32/Float64) or Unit,
+by-value exactly as the emitter with no extension attributes. Modular files
+`admission_foreign.cpp`/`builder_foreign.cpp`. Still rejected as intact
+sentinels: raw-only/opaque, aggregates/String/Str/Span/shape/
 tuple/choice/Range/Array/Anchor/ref/view, Float128, CStr/pointer.
-Label G2 foreign tidak naik: ini paritas direct untuk legacy safe
-contract, bukan penerimaan `foreign c`.
+The foreign G2 label does not rise: this is direct parity for the legacy safe
+contract, not acceptance of `foreign c`.
 
-Eskalasi untuk maintainer sebelum foreign penuh: (1) irisan K v0.6
-pertama sekecil apa; (2) kontrak CStr/as_c_str (borrowed/owned,
-NUL tertanam, pembebasan); (3) operasi apa saja sah di raw {};
-(4) penegakan safe wrapper oleh compiler; (5) tipe/ABI/target
-pertama (Bool/Char/128-bit/struct/callback/variadic, SysV vs
-Win64); (6) sintaks opsi link claw.toml (library/path/static/
-dynamic/rename, kegagalan link); (7) ekspor Cat ke C masuk v1
-atau ditunda; (8) nasib legacy kontrak TOML (hapus/migrasi/
-transisi); (9) kontrak thread/effect/callback/unwind. Urutan
-implementasi sesudah keputusan: parser/AST foreign c -> sema
-external contract yang sama -> ownership/raw boundary -> MIR/LIR
--> emitter teks + direct paritas -> link options driver ->
-fixture positif link pustaka C kecil + suite negatif FFI.
+Escalation for the maintainer before full foreign: (1) how small the first
+K v0.6 slice is; (2) the CStr/as_c_str contract (borrowed/owned,
+embedded NUL, freeing); (3) which operations are legal in raw {};
+(4) compiler enforcement of the safe wrapper; (5) first types/ABI/target
+(Bool/Char/128-bit/struct/callback/variadic, SysV vs
+Win64); (6) claw.toml link option syntax (library/path/static/
+dynamic/rename, link failure); (7) Cat export to C in v1
+or postponed; (8) the fate of the legacy TOML contract (delete/migrate/
+transition); (9) thread/effect/callback/unwind contract. Implementation
+order after the decisions: foreign c parser/AST -> the same external-contract
+sema -> ownership/raw boundary -> MIR/LIR
+-> text emitter + direct parity -> driver link options ->
+positive fixture linking a small C library + FFI negative suite.
 
-## 10. Addendum runtime embed + LLD ELF — 12 Des 2026
+## 10. Addendum runtime embed + LLD ELF — 2026-12-12
 
-Atas keputusan desain teratifikasi 19:54 WIB, langkah (a) Bagian 2 dan Bagian 3
-diimplementasikan sebagai backend opt-in `--native-backend=llvm-direct-lld`
-(default tetap clang, tanpa fallback): LIR -> LLVM API direct (admission
-sama persis llvm-direct) -> object -> runtime object ter-embed -> LLD ELF
-in-process via `lld::lldMain` (flavor Gnu, arsip liblldELF/liblldCommon
-SDK 23.1.3 divalidasi eksplisit di NativeObject.cmake). Tidak ada proses
-clang/gcc/ld eksternal; gate-nya PATH berisi spy wrapper saja.
+On the ratified design decision at 19:54 WIB, step (a) of Section 2 and Section 3 are
+implemented as the opt-in backend `--native-backend=llvm-direct-lld`
+(default stays clang, no fallback): LIR -> direct LLVM API (admission
+exactly as llvm-direct) -> object -> embedded runtime object -> in-process
+LLD ELF via `lld::lldMain` (Gnu flavour, SDK 23.1.3 liblldELF/liblldCommon
+archives validated explicitly in NativeObject.cmake). No external
+clang/gcc/ld process; its gate is a PATH containing only spy wrappers.
 
-Runtime: `compiler/claw_runtime/legacy/native_runtime.c` dikompilasi saat build Claw
-(-O2 -fPIC -std=c11) menjadi object x86_64-unknown-linux-gnu, di-embed
-byte array + manifest (target, ABI gnu, versi native-runtime-1, SHA-256
-object dan source, ukuran) oleh `compiler/claw_cmake/EmbedRuntimeObject.cmake`;
-`compiler/claw_native/src/embedded_runtime.*` memvalidasi manifest dan
-header ELF (ELF64 LE, ET_REL, EM_X86_64) sebelum menulis staging, mismatch
-ditolak keras. Runtime masih C ter-embed = transisi jujur; port Cat/IR
-adalah tahap (c) berikutnya, bukan klaim di sini.
+Runtime: `compiler/claw_runtime/legacy/native_runtime.c` is compiled when Claw is built
+(-O2 -fPIC -std=c11) into an x86_64-unknown-linux-gnu object, embedded as a
+byte array + manifest (target, gnu ABI, native-runtime-1 version, SHA-256
+of object and source, size) by `compiler/claw_cmake/EmbedRuntimeObject.cmake`;
+`compiler/claw_native/src/embedded_runtime.*` validates the manifest and
+ELF header (ELF64 LE, ET_REL, EM_X86_64) before writing staging, mismatch
+hard-rejected. The runtime is still embedded C = an honest transition; the Cat/IR port
+is the next stage (c), not a claim here.
 
-Link: `compiler/claw_backend/linker/crt_discovery.*` menemukan sendiri
-Scrt1/crti/crtn (glibc dirs), crtbeginS/crtendS/libgcc (GCC version dir
-tertinggi), dynamic linker; `elf_linker.*` mereplikasi link line clang
-teraudit (-z relro, --hash-style=gnu, --build-id, --eh-frame-hdr,
--m elf_x86_64, -pie, urutan -lgcc/--as-needed -lgcc_s/-lc). Ketergantungan
-glibc-dev + GCC CRT di mesin user dinyatakan jujur di diagnostik
-discovery. Link ke staging + rename hanya saat sukses; kegagalan link dan
-penolakan admission meninggalkan executable lama byte-identik, diagnostik
-LLD diteruskan dengan konteks Cat. Scope terbukti hanya ELF Linux x86_64
-glibc; COFF/MachO/Windows/macOS/AArch64 dirancang tidak diklaim. Default
-switch, sanitizer, dan port runtime adalah keputusan desain teratifikasi berikutnya.
+Link: `compiler/claw_backend/linker/crt_discovery.*` finds on its own
+Scrt1/crti/crtn (glibc dirs), crtbeginS/crtendS/libgcc (highest GCC version
+dir), the dynamic linker; `elf_linker.*` replicates the audited clang
+link line (-z relro, --hash-style=gnu, --build-id, --eh-frame-hdr,
+-m elf_x86_64, -pie, -lgcc/--as-needed -lgcc_s/-lc order). The glibc-dev +
+GCC CRT dependence on the user's machine is stated honestly in the discovery
+diagnostic. Link to staging + rename only on success; link failure and
+admission rejection leave the old executable byte-identical, LLD diagnostics
+forwarded with Cat context. Proven scope is only ELF Linux x86_64
+glibc; COFF/MachO/Windows/macOS/AArch64 designed, not claimed. The default
+switch, sanitizers, and runtime port are the next ratified design decisions.
 
-## 11. Addendum slim X86-only + runtime IR — 13 Des 2026
+## 11. Addendum slim X86-only + runtime IR — 2026-12-13
 
-Atas keputusan desain teratifikasi 13 Des 14:10 WIB (lanjut rekomendasi stub, jangan
-tunda capability Cat compile kodenya ke mesin dengan LLVM, C runtime
-tidak guna lagi, identitas Cat, urut tidak terburu-buru):
+On the ratified design decision of 2026-12-13 14:10 WIB (continue the stub recommendation, do not
+postpone Cat's capability to compile its code on a machine with LLVM, the C runtime
+is no longer useful, Cat identity, in order without rushing):
 
-Fase 1: komponen all-targets dibuang dari NativeObject.cmake; 92 simbol
-LLVMInitialize* non-X86 yang dituntut driver LLD SDK 23.1.3 dipenuhi
-stub kosong compiler/claw_backend/linker/target_stubs.cpp yang masuk link final
-unconditionally, plus --gc-sections untuk claw. Non-X86 tetap tidak
-terdaftar; object arsitektur lain ditolak LLD bersih (tes API AArch64).
+Phase 1: all-targets components dropped from NativeObject.cmake; the 92 non-X86
+LLVMInitialize* symbols the SDK 23.1.3 LLD driver demands are met by empty
+stubs in compiler/claw_backend/linker/target_stubs.cpp entering the final link
+unconditionally, plus --gc-sections for claw. Non-X86 stays unregistered;
+other-architecture objects are rejected cleanly by LLD (AArch64 API test).
 
-Fase 2: tahap (c) Bagian 2 dilaksanakan untuk jalur LLVM. Ke-48 simbol
-claw.runtime.* (print/println 34, string 3, anchor 2, arena 4, str
-search/eq 4, defect division_by_zero 1) didefinisikan sebagai LLVM IR
-oleh compiler/claw_native/src/runtime_*.cpp dan memanggil libc saja
+Phase 2: stage (c) of Section 2 is carried out for the LLVM path. The 48
+claw.runtime.* symbols (print/println 34, string 3, anchor 2, arena 4, str
+search/eq 4, defect division_by_zero 1) are defined as LLVM IR
+by compiler/claw_native/src/runtime_*.cpp and call libc only
 (malloc/free/memcpy/memcmp/fwrite/fputc/fputs/fprintf/fflush/abort,
-stdout/stderr). Libc adalah pustaka platform, bukan C runtime Cat.
-Manifest versi native-runtime-ir-1, target mismatch ditolak keras.
-llvm-direct-lld mengemit runtime object dari IR lalu LLD in-process;
-llvm-direct/llvm-object memakai object IR yang sama sebagai input link
-clang legacy. Tidak ada compile C saat build Claw, tidak ada embed
-object hasil compile C, tidak ada locate native_runtime.c di jalur
-LLVM. Jalur default clang (claw tanpa LLVM) tetap legacy memakai
-native_runtime.c sampai keputusan default/merge penulis; klaim pensiun
-C runtime dibatasi jalur LLVM dan dinyatakan begitu. Hardening
-disengaja vs C lama hanya pada input tidak valid: slice negatif/null
-pada str.eq tidak mencapai memcmp, overflow arena_alloc fatal bersih.
-Default switch tidak dilakukan di irisan ini; rekomendasi dilaporkan
-dengan angka REJECTED tersisa untuk keputusan desain teratifikasi.
+stdout/stderr). Libc is a platform library, not Cat's C runtime.
+Manifest version native-runtime-ir-1, target mismatch hard-rejected.
+llvm-direct-lld emits the runtime object from IR then in-process LLD;
+llvm-direct/llvm-object use the same IR object as legacy clang
+link input. No C compilation when Claw is built, no embedded
+C-compiled object, no locating native_runtime.c on the LLVM
+path. The default clang path (claw without LLVM) stays legacy using
+native_runtime.c until the author's default/merge decision; the C-runtime
+retirement claim is bounded to the LLVM path and stated so. Deliberate hardening
+vs the old C only on invalid input: a negative/null slice
+in str.eq never reaches memcmp, arena_alloc overflow is a clean fatal.
+No default switch in this slice; the recommendation is reported
+with the remaining REJECTED numbers for a ratified design decision.
 
-## 12. Addendum tutup REJECTED murah — 13 Des 2026
+## 12. Addendum closing cheap REJECTED — 2026-12-13
 
-Atas keputusan desain teratifikasi 13 Des 15:35 WIB, lima fixture REJECTED murah
-ditutup; Arena/view shape/ref[s] tetap ditolak menunggu desain the author.
+On the ratified design decision of 2026-12-13 15:35 WIB, five cheap REJECTED fixtures are
+closed; Arena/view shape/ref[s] stay rejected awaiting the author's design.
 
-Duplicate binding: akar di sema, bukan admission. backendBindingKey
-hanya diberikan bila binding men-shadow nama yang sedang terlihat,
-sehingga nama sama di cabang disjoint sama-sama beridentitas nama dan
-bertabrakan di konsumen MIR/LIR. Sekarang setiap binding lokal yang
-mencapai backend menerima identitas unik $local.binding.N.
+Duplicate binding: the root is in sema, not admission. backendBindingKey
+was only given when a binding shadowed a currently visible name,
+so the same name in disjoint branches both carried name identity and
+collided in MIR/LIR consumers. Now every local binding reaching
+the backend receives a unique $local.binding.N identity.
 
-Literal float eksponen: 0e9999_Float64 salah diklasifikasi direct
-sebagai teks integer (alfanumerik) sehingga tidak pernah mencapai
-parser float. Semantik PRD: nol dengan eksponen berapa pun diterima,
-overflow nonzero dan nonzero yang membulat ke nol ditolak sema.
-Klasifikasi direct kini mengandalkan isValidFloatLiteralText yang
-memang menuntut fraksi atau eksponen.
+Exponent float literal: 0e9999_Float64 was misclassified by direct
+as integer text (alphanumeric) so it never reached the
+float parser. PRD semantics: zero with any exponent is accepted,
+nonzero overflow and nonzero rounding to zero are rejected by sema.
+Direct classification now relies on isValidFloatLiteralText, which
+indeed demands a fraction or an exponent.
 
-Ref skalar: object ref Int32 dan keluarga skalar (Bool/Char/integer/
-float) admitted persis emitter teks, nilai skalar disimpan by-value
-di alloca tipe inner tanpa drop. Borrowed agregat tetap ditolak:
-identitas dan mutasinya bukan salinan by-value.
+Scalar ref: object ref Int32 and the scalar family (Bool/Char/integer/
+float) admitted exactly as the text emitter, the scalar value stored by-value
+in an alloca of the inner type with no drop. Borrowed aggregates stay rejected:
+their identity and mutation are not a by-value copy.
 
-## 13. Addendum view shape + ref[s] — 13 Des 2026
+## 13. Addendum view shape + ref[s] — 2026-12-13
 
-Atas keputusan desain teratifikasi 13 Des 16:18 WIB, view shape dan ref[s] admitted
-sebagai kesatuan; Arena tetap ditolak (self-reference ditunda penulis).
+On the ratified design decision of 2026-12-13 16:18 WIB, view shape and ref[s] are admitted
+as a unit; Arena stays rejected (self-reference postponed by the author).
 
-ABI dibuktikan emitter teks/LIR, bukan ditebak: ref[s] Str adalah slice
-{ptr, i64} by value identik Str; ref[s] skalar adalah nilai skalar
-by value; ref[s] shape adalah salinan struct by value untuk objek
-lokal, ptr untuk parameter borrow, struct by value untuk return.
-View shape adalah named struct berisi tipe inner field-nya (slice,
-skalar, atau shape yang dipinjam); parameter/return indirect untuk
-view besar dan direct untuk view kecil, persis passKind LIR. Layout
-LIR mencatat slot 8 byte untuk field ref[s] non-Str, tetapi struct
-LLVM emitter adalah kebenaran ABI, jadi admission memakai layout
-field hasil resolusi untuk view shape. Nama scope (s/actual/borrow)
-dikanonikalisasi di admission karena scope adalah fakta checker
-(PRD Bagian 9), bukan fakta ABI; ref mut[s] tetap ditolak parser dan
-borrowed field normal shape tetap ditolak sema.
+The ABI is proven by the text emitter/LIR, not guessed: ref[s] Str is a slice
+{ptr, i64} by value identical to Str; ref[s] scalar is the scalar value
+by value; ref[s] shape is a struct copy by value for a local
+object, ptr for a borrow parameter, struct by value for return.
+A view shape is a named struct holding its fields' inner types (slice,
+scalar, or the borrowed shape); parameter/return indirect for a
+large view and direct for a small view, exactly LIR passKind. The LIR layout
+records an 8-byte slot for a non-Str ref[s] field, but the emitter's LLVM
+struct is the ABI truth, so admission uses the resolved field layout
+for view shapes. Scope names (s/actual/borrow)
+are canonicalised in admission because scope is a checker fact
+(PRD Section 9), not an ABI fact; ref mut[s] stays parser-rejected and
+borrowed fields in a normal shape stay sema-rejected.
 
-Bug bersama emitter ditemukan fixture tepi: typeHasOwnedDrop dan
-emitOwnedDropAtAddress menganggap argumen scope view shape sebagai
-type argument, sehingga view ber-field owned (String) tidak masuk
-tracking uninitialized aggregate (konstruksi men-drop memori belum
-init, segfault jalur teks) dan drop-nya bocor. Diperbaiki di sumber
-bersama dengan fixture regresi revise_view_refs_edge. Drop view hanya
-men-drop field owned; borrow tidak pernah di-drop.
+A shared emitter bug found by an edge fixture: typeHasOwnedDrop and
+emitOwnedDropAtAddress treated a view shape's scope argument as a
+type argument, so a view with an owned field (String) never entered
+uninitialized-aggregate tracking (construction dropped uninitialized
+memory, text-path segfault) and its drop leaked. Fixed at the shared
+source with regression fixture revise_view_refs_edge. View drop only
+drops owned fields; borrows are never dropped.
 
-## 14. Addendum Arena heap polos — 14 Des 2026
+## 14. Addendum plain heap Arena — 2026-12-14
 
-Atas keputusan desain teratifikasi 14 Des 05:40 WIB (rekomendasi terbaik audit Arena
-13 Des): Arena profil heap-tumbuh historis diratifikasi sebagai irisan
-admission pertama, dinyatakan eksperimental. Fixed-pool v1.6
-(buffer pemakai, `ref[a]`, pool penuh `Maybe`) dan self-reference
-(`Maybe[ref Node]`) tetap keputusan terpisah penulis, tidak dikerjakan;
-fixture negatif membuktikan keduanya tetap ditolak.
+On the ratified design decision of 2026-12-14 05:40 WIB (the best recommendation of the 2026-12-13 Arena
+audit): the historical growable-heap Arena profile is ratified as the first
+admission slice, declared experimental. Fixed-pool v1.6
+(user buffer, `ref[a]`, full pool `Maybe`) and self-reference
+(`Maybe[ref Node]`) stay separate author decisions, not done;
+negative fixtures prove both stay rejected.
 
-Kontrak terkunci: `Arena.new()` tanpa argumen; `alloc(ref Arena,
-payload polos) -> ref T` langsung read-only; `reset(ref mut Arena)`
-leksikal seperti checker hari ini; gagal alloc abort. Payload polos =
-scalar/Char/Bool/float dan shape/tuple/choice/array berisi polos
-rekursif; String/Str/Anchor/Arena/Vec/Set/Map/Queue/ref/view/Span/
-Range/Unit/generik tak teresolusi ditolak sema karena reset/free tidak
-pernah men-drop isi. Receiver alloc/reset harus place (binding/field),
-temporary ditolak; membuang Arena sebagai statement ditolak.
+Locked contract: `Arena.new()` with no arguments; `alloc(ref Arena,
+plain payload) -> ref T` directly read-only; `reset(ref mut Arena)`
+lexical as today's checker; alloc failure aborts. Plain payload =
+scalar/Char/Bool/float and shape/tuple/choice/array recursively containing plain;
+String/Str/Anchor/Arena/Vec/Set/Map/Queue/ref/view/Span/
+Range/Unit/unresolved generic rejected by sema because reset/free never
+drops contents. The alloc/reset receiver must be a place (binding/field),
+a temporary is rejected; discarding an Arena as a statement is rejected.
 
-Dua lubang emitter audit diputuskan dari probe: alloc literal skalar
-adalah permukaan sah, diperbaiki di sema (literal integer -> Int32
-dengan cek range, float -> Float64, persis Anchor.new). Reset sebagai
-nilai bukan permukaan sah: binding Unit tidak didukung backend mana
-pun (emitter teks alloca void, admission menolak object Unit), jadi
-`Arena.reset(...)` sebagai nilai ditolak sema diagnostik; celah umum
-binding Unit fungsi user dicatat, bukan diperbaiki diam-diam di irisan
-ini.
+Two emitter audit holes decided from probes: a scalar literal alloc
+is a legal surface, fixed in sema (integer literal -> Int32
+with range check, float -> Float64, exactly Anchor.new). Reset as a
+value is not a legal surface: a Unit binding is supported by no
+backend (text emitter alloca void, admission rejects a Unit object), so
+`Arena.reset(...)` as a value is rejected by a sema diagnostic; the general
+user-function Unit binding gap is recorded, not silently fixed in this
+slice.
 
-Admission direct: tipe Arena handle ptr 8 byte owned-drop, builtin
-Arena.new/alloc/reset persis ABI emitter teks dan runtime IR
-(`claw.runtime.arena.new/alloc(ptr,i64,i64)/reset/free`, size/align
-payload, alamat stabil saat grow). Admission memverifikasi ulang
-payload polos dari LIR. Drop Arena rekursif lewat shape/tuple/choice
-di kedua emitter; sebelumnya field Arena bocor di jalur teks karena
-typeHasOwnedDrop tidak mengenal Arena. Pick/try atas ref choice dan
-object/scan ref Array diadmit karena fixture alloc membuktikannya;
-parameter/return ref Array tetap ditolak. Label G2 naik hanya untuk
-irisan heap polos terbukti ini (G2-ARENA-HEAP-PLAIN).
+Direct admission: Arena type a handle ptr 8 bytes owned-drop, builtins
+Arena.new/alloc/reset exactly the text emitter ABI and runtime IR
+(`claw.runtime.arena.new/alloc(ptr,i64,i64)/reset/free`, payload size/align,
+stable addresses while growing). Admission re-verifies the
+plain payload from LIR. Arena drop recurses through shape/tuple/choice
+in both emitters; previously an Arena field leaked on the text path because
+typeHasOwnedDrop did not know Arena. Pick/try over a ref choice and
+object/scan ref Array are admitted because the alloc fixture proves them;
+ref Array parameter/return stay rejected. The G2 label rises only for
+this proven plain-heap slice (G2-ARENA-HEAP-PLAIN).
