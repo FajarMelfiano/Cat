@@ -2074,6 +2074,19 @@ ADMITTED = {
         + "true\ntrue\nfalse\n0\n"
         + "true\nfalse\ntrue\n0\n"
         + "true\nfalse\n0\n"),
+    # Integrasi58 audit legal pairs: a discard
+    # binding is not a keeping place; discarding
+    # after the carrier's last call, the
+    # first-store discard, and a second store
+    # kept intact stay exact both modes.
+    "i58-discard-legal-native": (
+        FIXTURES /
+        "revise_i58_discard_legal_native.cat",
+        "true\ntrue\ntrue\n0\n"
+        "true\ntrue\n0\n"
+        "true\n1\n0\n"
+        "true\ntrue\nfalse\n0\n"
+        "true\ntrue\n2\n1\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

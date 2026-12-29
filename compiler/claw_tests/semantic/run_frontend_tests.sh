@@ -5683,6 +5683,61 @@ run_check_fail "i57 helper two pop olds" \
 run_check_fail "i57 helper two pop bags" \
   "$FIXTURE_DIR/revise_bad_i57_helper_two_pop_bags.cat" \
   "error[CAT0202]"
+# Integrasi58 audit: a discard binding is not a
+# keeping place. Discarding a second store's
+# handed-back element from any intermediate
+# container (bind/push/carrier-assign/return
+# keeping contexts, Map/Array/triple/branch-wrap
+# forms) or discarding a plain aggregate/maker
+# holding the guarded sibling drops it before
+# the carrier's last call: exactly one CAT0202
+# each. The first-store discard and the discard
+# after the carrier's last call stay exact in
+# the legal fixture.
+run_check_pass "i58 discard legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i58_discard_legal_native.cat"
+run_check_fail "i58 nd discard outer" \
+  "$FIXTURE_DIR/revise_bad_i58_nd_discard_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 nd discard map outer" \
+  "$FIXTURE_DIR/revise_bad_i58_nd_discard_map_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 nd discard array outer" \
+  "$FIXTURE_DIR/revise_bad_i58_nd_discard_array_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 nd discard triple mid" \
+  "$FIXTURE_DIR/revise_bad_i58_nd_discard_triple_mid.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 nd discard push kept" \
+  "$FIXTURE_DIR/revise_bad_i58_nd_discard_push_kept.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 nd discard branch wrap" \
+  "$FIXTURE_DIR/revise_bad_i58_nd_discard_branch_wrap.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 carrier nested discard outer" \
+  "$FIXTURE_DIR/revise_bad_i58_carrier_nested_discard_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 return nested discard outer" \
+  "$FIXTURE_DIR/revise_bad_i58_return_nested_discard_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 plain discard bag" \
+  "$FIXTURE_DIR/revise_bad_i58_plain_discard_bag.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 plain discard maker" \
+  "$FIXTURE_DIR/revise_bad_i58_plain_discard_maker.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 generic drain outer" \
+  "$FIXTURE_DIR/revise_bad_i58_generic_drain_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 generic assign outer" \
+  "$FIXTURE_DIR/revise_bad_i58_generic_assign_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 generic overwrite outer" \
+  "$FIXTURE_DIR/revise_bad_i58_generic_overwrite_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i58 share generic overwrite outer" \
+  "$FIXTURE_DIR/revise_bad_i58_share_generic_overwrite_workspace" \
+  "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

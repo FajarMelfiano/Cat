@@ -1,0 +1,22 @@
+// Integrasi58 audit: exactly one CAT0202.
+// A discard binding drops its aggregate at
+// the end of the statement, not at scope exit:
+// the guarded maker inside it drops before the
+// carrier's last call.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
+    val _ = Bag { fs: vec[m] }
+    println(f())
+    return 0
+}
