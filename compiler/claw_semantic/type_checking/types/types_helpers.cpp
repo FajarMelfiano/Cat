@@ -108,13 +108,6 @@ bool isSupportedTupleField(const ResolvedType& type) {
     return false;
 }
 
-bool containsOwnedTupleValue(const ResolvedType& type) {
-    if (type.name == "Tuple" && type.isOwned()) {
-        return true;
-    }
-    return std::any_of(type.params.begin(), type.params.end(), containsOwnedTupleValue);
-}
-
 std::string canonicalTypeKey(const ResolvedType& type) {
     std::ostringstream out;
     if (!type.viewKind.empty()) {

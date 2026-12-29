@@ -1,0 +1,12 @@
+// Integrasi53 residual: exactly one CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+fn main() -> Int32 {
+    var i: Int32 = 0
+    loop i < 3 {
+        if i == 0 { println(claim_len()) skip }
+        i = i + 1
+    }
+    return 0
+}

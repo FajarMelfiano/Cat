@@ -470,11 +470,10 @@ void SemanticAnalyzer::analyzeChoiceDecl(ChoiceDecl* choice) {
         ChoiceVariantInfo variantInfo;
         for (const auto& payload : variant.payloads) {
             ResolvedType payloadType = resolveTypeNode(payload.type.get(), localTypeParams);
-            if (containsOwnedTupleValue(payloadType)) {
-                reportError(
-                    payload.span,
-                    "Choice payloads cannot contain tuples with owned fields yet; cleanup of owned tuple fields inside a choice is not implemented. Hint: give the variant the tuple fields as separate payload values, or keep the tuple as a direct value.", "CAT0113");
-            }
+            // An owned-field tuple choice payload is
+            // exact: the choice drop glue drops the
+            // payload tuple whole, owned fields once
+            // (integrasi53 residual).
             if (!validateScopedViewType(payloadType, payload.type.get(), "choice payloads")) {
                 variantInfo.payloadTypes.push_back(std::move(payloadType));
                 continue;

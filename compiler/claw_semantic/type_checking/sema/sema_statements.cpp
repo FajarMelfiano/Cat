@@ -1691,7 +1691,29 @@ void SemanticAnalyzer::analyzeStmt(Stmt* stmt) {
             // Queue items are always `ref T` (ratified design decision, 2026-12-24),
             // plain elements included, so the scan never copies
             // an element out of its storage.
-            if ((itemType.isOwned() &&
+            // A plain (non-capturing) closure literal
+            // carries Plain category, and an aggregate
+            // of only plain closures (`vec[(|| 7, 1)]`,
+            // `vec[|| 7]`) inherits it, but the element
+            // type still has drop glue: binding it by
+            // value would copy the fat pointer and
+            // drop the environment twice. The backend
+            // admission owned-drop test already reads
+            // the type, not the category, so the scan
+            // binding mirrors it for Fn/Anchor-deep
+            // elements (integrasi53 residual).
+            const std::function<bool(const ResolvedType&)>
+                dropDeep = [&](const ResolvedType& type) {
+                    if (type.name == "Fn" ||
+                        type.name == "Anchor") {
+                        return true;
+                    }
+                    return std::any_of(
+                        type.params.begin(),
+                        type.params.end(), dropDeep);
+                };
+            if (((itemType.isOwned() ||
+                  dropDeep(itemType)) &&
                  (iterableType.name == "Array" || iterableType.name == "Vec" ||
                   iterableType.name == "Span")) ||
                 supportedSetScan || supportedQueueScan) {

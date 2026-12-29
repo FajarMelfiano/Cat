@@ -386,25 +386,19 @@ ResolvedType TypeCatalog::resolveType(
     } else if (!isViewShape) {
         for (size_t i = 0; i < node->params.size(); ++i) {
             ResolvedType paramType = resolveType(node->params[i].get(), localTypeParams, diagnostics, target);
-            // A direct `Anchor[(fn() -> R, ...)]` payload is
-            // exact, exactly as the inferred
-            // `Anchor.new((closure, ...))` form already was:
-            // the Anchor cell owns the tuple whole and drops
-            // it once, like an Array/Pool element. Only the
-            // direct payload is exempt; a tuple embedded
-            // deeper (`Anchor[Vec[(fn() -> R, ...)]]`) keeps
-            // the staged rejection below.
-            const bool anchorTuplePayload =
-                type.name == "Anchor" &&
-                paramType.name == "Tuple" &&
-                paramType.isOwned();
-            if (!anchorTuplePayload &&
-                containsOwnedTupleValue(paramType) && diagnostics) {
-                pushDiagnosticOnce(Diagnostic{
-                    "semantic",
-                    "Tuples with owned fields are supported only as direct tuple values; embedding them in another type is not supported yet. Hint: keep the tuple as a direct value, parameter, or return, or store its fields separately in a shape or container.",
-                    node->params[i] ? node->params[i]->span : node->span, {}, DiagnosticSeverity::Error, {}, {}, "CAT0113"});
-            }
+            // An owned-field tuple embedded in another
+            // type (`Vec[(fn() -> R, ...)]`,
+            // `Maybe[(Anchor[T], ...)]`, a generic
+            // argument) is exact, exactly as the
+            // inferred form (`vec[(closure, 1)]`) and
+            // the Array/Pool element already were: the
+            // container owns the tuple whole and its
+            // element drop glue drops the owned fields
+            // once, in reverse element order. The
+            // spelled form was the staged CAT0113
+            // rejection while the inferred form ran
+            // native; that inconsistency is closed
+            // (integrasi53 residual).
             type.params.push_back(std::move(paramType));
         }
     }

@@ -1926,6 +1926,20 @@ ADMITTED = {
         FIXTURES / "revise_i53_guard_legal_native.cat",
         "0\n9\n9\n0\n0\n0\n9\n9\n0\n"
         "0\n9\n9\n0\n0\n0\n0\n"),
+    # Integrasi53 residual legal pairs: counter
+    # once-guards, spelled owned-field tuples in
+    # containers/shape/choice/generic, and
+    # bound-result stores kept by a push argument,
+    # field assign, or aggregate binding; exact both
+    # modes.
+    "i53-residual-legal-native": (
+        FIXTURES / "revise_i53_residual_legal_native.cat",
+        "0\n0\n0\n0\n0\n0\n0\n"
+        "7\n8\n8\n7\n9\n10\n11\n12\n13\n14\n"
+        "15\n16\n17\n"
+        "true\ntrue\nfalse\n0\n"
+        "true\ntrue\nfalse\n0\n"
+        "true\ntrue\nfalse\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

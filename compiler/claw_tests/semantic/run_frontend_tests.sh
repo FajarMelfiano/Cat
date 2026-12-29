@@ -398,8 +398,6 @@ run_check_fail "owned tuple alias cannot reuse moved source" "$FIXTURE_DIR/revis
 run_check_fail "owned tuple field cannot be moved through projection" "$FIXTURE_DIR/revise_bad_tuple_owned_projection_move.cat" "Cannot move an owned tuple field through numeric projection"
 run_check_fail "owned tuple field cannot be replaced directly" "$FIXTURE_DIR/revise_bad_tuple_owned_field_replace.cat" "Replacing an owned tuple field directly is unsupported"
 run_check_fail "nested owned tuple projection cannot be partially destructured" "$FIXTURE_DIR/revise_bad_tuple_owned_nested_projection.cat" "Cannot destructure an owned tuple projection"
-run_check_fail "owned-field tuple cannot be embedded in a shape" "$FIXTURE_DIR/revise_bad_tuple_owned_shape_field.cat" "Shape fields cannot contain tuples with owned fields"
-run_check_fail "owned-field tuple cannot be embedded in a generic container" "$FIXTURE_DIR/revise_bad_tuple_owned_container.cat" "Tuples with owned fields are supported only as direct tuple values"
 run_check_pass "recursive tuple patterns in pick statements and expressions" "$SCRIPT_DIR/../codegen/native/fixtures/revise_tuple_pick.cat"
 run_check_fail "tuple pattern requires tuple selector in statement pick" "$FIXTURE_DIR/revise_bad_tuple_pick_pattern.cat" "Tuple pick pattern at value requires a tuple value"
 run_check_fail "tuple pattern requires tuple selector in pick expression" "$FIXTURE_DIR/revise_bad_tuple_pick_expression_pattern.cat" "Tuple pick pattern at value requires a tuple value"
@@ -5391,6 +5389,50 @@ run_check_fail "static claim guard inverted reset" \
   "error[CAT0202]"
 run_check_fail "static claim guard stop and" \
   "$FIXTURE_DIR/revise_bad_static_claim_guard_stop_and.cat" \
+  "error[CAT0202]"
+# Integrasi53 residual: counter once-guards and a
+# one-iteration counter loop claim exactly once; a
+# reset, skip-before-step, nested-loop, or
+# two-value counter stays CAT0202; an owned-field
+# tuple spelled in a container/shape/choice is
+# exact (the legal native fixture) and mutating the
+# scanned tuple container stays CAT0202; a
+# bound-result store kept by a push argument, field
+# assign, or aggregate binding is exact, while
+# consuming the handed-back element through a call
+# argument, popping it, or assigning over it before
+# the carrier's last call stays CAT0202.
+run_check_pass "i53 residual legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i53_residual_legal_native.cat"
+run_check_fail "static claim counter reset" \
+  "$FIXTURE_DIR/revise_bad_static_claim_counter_reset.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim counter skip" \
+  "$FIXTURE_DIR/revise_bad_static_claim_counter_skip.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim counter nested loop" \
+  "$FIXTURE_DIR/revise_bad_static_claim_counter_nested_loop.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim counter two values" \
+  "$FIXTURE_DIR/revise_bad_static_claim_counter_two_values.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim loop counter skip" \
+  "$FIXTURE_DIR/revise_bad_static_claim_loop_counter_skip.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim loop counter two" \
+  "$FIXTURE_DIR/revise_bad_static_claim_loop_counter_two.cat" \
+  "error[CAT0202]"
+run_check_fail "i53 unbound replace arg" \
+  "$FIXTURE_DIR/revise_bad_i53_unbound_replace_arg.cat" \
+  "error[CAT0202]"
+run_check_fail "i53 push replace pop old" \
+  "$FIXTURE_DIR/revise_bad_i53_push_replace_pop_old.cat" \
+  "error[CAT0202]"
+run_check_fail "i53 field assign replace over" \
+  "$FIXTURE_DIR/revise_bad_i53_field_assign_replace_over.cat" \
+  "error[CAT0202]"
+run_check_fail "i53 tuple scan mutate" \
+  "$FIXTURE_DIR/revise_bad_i53_tuple_scan_mutate.cat" \
   "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
