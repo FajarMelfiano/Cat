@@ -4,6 +4,7 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-29-docs-english-i53.md`](./2026-12-29-docs-english-i53.md) — Docs in English (i53 lane): PRD and its generated summary translated — 2026-12-29
 - [`2026-12-29-integrasi52-residual.md`](./2026-12-29-integrasi52-residual.md) — Integrasi52 residual: extractor claim composition, once-guards, and one-element scan proof places — 2026-12-29
 - [`2026-12-29-integrasi52-audit.md`](./2026-12-29-integrasi52-audit.md) — Integrasi52 audit: aggregate-literal sibling stores exact, bounded-span void fallthrough fixed — 2026-12-29
 - [`2026-12-29-docs-english-i52.md`](./2026-12-29-docs-english-i52.md) — Docs in English (i52 lane): canonical syntax appendix translated — 2026-12-29

@@ -5,8 +5,8 @@ decisions (2026-12-19), the Arena/`Pool[T, N]` revision including point 14
 `static` + `take()` (2026-12-21), and the `Set`/`Map`/`Queue` decision
 (2026-12-24, point 15 below), as decided in
 [`docs/design/prd/PRD.md`](../../docs/design/prd/PRD.md)
-[section 21](../../docs/design/prd/PRD.md#21-arena-final-arenat-dan-idt) and
-[section 22](../../docs/design/prd/PRD.md#22-keputusan-final-19-desember-2026-13-keputusan-dan-revisi-arena).
+[section 21](../../docs/design/prd/PRD.md#21-final-arena-arenat-and-idt) and
+[section 22](../../docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision).
 The rules below are written in actual Cat syntax (`val`/`var`,
 `ref`/`ref mut`, `pick`, `Maybe[T]`/`Result[T, E]`); other-language-style
 examples in the source decision documents are illustrations and not normative.

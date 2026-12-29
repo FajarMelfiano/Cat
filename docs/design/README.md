@@ -8,7 +8,7 @@ This folder is the home of the main C@ language documents: `prd/` for the PRD an
 
 1. [`PRD.md`](./prd/PRD.md) — the language design decision package; the reference for syntax, semantics, and design principles.
 2. [`PRD-CHANGES-v0.1-to-v1.0.md`](./prd/PRD-CHANGES-v0.1-to-v1.0.md) — the PRD change list, compiler versions, v0.1–v1.0 milestones, and acceptance evidence.
-3. [`ROADMAP-v1-plus.md`](./roadmap/ROADMAP-v1-plus.md) — the direction after v1, including deliberately deferred features and the gates before working on them; its self-hosting placement (v1.1/v1.2) is superseded by the ratified design decision of 2026-12-23 — self-hosting starts at 0.5 and is fully self-hosted toward 1.0, referenced in [`PRD.md`](./prd/PRD.md#keputusan-self-hosting-23-des-2026-mulai-05-penuh-menuju-10).
+3. [`ROADMAP-v1-plus.md`](./roadmap/ROADMAP-v1-plus.md) — the direction after v1, including deliberately deferred features and the gates before working on them; its self-hosting placement (v1.1/v1.2) is superseded by the ratified design decision of 2026-12-23 — self-hosting starts at 0.5 and is fully self-hosted toward 1.0, referenced in [`PRD.md`](./prd/PRD.md#self-hosting-decision-23-dec-2026-starting-at-05-fully-toward-10).
 
 **Ratification:** on 2026-10-11, the author explicitly ratified every decision in the PRD table, including entries originally marked 🟦. That mark is only a status trace from when the document was drafted, not an open issue. Ratification does not change the version boundaries and staging in the roadmap.
 

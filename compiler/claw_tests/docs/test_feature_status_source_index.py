@@ -63,7 +63,7 @@ class TestFeatureStatusSourceIndex(unittest.TestCase):
 
     def test_manifest_anchor_remapping_is_detected_independently(self):
         value, _ = self.index()
-        value["atoms"][0]["source_anchor"] = "docs/design/prd/PRD.md#2-literal-koleksi-dan-panjang-array"
+        value["atoms"][0]["source_anchor"] = "docs/design/prd/PRD.md#2-collection-literals-and-array-length"
         self.write_index(value)
         errors = validate_source_index(self.temp, self.rows, self.manifest)
         self.assertTrue(any("source_anchor does not match manifest" in error for error in errors))

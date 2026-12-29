@@ -19,7 +19,7 @@ class TestGlobalEvidence(unittest.TestCase):
         self.assertEqual(len(canonical), 1, 'one canonical executable example required')
         self.assertEqual(len(unit), 1, 'Unit needs its own executable example')
         self.assertNotEqual(canonical[0][0], unit[0][0])
-        self.assertIn('**Varian sah — Unit:**', path.read_text(encoding='utf-8'))
+        self.assertIn('**Valid variant — Unit:**', path.read_text(encoding='utf-8'))
 
     def test_g7_is_three_documentation_obligations(self):
         import json

@@ -162,7 +162,7 @@ docs/        Guides, CLI reference, compiler status, architecture,
 spec/        Language specification (spec/SPEC.md) and spec details
 ```
 
-Future folders are staged honestly; the standard library will be written in Cat itself as the 0.4 prerequisite for self-hosting, which starts at 0.5 (lexer/parser in Cat, then sema/ownership/backend) and is fully self-hosted toward 1.0 (ratified design decision, 2026-12-23; [PRD decision](docs/design/prd/PRD.md#keputusan-self-hosting-23-des-2026-mulai-05-penuh-menuju-10)). LLVM/LLD remain foreign libraries, and the C++ Claw stays the bootstrap until stage2 is proven.
+Future folders are staged honestly; the standard library will be written in Cat itself as the 0.4 prerequisite for self-hosting, which starts at 0.5 (lexer/parser in Cat, then sema/ownership/backend) and is fully self-hosted toward 1.0 (ratified design decision, 2026-12-23; [PRD decision](docs/design/prd/PRD.md#self-hosting-decision-23-dec-2026-starting-at-05-fully-toward-10)). LLVM/LLD remain foreign libraries, and the C++ Claw stays the bootstrap until stage2 is proven.
 
 ## Documentation
 
