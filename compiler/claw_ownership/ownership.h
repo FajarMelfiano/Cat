@@ -392,15 +392,21 @@ private:
     // integrasi56 audit), or nested in another
     // keeping bound-result store's value argument
     // (`bags.replace(1, bags.replace(0, ...))` bound
-    // to a keeping place, integrasi56 audit). The
-    // guard retargets to the container and to the
-    // keeping place, so consuming either before the
-    // carrier's last use conflicts. A pick
-    // scrutinee, return, consuming argument, or
-    // dropped temporary keeps the ordinary move
-    // conflict: the handed-back element would drop
-    // before the carrier's last use there
-    // (integrasi53 residual).
+    // to a keeping place, integrasi56 audit), or a
+    // return value (`return bags.replace(0, Bag {
+    // fs: vec[m] })`, integrasi57 residual): the
+    // handed-back element leaves with the caller and
+    // the carrier's last use in this frame precedes
+    // the return, so the guard retargets to the
+    // container alone and no keeping binding in this
+    // frame takes the clone. The guard retargets to
+    // the container and to the keeping place, so
+    // consuming either before the carrier's last use
+    // conflicts. A pick scrutinee, consuming
+    // argument, or dropped temporary keeps the
+    // ordinary move conflict: the handed-back
+    // element would drop before the carrier's last
+    // use there (integrasi53 residual).
     std::unordered_map<const Expr*, std::string>
         boundStoreTargets;
     void collectBoundStoreCalls(
@@ -411,6 +417,26 @@ private:
     void unregisterBoundStoreTargets(
         const std::vector<const Expr*>& calls,
         const std::string& targetName);
+    // Bound-result stores in the return value being
+    // checked (integrasi57 residual): registered
+    // against a sentinel target no binding can name,
+    // so the store retargets its guard to the
+    // container and the pending keeping-place clone
+    // is discarded with the return -- the handed-back
+    // element is the caller's, and a carrier that
+    // also travels in the returned value still
+    // escapes through checkReturnClosureEscape,
+    // which skips exactly these calls' receivers
+    // (the container stays in this frame; only the
+    // handed-back element and the stored argument
+    // move). Active only while that return value is
+    // checked and escape-checked.
+    std::unordered_set<const Expr*>
+        returnBoundStoreCalls;
+    std::vector<const Expr*> registerReturnBoundStores(
+        Expr* value);
+    void unregisterReturnBoundStores(
+        const std::vector<const Expr*>& calls);
     // >0 while acquiring the deferred receiver borrow of
     // a growth store (`push`/`alloc`): that borrow is
     // exempt from stored-element guards on the receiver
@@ -1274,6 +1300,62 @@ private:
                                   size_t targetDepth,
                                   const std::string& targetName,
                                   bool targetEscapesFrame = false);
+    // Carrier assign in a branch whose maker is kept
+    // by an outer container later in the same branch
+    // (`carrier = m()` then `olds.push(Bag { fs:
+    // vec[m] })`, integrasi57 residual): at the
+    // assign the captured owner still sits deeper
+    // than the carrier, so the scope check above
+    // reported an escape before the keeping store
+    // could retarget the guard to the outer
+    // container -- the no-branch form was exact.
+    // While this flag is set (only around the plain
+    // ident-assign scope check), a depth-only escape
+    // is recorded instead of reported and resolved
+    // when the owner's frame exits: exact when the
+    // guard then roots at a binding no deeper than
+    // the carrier (the outer keeping place), when
+    // the carrier is killed before any later use, or
+    // when it is never used after the block; a
+    // carrier still used after the block with the
+    // guard rooted in the exiting frame reports
+    // exactly once, at the assign. A frame escape
+    // (parameter place, return) is never deferred:
+    // those sites report as before, and their report
+    // suppresses the deferred one for the same owner.
+    bool deferCarrierScopeEscape = false;
+    struct DeferredCarrierScopeEscape {
+        const AstNode* node = nullptr;
+        std::string carrierKey;
+        std::string targetName;
+        size_t targetDepth = 0;
+        std::string ownerName;
+        std::string ownerIdentity;
+        size_t ownerDepth = 0;
+        size_t borrowId = 0;
+        size_t loopDepth = 0;
+        bool moveCarrierCapture = false;
+    };
+    std::vector<DeferredCarrierScopeEscape>
+        deferredCarrierScopeEscapes;
+    // Owner identities an escape report already named
+    // in this body, and (carrier, owner name) pairs a
+    // deferred report already named: one dangerous
+    // carrier escape is one CAT0202, however many
+    // branches or sites prove it.
+    std::unordered_set<std::string>
+        reportedEscapeOwnerIdentities;
+    std::unordered_set<std::string>
+        reportedDeferredEscapeKeys;
+    // Carriers a deferred report already named: the
+    // exitScope stored-element guard for the same
+    // carrier (the inner container dropping before
+    // the carrier's later call) is the same danger
+    // proved a second way, not a second error.
+    std::unordered_set<std::string>
+        reportedDeferredCarrierKeys;
+    void resolveDeferredCarrierScopeEscapes(
+        size_t frameDepth, const BlockStmt* block);
     // Returning a value that holds a borrow-capture closure
     // (directly, in a container, or through a call that hands
     // it back, generic identity included) escapes every

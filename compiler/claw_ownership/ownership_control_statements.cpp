@@ -17,14 +17,25 @@ if (auto* returnStmt = dynamic_cast<ReturnStmt*>(stmt)) {
         const size_t closureFrameDepth =
             pendingClosureCaptureFrames.size();
         markSelfGuardedTransfer(returnStmt->value.get());
+        // A bound-result store in the return value
+        // keeps its handed-back element with the
+        // caller (integrasi57 residual): register it
+        // exactly as a keeping bind does, against the
+        // return sentinel, for the check and the
+        // escape check.
+        const auto returnBoundCalls =
+            registerReturnBoundStores(
+                returnStmt->value.get());
         ++fnExtractionTransferDepth;
         checkExpr(returnStmt->value.get(), typeOfExpr(returnStmt->value.get()).isOwned());
         --fnExtractionTransferDepth;
         if (!pathReachable) {
+            unregisterReturnBoundStores(returnBoundCalls);
             return;
         }
         checkReturnClosureEscape(
             returnStmt, returnStmt->value.get(), closureFrameDepth);
+        unregisterReturnBoundStores(returnBoundCalls);
     }
     for (const auto& drop : collectUnwindDrops(std::nullopt)) {
         recordDropBeforeStmt(returnStmt, drop.name, drop.type, drop.bindingKey, drop.conditional);

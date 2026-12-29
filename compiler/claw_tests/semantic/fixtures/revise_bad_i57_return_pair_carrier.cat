@@ -1,0 +1,32 @@
+// Integrasi57 residual: exactly one CAT0202. The
+// carrier travels in the returned pair while its
+// maker stays in the container that drops at the
+// return, so the return bound-result store does
+// not launder the carrier escape.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+shape Pair {
+    carrier: fn() -> Bool
+    old: Bag
+}
+
+fn run() -> Pair {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    return Pair {
+        carrier: f,
+        old: bags.replace(0, Bag { fs: vec[m] })
+    }
+}
+fn main() -> Int32 {
+    val p = run()
+    println(p.carrier())
+    println(p.old.fs[0]()())
+    return 0
+}

@@ -22,8 +22,16 @@ void OwnershipChecker::exitScope() {
         return;
     }
 
-    auto frame = std::move(scopeStack.back());
     const size_t frameDepth = scopeStack.size() - 1;
+    // Carrier-assign escapes deferred to this frame
+    // (integrasi57 residual) judge now, while the
+    // frame's bindings and guard tokens are still
+    // tracked: a keeping store in the branch has
+    // retargeted the guard to its outer container by
+    // here, or it has not.
+    resolveDeferredCarrierScopeEscapes(
+        frameDepth, scopeStack.back().block);
+    auto frame = std::move(scopeStack.back());
     scopeStack.pop_back();
 
     // Preserve still-pending capture tokens rooted at bindings
@@ -140,7 +148,9 @@ void OwnershipChecker::exitScope() {
                         }
                     }
                 }
-                if (usedAfter) {
+                if (usedAfter &&
+                    !reportedDeferredCarrierKeys.count(
+                        active.carrierBindingKey)) {
                     reportError(
                         frame.block,
                         "Cannot drop `" + binding.name +

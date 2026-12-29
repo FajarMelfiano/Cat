@@ -5588,6 +5588,101 @@ run_check_fail "i56 nested unbound" \
 run_check_fail "i56 nested assign elem" \
   "$FIXTURE_DIR/revise_bad_i56_nested_assign_elem.cat" \
   "error[CAT0202]"
+# Integrasi57 residual: a bound-result store in a
+# return value (direct, branch, pick arm, nested
+# aggregate, Vec/Some wrap, early return, second
+# store, implicit tail) and a
+# carrier assigned in a branch whose maker a
+# keeping store in the same branch lands in an
+# outer container (push, bound store, pick arm,
+# one branch, nested branch, outer-var wrap,
+# helper stash, loop, rebind inside) are exact;
+# a carrier travelling in the returned value, a
+# consuming return branch, popping the keeping
+# container, an inner-scope or dropped maker, or
+# returning the carrier stays exactly one CAT0202.
+run_check_pass "i57 return carrier assign legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i57_return_carrier_assign_native.cat"
+run_check_fail "i57 return pair carrier" \
+  "$FIXTURE_DIR/revise_bad_i57_return_pair_carrier.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 return branch consume" \
+  "$FIXTURE_DIR/revise_bad_i57_return_branch_consume.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 return pop container" \
+  "$FIXTURE_DIR/revise_bad_i57_return_pop_container.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 carrier inner container" \
+  "$FIXTURE_DIR/revise_bad_i57_carrier_inner_container.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 carrier maker dropped" \
+  "$FIXTURE_DIR/revise_bad_i57_carrier_maker_dropped.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 carrier pop outer" \
+  "$FIXTURE_DIR/revise_bad_i57_carrier_pop_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 carrier returned" \
+  "$FIXTURE_DIR/revise_bad_i57_carrier_returned.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 carrier assign over outer" \
+  "$FIXTURE_DIR/revise_bad_i57_carrier_assign_over_outer.cat" \
+  "error[CAT0202]"
+# Integrasi57 audit: a bound-result store nested
+# in another keeping bound-result store whose
+# container differs from the inner container
+# guards every intermediate container on the
+# nesting chain, and a proven helper that stores
+# two arguments is exact; popping, assigning
+# over, removing from, or dropping any keeping
+# place or intermediate container before the
+# carrier's last call stays CAT0202.
+run_check_pass "i57 nested diff helper two legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i57_nested_diff_helper_two_native.cat"
+run_check_fail "i57 nd pop outer" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_pop_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd assign outer" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_assign_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd assign outer elem" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_assign_outer_elem.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd push pop outer" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_push_pop_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd helper pop outer" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_helper_pop_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd branch pop outer" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_branch_pop_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd triple pop mid" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_triple_pop_mid.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd triple pop outer" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_triple_pop_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd map remove" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_map_remove.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd array assign elem" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_array_assign_elem.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd try push pop" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_try_push_pop.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd drop outer" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_drop_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 nd inner scope outer" \
+  "$FIXTURE_DIR/revise_bad_i57_nd_inner_scope_outer.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 helper two pop olds" \
+  "$FIXTURE_DIR/revise_bad_i57_helper_two_pop_olds.cat" \
+  "error[CAT0202]"
+run_check_fail "i57 helper two pop bags" \
+  "$FIXTURE_DIR/revise_bad_i57_helper_two_pop_bags.cat" \
+  "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

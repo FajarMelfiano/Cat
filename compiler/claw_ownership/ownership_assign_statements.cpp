@@ -368,10 +368,24 @@ bool OwnershipChecker::checkIdentAssignStmt(AssignStmt* assign) {
                         // wrapper does not launder the escape.
                         if (const auto targetPosition =
                                 findBindingPosition(state.bindingIdentity)) {
+                            // A keeping store later in
+                            // this branch may retarget
+                            // the guard to an outer
+                            // container (`carrier = m()`
+                            // then `olds.push(Bag { fs:
+                            // vec[m] })`): defer the
+                            // depth-only escape to the
+                            // owner frame's exit
+                            // (integrasi57 residual).
+                            const bool savedDefer =
+                                deferCarrierScopeEscape;
+                            deferCarrierScopeEscape = true;
                             checkClosureCarrierScope(
                                 assign, state.backendBindingKey,
                                 targetPosition->first, ident->name,
                                 state.isParameter);
+                            deferCarrierScopeEscape =
+                                savedDefer;
                         }
                     }
                     if (assign->value &&

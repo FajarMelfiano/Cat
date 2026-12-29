@@ -280,6 +280,39 @@ void OwnershipChecker::checkClosureCarrierScope(
             !reportedOwners.insert(effectiveName).second) {
             return;
         }
+        if (deferCarrierScopeEscape && !frameEscape &&
+            (findBindingPosition(
+                 active.rootBindingIdentity)
+                 .has_value() ||
+             findBindingPosition(
+                 active.captureSourceBindingIdentity)
+                 .has_value())) {
+            // A keeping store later in this branch may
+            // still retarget the guard to an outer
+            // container (`carrier = m()` then
+            // `olds.push(Bag { fs: vec[m] })`); record
+            // the depth-only escape and let the owner
+            // frame's exit judge it (integrasi57
+            // residual). See the member comment.
+            for (const auto& pending :
+                 deferredCarrierScopeEscapes) {
+                if (pending.carrierKey == carrierKey &&
+                    pending.ownerIdentity ==
+                        active.rootBindingIdentity &&
+                    pending.node == node) {
+                    return;
+                }
+            }
+            deferredCarrierScopeEscapes.push_back(
+                {node, carrierKey, targetName,
+                 targetDepth, effectiveName,
+                 active.rootBindingIdentity,
+                 effectiveDepth, active.borrowId,
+                 loopDepth, active.moveCarrierCapture});
+            return;
+        }
+        reportedEscapeOwnerIdentities.insert(
+            active.rootBindingIdentity);
         if (active.moveCarrierCapture) {
             reportError(
                 node,
@@ -326,6 +359,248 @@ void OwnershipChecker::checkClosureCarrierScope(
     }
 }
 
+// Resolve the carrier-assign escapes deferred at
+// `frameDepth` (see deferCarrierScopeEscape): the
+// owner's frame is exiting, so a keeping store in
+// the branch has had its chance to retarget the
+// guard to an outer container. Exact when every
+// surviving guard token for the carrier roots at a
+// binding no deeper than the carrier itself (the
+// outer keeping place, a parameter, or a static),
+// when the guard is gone (the carrier was rebound
+// or released inside the branch), or when the
+// carrier is never used after this block before a
+// kill. A guard rooted in an intermediate frame
+// re-defers to that frame's exit. Anything else is
+// the escape the assign site would have reported,
+// reported once per (carrier, owner name) however
+// many branches prove it, and suppressed when an
+// escape site already named this owner.
+void OwnershipChecker::resolveDeferredCarrierScopeEscapes(
+    size_t frameDepth, const BlockStmt* block) {
+    if (deferredCarrierScopeEscapes.empty()) {
+        return;
+    }
+    std::vector<DeferredCarrierScopeEscape> remaining;
+    for (auto pending : deferredCarrierScopeEscapes) {
+        if (pending.ownerDepth != frameDepth) {
+            remaining.push_back(std::move(pending));
+            continue;
+        }
+        // Surviving guard tokens for this carrier: the
+        // recorded token, or a retargeted clone naming
+        // it as an ancestor (the keeping store's guard
+        // on the outer container, the plain-maker
+        // wrap's guard on the outer binding).
+        std::vector<BorrowToken> surviving;
+        for (const auto& [name, state] : varStates) {
+            (void)name;
+            for (const BorrowToken& active :
+                 state.activeBorrows) {
+                if (active.carrierBindingKey !=
+                    pending.carrierKey) {
+                    continue;
+                }
+                if (active.borrowId == pending.borrowId ||
+                    std::find(
+                        active.reborrowAncestorIds.begin(),
+                        active.reborrowAncestorIds.end(),
+                        pending.borrowId) !=
+                        active.reborrowAncestorIds.end()) {
+                    surviving.push_back(active);
+                }
+            }
+        }
+        bool exact = surviving.empty();
+        std::optional<size_t> intermediateDepth;
+        if (!exact) {
+            exact = true;
+            for (const BorrowToken& token : surviving) {
+                if (tokenRootIsParameterOrStatic(token)) {
+                    continue;
+                }
+                const auto rootPosition =
+                    findBindingPosition(
+                        token.rootBindingIdentity);
+                if (!rootPosition.has_value()) {
+                    // A synthetic root (envguard /
+                    // aggregate) travels with its
+                    // carrier binding, not with a
+                    // dropping owner.
+                    continue;
+                }
+                if (rootPosition->first <=
+                    pending.targetDepth) {
+                    continue;
+                }
+                exact = false;
+                if (rootPosition->first < frameDepth &&
+                    (!intermediateDepth.has_value() ||
+                     rootPosition->first >
+                         *intermediateDepth)) {
+                    intermediateDepth =
+                        rootPosition->first;
+                }
+            }
+        }
+        if (exact) {
+            continue;
+        }
+        if (intermediateDepth.has_value() &&
+            [&] {
+                for (const BorrowToken& token :
+                     surviving) {
+                    const auto rootPosition =
+                        findBindingPosition(
+                            token.rootBindingIdentity);
+                    if (rootPosition.has_value() &&
+                        rootPosition->first >=
+                            frameDepth) {
+                        return false;
+                    }
+                }
+                return true;
+            }()) {
+            // Every surviving guard roots in a frame
+            // that outlives this one but not the
+            // carrier: judge again when that frame
+            // exits, where the used-after proof below
+            // decides.
+            pending.ownerDepth = *intermediateDepth;
+            remaining.push_back(std::move(pending));
+            continue;
+        }
+        if (reportedEscapeOwnerIdentities.count(
+                pending.ownerIdentity)) {
+            continue;
+        }
+        // The carrier is never read after this block
+        // before a kill of the exact binding: the
+        // dangling value is dropped or rebound
+        // uncalled, exactly the exitScope
+        // stored-element guard proof.
+        // Inside a loop the textual used-after proof
+        // cannot see the next iteration reading the
+        // carrier before any rebind, so a guard still
+        // rooted in the exiting frame reports there
+        // exactly as the assign site did; only the
+        // retargeted-to-outer-container form above is
+        // exact in a loop.
+        bool usedAfter = pending.loopDepth > 0;
+        std::optional<size_t> blockEnd;
+        if (block) {
+            if (const auto* context =
+                    carrierContexts.find(block)) {
+                blockEnd = context->endSequence;
+            }
+        }
+        if (blockEnd.has_value() &&
+            pending.loopDepth == 0) {
+            usedAfter = false;
+            const auto eventsIt =
+                carrierEventsByName.find(
+                    pending.targetName);
+            if (eventsIt != carrierEventsByName.end()) {
+                bool killed = false;
+                for (const auto& event :
+                     eventsIt->second) {
+                    if (event.sequence < *blockEnd ||
+                        event.bindingKey !=
+                            pending.carrierKey) {
+                        continue;
+                    }
+                    if (event.kind ==
+                        CarrierEventKind::Kill) {
+                        killed = true;
+                    } else if (!killed) {
+                        usedAfter = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!usedAfter) {
+            continue;
+        }
+        const std::string reportKey =
+            pending.carrierKey + "\x1f" +
+            pending.ownerName;
+        if (!reportedDeferredEscapeKeys.insert(reportKey)
+                 .second) {
+            continue;
+        }
+        reportedEscapeOwnerIdentities.insert(
+            pending.ownerIdentity);
+        reportedDeferredCarrierKeys.insert(
+            pending.carrierKey);
+        if (pending.moveCarrierCapture) {
+            reportError(
+                pending.node,
+                "This closure escapes its owner: it holds a view "
+                "of `" +
+                    pending.ownerName +
+                    "` (a `move` capture copies the view, not the "
+                    "owner), so `" +
+                    pending.targetName +
+                    "` may still be called after `" +
+                    pending.ownerName +
+                    "` is gone. Hint: keep the closure inside the "
+                    "block where `" +
+                    pending.ownerName +
+                    "` lives, or capture the owning value itself "
+                    "with `move` instead of a view of it.");
+        } else {
+            reportError(
+                pending.node,
+                "This borrow-capture closure escapes its owner: `" +
+                    pending.targetName +
+                    "` may still be called after `" +
+                    pending.ownerName +
+                    "` is gone. Hint: keep the closure inside the "
+                    "block where `" +
+                    pending.ownerName +
+                    "` lives, or capture the owning value with "
+                    "`move` instead of a view of it.");
+        }
+    }
+    deferredCarrierScopeEscapes = std::move(remaining);
+}
+
+std::vector<const Expr*>
+OwnershipChecker::registerReturnBoundStores(Expr* value) {
+    // The sentinel target names no binding, so
+    // applyBoundStoreTransfers never clones the
+    // guard onto a keeping place in this frame; the
+    // pending clone is discarded by
+    // unregisterReturnBoundStores once the return
+    // value is checked.
+    std::vector<const Expr*> calls =
+        registerBoundStoreTargets(value, "\x1freturn");
+    for (const Expr* call : calls) {
+        returnBoundStoreCalls.insert(call);
+    }
+    return calls;
+}
+
+void OwnershipChecker::unregisterReturnBoundStores(
+    const std::vector<const Expr*>& calls) {
+    unregisterBoundStoreTargets(calls, "\x1freturn");
+    for (const Expr* call : calls) {
+        returnBoundStoreCalls.erase(call);
+    }
+    pendingBoundStoreTransfers.erase(
+        std::remove_if(
+            pendingBoundStoreTransfers.begin(),
+            pendingBoundStoreTransfers.end(),
+            [&](const BoundStoreTransfer& transfer) {
+                return std::find(calls.begin(),
+                                 calls.end(),
+                                 transfer.call) !=
+                    calls.end();
+            }),
+        pendingBoundStoreTransfers.end());
+}
+
 void OwnershipChecker::checkReturnClosureEscape(
     const AstNode* node, const Expr* value, size_t frameDepth) {
     if (!value || !typeContainsFnDeep(typeOfExpr(value))) {
@@ -358,7 +633,23 @@ void OwnershipChecker::checkReturnClosureEscape(
                 return;
             }
             if (const auto* call = dynamic_cast<const CallExpr*>(current)) {
-                collect(call->callee.get());
+                // A bound-result store in the return
+                // value (`return bags.replace(0, Bag {
+                // fs: vec[m] })`, integrasi57
+                // residual): the receiver container
+                // stays in this frame and only the
+                // handed-back element travels, so the
+                // receiver mention is not a carrier
+                // the returned value holds -- its
+                // envguard/adopted tokens guard the
+                // container here, not the caller. The
+                // stored argument still collects: a
+                // carrier stored into the dying
+                // container beside a returned sibling
+                // keeps its escape.
+                if (!returnBoundStoreCalls.count(call)) {
+                    collect(call->callee.get());
+                }
                 for (const auto& arg : call->args) {
                     collect(arg.get());
                 }
@@ -465,6 +756,8 @@ void OwnershipChecker::checkReturnClosureEscape(
             if (tokenRootIsParameterOrStatic(active)) {
                 continue;
             }
+            reportedEscapeOwnerIdentities.insert(
+                active.rootBindingIdentity);
             if (active.moveCarrierCapture) {
                 reportError(
                     node,
@@ -506,6 +799,8 @@ void OwnershipChecker::checkReturnClosureEscape(
         if (tokenRootIsParameterOrStatic(orphan)) {
             continue;
         }
+        reportedEscapeOwnerIdentities.insert(
+            orphan.rootBindingIdentity);
         if (orphan.moveCarrierCapture) {
             reportError(
                 node,

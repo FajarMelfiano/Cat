@@ -2022,6 +2022,58 @@ ADMITTED = {
         + "true\ntrue\ntrue\nfalse\n0\n" * 2
         + "true\nfalse\ntrue\nfalse\ntrue\n0\n"
         + "true\ntrue\ntrue\nfalse\n0\n" * 2),
+    # Integrasi57 residual legal pairs: a
+    # bound-result store in a return value (direct,
+    # branch, pick arm, nested aggregate, Vec/Some
+    # wrap, early return, second store, implicit
+    # tail) and a carrier assigned in a branch whose
+    # maker a keeping store in the same branch lands
+    # in an outer container (push, bound store, pick
+    # arm, one branch, nested branch, outer-var
+    # wrap, helper stash, loop, rebind inside,
+    # captured text, place assign), both paths;
+    # exact both modes.
+    "i57-return-carrier-assign-native": (
+        FIXTURES /
+        "revise_i57_return_carrier_assign_native.cat",
+        "true\nfalse\n"
+        + "true\nfalse\ntrue\ntrue\n" * 2
+        + "true\nfalse\n" * 3
+        + "false\ntrue\ntrue\n"
+        + "true\nfalse\ntrue\n"
+        + "true\nfalse\n"
+        + "true\ntrue\n0\n" * 2
+        + "true\nfalse\ntrue\n0\n"
+        + "true\ntrue\nfalse\n0\n"
+        + "true\ntrue\n0\n" * 2
+        + "true\n0\nfalse\n0\n"
+        + "true\ntrue\n0\n" * 7
+        + "true\ntrue\ntrue\ntrue\n0\n"
+        + "true\ntrue\ntrue\n0\nfalse\n0\n"
+        + "true\nabcd\n0\n" * 2
+        + "true\ntrue\n0\n" * 2),
+    # Integrasi57 audit legal pairs: a bound-result
+    # store nested in another keeping bound-result
+    # store whose container differs from the inner
+    # container (bind/push/helper/branch/triple/Map
+    # insert/Array replace/Queue try_push) and a
+    # proven helper that stores two arguments
+    # (first/second/both bound stores, generic
+    # field target with a branch argument); exact
+    # both modes.
+    "i57-nested-diff-helper-two-native": (
+        FIXTURES /
+        "revise_i57_nested_diff_helper_two_native.cat",
+        "true\ntrue\ntrue\nfalse\n0\n"
+        + "true\ntrue\nfalse\n0\n" * 3
+        + "true\nfalse\nfalse\ntrue\n0\n"
+        + "true\ntrue\ntrue\ntrue\n0\n"
+        + "true\ntrue\nfalse\n0\n"
+        + "true\n1\ntrue\n0\n"
+        + "true\nfalse\ntrue\n0\n"
+        + "true\ntrue\nfalse\n0\n"
+        + "true\nfalse\ntrue\n0\n"
+        + "true\nfalse\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

@@ -4,6 +4,8 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-29-integrasi57-residual.md`](./2026-12-29-integrasi57-residual.md) — Integrasi57 residual: return bound-result stores and branch carrier assigns kept by an outer container — 2026-12-29
+- [`2026-12-29-integrasi57-audit.md`](./2026-12-29-integrasi57-audit.md) — Integrasi57 audit: nested bound-result stores guard every intermediate container, two-argument helper stores exact — 2026-12-29
 - [`2026-12-29-integrasi56-residual.md`](./2026-12-29-integrasi56-residual.md) — Integrasi56 residual: one-branch bound-result stores keeping the sibling in the result — 2026-12-29
 - [`2026-12-29-integrasi56-audit.md`](./2026-12-29-integrasi56-audit.md) — Integrasi56 audit: helper-arg and nested bound-result stores exact, alpha packaging source, perf controls — 2026-12-29
 - [`2026-12-29-integrasi55-residual.md`](./2026-12-29-integrasi55-residual.md) — Integrasi55 residual: owner reassign after a sibling store, loop bound-result stores — 2026-12-29

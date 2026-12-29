@@ -483,6 +483,18 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedPending = pendingClosureCaptureFrames;
     const auto savedEnded = endedCaptureSourceIds;
     const auto savedOrphaned = orphanedCaptureTokens;
+    const auto savedDeferredEscapes =
+        deferredCarrierScopeEscapes;
+    const auto savedReportedEscapeOwners =
+        reportedEscapeOwnerIdentities;
+    const auto savedReportedDeferredKeys =
+        reportedDeferredEscapeKeys;
+    const auto savedReportedDeferredCarriers =
+        reportedDeferredCarrierKeys;
+    const auto savedReturnBoundCalls =
+        returnBoundStoreCalls;
+    const bool savedDeferEscape =
+        deferCarrierScopeEscape;
     const auto savedByName = claimSummaryByName;
     const auto savedByKey = claimSummaryByKey;
     const auto savedUnknownKeys = claimSummaryUnknownKeys;
@@ -535,6 +547,15 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     pendingClosureCaptureFrames = savedPending;
     endedCaptureSourceIds = savedEnded;
     orphanedCaptureTokens = savedOrphaned;
+    deferredCarrierScopeEscapes = savedDeferredEscapes;
+    reportedEscapeOwnerIdentities =
+        savedReportedEscapeOwners;
+    reportedDeferredEscapeKeys =
+        savedReportedDeferredKeys;
+    reportedDeferredCarrierKeys =
+        savedReportedDeferredCarriers;
+    returnBoundStoreCalls = savedReturnBoundCalls;
+    deferCarrierScopeEscape = savedDeferEscape;
     claimSummaryByName = savedByName;
     claimSummaryByKey = savedByKey;
     claimSummaryUnknownKeys = savedUnknownKeys;

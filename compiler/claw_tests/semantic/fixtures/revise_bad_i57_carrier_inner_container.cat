@@ -1,0 +1,28 @@
+// Integrasi57 residual: exactly one CAT0202. The
+// maker is kept only by a container inside the
+// branch, which drops before the carrier's call
+// after the branch.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn run(c: Bool) -> Int32 {
+    var carrier = move || false
+    if c {
+        var olds: Vec[Bag] = vec[]
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        carrier = m()
+        olds.push(Bag { fs: vec[m] })
+        println(olds[0].fs[0]()())
+    }
+    println(carrier())
+    return 0
+}
+fn main() -> Int32 {
+    println(run(true))
+    return 0
+}
