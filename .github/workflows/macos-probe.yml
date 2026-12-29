@@ -1,0 +1,56 @@
+name: macOS probe (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-probe:
+    name: macOS probe (manual, evidence only)
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Record exact source commit and platform
+        run: |
+          git rev-parse HEAD
+          sw_vers
+          uname -a
+          xcodebuild -version || true
+          clang++ --version
+          cmake --version
+          ninja --version || true
+          brew list --versions llvm || true
+
+      - name: Install toolchain
+        run: brew install llvm@21 ninja cmake zstd || brew install llvm ninja cmake zstd
+
+      - name: Record LLVM version
+        run: |
+          ls "$(brew --prefix)/opt" | grep -i llvm || true
+          "$(brew --prefix llvm@21)/bin/llvm-config" --version || "$(brew --prefix llvm)/bin/llvm-config" --version
+
+      - name: Configure product build (probe)
+        run: |
+          LLVM_PREFIX="$(brew --prefix llvm@21 2>/dev/null || brew --prefix llvm)"
+          cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCLAW_LLVM_CONFIG="$LLVM_PREFIX/bin/llvm-config"
+
+      - name: Build claw (probe)
+        run: cmake --build build-macos --target claw --parallel 4
+
+      - name: Smoke check build run hello and collections
+        run: |
+          ./build-macos/claw --version
+          mkdir -p /tmp/macos-probe
+          printf 'fn main() {\n  println("Hello, Cat!")\n  println(42)\n}\n' > /tmp/macos-probe/hello.cat
+          ./build-macos/claw check /tmp/macos-probe/hello.cat
+          ./build-macos/claw build /tmp/macos-probe/hello.cat
+          file /tmp/macos-probe/build/hello || true
+          /tmp/macos-probe/build/hello
+          otool -L /tmp/macos-probe/build/hello || true
