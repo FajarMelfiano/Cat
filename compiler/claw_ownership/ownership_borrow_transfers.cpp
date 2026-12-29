@@ -740,11 +740,21 @@ void OwnershipChecker::markPlainMakerTransfer(
 // straight from the branch tail into the keeping
 // place, exactly as the direct form does, and no
 // statement after the tail can consume it first.
-// A consuming call, projection, closure, condition,
-// scrutinee, or non-tail branch statement between
-// the store and the keeping place drops or hides
-// the handed-back element, so the walk stops there
-// and that form keeps the move conflict.
+// A bound extraction kept intact (`val gone =
+// table.remove(ref key)`) and a proven helper
+// bound-result store or extraction (`val r =
+// stash_try(bag, ref mut bags)`, `val gone =
+// take_pop(ref mut bags)`) are the same keeping
+// shape (integrasi60 residual); a helper call's
+// arguments are not walked, because a bound store
+// nested in its value argument keeps its element
+// in the helper's target, which the helper marking
+// registers itself. A consuming call, projection,
+// closure, condition, scrutinee, or non-tail
+// branch statement between the store and the
+// keeping place drops or hides the handed-back
+// element, so the walk stops there and that form
+// keeps the move conflict.
 void OwnershipChecker::collectBoundStoreCalls(
     Expr* expr, std::vector<const Expr*>& calls) {
     if (!expr) {
@@ -756,12 +766,21 @@ void OwnershipChecker::collectBoundStoreCalls(
         if (method.has_value() && method->isBuiltin &&
             (method->name == "try_push" ||
              method->name == "insert" ||
-             method->name == "replace")) {
+             method->name == "replace" ||
+             (method->name == "pop" &&
+              (method->receiverType.name == "Vec" ||
+               method->receiverType.name == "Queue")) ||
+             (method->name == "remove" &&
+              method->receiverType.name == "Map"))) {
             calls.push_back(call);
             for (auto& arg : call->args) {
                 collectBoundStoreCalls(arg.get(),
                                        calls);
             }
+            return;
+        }
+        if (helperCallHandsBack(call)) {
+            calls.push_back(call);
             return;
         }
         bool wrapper = false;
@@ -920,9 +939,15 @@ void OwnershipChecker::markStoredSiblingTransfer(
         methodSignature->name == "replace";
     const auto boundTarget =
         boundStoreTargets.find(call);
-    if (boundResult &&
-        boundTarget == boundStoreTargets.end()) {
-        return;
+    const bool keepingResult =
+        boundTarget != boundStoreTargets.end();
+    const std::string boundTargetName =
+        keepingResult ? boundTarget->second
+                      : std::string{};
+    if (boundResult && keepingResult &&
+        boundTargetName != "_") {
+        ownershipResult.keepingExtractionCalls.insert(
+            call);
     }
     if ((methodSignature->name == "insert" ||
          methodSignature->name == "replace") &&
@@ -1011,29 +1036,68 @@ void OwnershipChecker::markStoredSiblingTransfer(
     // earlier guard clones to its result.
     if (boundResult &&
         methodSignature->name != "try_push" &&
-        boundTarget->second != "_") {
-        const auto containerIt =
-            varStates.find(rootIdent->name);
-        if (containerIt != varStates.end()) {
-            std::vector<BorrowToken> earlierGuards;
-            for (const BorrowToken& active :
-                 containerIt->second.activeBorrows) {
-                if (active.storedElementGuard) {
-                    earlierGuards.push_back(active);
+        keepingResult && boundTargetName != "_") {
+        std::vector<BorrowToken> earlierGuards;
+        std::vector<size_t> exemptIds;
+        collectStoredGuardExemptions(
+            rootIdent->name, earlierGuards, exemptIds);
+        for (const size_t guardId : exemptIds) {
+            siblingStoreGuardExemptions.insert(
+                {member->object.get(), guardId});
+        }
+        if (!earlierGuards.empty()) {
+            pendingBoundStoreTransfers.push_back(
+                {call, earlierGuards, boundTargetName});
+        }
+    }
+    if (boundResult &&
+        methodSignature->name == "try_push" &&
+        !keepingResult) {
+        // A consuming call drops the handed-back
+        // element exactly as a discard binding does
+        // (`drop_maybe(makers.try_push(m))`): the
+        // guarded element keeps the ordinary move
+        // conflict, exactly one CAT0202. The store
+        // still decides the provenance alias, so the
+        // exemption entry is recorded without
+        // retargeting the guard -- the pair check
+        // must not re-report the same drop at the
+        // receiver, and a consuming store after the
+        // carrier's last call stays exact through the
+        // no-guard exemption (integrasi60 residual;
+        // the consuming form reported two CAT0202).
+        std::vector<Expr*> guardedElements;
+        if (collectGuardedElements(arg,
+                                   guardedElements)) {
+            const auto containerIt =
+                varStates.find(rootIdent->name);
+            for (Expr* element : guardedElements) {
+                const auto* ident =
+                    dynamic_cast<const IdentExpr*>(
+                        element);
+                if (!ident ||
+                    containerIt == varStates.end()) {
+                    continue;
+                }
+                const auto elementIt =
+                    varStates.find(ident->name);
+                if (elementIt != varStates.end() &&
+                    !elementIt->second
+                         .bindingIdentity.empty() &&
+                    !containerIt->second
+                         .bindingIdentity.empty()) {
+                    storedSiblingExemptions.insert(
+                        {call,
+                         elementIt->second
+                             .bindingIdentity,
+                         containerIt->second
+                             .bindingIdentity});
                 }
             }
-            for (const BorrowToken& guard :
-                 earlierGuards) {
-                siblingStoreGuardExemptions.insert(
-                    {member->object.get(),
-                     guard.borrowId});
-            }
-            if (!earlierGuards.empty()) {
-                pendingBoundStoreTransfers.push_back(
-                    {call, earlierGuards,
-                     boundTarget->second});
-            }
         }
+        recordNoGuardStoreExemptions(call, arg,
+                                     rootIdent);
+        return;
     }
     // The stored value is the guarded sibling itself
     // (`makers.push(m)`) or an aggregate literal
@@ -1052,11 +1116,21 @@ void OwnershipChecker::markStoredSiblingTransfer(
         return;
     }
     for (Expr* element : guardedElements) {
+        // A consuming insert/replace (no keeping
+        // context) always stores the incoming
+        // element and hands the old one to the
+        // consuming call: the incoming guard
+        // retargets to the container alone, and an
+        // earlier guard on the container keeps the
+        // ordinary extracting conflict at the
+        // receiver, exactly as the discard form
+        // (integrasi60 residual).
         retargetSiblingGuards(
             element, rootIdent, boundResult, call,
             nullptr,
-            boundResult ? boundTarget->second
-                        : std::string{});
+            boundResult && keepingResult
+                ? boundTargetName
+                : std::string{});
     }
     // A maker whose carrier's last use already passed
     // has no live guard to retarget; the proven
@@ -1065,7 +1139,7 @@ void OwnershipChecker::markStoredSiblingTransfer(
     recordNoGuardStoreExemptions(call, arg, rootIdent);
     if (boundResult &&
         methodSignature->name == "try_push" &&
-        boundTarget->second == "_") {
+        keepingResult && boundTargetName == "_") {
         // A discard binding is not a keeping place for
         // `try_push` (integrasi59 residual, beside the
         // integrasi58 discard audit): unlike
@@ -1396,7 +1470,7 @@ bool OwnershipChecker::retargetSiblingGuards(
             }
         }
     }
-    if (boundResult) {
+    if (boundResult && !boundTargetName.empty()) {
         // The element may instead land in the bound
         // result (`try_push` failure), or the replaced
         // old element lands there (`insert`/`replace`):

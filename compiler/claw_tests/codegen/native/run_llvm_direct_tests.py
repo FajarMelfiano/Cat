@@ -2123,6 +2123,67 @@ ADMITTED = {
         + "0\n2\ntrue\ntrue\ntrue\n0\n7\ntrue\ntrue\n0\n7\ntrue\ntrue\n0\n"
         + "8\ntrue\ntrue\n0\n1\ntrue\ntrue\n0\n7\ntrue\nfalse\ntrue\n0\n"
         + "true\n7\ntrue\n0\n"),
+    # Integrasi60 residual legal pairs: a direct
+    # maker stored by a proven helper while the
+    # carrier lives, a bound extraction kept intact,
+    # a helper branch/pick store beside compute,
+    # f-string, and println side expressions, a
+    # helper returning its own bound-result store,
+    # and a consuming insert/replace; exact both
+    # modes, 107 stdout lines.
+    "i60-residual-native": (
+        FIXTURES /
+        "revise_i60_residual_native.cat",
+        "true\n" * 10
+        + "7\n"
+        + "true\n" * 4
+        + "kept 1 7\n7\n"
+        + "true\n" * 13
+        + "1\ntrue\n1\n"
+        + "true\n" * 2
+        + "1\n"
+        + "true\n" * 13
+        + "7\n"
+        + "true\n" * 2
+        + "kept 1\n"
+        + "true\n" * 2
+        + "0\nkept 1\n"
+        + "true\n" * 2
+        + "2\n"
+        + "true\n" * 3
+        + "1\n"
+        + "true\n" * 2
+        + "1\n"
+        + "true\n" * 2
+        + "1\n"
+        + "true\n" * 2
+        + "1\n"
+        + "true\n" * 2
+        + "1\n"
+        + "true\n" * 6
+        + "0\ntrue\n1\n"
+        + "true\n" * 2
+        + "1\n"
+        + "true\n" * 2
+        + "1\n1\n0\ntrue\n1\n0\n"
+        + "true\n" * 3
+        + "1\n"
+        + "true\n" * 3
+        + "0\n1\n"
+        + "true\n" * 2),
+    # Integrasi60 audit legal pairs: wrapped or
+    # computed helper views (if/pick span, bound
+    # get_mut/try_get_mut wrapper, closure-returned
+    # span, forwarded wrapper) read and rebind
+    # with the carrier live and assign over the
+    # guarded element after its last call; exact
+    # both modes, 17 stdout lines.
+    "i60-wrapped-view-legal-native": (
+        FIXTURES /
+        "revise_i60_wrapped_view_legal_native.cat",
+        "1\n1\n1\n1\n1\n1\n1\n"
+        "true\ntrue\ntrue\n0\n"
+        "true\ntrue\ntrue\n1\n1\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

@@ -718,6 +718,9 @@ std::vector<MirOperandEvent> mirInstEvents(
                     tag == "Vec.try_push" ||
                     tag == "Queue.push" ||
                     tag == "Queue.try_push";
+                out.events.back()
+                    .keepingExtractionMutate =
+                    call->keepingExtraction;
             } else {
                 if (stats &&
                     call->receiverParamKind == MirPlaceKind::Unknown &&
@@ -827,6 +830,72 @@ std::vector<MirOperandEvent> mirInstEvents(
                      .empty()) {
                 out.events[argEventIndex].boundStoreDest =
                     call->builtinReceiver->bindingKey;
+            }
+            // Proven helper store / extraction
+            // (integrasi60 residual): the source
+            // argument move is a stored-element move
+            // into the target place exactly as a
+            // builtin storing method's argument; a
+            // growth/try_push target borrow drops no
+            // stored element; an insert/replace
+            // target borrow is that store's own
+            // receiver mutation; an extraction
+            // target borrow keeps the extracted
+            // element intact in the keeping place.
+            // The may-store storeEffects summary alone
+            // stamps none of this: only the ownership
+            // must-store proof does.
+            for (const auto& proven :
+                 call->provenHelperStores) {
+                if (argEventIndex >= out.events.size()) {
+                    break;
+                }
+                MirOperandEvent& event =
+                    out.events[argEventIndex];
+                if (proven.extraction) {
+                    if (i == proven.target) {
+                        event.keepingExtractionMutate =
+                            true;
+                    }
+                    continue;
+                }
+                if (i == proven.source &&
+                    event.kind == MirEventKind::Move &&
+                    heapStableElementType(arg.type)) {
+                    event.storedElementMove = true;
+                    if (proven.target <
+                        call->args.size()) {
+                        const MirValue& target =
+                            call->args[proven.target];
+                        event.aggregateDest =
+                            target.bindingKey.empty()
+                                ? target.text
+                                : target.bindingKey;
+                    }
+                }
+                if (i == proven.source &&
+                    proven.handBackOld &&
+                    proven.target < call->args.size() &&
+                    !call->args[proven.target]
+                         .bindingKey.empty()) {
+                    event.boundStoreDest =
+                        call->args[proven.target]
+                            .bindingKey;
+                }
+                if (i == proven.target) {
+                    if (proven.handBackOld) {
+                        // That store's own receiver
+                        // mutation: the old element
+                        // lands in the keeping place
+                        // the frontend guard clones
+                        // to, exactly as a keeping
+                        // extraction.
+                        event.keepingExtractionMutate =
+                            true;
+                    } else {
+                        event.growthMutate = true;
+                    }
+                }
             }
         }
         if (call->result.has_value() &&

@@ -4,6 +4,8 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-30-integrasi60-residual.md`](./2026-12-30-integrasi60-residual.md) — Integrasi60 residual: direct maker helper store, bound extraction, helper branch and bound-result stores — 2026-12-30
+- [`2026-12-30-integrasi60-audit.md`](./2026-12-30-integrasi60-audit.md) — Integrasi60 audit: wrapped or computed helper views drop exact — 2026-12-30
 - [`2026-12-29-integrasi59-audit.md`](./2026-12-29-integrasi59-audit.md) — Integrasi59 audit: helper derived views drop exact — 2026-12-29
 - [`2026-12-29-integrasi59-residual.md`](./2026-12-29-integrasi59-residual.md) — Integrasi59 residual: Maybe bound-result store in a return value, helper store returning a value — 2026-12-29
 - [`2026-12-29-integrasi58-audit.md`](./2026-12-29-integrasi58-audit.md) — Integrasi58 audit: discard bindings are not keeping places, generic helper drops exact — 2026-12-29

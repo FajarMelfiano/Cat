@@ -1,0 +1,26 @@
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn stash_branch(bag: Bag, kept: ref mut Vec[Bag], c: Bool) {
+    if c {
+        kept.push(bag)
+    } else {
+        println(kept.len())
+    }
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[]
+    stash_branch(Bag { fs: vec[m] }, ref mut bags, true)
+    println(f())
+    println(bags[0].fs[0]()())
+    return 0
+}

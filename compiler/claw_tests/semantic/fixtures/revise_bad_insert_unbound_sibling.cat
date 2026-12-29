@@ -1,6 +1,8 @@
 // Integrasi42: a sibling `Map.insert` whose old
 // element is not bound (pick scrutinee) keeps the
-// move conflict CAT0202.
+// move conflict CAT0202 when that old element is
+// the guarded sibling. (Consuming an unguarded
+// old element is exact since integrasi60.)
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -8,11 +10,15 @@ fn make_show(text: ref String) -> fn() -> Bool {
 fn go(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     val (m, f) = p
     var makers: Map[Int32, fn() -> fn() -> Bool] = map {}
-    pick makers.insert(1, m) {
+    val seed: Maybe[fn() -> fn() -> Bool] = makers.insert(1, m)
+    var text2 = "abcd".to_string()
+    val m2 = move || make_show(ref text2)
+    pick makers.insert(1, m2) {
         Some(o) { println(o()()) }
         None { println(true) }
     }
     println(f())
+    pick seed { Some(o) { println(o()()) } None { println(true) } }
     return 0
 }
 

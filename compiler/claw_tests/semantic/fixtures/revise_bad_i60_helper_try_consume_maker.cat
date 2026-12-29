@@ -1,0 +1,26 @@
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn stash_try_maker(x: fn() -> fn() -> Bool, kept: ref mut Vec[fn() -> fn() -> Bool]) -> Maybe[fn() -> fn() -> Bool] {
+    return kept.try_push(x)
+}
+
+fn drop_maybe_maker(x: Maybe[fn() -> fn() -> Bool]) -> Int32 {
+    return pick x { Some(g) { if g()() { 1 } else { 0 } } None { 0 } }
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    val n = drop_maybe_maker(stash_try_maker(m, ref mut makers))
+    println(n)
+    println(f())
+    return 0
+}

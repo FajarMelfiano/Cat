@@ -12,7 +12,7 @@ fn main() -> Int32 {
         var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
         var old = bags.replace(0, Bag { fs: vec[m] })
         text = "abcd".to_string()
-        val popped = bags.pop()
+        val _ = bags.pop()
         println(f())
         println(old.fs[0]()())
         i = i + 1

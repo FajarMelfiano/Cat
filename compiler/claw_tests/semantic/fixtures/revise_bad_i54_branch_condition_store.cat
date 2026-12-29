@@ -1,4 +1,8 @@
 // Integrasi54 residual: exactly one CAT0202.
+// The branch-condition replace consumes the
+// guarded old element before the carrier's last
+// call. (Consuming an unguarded old element is
+// exact since integrasi60.)
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -7,8 +11,11 @@ shape Bag {
 }
 fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     val (m, f) = p
-    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
-    val x = if bags.replace(0, Bag { fs: vec[m] }).fs.len() > 0 { 1 } else { 2 }
+    var text2 = "abcd".to_string()
+    val m2 = move || make_show(ref text2)
+    var bags: Vec[Bag] = vec[]
+    bags.push(Bag { fs: vec[m] })
+    val x = if bags.replace(0, Bag { fs: vec[m2] }).fs.len() > 0 { 1 } else { 2 }
     println(f())
     println(x)
     return 0

@@ -499,6 +499,36 @@ struct MirCallInst {
         std::vector<std::string> staticClaims;
     };
     std::vector<StoreEffect> storeEffects;
+    // Proven helper stores (integrasi60 residual),
+    // stamped at lowering from the ownership proof:
+    // the callee body stores input `source` into
+    // input `target`'s place on every path (or, for
+    // `extraction`, hands an element extracted from
+    // input `target` back in the result), beside
+    // harmless side expressions. Unlike the may-store
+    // storeEffects above, this is a must-store proof,
+    // so the MIR gate treats the source argument move
+    // as a stored-element move into the target place
+    // exactly as a builtin storing method's argument,
+    // and a keeping extraction's receiver mutation as
+    // destroying nothing. Input indices follow the
+    // storeEffects space (builtin receiver 0, user
+    // method receiver args[0]).
+    struct ProvenHelperStore {
+        size_t source = 0;
+        size_t target = 0;
+        bool handBackIncoming = false;
+        bool handBackOld = false;
+        bool extraction = false;
+    };
+    std::vector<ProvenHelperStore> provenHelperStores;
+    // A direct bound extraction kept intact (`val
+    // gone = table.remove(ref key)`): the receiver
+    // mutation extracts the element into the keeping
+    // place instead of dropping it, so it does not
+    // conflict with the stored-element guard the
+    // frontend cloned onto that place.
+    bool keepingExtraction = false;
 };
 
 struct MirFieldInst {

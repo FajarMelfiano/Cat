@@ -22,7 +22,7 @@ fn run(c: Bool) -> Int32 {
         carrier = m()
         olds.push(Bag { fs: vec[m] })
     }
-    val popped = olds.pop()
+    val _ = olds.pop()
     println(carrier())
     return 0
 }

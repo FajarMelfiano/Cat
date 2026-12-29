@@ -237,6 +237,17 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             provParamDeferStack.pop_back();
         }
     };
+    // A bound extraction kept intact (`val gone =
+    // table.remove(ref key)`, `val gone =
+    // take_pop(ref mut bags)`) clones the
+    // container's stored-element guards onto the
+    // keeping place and exempts this call's
+    // receiver/target mutation from them, before
+    // either is acquired below (integrasi60
+    // residual). A discard or consuming extraction
+    // registers nothing and keeps the extracting
+    // conflict.
+    markExtractionTransfer(call);
     // An owned receiver is checked below in its consuming context. Traversing
     // the callee here as well would evaluate a temporary receiver's arguments
     // twice, spuriously consuming an owned argument for a second time.
@@ -522,9 +533,87 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             // mutating the same owner still conflicts, and a
             // downgrade evaluated under an already-live shared
             // argument still conflicts inside its own call.
-            checkExpr(arg, false);
-            acquireView(arg, guardType);
-            borrowedArgs.push_back({arg, guardType});
+            // A carrier argument stored by a proven
+            // helper (`stash_maker(m, ref mut
+            // makers)` while `f` may borrow `m`) is
+            // the plain stored-sibling form, not a
+            // borrow the call holds: the guard
+            // retargets to the helper's target and
+            // the argument moves exactly as the
+            // aggregate-wrapped form does, instead of
+            // the carrier token conflicting with the
+            // move at the MIR gate (integrasi60
+            // residual). An unproven helper keeps the
+            // carrier guard below.
+            std::optional<HelperTransfer>
+                carrierTransfer;
+            if (paramType.isOwned() &&
+                !storingBuiltinMethod) {
+                carrierTransfer =
+                    markHelperSiblingTransfer(call,
+                                              arg);
+            }
+            if (carrierTransfer.has_value()) {
+                const std::string boundRoot =
+                    carrierTransfer->rootName;
+                const std::vector<const Expr*>
+                    boundCalls =
+                        registerBoundStoreTargets(
+                            arg, boundRoot);
+                if (!boundCalls.empty()) {
+                    boundStoreApplies.push_back(
+                        {boundCalls, boundRoot});
+                }
+                ++fnExtractionTransferDepth;
+                checkExpr(arg, true);
+                --fnExtractionTransferDepth;
+                unregisterBoundStoreTargets(boundCalls,
+                                            boundRoot);
+            } else {
+                // The provenance pair check may have
+                // reported this same drop on an earlier
+                // pass over the body; exempt this
+                // argument from the guards it named so
+                // the drop reports exactly once.
+                if (const auto* ident =
+                        dynamic_cast<const IdentExpr*>(
+                            arg);
+                    ident &&
+                    provParamReportedConflicts.count(
+                        {call, ident->name})) {
+                    for (const auto& [name, state] :
+                         varStates) {
+                        (void)name;
+                        for (const BorrowToken& active :
+                             state.activeBorrows) {
+                            if (active.rootName ==
+                                ident->name) {
+                                siblingStoreGuardExemptions
+                                    .insert(
+                                        {arg,
+                                         active
+                                             .borrowId});
+                            }
+                        }
+                    }
+                }
+                const size_t diagnosticsBefore =
+                    diagnostics.size();
+                checkExpr(arg, false);
+                acquireView(arg, guardType);
+                if (diagnostics.size() >
+                    diagnosticsBefore) {
+                    if (const auto* ident =
+                            dynamic_cast<
+                                const IdentExpr*>(arg)) {
+                        provParamReportedConflicts
+                            .insert({call,
+                                     ident->name});
+                    }
+                }
+                borrowedArgs.push_back(
+                    {arg, guardType});
+            }
         } else {
             // A guarded element stored into a local
             // container by growth (`makers.push(m)` while
@@ -636,10 +725,11 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 // helper (drops, conditionally stores,
                 // or returns the element) registers
                 // nothing and keeps the move conflict.
-                if (const auto helperRoot =
+                if (const auto helperTransfer =
                         markHelperSiblingTransfer(call,
                                                   arg)) {
-                    boundRoot = *helperRoot;
+                    boundRoot =
+                        helperTransfer->rootName;
                     boundCalls =
                         registerBoundStoreTargets(
                             arg, boundRoot);

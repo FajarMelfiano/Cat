@@ -78,6 +78,30 @@ run_check_fail() {
   fi
 }
 
+# Exactly one error[CAT0202] and no other error:
+# the dangerous neighbours of an exact form must
+# not double-report the same drop.
+run_check_fail_once_cat0202() {
+  count_case
+  local label="$1"
+  local path="$2"
+  echo "[check/fail-once] $label"
+  local output
+  if output="$("$CLAW_EXE" check "$path" 2>&1)"; then
+    echo "expected $label to fail, but it passed" >&2
+    exit 1
+  fi
+  local errors
+  errors="$(printf '%s\n' "$output" | grep -c '^error\[' || true)"
+  local cat0202
+  cat0202="$(printf '%s\n' "$output" | grep -c '^error\[CAT0202\]' || true)"
+  if [[ "$errors" != "1" || "$cat0202" != "1" ]]; then
+    echo "$label reported $errors errors ($cat0202 CAT0202), expected exactly one CAT0202" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+}
+
 run_validate_fail() {
   count_case
   local label="$1"
@@ -5790,7 +5814,10 @@ run_check_fail "i59 span branch assign" \
 # store returning a value are exact in the legal
 # fixture; returning the store beside the carrier
 # or after stashing it, removing before the
-# carrier's last call, discarding a try_push
+# carrier's last call (the bound extraction kept
+# intact is exact since integrasi60; discarding
+# that extraction stays rejected), discarding a
+# try_push
 # result (which may hand the element itself back)
 # while the carrier lives, and a returning helper
 # that pops/assigns over/returns before storing
@@ -5803,9 +5830,8 @@ run_check_fail "i59 maybe return insert pair carrier" \
 run_check_fail "i59 maybe return insert carrier stashed" \
   "$FIXTURE_DIR/revise_bad_i59_maybe_return_insert_carrier_stashed.cat" \
   "error[CAT0202]"
-run_check_fail "i59 maybe bound insert remove" \
-  "$FIXTURE_DIR/revise_bad_i59_maybe_bound_insert_remove.cat" \
-  "error[CAT0202]"
+run_check_fail_once_cat0202 "i59 maybe bound insert remove discard" \
+  "$FIXTURE_DIR/revise_bad_i59_maybe_bound_insert_remove.cat"
 run_check_fail "i59 maybe discard try push bag" \
   "$FIXTURE_DIR/revise_bad_i59_maybe_discard_try_push_bag.cat" \
   "error[CAT0202]"
@@ -5826,6 +5852,95 @@ run_check_fail "i59 helper ret pop discard" \
   "error[CAT0202]"
 run_check_fail "i59 helper ret assign over" \
   "$FIXTURE_DIR/revise_bad_i59_helper_ret_assign_over.cat" \
+  "error[CAT0202]"
+# Integrasi60 residual: a direct maker stored by a
+# proven helper while the carrier lives, a bound
+# extraction kept intact (direct, through a helper,
+# into a holder place), a helper branch/pick store
+# beside compute/f-string/println side expressions,
+# a helper returning its own bound-result store
+# (kept, returned, or held in a parameter place),
+# and a consuming insert/replace are exact in the
+# legal fixture. Dropping or conditionally storing
+# the maker, discarding/consuming the extraction or
+# the handed-back element, storing on one branch
+# only, returning before the store, mutating the
+# container through a compute call, discarding a
+# second insert's old element, and consuming a
+# try_push result through a helper argument stay
+# exactly one CAT0202 each.
+run_check_pass "i60 residual legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i60_residual_native.cat"
+run_check_fail_once_cat0202 "i60 direct maker drop helper" \
+  "$FIXTURE_DIR/revise_bad_i60_direct_maker_drop_helper.cat"
+run_check_fail_once_cat0202 "i60 direct maker conditional helper" \
+  "$FIXTURE_DIR/revise_bad_i60_direct_maker_conditional_helper.cat"
+run_check_fail_once_cat0202 "i60 bound extraction consume" \
+  "$FIXTURE_DIR/revise_bad_i60_bound_extraction_consume.cat"
+run_check_fail_once_cat0202 "i60 extraction helper discard" \
+  "$FIXTURE_DIR/revise_bad_i60_extraction_helper_discard.cat"
+run_check_fail_once_cat0202 "i60 helper branch one side" \
+  "$FIXTURE_DIR/revise_bad_i60_helper_branch_one_side.cat"
+run_check_fail_once_cat0202 "i60 helper early return" \
+  "$FIXTURE_DIR/revise_bad_i60_helper_early_return.cat"
+run_check_fail_once_cat0202 "i60 helper compute mut" \
+  "$FIXTURE_DIR/revise_bad_i60_helper_compute_mut.cat"
+run_check_fail_once_cat0202 "i60 helper try discard" \
+  "$FIXTURE_DIR/revise_bad_i60_helper_try_discard.cat"
+run_check_fail_once_cat0202 "i60 helper try consume maker" \
+  "$FIXTURE_DIR/revise_bad_i60_helper_try_consume_maker.cat"
+run_check_fail_once_cat0202 "i60 helper insert second discard" \
+  "$FIXTURE_DIR/revise_bad_i60_helper_insert_second_discard.cat"
+run_check_fail_once_cat0202 "i60 consume try push maker helper arg" \
+  "$FIXTURE_DIR/revise_bad_i60_consume_try_push_maker_helper_arg.cat"
+# Integrasi60 audit: a helper view that arrives
+# wrapped or computed (an `if` / `pick`
+# expression span, a bound `get_mut` /
+# `try_get_mut` wrapper kept for a later `pick`
+# or forwarded to a dropping helper, a
+# closure-returned span) assigns over the
+# guarded element exactly as the direct derived
+# view does: exactly one CAT0202 each, plain and
+# generic alike. Reading, wrapper rebinding, and
+# assigning after the carrier's last call stay
+# exact in the legal fixture.
+run_check_pass "i60 wrapped view legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i60_wrapped_view_legal_native.cat"
+run_check_fail "i60 if span assign" \
+  "$FIXTURE_DIR/revise_bad_i60_if_span_assign.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 if span generic" \
+  "$FIXTURE_DIR/revise_bad_i60_if_span_generic.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 pick expr span" \
+  "$FIXTURE_DIR/revise_bad_i60_pick_expr_span.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 bound getmut pick" \
+  "$FIXTURE_DIR/revise_bad_i60_bound_getmut_pick.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 bound getmut generic" \
+  "$FIXTURE_DIR/revise_bad_i60_bound_getmut_generic.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 bound getmut alias" \
+  "$FIXTURE_DIR/revise_bad_i60_bound_getmut_alias.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 bound trygetmut arena" \
+  "$FIXTURE_DIR/revise_bad_i60_bound_trygetmut_arena.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 bound trygetmut pool" \
+  "$FIXTURE_DIR/revise_bad_i60_bound_trygetmut_pool.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 if getmut pick" \
+  "$FIXTURE_DIR/revise_bad_i60_if_getmut_pick.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 closure ret span" \
+  "$FIXTURE_DIR/revise_bad_i60_closure_ret_span.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 wrapper forward" \
+  "$FIXTURE_DIR/revise_bad_i60_wrapper_forward.cat" \
+  "error[CAT0202]"
+run_check_fail "i60 bound wrapper forward" \
+  "$FIXTURE_DIR/revise_bad_i60_bound_wrapper_forward.cat" \
   "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \

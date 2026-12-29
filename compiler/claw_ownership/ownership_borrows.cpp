@@ -692,8 +692,19 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowPath(Expr* expr) const
         // the guard. A conservative summary likewise has no
         // representative: naming its first candidate would
         // let a binding guard only that owner.
-        if (const auto sourceInputs =
+        if (auto sourceInputs =
                 callSourceInputExprs(call, signature, methodSignature)) {
+            const std::vector<Expr*> provenTargets =
+                provenHandBackTargetExprs(call);
+            std::erase_if(
+                *sourceInputs,
+                [&](const CallSourceInput& input) {
+                    return std::find(
+                               provenTargets.begin(),
+                               provenTargets.end(),
+                               input.expr) !=
+                        provenTargets.end();
+                });
             if (sourceInputs->size() == 1) {
                 auto token =
                     resolveBorrowPath(sourceInputs->front().expr);

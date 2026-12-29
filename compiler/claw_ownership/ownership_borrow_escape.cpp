@@ -679,8 +679,48 @@ void OwnershipChecker::checkReturnClosureEscape(
                     !extraction) {
                     collect(call->callee.get());
                 }
-                for (const auto& arg : call->args) {
-                    collect(arg.get());
+                // A proven helper bound-result store
+                // or extraction in the return value
+                // (`return stash_try(bag, ref mut
+                // bags)`, `return take_pop(ref mut
+                // bags)`, integrasi60 residual) is
+                // the direct bound form with the
+                // container named by its target
+                // argument instead of the callee:
+                // that argument stays in this frame
+                // and only the handed-back element
+                // travels, so it does not collect.
+                // Every other argument still does.
+                std::unordered_set<size_t>
+                    provenTargets;
+                if (const auto proven =
+                        ownershipResult
+                            .provenHelperStores.find(
+                                call);
+                    proven != ownershipResult
+                                  .provenHelperStores
+                                  .end()) {
+                    const bool methodCall =
+                        method.has_value();
+                    for (const ProvenHelperStore&
+                             store : proven->second) {
+                        const size_t argIndex =
+                            methodCall &&
+                                    store.targetInput > 0
+                                ? store.targetInput - 1
+                                : store.targetInput;
+                        if (!methodCall ||
+                            store.targetInput > 0) {
+                            provenTargets.insert(
+                                argIndex);
+                        }
+                    }
+                }
+                for (size_t i = 0;
+                     i < call->args.size(); ++i) {
+                    if (!provenTargets.count(i)) {
+                        collect(call->args[i].get());
+                    }
                 }
             } else if (const auto* member =
                            dynamic_cast<const MemberExpr*>(current)) {

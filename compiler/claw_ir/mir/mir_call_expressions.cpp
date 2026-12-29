@@ -683,6 +683,32 @@ MirValue lowerCallExpr(
             }
         }
     }
+    // Proven helper stores / keeping extraction,
+    // stamped from the ownership proof (see
+    // MirCallInst::provenHelperStores).
+    std::vector<MirCallInst::ProvenHelperStore>
+        provenHelperStores;
+    bool keepingExtraction = false;
+    if (context.ownership) {
+        if (const auto it = context.ownership
+                                ->provenHelperStores.find(
+                                    call);
+            it != context.ownership->provenHelperStores
+                      .end()) {
+            for (const ProvenHelperStore& proven :
+                 it->second) {
+                provenHelperStores.push_back(
+                    {proven.sourceInput,
+                     proven.targetInput,
+                     proven.handBackIncoming,
+                     proven.handBackOld,
+                     proven.extraction});
+            }
+        }
+        keepingExtraction = context.ownership
+                                ->keepingExtractionCalls
+                                .count(call) != 0;
+    }
     if (type == "Unit") {
         MirCallInst inst{
             std::nullopt, callee, std::move(args), type, callBuiltinTag, callExternalInfo, builtinReceiver, calleeSymbol, borrowSourceArg, borrowSourceArgs, borrowFromReceiver};
@@ -694,6 +720,8 @@ MirValue lowerCallExpr(
         inst.borrowSourcePaths = borrowSourcePaths;
         inst.borrowReceiverPaths = borrowReceiverPaths;
         inst.storeEffects = callStoreEffects;
+        inst.provenHelperStores = provenHelperStores;
+        inst.keepingExtraction = keepingExtraction;
         appendInst(context, blockIndex, std::move(inst));
         appendPostCallDrops();
         return MirValue{"unit", "Unit", true};
@@ -722,6 +750,8 @@ MirValue lowerCallExpr(
     inst.borrowSourcePaths = borrowSourcePaths;
     inst.borrowReceiverPaths = borrowReceiverPaths;
     inst.storeEffects = callStoreEffects;
+    inst.provenHelperStores = provenHelperStores;
+    inst.keepingExtraction = keepingExtraction;
     // Borrow provenance stamps the source indices cannot
     // express: a closure result may borrow a capture
     // or a borrow-typed argument (may-set), and a callee

@@ -432,6 +432,19 @@ fi
 # MIR gate with no definite findings.
 check_ok "i59-maybe-return-helper-ret" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_i59_maybe_return_helper_ret_native.cat"
+# Integrasi60 residual: proven helper stores
+# (direct maker, branch, bound-result, extraction)
+# lower through the MIR gate with no definite
+# findings; the must-store stamp, not the may-store
+# summary, decides the stored-element move.
+check_ok "i60-residual" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i60_residual_native.cat"
+# Integrasi60 audit: wrapped or computed helper
+# views reading/rebinding with the carrier live
+# and assigning after its last call lower
+# through the MIR gate with no definite findings.
+check_ok "i60-wrapped-view-legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i60_wrapped_view_legal_native.cat"
 mutate_fixture="$SCRIPT_DIR/fixtures/mir-scan-projection-mutate.cat"
 if gate_output="$("$CLAW_EXE" check "$mutate_fixture" 2>&1)"; then
   echo "check scan-projection mutate unexpectedly passed" >&2

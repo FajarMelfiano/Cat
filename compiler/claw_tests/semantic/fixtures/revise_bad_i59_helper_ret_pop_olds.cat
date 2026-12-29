@@ -16,11 +16,7 @@ fn main() -> Int32 {
     var olds: Vec[Bag] = vec[]
     val n = stash_ret(Bag { fs: vec[m] }, ref mut olds)
     println(n)
-    val gone: Maybe[Bag] = olds.pop()
+    val _ = olds.pop()
     println(f())
-    pick gone {
-        Some(bag) { println(bag.fs[0]()()) }
-        None { println(true) }
-    }
     return 0
 }

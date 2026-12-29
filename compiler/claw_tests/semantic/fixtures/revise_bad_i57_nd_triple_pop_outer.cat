@@ -22,10 +22,9 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
     var bags3: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
     val old = bags3.replace(0, bags2.replace(0, bags.replace(0, Bag { fs: vec[m] })))
-    val gone = bags3.pop()
+    val _ = bags3.pop()
     println(f())
     println(old.fs[0]()())
-    pick gone { Some(b) { println(b.fs[0]()()) } None { println(true) } }
     return 0
 }
 fn main() -> Int32 {

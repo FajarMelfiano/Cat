@@ -801,10 +801,44 @@ struct DropFlagClear {
     std::string bindingKey;
 };
 
+// One helper call argument the ownership proof proved
+// is stored into a `ref mut` parameter place on every
+// path (integrasi60 residual): the MIR gate stamps the
+// argument move as a stored-element move into that
+// target place, exactly as a builtin storing method's
+// argument, instead of re-deriving the helper proof
+// from the may-store summary (which cannot tell a
+// conditional store from an unconditional one). Input
+// indices count a method receiver as input 0, then the
+// arguments, matching the MIR call input space. A
+// bound-result helper store also names whether the
+// result may hand the incoming element or the replaced
+// old element back; an extraction helper names the
+// target place its result was extracted from.
+struct ProvenHelperStore {
+    size_t sourceInput = 0;
+    size_t targetInput = 0;
+    bool handBackIncoming = false;
+    bool handBackOld = false;
+    bool extraction = false;
+};
+
 struct OwnershipResult {
     std::unordered_map<const Stmt*, std::vector<DropAction>> dropsBeforeStmt;
     std::unordered_map<const BlockStmt*, std::vector<DropAction>> dropsAtBlockEnd;
     std::unordered_map<const Expr*, std::vector<DropFlagClear>> dropFlagClears;
+    std::unordered_map<const Expr*,
+                       std::vector<ProvenHelperStore>>
+        provenHelperStores;
+    // Direct extraction calls (`bags.pop()`,
+    // `table.remove(ref key)`) and bound-result
+    // stores whose result a keeping context holds
+    // intact (integrasi60 residual): the
+    // MIR gate exempts that receiver mutation from the
+    // stored-element guard the frontend cloned onto
+    // the keeping place, exactly as a bound-result
+    // store's receiver.
+    std::unordered_set<const Expr*> keepingExtractionCalls;
 };
 
 
