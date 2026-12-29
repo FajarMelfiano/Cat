@@ -1,0 +1,110 @@
+// Integrasi52 residual legal pairs, exact debug and
+// release: a Bool once-guard, a guard-stop span, and
+// a flag loop condition each claim exactly once; a
+// claim whose branch stops claims exactly once; a
+// scan over a proven one-element field, a proven
+// one-element index place, and a Vec shrunk by pop
+// each claim exactly once; an extractor returning a
+// harmless closure loops exactly, and an extractor
+// returning a claiming closure claims exactly once.
+static pool_a: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_b: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_c: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_d: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_e: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_f: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_g: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_h: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_a() -> USize {
+    var handle = pool_a.take()
+    return handle.len()
+}
+fn claim_b() -> USize {
+    var handle = pool_b.take()
+    return handle.len()
+}
+fn claim_c() -> USize {
+    var handle = pool_c.take()
+    return handle.len()
+}
+fn claim_d() -> USize {
+    var handle = pool_d.take()
+    return handle.len()
+}
+fn claim_e() -> USize {
+    var handle = pool_e.take()
+    return handle.len()
+}
+fn claim_f() -> USize {
+    var handle = pool_f.take()
+    return handle.len()
+}
+fn claim_g() -> USize {
+    var handle = pool_g.take()
+    return handle.len()
+}
+fn claim_h() -> USize {
+    var handle = pool_h.take()
+    return handle.len()
+}
+shape Holder { xs: Vec[Int32] }
+shape FnHolder { f: fn() -> USize }
+fn run_extractor(h: ref FnHolder,
+                 get: fn(ref FnHolder) -> fn() -> USize) -> USize {
+    var total: USize = 0
+    var i: Int32 = 0
+    loop i < 2 {
+        total = total + get(ref h)()
+        i = i + 1
+    }
+    return total
+}
+fn main() -> Int32 {
+    var done_a = false
+    var i: Int32 = 0
+    loop i < 3 {
+        if not done_a {
+            println(claim_a())
+            done_a = true
+        }
+        i = i + 1
+    }
+    var done_b = false
+    loop {
+        if done_b { stop }
+        println(claim_b())
+        done_b = true
+    }
+    var go = true
+    loop go {
+        println(claim_c())
+        go = false
+    }
+    var j: Int32 = 0
+    loop j < 3 {
+        if j == 0 {
+            println(claim_d())
+            stop
+        }
+        j = j + 1
+    }
+    var holder = Holder { xs: vec[1, 2] }
+    holder.xs = vec[1]
+    scan _ over holder.xs {
+        println(claim_e())
+    }
+    val outer = vec[vec[1]]
+    scan _ over outer[0] {
+        println(claim_f())
+    }
+    var xs: Vec[Int32] = vec[1]
+    val _ = xs.pop()
+    scan _ over xs {
+        println(claim_g())
+    }
+    val harmless = FnHolder { f: || 7 }
+    println(run_extractor(ref harmless, |x| x.f))
+    val claiming = FnHolder { f: || claim_h() }
+    println(claiming.f())
+    return 0
+}

@@ -98,9 +98,10 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     const size_t diagnosticsBefore = diagnostics.size();
 
     loopEdgeStack.emplace_back();
-    repeatedClaimFrames.push_back(
-        RepeatedClaimFrame{mayRepeat, closureBodyDepth, {}});
     ++loopDepth;
+    repeatedClaimFrames.push_back(RepeatedClaimFrame{
+        mayRepeat, closureBodyDepth, loopDepth,
+        nextRepeatedClaimFrameId++, {}, {}});
     runIteration();
     --loopDepth;
     LoopEdgeCollector edges = std::move(loopEdgeStack.back());
@@ -108,24 +109,40 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     RepeatedClaimFrame repeatedClaims =
         std::move(repeatedClaimFrames.back());
     repeatedClaimFrames.pop_back();
-    // A claim recorded in this body claims again on
-    // every later iteration the back edge reaches:
-    // the second `take()` panics `already taken`, so
-    // the repeated claim is the same CAT0202 a second
-    // live claim reports. No back edge (every path
-    // stops or returns after the claim) and a body
-    // proven to run at most once stay exact.
+    // A claim executed on a path that reaches this
+    // body's back edge claims again on the next
+    // iteration: the second `take()` panics `already
+    // taken`, so the repeated claim is the same
+    // CAT0202 a second live claim reports. A claim
+    // whose every continuation stops or returns, a
+    // claim after a `skip` guard that then stops, a
+    // proven once-guard claim, and a body proven to
+    // run at most once reach no back edge with the
+    // claim executed and stay exact.
     if (repeatedClaims.mayRepeat &&
         entry != LoopEntry::NeverEnter &&
-        baselineReachable &&
-        (pathReachable || !edges.skipStates.empty())) {
-        for (const auto& [site, root] :
-             repeatedClaims.claims) {
+        baselineReachable) {
+        std::vector<RepeatedClaim> repeated =
+            repeatedClaims.backEdge;
+        if (pathReachable) {
+            for (const RepeatedClaim& claim :
+                 repeatedClaims.executed) {
+                if (std::find(repeated.begin(),
+                              repeated.end(),
+                              claim) == repeated.end()) {
+                    repeated.push_back(claim);
+                }
+            }
+        }
+        for (const RepeatedClaim& claim : repeated) {
             BorrowToken token;
-            token.rootName = root;
+            token.rootName = claim.root;
             token.viewKind = "ref mut";
-            token.rootBindingIdentity = "static:" + root;
-            reportError(site, borrowConflictMessage(token, token));
+            token.rootBindingIdentity =
+                "static:" + claim.root;
+            reportError(claim.site,
+                        borrowConflictMessage(token,
+                                              token));
         }
     }
 
@@ -523,6 +540,8 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                 a.provenWritableSpan == b.provenWritableSpan &&
                 a.provenAtMostOneElement ==
                     b.provenAtMostOneElement &&
+                a.provenAtMostOnePlaces ==
+                    b.provenAtMostOnePlaces &&
                 a.knownHarmlessPlaces ==
                     b.knownHarmlessPlaces;
         };
@@ -829,7 +848,24 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
     }
 }
 void OwnershipChecker::checkStmt(Stmt* stmt) {
+    const auto guardSpan =
+        onceGuardStopSpans.find(stmt);
+    const bool guardPushed =
+        guardSpan != onceGuardStopSpans.end() &&
+        pathReachable && deadBranchDepth == 0;
+    if (guardPushed) {
+        onceGuardStack.push_back(OnceGuardContext{
+            nextRepeatedClaimFrameId - 1,
+            closureBodyDepth, guardSpan->second});
+    }
+    const auto popGuardSpan = [&]() {
+        if (!onceGuardStack.empty() &&
+            onceGuardStack.back().endStmt == stmt) {
+            onceGuardStack.pop_back();
+        }
+    };
     if (!pathReachable) {
+        popGuardSpan();
         return;
     }
     // Dataflow borrow: a carrier with no use at or after this
@@ -839,13 +875,16 @@ void OwnershipChecker::checkStmt(Stmt* stmt) {
 
     if (auto* bind = dynamic_cast<BindingStmt*>(stmt)) {
         checkBindingStmt(bind);
+        popGuardSpan();
         return;
     }
     if (auto* assign = dynamic_cast<AssignStmt*>(stmt)) {
         checkAssignStmt(assign);
+        popGuardSpan();
         return;
     }
     checkControlStmt(stmt);
+    popGuardSpan();
 }
 
 } // namespace claw::frontend

@@ -154,6 +154,9 @@ void OwnershipChecker::checkFnDecl(FnDecl* fn) {
     loopDepth = 0;
     closureBodyDepth = 0;
     deadBranchDepth = 0;
+    repeatedClaimFrames.clear();
+    onceGuardStack.clear();
+    computeOnceGuardBlocks(fn);
     // Claim summaries by name are per-function; an
     // instantiation recheck seeds the parameters it was
     // handed a proven claiming closure through.

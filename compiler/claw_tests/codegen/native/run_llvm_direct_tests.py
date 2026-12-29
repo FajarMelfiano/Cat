@@ -1911,6 +1911,13 @@ ADMITTED = {
     "accessor-claim-legal-native": (
         FIXTURES / "revise_accessor_claim_legal_native.cat",
         "0\n0\n0\n0\n"),
+    # Integrasi52 residual legal pairs: Bool
+    # once-guard, guard-stop, flag loop, claim-branch
+    # stop, field/index/pop one-element scans, and
+    # extractor harmless/once; exact both modes.
+    "i52-residual-legal-native": (
+        FIXTURES / "revise_i52_residual_legal_native.cat",
+        "0\n0\n0\n0\n0\n0\n14\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

@@ -1,0 +1,1055 @@
+#include "claw_ownership/ownership_claim_internal.h"
+
+#include "claw_frontend/ast/ast.h"
+
+#include <algorithm>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace claw::frontend {
+
+using namespace ownership_detail;
+
+namespace {
+
+template <typename Claim>
+void addRepeatedClaim(std::vector<Claim>& claims,
+                      const Claim& claim) {
+    if (std::find(claims.begin(), claims.end(), claim) ==
+        claims.end()) {
+        claims.push_back(claim);
+    }
+}
+
+} // namespace
+
+void OwnershipChecker::recordRepeatedClaim(const Expr* expr) {
+    if (!expr || repeatedClaimFrames.empty() ||
+        deadBranchDepth > 0 || !pathReachable) {
+        return;
+    }
+    ClaimEnv env;
+    recordRepeatedClaimEvent(
+        expr,
+        resolveClaimDispatches(
+            claimEventSummaryIn(expr, env, 0)));
+}
+
+void OwnershipChecker::recordRepeatedClaimEvent(
+    const Expr* expr, const FnClaimSummary& event) {
+    if (!expr || repeatedClaimFrames.empty() ||
+        deadBranchDepth > 0 || !pathReachable) {
+        return;
+    }
+    std::vector<RepeatedClaim> claims;
+    for (const std::string& root :
+         rootsAtClaimDepth(event, 1)) {
+        claims.push_back(RepeatedClaim{expr, root});
+    }
+    // An unknown or symbolic event records only its
+    // concrete roots here. In a definition check a
+    // parameter closure's summary is unknown, and a
+    // builtin call's event summary is unknown too, so
+    // recording unknown itself would reject every
+    // `println` and every harmless parameter closure
+    // in a loop. The instantiation recheck composes
+    // the symbolic dependency with the actual closure
+    // and records the root there (the extractor
+    // composition in the closure-call summary is what
+    // names that root), so a claiming instantiation
+    // is CAT0202 and a harmless one stays exact.
+    if (claims.empty()) {
+        return;
+    }
+    for (RepeatedClaimFrame& frame : repeatedClaimFrames) {
+        if (!frame.mayRepeat ||
+            frame.closureDepth != closureBodyDepth) {
+            continue;
+        }
+        // A proven once-guard covers the frames it sits
+        // inside: the guarded claim executes at most
+        // once however often those bodies repeat. A
+        // frame pushed inside the guard (a nested loop
+        // in the guarded branch) can still repeat the
+        // claim within the one guarded entry.
+        bool guarded = false;
+        for (const OnceGuardContext& guard :
+             onceGuardStack) {
+            if (guard.closureDepth == closureBodyDepth &&
+                frame.id <= guard.frameWatermark) {
+                guarded = true;
+            }
+        }
+        if (guarded) {
+            continue;
+        }
+        for (const RepeatedClaim& claim : claims) {
+            addRepeatedClaim(frame.executed, claim);
+        }
+    }
+}
+
+void OwnershipChecker::recordRepeatedSkip() {
+    if (deadBranchDepth > 0 || !pathReachable) {
+        return;
+    }
+    for (RepeatedClaimFrame& frame : repeatedClaimFrames) {
+        if (frame.loopDepth != loopDepth ||
+            frame.closureDepth != closureBodyDepth) {
+            continue;
+        }
+        for (const RepeatedClaim& claim : frame.executed) {
+            addRepeatedClaim(frame.backEdge, claim);
+        }
+    }
+}
+
+OwnershipChecker::RepeatedExecutedSnapshot
+OwnershipChecker::snapshotRepeatedExecuted() const {
+    RepeatedExecutedSnapshot snapshot;
+    for (const RepeatedClaimFrame& frame :
+         repeatedClaimFrames) {
+        snapshot[frame.id] = frame.executed;
+    }
+    return snapshot;
+}
+
+void OwnershipChecker::restoreRepeatedExecuted(
+    const RepeatedExecutedSnapshot& snapshot) {
+    for (RepeatedClaimFrame& frame : repeatedClaimFrames) {
+        const auto found = snapshot.find(frame.id);
+        if (found != snapshot.end()) {
+            frame.executed = found->second;
+        }
+    }
+}
+
+void OwnershipChecker::mergeRepeatedExecuted(
+    const std::vector<RepeatedExecutedSnapshot>& flowing) {
+    for (RepeatedClaimFrame& frame : repeatedClaimFrames) {
+        std::vector<RepeatedClaim> merged;
+        for (const RepeatedExecutedSnapshot& snapshot :
+             flowing) {
+            const auto found = snapshot.find(frame.id);
+            if (found == snapshot.end()) {
+                continue;
+            }
+            for (const RepeatedClaim& claim :
+                 found->second) {
+                addRepeatedClaim(merged, claim);
+            }
+        }
+        frame.executed = std::move(merged);
+    }
+}
+
+namespace {
+
+// One candidate once-guard: an `if not done` /
+// `if done == false` then-branch that assigns
+// `done = true` as a direct statement and contains no
+// `skip` that could reach a back edge before the
+// assignment lands.
+struct GuardCandidate {
+    std::string name;
+    const BlockStmt* thenBlock = nullptr;
+    const Stmt* assign = nullptr;
+};
+
+struct GuardNameFacts {
+    int bindings = 0;
+    bool declIsVarFalse = false;
+    bool declIsVarTrue = false;
+    bool declInRepeatedOrClosure = false;
+    int assigns = 0;
+    bool tainted = false;
+};
+
+bool isBoolLiteral(const Expr* expr, bool value) {
+    const auto* literal =
+        dynamic_cast<const BoolExpr*>(expr);
+    return literal && literal->value == value;
+}
+
+std::optional<std::string> guardConditionName(
+    const Expr* condition) {
+    if (const auto* unary =
+            dynamic_cast<const UnaryExpr*>(condition);
+        unary && unary->op == "not") {
+        if (const auto* ident =
+                dynamic_cast<const IdentExpr*>(
+                    unary->operand.get())) {
+            return ident->name;
+        }
+        return std::nullopt;
+    }
+    if (const auto* binary =
+            dynamic_cast<const BinaryExpr*>(condition);
+        binary && binary->op == "==") {
+        const Expr* sides[2] = {binary->left.get(),
+                                binary->right.get()};
+        for (int i = 0; i < 2; ++i) {
+            if (isBoolLiteral(sides[i], false)) {
+                if (const auto* ident =
+                        dynamic_cast<const IdentExpr*>(
+                            sides[1 - i])) {
+                    return ident->name;
+                }
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+bool blockContainsSkip(const BlockStmt* block);
+bool stmtContainsSkip(const Stmt* stmt);
+
+bool exprContainsSkip(const Expr* expr) {
+    if (!expr) {
+        return false;
+    }
+    if (const auto* ifExpr =
+            dynamic_cast<const IfExpr*>(expr)) {
+        return exprContainsSkip(ifExpr->condition.get()) ||
+            blockContainsSkip(ifExpr->thenBlock.get()) ||
+            blockContainsSkip(ifExpr->elseBlock.get());
+    }
+    if (const auto* pick =
+            dynamic_cast<const PickExpr*>(expr)) {
+        if (exprContainsSkip(pick->value.get())) {
+            return true;
+        }
+        for (const PickBranch& branch : pick->branches) {
+            if (blockContainsSkip(branch.body.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // A skip inside a nested loop/scan targets that
+    // body, and a skip inside a closure is not this
+    // body's skip at all; both still disqualify the
+    // guard conservatively when they sit between the
+    // claim and the assignment in program order, which
+    // this whole-block test cannot order. The nested
+    // loop case is already decided by the frame
+    // watermark (its frame records the claim), so only
+    // a skip that can target an enclosing body matters
+    // here and the walk below treats nested bodies as
+    // opaque.
+    if (dynamic_cast<const ClosureExpr*>(expr)) {
+        return false;
+    }
+    if (const auto* call =
+            dynamic_cast<const CallExpr*>(expr)) {
+        if (exprContainsSkip(call->callee.get())) {
+            return true;
+        }
+        for (const auto& arg : call->args) {
+            if (exprContainsSkip(arg.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* binary =
+            dynamic_cast<const BinaryExpr*>(expr)) {
+        return exprContainsSkip(binary->left.get()) ||
+            exprContainsSkip(binary->right.get());
+    }
+    if (const auto* unary =
+            dynamic_cast<const UnaryExpr*>(expr)) {
+        return exprContainsSkip(unary->operand.get());
+    }
+    if (const auto* member =
+            dynamic_cast<const MemberExpr*>(expr)) {
+        return exprContainsSkip(member->object.get());
+    }
+    if (const auto* index =
+            dynamic_cast<const IndexExpr*>(expr)) {
+        return exprContainsSkip(index->object.get()) ||
+            exprContainsSkip(index->index.get());
+    }
+    if (const auto* borrow =
+            dynamic_cast<const BorrowExpr*>(expr)) {
+        return exprContainsSkip(borrow->target.get());
+    }
+    if (const auto* tuple =
+            dynamic_cast<const TupleExpr*>(expr)) {
+        for (const auto& element : tuple->elements) {
+            if (exprContainsSkip(element.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* array =
+            dynamic_cast<const ArrayExpr*>(expr)) {
+        for (const auto& element : array->elements) {
+            if (exprContainsSkip(element.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* fstring =
+            dynamic_cast<const FStringExpr*>(expr)) {
+        for (const FStringPart& part : fstring->parts) {
+            if (exprContainsSkip(part.expr.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* shape =
+            dynamic_cast<const ShapeInitExpr*>(expr)) {
+        for (const ShapeInitField& field : shape->fields) {
+            if (exprContainsSkip(field.value.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+bool stmtContainsSkip(const Stmt* stmt) {
+    if (!stmt) {
+        return false;
+    }
+    if (dynamic_cast<const SkipStmt*>(stmt)) {
+        return true;
+    }
+    if (const auto* nested =
+            dynamic_cast<const BlockStmt*>(stmt)) {
+        if (blockContainsSkip(nested)) {
+            return true;
+        }
+    } else if (const auto* ifStmt =
+                   dynamic_cast<const IfStmt*>(
+                       stmt)) {
+        if (exprContainsSkip(ifStmt->condition.get()) ||
+            blockContainsSkip(ifStmt->thenBlock.get()) ||
+            blockContainsSkip(ifStmt->elseBlock.get())) {
+            return true;
+        }
+    } else if (const auto* pick =
+                   dynamic_cast<const PickStmt*>(
+                       stmt)) {
+        if (exprContainsSkip(pick->value.get())) {
+            return true;
+        }
+        for (const PickBranch& branch :
+             pick->branches) {
+            if (blockContainsSkip(branch.body.get())) {
+                return true;
+            }
+        }
+    } else if (const auto* scope =
+                   dynamic_cast<const ScopeStmt*>(
+                       stmt)) {
+        if (blockContainsSkip(scope->body.get())) {
+            return true;
+        }
+    } else if (const auto* raw =
+                   dynamic_cast<const RawStmt*>(
+                       stmt)) {
+        if (blockContainsSkip(raw->body.get())) {
+            return true;
+        }
+    } else if (const auto* exprStmt =
+                   dynamic_cast<const ExprStmt*>(
+                       stmt)) {
+        if (exprContainsSkip(exprStmt->expr.get())) {
+            return true;
+        }
+    } else if (const auto* bind =
+                   dynamic_cast<const BindingStmt*>(
+                       stmt)) {
+        if (exprContainsSkip(bind->value.get())) {
+            return true;
+        }
+    } else if (const auto* assign =
+                   dynamic_cast<const AssignStmt*>(
+                       stmt)) {
+        if (exprContainsSkip(assign->value.get())) {
+            return true;
+        }
+    } else if (const auto* ret =
+                   dynamic_cast<const ReturnStmt*>(
+                       stmt)) {
+        if (exprContainsSkip(ret->value.get())) {
+            return true;
+        }
+    }
+    if (const auto* tryStmt =
+            dynamic_cast<const TryStmt*>(stmt)) {
+        // A skip in the fail block reaches the
+        // enclosing back edge without landing the
+        // guard assignment after the try.
+        if (exprContainsSkip(tryStmt->expr.get()) ||
+            blockContainsSkip(
+                tryStmt->failBlock.get())) {
+            return true;
+        }
+    }
+    // Loop/scan bodies are opaque: a skip there
+    // targets the nested body, whose frame records
+    // the claim through the guard watermark.
+    return false;
+}
+
+bool blockContainsSkip(const BlockStmt* block) {
+    if (!block) {
+        return false;
+    }
+    for (const auto& stmt : block->statements) {
+        if (stmtContainsSkip(stmt.get())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+// Prove the once-guards of one function body. A guard
+// name qualifies only when the whole body proves the
+// flag flips false -> true at most once per call: one
+// `var done = false` declaration outside every
+// loop/scan/closure, exactly one assignment in the
+// body (the candidate branch's direct `done = true`),
+// no other binding of the name (parameter, scan item,
+// pick/try/closure binding, shadowing local), no
+// mutable borrow of it, no assignment through a place
+// rooted at it, and no mention inside a closure. Any
+// other shape stays the conservative CAT0202.
+void OwnershipChecker::computeOnceGuardBlocks(FnDecl* fn) {
+    onceGuardBlocks.clear();
+    onceGuardStopSpans.clear();
+    onceGuardLoopBodies.clear();
+    if (!fn || !fn->body) {
+        return;
+    }
+    std::map<std::string, GuardNameFacts> facts;
+    std::vector<GuardCandidate> candidates;
+    struct GuardStopCandidate {
+        std::string name;
+        const Stmt* start = nullptr;
+        const Stmt* end = nullptr;
+    };
+    std::vector<GuardStopCandidate> stopCandidates;
+    std::vector<GuardCandidate> loopCandidates;
+    for (const FnParam& param : fn->params) {
+        if (!param.name.empty()) {
+            facts[param.name].bindings += 1;
+            facts[param.name].tainted = true;
+        }
+    }
+
+    std::function<void(const Expr*, bool, bool)> walkExpr;
+    std::function<void(const BlockStmt*, bool, bool)>
+        walkBlock;
+    std::function<void(const Stmt*, bool, bool)> walkStmt;
+
+    const auto noteCandidate =
+        [&](const Expr* condition,
+            const BlockStmt* thenBlock, bool inClosure) {
+            if (inClosure || !thenBlock) {
+                return;
+            }
+            const auto name =
+                guardConditionName(condition);
+            if (!name.has_value()) {
+                return;
+            }
+            const Stmt* assign = nullptr;
+            for (const auto& stmt :
+                 thenBlock->statements) {
+                const auto* candidate =
+                    dynamic_cast<const AssignStmt*>(
+                        stmt.get());
+                if (!candidate || candidate->op != "=" ||
+                    !isBoolLiteral(
+                        candidate->value.get(), true)) {
+                    continue;
+                }
+                const auto* target =
+                    dynamic_cast<const IdentExpr*>(
+                        candidate->target.get());
+                if (target && target->name == *name) {
+                    assign = candidate;
+                }
+            }
+            if (assign && !blockContainsSkip(thenBlock)) {
+                candidates.push_back(
+                    GuardCandidate{*name, thenBlock,
+                                   assign});
+            }
+        };
+
+    walkExpr = [&](const Expr* expr, bool inRepeated,
+                   bool inClosure) {
+        if (!expr) {
+            return;
+        }
+        if (const auto* ident =
+                dynamic_cast<const IdentExpr*>(expr)) {
+            if (inClosure) {
+                facts[ident->name].tainted = true;
+            }
+            return;
+        }
+        if (const auto* borrow =
+                dynamic_cast<const BorrowExpr*>(expr)) {
+            if (borrow->isMutable) {
+                const Expr* root = borrow->target.get();
+                while (root) {
+                    if (const auto* member =
+                            dynamic_cast<
+                                const MemberExpr*>(root)) {
+                        root = member->object.get();
+                    } else if (const auto* index =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       root)) {
+                        root = index->object.get();
+                    } else {
+                        break;
+                    }
+                }
+                if (const auto* ident =
+                        dynamic_cast<const IdentExpr*>(
+                            root)) {
+                    facts[ident->name].tainted = true;
+                }
+            }
+            walkExpr(borrow->target.get(), inRepeated,
+                     inClosure);
+            return;
+        }
+        if (const auto* closure =
+                dynamic_cast<const ClosureExpr*>(expr)) {
+            for (const ClosureParam& param :
+                 closure->params) {
+                if (!param.name.empty()) {
+                    facts[param.name].bindings += 1;
+                    facts[param.name].tainted = true;
+                }
+            }
+            walkExpr(closure->bodyExpr.get(), inRepeated,
+                     true);
+            walkBlock(closure->bodyBlock.get(),
+                      inRepeated, true);
+            return;
+        }
+        if (const auto* ifExpr =
+                dynamic_cast<const IfExpr*>(expr)) {
+            noteCandidate(ifExpr->condition.get(),
+                          ifExpr->thenBlock.get(),
+                          inClosure);
+            walkExpr(ifExpr->condition.get(), inRepeated,
+                     inClosure);
+            walkBlock(ifExpr->thenBlock.get(), inRepeated,
+                      inClosure);
+            walkBlock(ifExpr->elseBlock.get(), inRepeated,
+                      inClosure);
+            return;
+        }
+        if (const auto* pick =
+                dynamic_cast<const PickExpr*>(expr)) {
+            walkExpr(pick->value.get(), inRepeated,
+                     inClosure);
+            for (const PickBranch& branch :
+                 pick->branches) {
+                for (const std::string& name :
+                     branch.bindings) {
+                    facts[name].bindings += 1;
+                    facts[name].tainted = true;
+                }
+                walkBlock(branch.body.get(), inRepeated,
+                          inClosure);
+            }
+            return;
+        }
+        if (const auto* call =
+                dynamic_cast<const CallExpr*>(expr)) {
+            walkExpr(call->callee.get(), inRepeated,
+                     inClosure);
+            for (const auto& arg : call->args) {
+                walkExpr(arg.get(), inRepeated, inClosure);
+            }
+            return;
+        }
+        if (const auto* binary =
+                dynamic_cast<const BinaryExpr*>(expr)) {
+            walkExpr(binary->left.get(), inRepeated,
+                     inClosure);
+            walkExpr(binary->right.get(), inRepeated,
+                     inClosure);
+            return;
+        }
+        if (const auto* unary =
+                dynamic_cast<const UnaryExpr*>(expr)) {
+            walkExpr(unary->operand.get(), inRepeated,
+                     inClosure);
+            return;
+        }
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(expr)) {
+            walkExpr(member->object.get(), inRepeated,
+                     inClosure);
+            return;
+        }
+        if (const auto* index =
+                dynamic_cast<const IndexExpr*>(expr)) {
+            walkExpr(index->object.get(), inRepeated,
+                     inClosure);
+            walkExpr(index->index.get(), inRepeated,
+                     inClosure);
+            return;
+        }
+        if (const auto* tuple =
+                dynamic_cast<const TupleExpr*>(expr)) {
+            for (const auto& element : tuple->elements) {
+                walkExpr(element.get(), inRepeated,
+                         inClosure);
+            }
+            return;
+        }
+        if (const auto* array =
+                dynamic_cast<const ArrayExpr*>(expr)) {
+            for (const auto& element : array->elements) {
+                walkExpr(element.get(), inRepeated,
+                         inClosure);
+            }
+            return;
+        }
+        if (const auto* fstring =
+                dynamic_cast<const FStringExpr*>(expr)) {
+            for (const FStringPart& part : fstring->parts) {
+                walkExpr(part.expr.get(), inRepeated,
+                         inClosure);
+            }
+            return;
+        }
+        if (const auto* shape =
+                dynamic_cast<const ShapeInitExpr*>(expr)) {
+            for (const ShapeInitField& field :
+                 shape->fields) {
+                walkExpr(field.value.get(), inRepeated,
+                         inClosure);
+            }
+            return;
+        }
+    };
+
+    walkStmt = [&](const Stmt* stmt, bool inRepeated,
+                   bool inClosure) {
+        if (!stmt) {
+            return;
+        }
+        if (const auto* block =
+                dynamic_cast<const BlockStmt*>(stmt)) {
+            walkBlock(block, inRepeated, inClosure);
+            return;
+        }
+        if (const auto* bind =
+                dynamic_cast<const BindingStmt*>(stmt)) {
+            if (!bind->name.empty()) {
+                GuardNameFacts& fact = facts[bind->name];
+                fact.bindings += 1;
+                if (bind->isMutable &&
+                    isBoolLiteral(bind->value.get(),
+                                  false) &&
+                    !bind->tuplePattern) {
+                    fact.declIsVarFalse = true;
+                }
+                if (bind->isMutable &&
+                    isBoolLiteral(bind->value.get(),
+                                  true) &&
+                    !bind->tuplePattern) {
+                    fact.declIsVarTrue = true;
+                }
+                if (inRepeated || inClosure) {
+                    fact.declInRepeatedOrClosure = true;
+                }
+            }
+            if (bind->tuplePattern) {
+                std::function<void(const PickPattern*)>
+                    walkPattern =
+                        [&](const PickPattern* pattern) {
+                            if (!pattern) {
+                                return;
+                            }
+                            if (pattern->kind ==
+                                    PickPatternKind::
+                                        Binding &&
+                                !pattern->name.empty()) {
+                                facts[pattern->name]
+                                    .bindings += 1;
+                                facts[pattern->name]
+                                    .tainted = true;
+                            }
+                            for (const auto& element :
+                                 pattern->elements) {
+                                walkPattern(
+                                    element.get());
+                            }
+                        };
+                walkPattern(bind->tuplePattern.get());
+            }
+            walkExpr(bind->value.get(), inRepeated,
+                     inClosure);
+            return;
+        }
+        if (const auto* assign =
+                dynamic_cast<const AssignStmt*>(stmt)) {
+            const Expr* root = assign->target.get();
+            bool plainIdent = false;
+            while (root) {
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(
+                            root)) {
+                    root = member->object.get();
+                } else if (const auto* index =
+                               dynamic_cast<
+                                   const IndexExpr*>(
+                                   root)) {
+                    root = index->object.get();
+                } else if (const auto* borrow =
+                               dynamic_cast<
+                                   const BorrowExpr*>(
+                                   root)) {
+                    root = borrow->target.get();
+                } else {
+                    break;
+                }
+            }
+            if (const auto* ident =
+                    dynamic_cast<const IdentExpr*>(root)) {
+                plainIdent =
+                    assign->target.get() == ident;
+                GuardNameFacts& fact = facts[ident->name];
+                fact.assigns += 1;
+                if (!plainIdent || inClosure) {
+                    fact.tainted = true;
+                }
+            }
+            walkExpr(assign->target.get(), inRepeated,
+                     inClosure);
+            walkExpr(assign->value.get(), inRepeated,
+                     inClosure);
+            return;
+        }
+        if (const auto* ifStmt =
+                dynamic_cast<const IfStmt*>(stmt)) {
+            noteCandidate(ifStmt->condition.get(),
+                          ifStmt->thenBlock.get(),
+                          inClosure);
+            walkExpr(ifStmt->condition.get(), inRepeated,
+                     inClosure);
+            walkBlock(ifStmt->thenBlock.get(), inRepeated,
+                      inClosure);
+            walkBlock(ifStmt->elseBlock.get(), inRepeated,
+                      inClosure);
+            return;
+        }
+        if (const auto* loop =
+                dynamic_cast<const LoopStmt*>(stmt)) {
+            if (!inClosure && loop->condition &&
+                loop->body) {
+                std::optional<std::string> name;
+                if (const auto* ident =
+                        dynamic_cast<const IdentExpr*>(
+                            loop->condition.get())) {
+                    name = ident->name;
+                }
+                if (name.has_value()) {
+                    bool skipBefore = false;
+                    for (const auto& bodyStmt :
+                         loop->body->statements) {
+                        const Stmt* inner =
+                            bodyStmt.get();
+                        if (const auto* assign =
+                                dynamic_cast<
+                                    const AssignStmt*>(
+                                    inner);
+                            assign &&
+                            assign->op == "=" &&
+                            isBoolLiteral(
+                                assign->value.get(),
+                                false)) {
+                            const auto* target =
+                                dynamic_cast<
+                                    const IdentExpr*>(
+                                    assign->target
+                                        .get());
+                            if (target &&
+                                target->name == *name &&
+                                !skipBefore) {
+                                loopCandidates.push_back(
+                                    GuardCandidate{
+                                        *name,
+                                        loop->body.get(),
+                                        assign});
+                            }
+                            break;
+                        }
+                        if (stmtContainsSkip(inner)) {
+                            skipBefore = true;
+                        }
+                    }
+                }
+            }
+            walkExpr(loop->condition.get(), true,
+                     inClosure);
+            walkBlock(loop->body.get(), true, inClosure);
+            return;
+        }
+        if (const auto* scan =
+                dynamic_cast<const ScanStmt*>(stmt)) {
+            for (const std::string& name :
+                 {scan->itemName, scan->indexName}) {
+                if (!name.empty()) {
+                    facts[name].bindings += 1;
+                    facts[name].tainted = true;
+                }
+            }
+            walkExpr(scan->iterable.get(), inRepeated,
+                     inClosure);
+            walkBlock(scan->body.get(), true, inClosure);
+            return;
+        }
+        if (const auto* pick =
+                dynamic_cast<const PickStmt*>(stmt)) {
+            walkExpr(pick->value.get(), inRepeated,
+                     inClosure);
+            for (const PickBranch& branch :
+                 pick->branches) {
+                for (const std::string& name :
+                     branch.bindings) {
+                    facts[name].bindings += 1;
+                    facts[name].tainted = true;
+                }
+                walkBlock(branch.body.get(), inRepeated,
+                          inClosure);
+            }
+            return;
+        }
+        if (const auto* tryStmt =
+                dynamic_cast<const TryStmt*>(stmt)) {
+            for (const std::string& name :
+                 {tryStmt->name, tryStmt->failName}) {
+                if (!name.empty()) {
+                    facts[name].bindings += 1;
+                    facts[name].tainted = true;
+                }
+            }
+            walkExpr(tryStmt->expr.get(), inRepeated,
+                     inClosure);
+            walkBlock(tryStmt->failBlock.get(),
+                      inRepeated, inClosure);
+            return;
+        }
+        if (const auto* scope =
+                dynamic_cast<const ScopeStmt*>(stmt)) {
+            walkBlock(scope->body.get(), inRepeated,
+                      inClosure);
+            return;
+        }
+        if (const auto* raw =
+                dynamic_cast<const RawStmt*>(stmt)) {
+            walkBlock(raw->body.get(), inRepeated,
+                      inClosure);
+            return;
+        }
+        if (const auto* exprStmt =
+                dynamic_cast<const ExprStmt*>(stmt)) {
+            walkExpr(exprStmt->expr.get(), inRepeated,
+                     inClosure);
+            return;
+        }
+        if (const auto* ret =
+                dynamic_cast<const ReturnStmt*>(stmt)) {
+            walkExpr(ret->value.get(), inRepeated,
+                     inClosure);
+            return;
+        }
+    };
+
+    walkBlock = [&](const BlockStmt* block,
+                    bool inRepeated, bool inClosure) {
+        if (!block) {
+            return;
+        }
+        if (!inClosure) {
+            // Guard-stop span: `if done { stop }` (or
+            // return) followed in the same block by a
+            // direct `done = true`, with no skip that
+            // could reach a back edge before the
+            // assignment lands. Everything after the
+            // guard in the block then runs only on the
+            // first entry.
+            for (size_t i = 0;
+                 i < block->statements.size(); ++i) {
+                const Stmt* stmtI =
+                    block->statements[i].get();
+                const Expr* condition = nullptr;
+                const BlockStmt* thenBlock = nullptr;
+                const BlockStmt* elseBlock = nullptr;
+                if (const auto* ifStmt =
+                        dynamic_cast<const IfStmt*>(
+                            stmtI)) {
+                    condition = ifStmt->condition.get();
+                    thenBlock = ifStmt->thenBlock.get();
+                    elseBlock = ifStmt->elseBlock.get();
+                } else if (const auto* exprStmt =
+                               dynamic_cast<
+                                   const ExprStmt*>(stmtI)) {
+                    if (const auto* ifExpr =
+                            dynamic_cast<const IfExpr*>(
+                                exprStmt->expr.get())) {
+                        condition =
+                            ifExpr->condition.get();
+                        thenBlock =
+                            ifExpr->thenBlock.get();
+                        elseBlock =
+                            ifExpr->elseBlock.get();
+                    }
+                }
+                if (!condition || elseBlock ||
+                    !thenBlock ||
+                    thenBlock->statements.size() != 1) {
+                    continue;
+                }
+                const Stmt* exitStmt =
+                    thenBlock->statements.front().get();
+                if (!dynamic_cast<const StopStmt*>(
+                        exitStmt) &&
+                    !dynamic_cast<const ReturnStmt*>(
+                        exitStmt)) {
+                    continue;
+                }
+                std::optional<std::string> name;
+                if (const auto* ident =
+                        dynamic_cast<const IdentExpr*>(
+                            condition)) {
+                    name = ident->name;
+                } else if (const auto* binary =
+                               dynamic_cast<
+                                   const BinaryExpr*>(
+                                   condition);
+                           binary &&
+                           binary->op == "==") {
+                    const Expr* sides[2] = {
+                        binary->left.get(),
+                        binary->right.get()};
+                    for (int side = 0; side < 2;
+                         ++side) {
+                        if (isBoolLiteral(sides[side],
+                                          true)) {
+                            if (const auto* ident =
+                                    dynamic_cast<
+                                        const IdentExpr*>(
+                                        sides[1 -
+                                              side])) {
+                                name = ident->name;
+                            }
+                        }
+                    }
+                }
+                if (!name.has_value()) {
+                    continue;
+                }
+                bool skipBetween = false;
+                for (size_t j = i + 1;
+                     j < block->statements.size();
+                     ++j) {
+                    const Stmt* stmt =
+                        block->statements[j].get();
+                    if (const auto* assign =
+                            dynamic_cast<
+                                const AssignStmt*>(stmt);
+                        assign && assign->op == "=" &&
+                        isBoolLiteral(
+                            assign->value.get(), true)) {
+                        const auto* target =
+                            dynamic_cast<
+                                const IdentExpr*>(
+                                assign->target.get());
+                        if (target &&
+                            target->name == *name) {
+                            if (!skipBetween) {
+                                stopCandidates.push_back(
+                                    GuardStopCandidate{
+                                        *name,
+                                        block->statements
+                                            [i]
+                                                .get(),
+                                        block->statements
+                                            .back()
+                                            .get()});
+                            }
+                            break;
+                        }
+                    }
+                    if (stmtContainsSkip(stmt)) {
+                        skipBetween = true;
+                    }
+                }
+            }
+        }
+        for (const auto& stmt : block->statements) {
+            walkStmt(stmt.get(), inRepeated, inClosure);
+        }
+    };
+
+    walkBlock(fn->body.get(), false, false);
+
+    for (const GuardCandidate& candidate : candidates) {
+        const auto found = facts.find(candidate.name);
+        if (found == facts.end()) {
+            continue;
+        }
+        const GuardNameFacts& fact = found->second;
+        if (fact.bindings == 1 && fact.declIsVarFalse &&
+            !fact.declInRepeatedOrClosure &&
+            fact.assigns == 1 && !fact.tainted) {
+            onceGuardBlocks.insert(candidate.thenBlock);
+        }
+    }
+    for (const GuardCandidate& candidate :
+         loopCandidates) {
+        const auto found = facts.find(candidate.name);
+        if (found == facts.end()) {
+            continue;
+        }
+        const GuardNameFacts& fact = found->second;
+        if (fact.bindings == 1 && fact.declIsVarTrue &&
+            !fact.declInRepeatedOrClosure &&
+            fact.assigns == 1 && !fact.tainted) {
+            onceGuardLoopBodies.insert(
+                candidate.thenBlock);
+        }
+    }
+    for (const GuardStopCandidate& candidate :
+         stopCandidates) {
+        const auto found = facts.find(candidate.name);
+        if (found == facts.end()) {
+            continue;
+        }
+        const GuardNameFacts& fact = found->second;
+        if (fact.bindings == 1 && fact.declIsVarFalse &&
+            !fact.declInRepeatedOrClosure &&
+            fact.assigns == 1 && !fact.tainted) {
+            onceGuardStopSpans[candidate.start] =
+                candidate.end;
+        }
+    }
+}
+
+} // namespace claw::frontend

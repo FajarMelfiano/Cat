@@ -377,10 +377,10 @@ void OwnershipChecker::checkImplicitClaimExpr(
     if (!expr || !pathReachable) {
         return;
     }
-    recordRepeatedClaim(expr);
     ClaimEnv env;
     const Summary event = resolveClaimDispatches(
         implicitClaimEventSummaryIn(expr, env, 0));
+    recordRepeatedClaimEvent(expr, event);
     if (!event.unknown && !event.hasClaims() &&
         event.dispatches.empty()) {
         return;

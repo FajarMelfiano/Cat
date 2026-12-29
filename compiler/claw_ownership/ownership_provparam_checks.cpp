@@ -940,6 +940,14 @@ bool OwnershipChecker::provParamRecheck(
     const auto savedEnvKnowledge = closureEnvKnowledgeByKey;
     const auto savedLoopEdges = loopEdgeStack;
     const auto savedRepeatedClaims = repeatedClaimFrames;
+    const auto savedOnceGuards = onceGuardStack;
+    const auto savedOnceGuardBlocks = onceGuardBlocks;
+    const auto savedOnceGuardStopSpans =
+        onceGuardStopSpans;
+    const auto savedOnceGuardLoopBodies =
+        onceGuardLoopBodies;
+    const size_t savedNextFrameId =
+        nextRepeatedClaimFrameId;
     const size_t savedLoopDepth = loopDepth;
     const size_t savedClosureBodyDepth = closureBodyDepth;
     const size_t savedDeadDepth = deadBranchDepth;
@@ -1020,6 +1028,11 @@ bool OwnershipChecker::provParamRecheck(
     closureEnvKnowledgeByKey = savedEnvKnowledge;
     loopEdgeStack = savedLoopEdges;
     repeatedClaimFrames = savedRepeatedClaims;
+    onceGuardStack = savedOnceGuards;
+    onceGuardBlocks = savedOnceGuardBlocks;
+    onceGuardStopSpans = savedOnceGuardStopSpans;
+    onceGuardLoopBodies = savedOnceGuardLoopBodies;
+    nextRepeatedClaimFrameId = savedNextFrameId;
     loopDepth = savedLoopDepth;
     closureBodyDepth = savedClosureBodyDepth;
     deadBranchDepth = savedDeadDepth;
