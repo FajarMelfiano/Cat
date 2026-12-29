@@ -5515,6 +5515,79 @@ run_check_fail "i55 second unbound" \
 run_check_fail "i55 second arg smash" \
   "$FIXTURE_DIR/revise_bad_i55_second_arg_smash.cat" \
   "error[CAT0202]"
+# Integrasi56 residual: a bound-result store in only
+# one branch whose other branch keeps the guarded
+# sibling in the handed-back value itself is exact
+# in every keeping context (bind, assign, place
+# assign, push argument, pick branch, nested
+# aggregate, try_push/insert branch tail, nested
+# branch, else-branch store, aggregate wrap, pure
+# branch literal, owner reassign after the branch
+# store, loop reassign); popping or assigning over
+# the handed-back element or the container, a
+# consuming else branch, a non-tail literal, or
+# popping the keeping container before the
+# carrier's last call stays CAT0202.
+run_check_pass "i56 branch literal store legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i56_branch_literal_store_native.cat"
+run_check_fail "i56 branch pop old" \
+  "$FIXTURE_DIR/revise_bad_i56_branch_pop_old.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 branch assign over old" \
+  "$FIXTURE_DIR/revise_bad_i56_branch_assign_over_old.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 branch pop container" \
+  "$FIXTURE_DIR/revise_bad_i56_branch_pop_container.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 branch else consume" \
+  "$FIXTURE_DIR/revise_bad_i56_branch_else_consume.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 branch nontail literal" \
+  "$FIXTURE_DIR/revise_bad_i56_branch_nontail_literal.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 branch push pop" \
+  "$FIXTURE_DIR/revise_bad_i56_branch_push_pop.cat" \
+  "error[CAT0202]"
+# Integrasi56 audit: a bound-result store kept by
+# a proven helper store argument or nested in
+# another keeping bound-result store's value
+# argument is exact; popping or assigning over
+# either keeping place or the container, an
+# unproven/conditional helper, a keeping place
+# dropping in an inner scope, or a consuming
+# nested result stays CAT0202.
+run_check_pass "i56 helper nested bound store legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i56_helper_nested_bound_store_native.cat"
+run_check_fail "i56 helper pop olds" \
+  "$FIXTURE_DIR/revise_bad_i56_helper_pop_olds.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 helper pop bags" \
+  "$FIXTURE_DIR/revise_bad_i56_helper_pop_bags.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 helper drop" \
+  "$FIXTURE_DIR/revise_bad_i56_helper_drop.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 helper conditional" \
+  "$FIXTURE_DIR/revise_bad_i56_helper_conditional.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 helper inner scope" \
+  "$FIXTURE_DIR/revise_bad_i56_helper_inner_scope.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 helper assign olds" \
+  "$FIXTURE_DIR/revise_bad_i56_helper_assign_olds.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 nested pop bags" \
+  "$FIXTURE_DIR/revise_bad_i56_nested_pop_bags.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 nested pop old" \
+  "$FIXTURE_DIR/revise_bad_i56_nested_pop_old.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 nested unbound" \
+  "$FIXTURE_DIR/revise_bad_i56_nested_unbound.cat" \
+  "error[CAT0202]"
+run_check_fail "i56 nested assign elem" \
+  "$FIXTURE_DIR/revise_bad_i56_nested_assign_elem.cat" \
+  "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

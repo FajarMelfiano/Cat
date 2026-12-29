@@ -1,0 +1,117 @@
+# Claw @CLAW_PACKAGE_VERSION@ — C@ compiler (alpha)
+
+`claw` is the compiler for **C@ (Cat)**, a programming language built
+around **Fast, Safe, Simple**: native compilation, memory safety
+through ownership, and one best-practice way to do a thing — with no
+lifetime annotations on the user's surface.
+
+This is an **alpha build for trying the language and giving
+feedback**. It is not a stable release, not a production
+certification, and carries no stable ABI promise. Expect rough
+edges: some forms the frontend accepts may still be rejected at
+native build time, and diagnostics/APIs may change between alphas.
+
+## Platform
+
+- GNU/Linux x86_64 only (the only proven target). The binary needs
+  glibc 2.38 or newer and the system libraries `libstdc++.so.6`
+  (GLIBCXX 3.4.31 or newer), `libxml2.so.2`, and `libz.so.1` —
+  a current distro such as Ubuntu 24.04 provides these.
+- LLVM 23.1.3 and LLD are linked statically into `claw`; no external
+  `clang` or LLVM install is needed to compile Cat programs.
+- Built from commit `@CLAW_SOURCE_COMMIT@`
+  (see `BUILD-INFO.txt`). `claw --version` prints the compiler's
+  internal development version `0.3.0`; `@CLAW_PACKAGE_VERSION@` is the
+  name of this alpha package.
+
+## Try it
+
+From this directory:
+
+```bash
+./claw --version
+./claw --help
+
+# Type-check / validate only:
+./claw check examples/hello.cat
+./claw check examples/collections.cat
+
+# Build optimized native executables and run them:
+./claw build --release examples/hello.cat hello
+./hello
+
+./claw build --release examples/collections.cat collections
+./collections
+
+# Or compile and run in one step:
+./claw run examples/hello.cat
+```
+
+Expected output of `hello`:
+
+```text
+Hello, Cat!
+42
+```
+
+Expected output of `collections` (Vec, Array, Span, Pool):
+
+```text
+0
+true
+5
+15
+5
+stored
+99
+3
+60
+out of range
+a
+z
+bb
+2
+101
+200
+101
+full
+0
+stale
+```
+
+Your own program is a single `.cat` file with a `fn main()`, e.g.:
+
+```cat
+fn main() -> Int32 {
+    println("Hello, Cat!")
+    return 0
+}
+```
+
+```bash
+./claw check myprogram.cat
+./claw build --release myprogram.cat myprogram
+./myprogram
+```
+
+Notes:
+
+- `--release` builds are optimized and stricter: source warnings
+  (for example dead code) are errors there. Drop `--release` for
+  the debug profile while experimenting.
+- Without an explicit output path, `claw build file.cat` writes
+  `build/<name>` beside the source file.
+- For a multi-file project, create a workspace with `claw init`
+  (a `claw.toml` plus a root `main.cat`); see `claw --help`.
+
+## Feedback
+
+Critique from real use is exactly what this alpha is for. When
+something breaks or reads badly, a report with the smallest `.cat`
+file that reproduces it, the exact command, and the full diagnostic
+output is the most useful form. Please do not rely on this alpha
+for production work.
+
+## License
+
+Apache License 2.0 — see `LICENSE`.

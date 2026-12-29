@@ -184,16 +184,30 @@ void OwnershipChecker::markPlainMakerTransfer(
     // binding: the value itself, tuple/Array/Vec
     // elements, shape fields, and the payload of a
     // `Some`/`Ok`/`Err`/choice-variant/`Anchor.new`
-    // constructor, recursively. A set/map literal is a
-    // proven wrap only when no entry can drop: a single
-    // entry, or every key/element a distinct literal
-    // (canonical decimal int, string, char, or bool),
-    // so no duplicate replaces or drops an entry that
-    // may own a sibling closure's environment. A user
-    // call, a branch merge, a set/map literal with
-    // possibly-duplicate keys, or any other shape is
-    // not a proven wrap and keeps the ordinary move
-    // conflict.
+    // constructor, recursively. The tail value of an
+    // `if`/`pick` branch is the same grammar: the
+    // branch tail moves straight into the target
+    // binding, so a sibling kept by one branch's
+    // literal (`Bag { fs: vec[m] }`) while another
+    // branch stores it and hands the replaced element
+    // back (`bags.replace(0, Bag { fs: vec[m] })`)
+    // retargets its guard to the target exactly as
+    // the direct wrap does; the bound-result store
+    // call itself is a leaf here, because the store
+    // mechanism retargets the element it stores to
+    // the container and this same target, and
+    // collecting its argument would exempt a move
+    // that mechanism may still reject. A set/map
+    // literal is a proven wrap only when no entry can
+    // drop: a single entry, or every key/element a
+    // distinct literal (canonical decimal int, string,
+    // char, or bool), so no duplicate replaces or
+    // drops an entry that may own a sibling closure's
+    // environment. A user call, a condition or
+    // scrutinee, a non-tail branch statement, a
+    // set/map literal with possibly-duplicate keys, or
+    // any other shape is not a proven wrap and keeps
+    // the ordinary move conflict.
     std::vector<IdentExpr*> elements;
     bool provenWrap = true;
     const std::function<void(Expr*)> collect =
@@ -305,6 +319,21 @@ void OwnershipChecker::markPlainMakerTransfer(
             }
             if (auto* call =
                     dynamic_cast<CallExpr*>(node)) {
+                // A bound-result store whose result this
+                // target keeps is a leaf: the store
+                // mechanism retargets the stored element
+                // to the container and this target (see
+                // the grammar note above).
+                const auto method =
+                    resolveMethodSignature(
+                        call->callee.get());
+                if (method.has_value() &&
+                    method->isBuiltin &&
+                    (method->name == "try_push" ||
+                     method->name == "insert" ||
+                     method->name == "replace")) {
+                    return;
+                }
                 const ResolvedType callType =
                     typeOfExpr(node);
                 bool constructor = false;
@@ -344,6 +373,49 @@ void OwnershipChecker::markPlainMakerTransfer(
                 }
                 for (auto& arg : call->args) {
                     collect(arg.get());
+                }
+                return;
+            }
+            // An `if`/`pick` branch tail value moves
+            // straight into the target binding; the
+            // condition, the scrutinee, and non-tail
+            // branch statements stay outside the
+            // grammar, and a branch without a tail
+            // value is not a proven wrap.
+            const auto collectBranchTail =
+                [&](const BlockStmt* block) {
+                    if (!block ||
+                        block->statements.empty()) {
+                        provenWrap = false;
+                        return;
+                    }
+                    if (auto* tail =
+                            dynamic_cast<ExprStmt*>(
+                                block->statements.back()
+                                    .get())) {
+                        collect(tail->expr.get());
+                    } else {
+                        provenWrap = false;
+                    }
+                };
+            if (auto* ifExpr =
+                    dynamic_cast<IfExpr*>(node)) {
+                collectBranchTail(
+                    ifExpr->thenBlock.get());
+                collectBranchTail(
+                    ifExpr->elseBlock.get());
+                return;
+            }
+            if (auto* pickExpr =
+                    dynamic_cast<PickExpr*>(node)) {
+                if (pickExpr->branches.empty()) {
+                    provenWrap = false;
+                    return;
+                }
+                for (auto& branch :
+                     pickExpr->branches) {
+                    collectBranchTail(
+                        branch.body.get());
                 }
                 return;
             }
@@ -752,10 +824,29 @@ OwnershipChecker::registerBoundStoreTargets(
     Expr* value, const std::string& targetName) {
     std::vector<const Expr*> calls;
     collectBoundStoreCalls(value, calls);
+    std::vector<const Expr*> registered;
     for (const Expr* call : calls) {
-        boundStoreTargets[call] = targetName;
+        // The outermost keeping context wins: a store
+        // nested in another keeping store's value
+        // argument (`val old = bags.replace(1,
+        // bags.replace(0, ...))`) is already
+        // registered against the keeping place when
+        // the outer store's argument registration
+        // would retarget it to the container, and
+        // applying its pending guard transfer there
+        // consumed it before the keeping place ever
+        // took the guard -- popping the keeping place
+        // before the carrier's last use then passed
+        // (integrasi56 audit). Only newly registered
+        // calls are returned, so the inner context
+        // neither applies nor unregisters a target it
+        // did not create.
+        if (boundStoreTargets.emplace(call, targetName)
+                .second) {
+            registered.push_back(call);
+        }
     }
-    return calls;
+    return registered;
 }
 
 void OwnershipChecker::unregisterBoundStoreTargets(

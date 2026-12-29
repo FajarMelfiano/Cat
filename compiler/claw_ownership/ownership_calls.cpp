@@ -601,12 +601,173 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
                 // A guarded element stored by a proven
                 // helper (`stash(m, ref mut makers)`)
                 // retargets the same way; see
-                // markHelperSiblingTransfer.
-                markHelperSiblingTransfer(call, arg);
+                // markHelperSiblingTransfer. The proven
+                // target root is also the keeping place
+                // for a bound-result store nested in
+                // the argument
+                // (`stash_old(bags.replace(...), ref
+                // mut olds)`), exactly as the direct
+                // `olds.push(bags.replace(...))`
+                // argument registers it above
+                // (integrasi56 audit): the handed-back
+                // element lands in the helper's target
+                // and the guard clones there once the
+                // whole call is checked. An unproven
+                // helper (drops, conditionally stores,
+                // or returns the element) registers
+                // nothing and keeps the move conflict.
+                if (const auto helperRoot =
+                        markHelperSiblingTransfer(call,
+                                                  arg)) {
+                    boundRoot = *helperRoot;
+                    boundCalls =
+                        registerBoundStoreTargets(
+                            arg, boundRoot);
+                    if (!boundCalls.empty()) {
+                        boundStoreApplies.push_back(
+                            {boundCalls, boundRoot});
+                    }
+                }
             }
             ++fnExtractionTransferDepth;
             checkExpr(arg, paramType.isOwned());
             --fnExtractionTransferDepth;
+            // A bound-result store nested directly in
+            // another keeping bound-result store's
+            // value argument into the same container
+            // (`val old = bags.replace(1,
+            // bags.replace(0, Bag { fs: vec[m] }))`):
+            // the inner store retargeted its guard to
+            // the container and the keeping place
+            // while this argument was checked, after
+            // the outer receiver exemption was
+            // decided, so the outer deferred receiver
+            // borrow conflicted with that very guard
+            // (integrasi55 residual). The outer store
+            // keeps the inner handed-back element in
+            // the container and hands its own old
+            // element to the same keeping place the
+            // guard already clones to, exactly as a
+            // sequential second store does, so exempt
+            // exactly this receiver node from the
+            // stored-element guards now on the root.
+            // A consuming outer result never reaches
+            // here (no keeping registration), and a
+            // value shape outside the bound-store
+            // grammar (a helper call result) collects
+            // no inner store and keeps the conflict
+            // (integrasi56 audit).
+            if (storingBuiltinMethod &&
+                methodSignature.has_value() &&
+                boundStoreTargets.count(call) &&
+                ((methodSignature->name == "insert" ||
+                  methodSignature->name == "replace") &&
+                     i == 1 ||
+                 methodSignature->name == "try_push" &&
+                     i == 0)) {
+                std::vector<const Expr*> innerCalls;
+                collectBoundStoreCalls(arg, innerCalls);
+                const auto* member =
+                    dynamic_cast<const MemberExpr*>(
+                        call->callee.get());
+                const Expr* root =
+                    member ? member->object.get()
+                           : nullptr;
+                while (root) {
+                    if (const auto* innerMember =
+                            dynamic_cast<
+                                const MemberExpr*>(
+                                root)) {
+                        root = innerMember->object.get();
+                    } else if (const auto* innerIndex =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       root)) {
+                        root = innerIndex->object.get();
+                    } else if (const auto* borrow =
+                                   dynamic_cast<
+                                       const BorrowExpr*>(
+                                       root)) {
+                        root = borrow->target.get();
+                    } else {
+                        break;
+                    }
+                }
+                const auto* rootIdent =
+                    dynamic_cast<const IdentExpr*>(root);
+                bool nestedSameRoot = false;
+                for (const Expr* innerCall : innerCalls) {
+                    if (innerCall == call || !rootIdent) {
+                        continue;
+                    }
+                    const auto* innerCallExpr =
+                        dynamic_cast<const CallExpr*>(
+                            innerCall);
+                    const auto* innerMember =
+                        innerCallExpr
+                            ? dynamic_cast<
+                                  const MemberExpr*>(
+                                  innerCallExpr->callee
+                                      .get())
+                            : nullptr;
+                    const Expr* innerRoot =
+                        innerMember
+                            ? innerMember->object.get()
+                            : nullptr;
+                    while (innerRoot) {
+                        if (const auto* placeMember =
+                                dynamic_cast<
+                                    const MemberExpr*>(
+                                    innerRoot)) {
+                            innerRoot =
+                                placeMember->object.get();
+                        } else if (
+                            const auto* placeIndex =
+                                dynamic_cast<
+                                    const IndexExpr*>(
+                                    innerRoot)) {
+                            innerRoot =
+                                placeIndex->object.get();
+                        } else if (
+                            const auto* borrow =
+                                dynamic_cast<
+                                    const BorrowExpr*>(
+                                    innerRoot)) {
+                            innerRoot =
+                                borrow->target.get();
+                        } else {
+                            break;
+                        }
+                    }
+                    const auto* innerRootIdent =
+                        dynamic_cast<const IdentExpr*>(
+                            innerRoot);
+                    if (innerRootIdent &&
+                        innerRootIdent->name ==
+                            rootIdent->name) {
+                        nestedSameRoot = true;
+                    }
+                }
+                if (nestedSameRoot && member &&
+                    rootIdent) {
+                    const auto rootIt =
+                        varStates.find(rootIdent->name);
+                    if (rootIt != varStates.end()) {
+                        for (const BorrowToken& guard :
+                             rootIt->second
+                                 .activeBorrows) {
+                            if (guard
+                                    .storedElementGuard) {
+                                siblingStoreGuardExemptions
+                                    .insert(
+                                        {member->object
+                                             .get(),
+                                         guard.borrowId});
+                            }
+                        }
+                    }
+                }
+            }
             if (!boundRoot.empty()) {
                 unregisterBoundStoreTargets(boundCalls,
                                             boundRoot);

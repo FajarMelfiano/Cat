@@ -1980,6 +1980,48 @@ ADMITTED = {
         + "true\ntrue\nfalse\ntrue\n0\n" * 3
         + "true\nfalse\ntrue\n0\n"
         + "true\ntrue\ntrue\ntrue\nfalse\ntrue\n0\n"),
+    # Integrasi56 residual legal pairs: a
+    # bound-result store in only one branch whose
+    # other branch keeps the guarded sibling in the
+    # handed-back value itself (bind, assign, place
+    # assign, push argument, pick branch, nested
+    # aggregate, try_push/insert branch tail, nested
+    # branch, both-branch store, else-branch store,
+    # aggregate wrap, pure branch literal, owner
+    # reassign after the branch store, loop
+    # reassign), both paths; exact both modes.
+    "i56-branch-literal-store-native": (
+        FIXTURES /
+        "revise_i56_branch_literal_store_native.cat",
+        ("true\nfalse\n0\ntrue\ntrue\n0\n" * 6)
+        + "true\ntrue\n0\n" * 2
+        + "true\nfalse\n0\ntrue\ntrue\n0\n"
+        + "true\nfalse\n0\n"
+        + "true\ntrue\n0\n" * 2
+        + "true\nfalse\n0\ntrue\ntrue\n0\n"
+        + "true\ntrue\n0\ntrue\nfalse\n0\n"
+        + "true\nfalse\n0\ntrue\ntrue\n0\n"
+        + "true\ntrue\n0\n" * 2
+        + "true\nfalse\nwxyz\n0\n"
+        + "true\ntrue\nwxyz\n0\n"
+        + "true\nfalse\ntrue\ntrue\ntrue\ntrue\n"
+        + "abcd\n0\n"),
+    # Integrasi56 audit legal pairs: a bound-result
+    # store kept by a proven helper store argument
+    # (direct/forwarding/target-first/method/Map
+    # insert/aggregate/second store) and nested in
+    # another keeping bound-result store (bind/push/
+    # triple/helper/branch tail); exact both modes.
+    "i56-helper-nested-bound-store-native": (
+        FIXTURES /
+        "revise_i56_helper_nested_bound_store_native.cat",
+        "true\nfalse\ntrue\n0\n" * 4
+        + "true\ntrue\n1\n0\n"
+        + "true\nfalse\ntrue\ntrue\n0\n"
+        + "true\nfalse\ntrue\n0\n"
+        + "true\ntrue\ntrue\nfalse\n0\n" * 2
+        + "true\nfalse\ntrue\nfalse\ntrue\n0\n"
+        + "true\ntrue\ntrue\nfalse\n0\n" * 2),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

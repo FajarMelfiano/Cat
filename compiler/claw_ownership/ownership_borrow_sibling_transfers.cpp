@@ -164,6 +164,24 @@ bool OwnershipChecker::collectGuardedElements(
             }
             if (auto* call =
                     dynamic_cast<CallExpr*>(node)) {
+                // A bound-result store whose result the
+                // keeping place holds is a leaf: the
+                // store mechanism retargets the element
+                // it stores to its container and the
+                // keeping place, so only the guarded
+                // elements the other branches keep in
+                // the handed-back value itself collect
+                // here (integrasi56 residual).
+                const auto method =
+                    resolveMethodSignature(
+                        call->callee.get());
+                if (method.has_value() &&
+                    method->isBuiltin &&
+                    (method->name == "try_push" ||
+                     method->name == "insert" ||
+                     method->name == "replace")) {
+                    return;
+                }
                 const auto* calleeIdent =
                     dynamic_cast<const IdentExpr*>(
                         call->callee.get());
@@ -184,6 +202,50 @@ bool OwnershipChecker::collectGuardedElements(
                     return;
                 }
                 valueShapeOk = false;
+                return;
+            }
+            // An `if`/`pick` branch tail value moves
+            // straight into the keeping place, exactly
+            // as the direct aggregate literal does; the
+            // condition, the scrutinee, and non-tail
+            // branch statements stay outside the
+            // grammar, and a branch without a tail
+            // value leaves it.
+            const auto collectBranchTail =
+                [&](const BlockStmt* block) {
+                    if (!block ||
+                        block->statements.empty()) {
+                        valueShapeOk = false;
+                        return;
+                    }
+                    if (auto* tail =
+                            dynamic_cast<ExprStmt*>(
+                                block->statements.back()
+                                    .get())) {
+                        collectValue(tail->expr.get());
+                    } else {
+                        valueShapeOk = false;
+                    }
+                };
+            if (auto* ifExpr =
+                    dynamic_cast<IfExpr*>(node)) {
+                collectBranchTail(
+                    ifExpr->thenBlock.get());
+                collectBranchTail(
+                    ifExpr->elseBlock.get());
+                return;
+            }
+            if (auto* pickExpr =
+                    dynamic_cast<PickExpr*>(node)) {
+                if (pickExpr->branches.empty()) {
+                    valueShapeOk = false;
+                    return;
+                }
+                for (auto& branch :
+                     pickExpr->branches) {
+                    collectBranchTail(
+                        branch.body.get());
+                }
                 return;
             }
             if (const auto* closure =
@@ -347,6 +409,46 @@ bool OwnershipChecker::markAssignSiblingTransfer(
         if (harmlessAt(name, fullPath)) {
             return true;
         }
+        // A branch value drops the same old place on
+        // every path, so every branch tail must prove
+        // it harmless; a bound-result store tail
+        // proves it by its result type's shape, the
+        // same decomposition the literal tail spells
+        // out (integrasi56 residual).
+        const auto branchTailHarmless =
+            [&](const BlockStmt* block) {
+                if (!block ||
+                    block->statements.empty()) {
+                    return false;
+                }
+                const auto* tail =
+                    dynamic_cast<const ExprStmt*>(
+                        block->statements.back().get());
+                return tail &&
+                    oldHarmless(tail->expr.get(), name,
+                                fullPath);
+            };
+        if (const auto* ifExpr =
+                dynamic_cast<const IfExpr*>(node)) {
+            return branchTailHarmless(
+                       ifExpr->thenBlock.get()) &&
+                branchTailHarmless(
+                    ifExpr->elseBlock.get());
+        }
+        if (const auto* pickExpr =
+                dynamic_cast<const PickExpr*>(node)) {
+            if (pickExpr->branches.empty()) {
+                return false;
+            }
+            for (const auto& branch :
+                 pickExpr->branches) {
+                if (!branchTailHarmless(
+                        branch.body.get())) {
+                    return false;
+                }
+            }
+            return true;
+        }
         if (const auto* array =
                 dynamic_cast<const ArrayExpr*>(node)) {
             (void)array;
@@ -385,6 +487,109 @@ bool OwnershipChecker::markAssignSiblingTransfer(
         }
         if (const auto* call =
                 dynamic_cast<const CallExpr*>(node)) {
+            const auto method =
+                resolveMethodSignature(
+                    call->callee.get());
+            if (method.has_value() &&
+                method->isBuiltin &&
+                (method->name == "try_push" ||
+                 method->name == "insert" ||
+                 method->name == "replace")) {
+                // The handed-back result's type names
+                // the subplaces dropping the old value
+                // reaches, exactly as a literal of that
+                // type would spell them.
+                const std::function<bool(
+                    const ResolvedType&,
+                    const std::vector<std::string>&,
+                    size_t)>
+                    typeHarmless =
+                        [&](const ResolvedType& type,
+                            const std::vector<
+                                std::string>& path,
+                            size_t depth) -> bool {
+                    if (harmlessAt(name, path)) {
+                        return true;
+                    }
+                    if (depth >= 64) {
+                        return false;
+                    }
+                    if (semantic) {
+                        if (const ShapeInfo* shape =
+                                semantic
+                                    ->lookupShapeForType(
+                                        type)) {
+                            if (shape->fields.empty()) {
+                                return false;
+                            }
+                            const auto bindings =
+                                buildTypeBindings(
+                                    shape->typeParams,
+                                    type.params);
+                            for (const auto&
+                                     [fieldName,
+                                      fieldType] :
+                                 shape->fields) {
+                                std::vector<std::string>
+                                    fieldPlace = path;
+                                fieldPlace.push_back(
+                                    fieldName);
+                                if (!typeHarmless(
+                                        substituteType(
+                                            fieldType,
+                                            bindings),
+                                        fieldPlace,
+                                        depth + 1)) {
+                                    return false;
+                                }
+                            }
+                            return true;
+                        }
+                    }
+                    if (type.name == "Tuple") {
+                        if (type.params.empty()) {
+                            return false;
+                        }
+                        for (size_t i = 0;
+                             i < type.params.size();
+                             ++i) {
+                            std::vector<std::string>
+                                elementPlace = path;
+                            elementPlace.push_back(
+                                std::to_string(i));
+                            if (!typeHarmless(
+                                    type.params[i],
+                                    elementPlace,
+                                    depth + 1)) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    }
+                    static const std::unordered_set<
+                        std::string>
+                        payloadTypes = {
+                            "Vec",   "Array", "Queue",
+                            "Set",   "Arena", "Pool",
+                            "Maybe", "Result", "Anchor"};
+                    const bool mapType =
+                        type.name == "Map";
+                    if ((payloadTypes.count(type.name) &&
+                         !type.params.empty()) ||
+                        (mapType &&
+                         type.params.size() >= 2)) {
+                        std::vector<std::string>
+                            payloadPlace = path;
+                        payloadPlace.push_back("[]");
+                        return typeHarmless(
+                            type.params[mapType ? 1 : 0],
+                            payloadPlace, depth + 1);
+                    }
+                    return false;
+                };
+                return typeHarmless(typeOfExpr(node),
+                                    fullPath, 0);
+            }
             // Only the wrapper shapes collectValue
             // admitted reach here.
             if (call->args.size() != 1) {
@@ -954,10 +1159,11 @@ bool aggregateMovesValueOnce(const Expr* expr,
 
 } // namespace
 
-void OwnershipChecker::markHelperSiblingTransfer(
+std::optional<std::string>
+OwnershipChecker::markHelperSiblingTransfer(
     CallExpr* call, Expr* arg) {
     if (!call || !arg) {
-        return;
+        return std::nullopt;
     }
     const auto methodSignature =
         resolveMethodSignature(call->callee.get());
@@ -968,12 +1174,12 @@ void OwnershipChecker::markHelperSiblingTransfer(
     if (!signature || signature->identity.empty() ||
         (methodSignature.has_value() &&
          methodSignature->isBuiltin)) {
-        return;
+        return std::nullopt;
     }
     const auto declIt =
         fnDeclsByIdentity.find(signature->identity);
     if (declIt == fnDeclsByIdentity.end()) {
-        return;
+        return std::nullopt;
     }
     // Input expressions in parameter order (self first
     // for a method), matching FnDecl::params.
@@ -995,7 +1201,7 @@ void OwnershipChecker::markHelperSiblingTransfer(
         }
     }
     if (!valueParam.has_value()) {
-        return;
+        return std::nullopt;
     }
     // Prove the callee body stores its value parameter
     // into a `ref mut` parameter place by a keeping
@@ -1336,11 +1542,11 @@ void OwnershipChecker::markHelperSiblingTransfer(
         proveStore(declIt->second, *valueParam, 0);
     if (!store.has_value() ||
         store->first >= inputs.size()) {
-        return;
+        return std::nullopt;
     }
     const auto place = placeRootAndPath(inputs[store->first]);
     if (!place.has_value()) {
-        return;
+        return std::nullopt;
     }
     IdentExpr rootIdent;
     rootIdent.name = place->first;
@@ -1354,13 +1560,23 @@ void OwnershipChecker::markHelperSiblingTransfer(
     // form and the direct keeping store do
     // (integrasi52 audit).
     std::vector<Expr*> guardedElements;
-    if (!collectGuardedElements(arg, guardedElements)) {
-        return;
+    if (collectGuardedElements(arg, guardedElements)) {
+        for (Expr* element : guardedElements) {
+            retargetSiblingGuards(
+                element, &rootIdent, false, call,
+                inputs[store->first]);
+        }
     }
-    for (Expr* element : guardedElements) {
-        retargetSiblingGuards(element, &rootIdent, false,
-                              call, inputs[store->first]);
-    }
+    // The proof stands even when the argument itself
+    // moves no guarded element directly: a
+    // bound-result store nested in it
+    // (`stash_old(bags.replace(...), ref mut olds)`)
+    // keeps its handed-back element in this target
+    // exactly as `olds.push(bags.replace(...))`
+    // does, so the caller registers that keeping
+    // place before checking the argument
+    // (integrasi56 audit).
+    return place->first;
 }
 
 void OwnershipChecker::applyBoundStoreTransfers(
