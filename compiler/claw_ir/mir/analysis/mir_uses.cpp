@@ -761,6 +761,7 @@ std::vector<MirOperandEvent> mirInstEvents(
                 arg.useKind == MirUseKind::Unknown) {
                 ++stats->untrackedCallArgs;
             }
+            const size_t argEventIndex = out.events.size();
             out.value(arg, Context::CallArg, paramKind);
             const std::string tag =
                 call->builtinTag.value_or("");
@@ -801,6 +802,31 @@ std::vector<MirOperandEvent> mirInstEvents(
                     out.events.back().aggregateDest =
                         *call->result;
                 }
+            }
+            // Bound-result store value argument: stamp
+            // the receiver even when an aggregate wraps
+            // the guarded element (`bags.replace(0,
+            // Bag { fs: vec[m] })`), so the conflict
+            // scan can tell this store from a later
+            // store over the same receiver.
+            const bool boundStoreArg =
+                ((tag == "Map.insert" ||
+                  tag == "Vec.replace" ||
+                  tag == "Array.replace") &&
+                 i == 1) ||
+                ((tag == "Vec.try_push" ||
+                  tag == "Queue.try_push") &&
+                 i == 0);
+            // The aggregate argument event may classify
+            // as a read (no owned param stamp), so stamp
+            // the argument event itself, not only a move.
+            if (boundStoreArg &&
+                argEventIndex < out.events.size() &&
+                call->builtinReceiver.has_value() &&
+                !call->builtinReceiver->bindingKey
+                     .empty()) {
+                out.events[argEventIndex].boundStoreDest =
+                    call->builtinReceiver->bindingKey;
             }
         }
         if (call->result.has_value() &&
@@ -1046,10 +1072,7 @@ std::vector<MirOperandEvent> mirInstEvents(
              *call->builtinTag == "Vec.default" ||
              *call->builtinTag == "Map.default" ||
              *call->builtinTag == "Set.default" ||
-             *call->builtinTag == "Queue.default") &&
-            (call->type == "ref Str" || call->type == "Str" ||
-             carrierChoiceType(call->type) ||
-             fnCarrierType(call->type))) {
+             *call->builtinTag == "Queue.default")) {
             // Str.default() is the static empty view and a
             // carrier Maybe's default is None: no owner. The
             // orphan rule keeps a user Default impl off
@@ -1062,7 +1085,12 @@ std::vector<MirOperandEvent> mirInstEvents(
             // shape (`Maybe[fn() -> Int32].default()` is None,
             // an empty Vec/Map/Set/Queue holds no closure), and
             // a derived Default holds only field defaults,
-            // never a caller local.
+            // never a caller local. The record is not gated on
+            // the type spelling: a shape element carrying a
+            // closure (`Map[Int32, Bag].default()`) spells no
+            // `fn(`, and without the static record a fresh
+            // container defined in a loop kept the previous
+            // iteration's element roots through the back edge.
             MirValue staticSource;
             staticSource.text = "\"\"";
             out.provenance(
@@ -1071,10 +1099,7 @@ std::vector<MirOperandEvent> mirInstEvents(
         if (call->result.has_value() && call->builtinTag.has_value() &&
             (*call->builtinTag == "Vec.literal" ||
              *call->builtinTag == "Map.literal" ||
-             *call->builtinTag == "Set.literal") &&
-            (carrierChoiceType(call->type) ||
-             fnCarrierType(call->type) ||
-             borrowTypedValue(MirValue{"", call->type}))) {
+             *call->builtinTag == "Set.literal")) {
             // A container literal carries exactly the
             // provenance of its elements: an empty literal (or
             // one holding only owned/plain elements) borrows
@@ -1082,11 +1107,33 @@ std::vector<MirOperandEvent> mirInstEvents(
             // storing it into a field/binding is not a
             // temporary-borrow escape; a closure element that
             // captured a parameter source chains that source
-            // into the container place.
+            // into the container place. Not gated on the type
+            // spelling either: an aggregate element temp
+            // (`vec[Bag { fs: vec[m] }]`) spells no `fn(` at
+            // the container type, so its temp provenance
+            // chains here, and a fresh literal defined in a
+            // loop replaces the previous iteration's roots
+            // instead of unioning them through the back edge.
             bool recorded = false;
+            const bool carrierContainer =
+                carrierChoiceType(call->type) ||
+                fnCarrierType(call->type) ||
+                borrowTypedValue(MirValue{"", call->type});
             for (const MirValue& element : call->args) {
-                if (!borrowTypedValue(element) &&
-                    !fnCarrierType(element.type)) {
+                const bool tempElement =
+                    element.bindingKey.empty() &&
+                    element.text.size() > 1 &&
+                    element.text.front() == '%' &&
+                    element.text[1] == 't';
+                // A borrow element into a plain container
+                // copies out (`vec[rp]` of a plain shape):
+                // the container owns the copy and borrows
+                // no owner, so only a carrier container
+                // chains a borrow element's provenance.
+                if (!fnCarrierType(element.type) &&
+                    !tempElement &&
+                    !(borrowTypedValue(element) &&
+                      carrierContainer)) {
                     continue;
                 }
                 recorded = true;
@@ -1097,7 +1144,8 @@ std::vector<MirOperandEvent> mirInstEvents(
                         mutBorrowSpelling(element.type),
                     std::string{}, *call->result, false, false,
                     false, false,
-                    fnCarrierType(element.type));
+                    fnCarrierType(element.type) ||
+                        tempElement);
             }
             if (!recorded) {
                 MirValue staticSource;

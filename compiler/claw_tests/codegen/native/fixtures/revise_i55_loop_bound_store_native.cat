@@ -1,0 +1,224 @@
+// Integrasi55 residual legal pairs, exact debug and
+// release: the owner buffer moves into the maker
+// environment at capture, so assigning the owner
+// again after a sibling store reinitializes the
+// moved slot and the carrier still reads the
+// pre-assign buffer. Iteration-local bound-result
+// stores (a direct replace bind, a branch-tail
+// replace, a Map insert, an assign, a keeping push
+// argument, an aggregate bind, a flag once-guard, a
+// counter once-guard, a scan body, and containers
+// kept outside the loop) are exact while the
+// carrier reads after the owner reassign.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn loop_replace() -> Int32 {
+    var text = "abcd".to_string()
+    var i = 0
+    loop i < 3 {
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] =
+            vec[Bag { fs: vec[move || || false] }]
+        val old = bags.replace(0, Bag { fs: vec[m] })
+        text = "abcd".to_string()
+        println(f())
+        println(old.fs[0]()())
+        i = i + 1
+    }
+    println(text.as_str())
+    return 0
+}
+
+fn loop_branch() -> Int32 {
+    var text = "abcd".to_string()
+    var i = 0
+    loop i < 3 {
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] =
+            vec[Bag { fs: vec[move || || false] }]
+        val keep = bags.len() > 0
+        val old = if keep {
+            bags.replace(0, Bag { fs: vec[m] })
+        } else {
+            Bag { fs: vec[move || || true] }
+        }
+        text = "abcd".to_string()
+        println(f())
+        println(old.fs[0]()())
+        i = i + 1
+    }
+    return 0
+}
+
+fn loop_insert() -> Int32 {
+    var text = "abcd".to_string()
+    var i = 0
+    loop i < 3 {
+        val m = move || make_show(ref text)
+        val f = m()
+        var table: Map[Int32, Bag] =
+            Map[Int32, Bag].default()
+        val _ = table.insert(
+            1, Bag { fs: vec[move || || false] })
+        val old = table.insert(1, Bag { fs: vec[m] })
+        text = "abcd".to_string()
+        println(f())
+        pick old {
+            Some(bag) { println(bag.fs[0]()()) }
+            None { println(true) }
+        }
+        i = i + 1
+    }
+    return 0
+}
+
+fn loop_assign() -> Int32 {
+    var text = "abcd".to_string()
+    var i = 0
+    loop i < 3 {
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] =
+            vec[Bag { fs: vec[move || || false] }]
+        var old = Bag { fs: vec[move || || true] }
+        old = bags.replace(0, Bag { fs: vec[m] })
+        text = "abcd".to_string()
+        println(f())
+        println(old.fs[0]()())
+        i = i + 1
+    }
+    return 0
+}
+
+fn loop_push_arg() -> Int32 {
+    var text = "abcd".to_string()
+    var i = 0
+    loop i < 3 {
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] =
+            vec[Bag { fs: vec[move || || false] }]
+        var olds: Vec[Bag] = vec[]
+        olds.push(bags.replace(0, Bag { fs: vec[m] }))
+        text = "abcd".to_string()
+        println(f())
+        println(olds[0].fs[0]()())
+        i = i + 1
+    }
+    return 0
+}
+
+fn loop_aggregate() -> Int32 {
+    var text = "abcd".to_string()
+    var i = 0
+    loop i < 3 {
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] =
+            vec[Bag { fs: vec[move || || false] }]
+        val olds = vec[bags.replace(0, Bag { fs: vec[m] })]
+        text = "abcd".to_string()
+        println(f())
+        println(olds[0].fs[0]()())
+        i = i + 1
+    }
+    return 0
+}
+
+fn loop_flag_guard() -> Int32 {
+    var text = "abcd".to_string()
+    var done = false
+    var i = 0
+    loop i < 3 {
+        if not done {
+            val m = move || make_show(ref text)
+            val f = m()
+            var bags: Vec[Bag] =
+                vec[Bag { fs: vec[move || || false] }]
+            val old = bags.replace(0, Bag { fs: vec[m] })
+            text = "abcd".to_string()
+            println(f())
+            println(old.fs[0]()())
+            done = true
+        }
+        i = i + 1
+    }
+    println(text.as_str())
+    return 0
+}
+
+fn loop_counter_guard() -> Int32 {
+    var text = "abcd".to_string()
+    var i = 0
+    loop i < 3 {
+        if i == 0 {
+            val m = move || make_show(ref text)
+            val f = m()
+            var bags: Vec[Bag] =
+                vec[Bag { fs: vec[move || || false] }]
+            val old = bags.replace(0, Bag { fs: vec[m] })
+            text = "abcd".to_string()
+            println(f())
+            println(old.fs[0]()())
+        }
+        i = i + 1
+    }
+    println(text.as_str())
+    return 0
+}
+
+fn scan_body() -> Int32 {
+    var text = "abcd".to_string()
+    scan _ over vec[1, 2, 3] {
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] =
+            vec[Bag { fs: vec[move || || false] }]
+        val old = bags.replace(0, Bag { fs: vec[m] })
+        text = "abcd".to_string()
+        println(f())
+        println(old.fs[0]()())
+    }
+    println(text.as_str())
+    return 0
+}
+
+fn loop_kept_outside() -> Int32 {
+    var text = "abcd".to_string()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var olds: Vec[Bag] = vec[]
+    var i = 0
+    loop i < 3 {
+        val m = move || make_show(ref text)
+        val f = m()
+        olds.push(bags.replace(0, Bag { fs: vec[m] }))
+        text = "abcd".to_string()
+        println(f())
+        i = i + 1
+    }
+    println(bags[0].fs[0]()())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn main() -> Int32 {
+    println(loop_replace())
+    println(loop_branch())
+    println(loop_insert())
+    println(loop_assign())
+    println(loop_push_arg())
+    println(loop_aggregate())
+    println(loop_flag_guard())
+    println(loop_counter_guard())
+    println(scan_body())
+    println(loop_kept_outside())
+    return 0
+}

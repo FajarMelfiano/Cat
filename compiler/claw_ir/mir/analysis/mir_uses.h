@@ -207,6 +207,18 @@ struct MirOperandEvent {
     // reallocates the buffer a Span/view borrows, so
     // only the placeRoot exemption applies.
     bool growthMutate = false;
+    // Move only: receiver binding key of a bound-result
+    // store (`Vec.replace`/`Array.replace`/`Map.insert`
+    // value argument, `try_push` argument) this value
+    // moves into, whatever aggregate wraps it. The
+    // store itself retargets the frontend sibling guard
+    // to the receiver and the handed-back result, so
+    // the borrow gate exempts the receiver mutation of
+    // that very instruction for a carrier borrowing an
+    // element the stored value carries; a later store
+    // over the same receiver carries a different value
+    // and keeps the conflict.
+    std::string boundStoreDest;
 };
 
 // Coverage counters for the shapes classification could not

@@ -257,6 +257,82 @@ void BorrowCheckState::scanConflicts() {
                              .count(borrowKey))) {
                         continue;
                     }
+                    // The bound-result store itself
+                    // (`bags.replace(0, Bag { fs: vec[m] })`
+                    // kept by a bind/assign/push argument,
+                    // `table.insert(1, ...)`): this very
+                    // instruction moves the guarded element
+                    // into the receiver, and the frontend
+                    // guard retargets to the receiver and
+                    // the handed-back result, so the
+                    // receiver mutation destroys nothing
+                    // under the carrier. Without this, a
+                    // loop body's merged provenance still
+                    // roots the receiver at the previous
+                    // iteration's element (same binding
+                    // keys) and the store conflicts with
+                    // its own carrier. A later store over
+                    // the receiver carries a different
+                    // value whose roots do not name the
+                    // guarded element, so it keeps the
+                    // conflict, as do pop/assign-over.
+                    if ((event.kind == MirEventKind::Mutate ||
+                         event.kind ==
+                             MirEventKind::BorrowMut) &&
+                        !event.key.empty()) {
+                        bool boundStoreSelf = false;
+                        for (const MirOperandEvent& other :
+                             events) {
+                            if (other.provenanceOnly ||
+                                other.boundStoreDest !=
+                                    event.key) {
+                                continue;
+                            }
+                            // The stored value's roots: its
+                            // own binding key (a direct
+                            // element), its flow roots, and
+                            // for an aggregate construction
+                            // temp the temp slot's roots
+                            // (`Bag { fs: vec[m] }` chains
+                            // `m` into the temp state).
+                            std::vector<Root> storedRoots =
+                                rootsOf(other, provState);
+                            if (!other.key.empty()) {
+                                storedRoots.push_back(
+                                    Root{other.key,
+                                         other.name, {}});
+                            }
+                            if (other.key.empty() &&
+                                isTempSlot(other.name)) {
+                                const auto temp = provAt(
+                                    provState,
+                                    tempStateKey(other.name));
+                                if (temp && temp->present) {
+                                    storedRoots.insert(
+                                        storedRoots.end(),
+                                        temp->roots.begin(),
+                                        temp->roots.end());
+                                }
+                            }
+                            for (const Root& storedRoot :
+                                 storedRoots) {
+                                if (storedRoot.key ==
+                                    staticRootKey) {
+                                    continue;
+                                }
+                                for (const Root& root :
+                                     borrowRoots) {
+                                    boundStoreSelf =
+                                        boundStoreSelf ||
+                                        storedRoot.key ==
+                                            root.key;
+                                }
+                            }
+                        }
+                        if (boundStoreSelf) {
+                            continue;
+                        }
+                    }
                     // Growth of the adopter container
                     // (`makers.push(other)` after
                     // `makers.push(m)`): no element

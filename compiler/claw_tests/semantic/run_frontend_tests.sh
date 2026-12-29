@@ -5464,6 +5464,33 @@ run_check_fail "i54 branch condition store" \
 run_check_fail "i54 branch loop drop" \
   "$FIXTURE_DIR/revise_bad_i54_branch_loop_drop.cat" \
   "error[CAT0202]"
+# Integrasi55 residual: assigning the owner again
+# after a sibling store reinitializes the moved slot
+# (the buffer lives in the maker environment), so
+# iteration-local bound-result stores in a loop, a
+# once-guard, and a scan body are exact while the
+# carrier reads after the reassign, while popping
+# or assigning over the container or the
+# handed-back element, or a second replace over
+# the stored sibling, before the carrier's last
+# call stays CAT0202.
+run_check_pass "i55 loop bound store legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i55_loop_bound_store_native.cat"
+run_check_fail "i55 loop pop container" \
+  "$FIXTURE_DIR/revise_bad_i55_loop_pop_container.cat" \
+  "error[CAT0202]"
+run_check_fail "i55 loop assign over old" \
+  "$FIXTURE_DIR/revise_bad_i55_loop_assign_over_old.cat" \
+  "error[CAT0202]"
+run_check_fail "i55 loop second replace" \
+  "$FIXTURE_DIR/revise_bad_i55_loop_second_replace.cat" \
+  "error[CAT0202]"
+run_check_fail "i55 loop pop old" \
+  "$FIXTURE_DIR/revise_bad_i55_loop_pop_old.cat" \
+  "error[CAT0202]"
+run_check_fail "i55 loop assign container elem" \
+  "$FIXTURE_DIR/revise_bad_i55_loop_assign_container_elem.cat" \
+  "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

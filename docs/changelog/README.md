@@ -4,6 +4,7 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-29-integrasi55-residual.md`](./2026-12-29-integrasi55-residual.md) — Integrasi55 residual: owner reassign after a sibling store, loop bound-result stores — 2026-12-29
 - [`2026-12-29-docs-english-i53.md`](./2026-12-29-docs-english-i53.md) — Docs in English (i53 lane): PRD and its generated summary translated — 2026-12-29
 - [`2026-12-29-integrasi53-audit.md`](./2026-12-29-integrasi53-audit.md) — Integrasi53 audit: once-guard polarity, else, and conjunction neighbours exact — 2026-12-29
 - [`2026-12-29-integrasi53-residual.md`](./2026-12-29-integrasi53-residual.md) — Integrasi53 residual: counter once-guards, kept bound-result stores, and spelled owned-field tuples — 2026-12-29
