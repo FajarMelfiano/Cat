@@ -5371,6 +5371,27 @@ run_check_fail "static claim extractor vec loop" \
 run_check_fail "static claim ref extractor loop" \
   "$FIXTURE_DIR/revise_bad_static_claim_ref_extractor_loop.cat" \
   "error[CAT0202]"
+# Integrasi53 audit: else-branch, inverted-flag,
+# conjunction, disjunction-else, `!=`, flag-loop,
+# and guard-stop once-guard neighbours claim exactly
+# once (native fixture); the disjunction-then,
+# conjunction-else, inverted-reset, and
+# conjunction guard-stop forms can claim again and
+# stay CAT0202 (exactly one each).
+run_check_pass "i53 guard legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i53_guard_legal_native.cat"
+run_check_fail "static claim guard or then" \
+  "$FIXTURE_DIR/revise_bad_static_claim_guard_or_then.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim guard and else" \
+  "$FIXTURE_DIR/revise_bad_static_claim_guard_and_else.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim guard inverted reset" \
+  "$FIXTURE_DIR/revise_bad_static_claim_guard_inverted_reset.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim guard stop and" \
+  "$FIXTURE_DIR/revise_bad_static_claim_guard_stop_and.cat" \
+  "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

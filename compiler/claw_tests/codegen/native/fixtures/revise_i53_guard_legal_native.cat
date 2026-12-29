@@ -1,0 +1,149 @@
+// Integrasi53 audit legal pairs, exact debug and
+// release: the else-branch, inverted-flag,
+// conjunction, disjunction-else, `!=`, flag-loop,
+// and guard-stop neighbours of the integrasi52
+// once-guard forms each claim exactly once inside a
+// repeating body.
+static pool_a: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_b: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_c: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_d: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_e: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_f: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_g: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_h: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_i: Pool[Int32, 4] = Pool[Int32, 4].new()
+static pool_j: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_a() -> USize {
+    var handle = pool_a.take()
+    return handle.len()
+}
+fn claim_b() -> USize {
+    var handle = pool_b.take()
+    return handle.len()
+}
+fn claim_c() -> USize {
+    var handle = pool_c.take()
+    return handle.len()
+}
+fn claim_d() -> USize {
+    var handle = pool_d.take()
+    return handle.len()
+}
+fn claim_e() -> USize {
+    var handle = pool_e.take()
+    return handle.len()
+}
+fn claim_f() -> USize {
+    var handle = pool_f.take()
+    return handle.len()
+}
+fn claim_g() -> USize {
+    var handle = pool_g.take()
+    return handle.len()
+}
+fn claim_h() -> USize {
+    var handle = pool_h.take()
+    return handle.len()
+}
+fn claim_i() -> USize {
+    var handle = pool_i.take()
+    return handle.len()
+}
+fn claim_j() -> USize {
+    var handle = pool_j.take()
+    return handle.len()
+}
+fn main() -> Int32 {
+    var done_a = false
+    var i: Int32 = 0
+    loop i < 3 {
+        if done_a {
+            println(9)
+        } else {
+            println(claim_a())
+            done_a = true
+        }
+        i = i + 1
+    }
+    var go_b = true
+    i = 0
+    loop i < 3 {
+        if go_b {
+            println(claim_b())
+            go_b = false
+        }
+        i = i + 1
+    }
+    var done_c = false
+    i = 0
+    loop i < 3 {
+        if not done_c and i >= 0 {
+            println(claim_c())
+            done_c = true
+        }
+        i = i + 1
+    }
+    var done_d = false
+    i = 0
+    loop i < 3 {
+        if done_d or i > 100 {
+            println(9)
+        } else {
+            println(claim_d())
+            done_d = true
+        }
+        i = i + 1
+    }
+    var done_e = false
+    i = 0
+    loop i < 3 {
+        if done_e != true {
+            println(claim_e())
+            done_e = true
+        }
+        i = i + 1
+    }
+    var done_f = false
+    i = 0
+    loop i < 3 {
+        if done_f != false {
+            println(9)
+        } else {
+            println(claim_f())
+            done_f = true
+        }
+        i = i + 1
+    }
+    var done_g = false
+    loop not done_g {
+        println(claim_g())
+        done_g = true
+    }
+    var go_h = true
+    i = 0
+    loop i < 3 {
+        if not go_h { stop }
+        println(claim_h())
+        go_h = false
+        i = i + 1
+    }
+    var done_i = false
+    i = 0
+    loop i < 3 {
+        if i >= 0 and not done_i {
+            println(claim_i())
+            done_i = true
+        }
+        i = i + 1
+    }
+    var done_j = false
+    i = 0
+    loop i < 3 {
+        if done_j or i > 100 { stop }
+        println(claim_j())
+        done_j = true
+        i = i + 1
+    }
+    return 0
+}
