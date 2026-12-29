@@ -1,0 +1,15 @@
+// Integrasi52 residual: exactly one CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+shape Holder { f: fn() -> USize }
+fn run(h: ref Holder, get: fn(ref Holder) -> ref Holder) -> USize {
+    var total: USize = 0
+    var i: Int32 = 0
+    loop i < 2 { total = total + get(ref h).f() i = i + 1 }
+    return total
+}
+fn main() -> Int32 {
+    val holder = Holder { f: || claim_len() }
+    println(run(ref holder, |x| ref x))
+    return 0
+}

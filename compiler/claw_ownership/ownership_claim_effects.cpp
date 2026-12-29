@@ -491,6 +491,14 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     const auto savedEnvKnowledge = closureEnvKnowledgeByKey;
     const auto savedLoopEdges = loopEdgeStack;
     const auto savedRepeatedClaims = repeatedClaimFrames;
+    const auto savedOnceGuards = onceGuardStack;
+    const auto savedOnceGuardBlocks = onceGuardBlocks;
+    const auto savedOnceGuardStopSpans =
+        onceGuardStopSpans;
+    const auto savedOnceGuardLoopBodies =
+        onceGuardLoopBodies;
+    const size_t savedNextFrameId =
+        nextRepeatedClaimFrameId;
     const size_t savedLoopDepth = loopDepth;
     const size_t savedClosureBodyDepth = closureBodyDepth;
     const size_t savedDeadDepth = deadBranchDepth;
@@ -535,132 +543,15 @@ void OwnershipChecker::maybeRecheckClaimInstantiation(
     closureEnvKnowledgeByKey = savedEnvKnowledge;
     loopEdgeStack = savedLoopEdges;
     repeatedClaimFrames = savedRepeatedClaims;
+    onceGuardStack = savedOnceGuards;
+    onceGuardBlocks = savedOnceGuardBlocks;
+    onceGuardStopSpans = savedOnceGuardStopSpans;
+    onceGuardLoopBodies = savedOnceGuardLoopBodies;
+    nextRepeatedClaimFrameId = savedNextFrameId;
     loopDepth = savedLoopDepth;
     closureBodyDepth = savedClosureBodyDepth;
     deadBranchDepth = savedDeadDepth;
     claimTypeBindings = savedTypeBindings;
-}
-
-bool OwnershipChecker::provenAtMostOneElement(
-    const Expr* expr) const {
-    if (!expr) {
-        return false;
-    }
-    const ResolvedType type = stripClaimView(typeOfExpr(expr));
-    if (type.name == "Array" && type.params.size() == 2 &&
-        (type.params[1].name == "0" ||
-         type.params[1].name == "1")) {
-        return true;
-    }
-    if (const auto* array =
-            dynamic_cast<const ArrayExpr*>(expr)) {
-        return array->elements.size() <=
-            (array->isMap ? size_t{2} : size_t{1});
-    }
-    if (const auto* text =
-            dynamic_cast<const StringExpr*>(expr)) {
-        return text->value.size() <= 1;
-    }
-    if (const auto* range =
-            dynamic_cast<const BinaryExpr*>(expr);
-        range && (range->op == ".." || range->op == "..=")) {
-        const auto bound = [](const Expr* side)
-            -> std::optional<long long> {
-            bool negative = false;
-            if (const auto* unary =
-                    dynamic_cast<const UnaryExpr*>(side);
-                unary && unary->op == "-") {
-                negative = true;
-                side = unary->operand.get();
-            }
-            const auto* literal =
-                dynamic_cast<const IntExpr*>(side);
-            if (!literal || literal->value.empty() ||
-                literal->value.size() > 6) {
-                return std::nullopt;
-            }
-            long long value = 0;
-            for (const char digit : literal->value) {
-                if (digit < '0' || digit > '9') {
-                    return std::nullopt;
-                }
-                value = value * 10 + (digit - '0');
-            }
-            return negative ? -value : value;
-        };
-        const auto start = bound(range->left.get());
-        const auto end = bound(range->right.get());
-        if (!start.has_value() || !end.has_value()) {
-            return false;
-        }
-        const long long length =
-            *end - *start + (range->op == "..=" ? 1 : 0);
-        return length <= 1;
-    }
-    if (const auto* ident =
-            dynamic_cast<const IdentExpr*>(expr)) {
-        const auto found = varStates.find(ident->name);
-        return found != varStates.end() &&
-            found->second.provenAtMostOneElement;
-    }
-    if (const auto* borrow =
-            dynamic_cast<const BorrowExpr*>(expr)) {
-        return provenAtMostOneElement(borrow->target.get());
-    }
-    if (const auto* call =
-            dynamic_cast<const CallExpr*>(expr)) {
-        // A span/clone of a proven collection holds no
-        // more elements than its source; a bounded span
-        // proves nothing here (its bounds may cover
-        // many), so only the whole-collection forms.
-        if (const auto* member =
-                dynamic_cast<const MemberExpr*>(
-                    call->callee.get());
-            member &&
-            ((member->member == "span" &&
-              call->args.empty()) ||
-             member->member == "clone")) {
-            return provenAtMostOneElement(
-                member->object.get());
-        }
-    }
-    return false;
-}
-
-void OwnershipChecker::recordRepeatedClaim(const Expr* expr) {
-    if (!expr || repeatedClaimFrames.empty() ||
-        deadBranchDepth > 0 || !pathReachable) {
-        return;
-    }
-    bool anyMayRepeat = false;
-    for (const RepeatedClaimFrame& frame :
-         repeatedClaimFrames) {
-        anyMayRepeat = anyMayRepeat ||
-            (frame.mayRepeat &&
-             frame.closureDepth == closureBodyDepth);
-    }
-    if (!anyMayRepeat) {
-        return;
-    }
-    ClaimEnv env;
-    const Summary event = resolveClaimDispatches(
-        claimEventSummaryIn(expr, env, 0));
-    for (const std::string& root :
-         rootsAtClaimDepth(event, 1)) {
-        for (RepeatedClaimFrame& frame :
-             repeatedClaimFrames) {
-            if (!frame.mayRepeat ||
-                frame.closureDepth != closureBodyDepth) {
-                continue;
-            }
-            const auto claim = std::make_pair(expr, root);
-            if (std::find(frame.claims.begin(),
-                          frame.claims.end(),
-                          claim) == frame.claims.end()) {
-                frame.claims.push_back(claim);
-            }
-        }
-    }
 }
 
 // Calling a closure value whose summary names a

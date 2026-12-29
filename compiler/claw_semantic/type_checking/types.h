@@ -595,6 +595,19 @@ struct FnClaimSummary {
              std::map<size_t, std::set<ClaimDep>>>
         callDeps;
     std::vector<DispatchTerm> dispatches;
+    // Closure literals this summary's value may be,
+    // spelled as the pointer segment of their
+    // `closure-param:` placeholder ids. A call
+    // dependency whose placeholder names one of these
+    // literals is bound by calling this value; one
+    // naming a nested literal (`|| |f| apply(f)`) is
+    // bound by the later call of the returned value.
+    // Without the origin the two are indistinguishable
+    // at the call site: composing the nested
+    // dependency here lost its claim, and not
+    // composing the own dependency lost an extractor
+    // claim (`|x| x`, `|x| x.f`).
+    std::set<std::string> closureOrigins;
     bool hasClaims() const {
         for (const auto& [path, byDepth] : claims) {
             (void)path;
@@ -798,7 +811,8 @@ void routeClosureClaimDeps(
     const std::set<std::string>& ownPlaceholderIds);
 FnClaimSummary applyClaimCallDeps(
     const std::set<FnClaimSummary::ClaimDep>& deps,
-    const std::vector<FnClaimSummary>& inputs);
+    const std::vector<FnClaimSummary>& inputs,
+    size_t baseDepth = 1);
 FnClaimSummary applyClaimSummary(
     const FnClaimSummary& callee,
     const std::vector<FnClaimSummary>& inputs,

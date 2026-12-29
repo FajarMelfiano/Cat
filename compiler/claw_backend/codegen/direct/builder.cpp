@@ -1060,7 +1060,20 @@ void FunctionBuilder::build() {
         }
         if (!has_terminator) {
             // Fallthrough rule replicated from the text emitter.
+            // A defect block is never a fallthrough target: its
+            // predecessor edge is the bounds check's fail edge
+            // inside this block, not the block's own exit, so a
+            // void body ending in a bounded span/replace store
+            // (`view[0] = 9` after `ints.span(0, ints.len())`)
+            // branched into the span defect and aborted on the
+            // success path (integrasi52 audit).
+            const bool next_is_defect =
+                block_index + 1 < function.blocks.size() &&
+                !function.blocks[block_index + 1].insts.empty() &&
+                std::holds_alternative<LirDefectInst>(
+                    function.blocks[block_index + 1].insts.front());
             const bool next_accepts_fallthrough =
+                !next_is_defect &&
                 block_index + 1 < function.blocks.size() &&
                 std::find(
                     function.blocks[block_index + 1].predecessors.begin(),

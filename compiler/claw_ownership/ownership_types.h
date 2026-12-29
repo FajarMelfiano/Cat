@@ -1181,6 +1181,16 @@ struct TrackedVar {
     // unproven assignment clears it; branch joins AND
     // it, exactly as the other proofs above.
     bool provenAtMostOneElement = false;
+    // Places inside this binding proven to hold at most
+    // one element, as paths of field names and element
+    // steps (`[]` every element, `[0]` that element):
+    // the empty path is this binding itself (kept in
+    // sync with provenAtMostOneElement), `.xs` a field,
+    // `[]` an element collection. A scan over a place
+    // in this set enters at most once. Positive proof
+    // only: absence proves nothing. Branch joins
+    // intersect, exactly as knownHarmlessPlaces.
+    SharedHarmlessPlaces provenAtMostOnePlaces;
 };
 
 struct ScopeBinding {

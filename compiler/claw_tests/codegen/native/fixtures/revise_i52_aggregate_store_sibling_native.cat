@@ -1,0 +1,230 @@
+// Integrasi52 audit: a guarded sibling nested in
+// an aggregate literal argument of a keeping store
+// (`arena.alloc(BagMap { fs: map { 1: m } })`,
+// `bags.push(Bag { fs: vec[m] })`, a Map insert or
+// Vec replace/try_push of a shape wrapping it, a
+// shape field, a proven helper or method store of
+// the aggregate, a helper wrapping it inside) is
+// exact like the plain store and the direct
+// binding literal: every guarded element the
+// literal moves retargets its guard to the
+// container. Overwriting, popping, removing, or
+// resetting the stored sibling before the
+// carrier's last call stays CAT0202 (bad
+// fixtures).
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape BagMap {
+    fs: Map[Int32, fn() -> fn() -> Bool]
+}
+
+shape BagFn {
+    f: fn() -> fn() -> Bool
+}
+
+fn alloc_map_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[BagMap] = Arena[BagMap].new()
+    val id = arena.alloc(BagMap { fs: map { 1: m } })
+    pick arena.try_get(id) {
+        Ok(g) {
+            scan entry over g.fs { println(entry.1()()) }
+        }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn alloc_vec_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Bag] = Arena[Bag].new()
+    val id = arena.alloc(Bag { fs: vec[m] })
+    pick arena.try_get(id) {
+        Ok(g) { println(g.fs[0]()()) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn push_shape_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[]
+    bags.push(Bag { fs: vec[m] })
+    println(bags[0].fs[0]()())
+    println(f())
+    return 0
+}
+
+fn insert_shape_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var table: Map[Int32, Bag] =
+        Map[Int32, Bag].default()
+    val _ = table.insert(1, Bag { fs: vec[m] })
+    val key = 1
+    pick table.get(ref key) {
+        Some(g) { println(g.fs[0]()()) }
+        None { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn alloc_field_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[BagFn] = Arena[BagFn].new()
+    val id = arena.alloc(BagFn { f: m })
+    pick arena.try_get(id) {
+        Ok(g) { println(g.f()()) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn try_push_shape_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[]
+    val back = bags.try_push(Bag { fs: vec[m] })
+    println(bags.len())
+    println(f())
+    pick back {
+        Some(g) { println(g.fs[0]()()) }
+        None { println(bags[0].fs[0]()()) }
+    }
+    return 0
+}
+
+fn replace_shape_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = bags.replace(0, Bag { fs: vec[m] })
+    println(bags[0].fs[0]()())
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn stash_bag(bag: Bag, bags: ref mut Vec[Bag]) {
+    bags.push(bag)
+}
+
+fn helper_take_bag_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[]
+    stash_bag(Bag { fs: vec[m] }, ref mut bags)
+    println(bags[0].fs[0]()())
+    println(f())
+    return 0
+}
+
+fn push_bag_wrapping(
+    bags: ref mut Vec[Bag],
+    m: fn() -> fn() -> Bool) {
+    bags.push(Bag { fs: vec[m] })
+}
+
+fn helper_wrap_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[]
+    push_bag_wrapping(ref mut bags, m)
+    println(bags[0].fs[0]()())
+    println(f())
+    return 0
+}
+
+shape Shelf {
+    bags: Vec[Bag]
+}
+
+implements Shelf {
+    fn add(self: ref mut, bag: Bag) {
+        self.bags.push(bag)
+    }
+}
+
+fn method_store_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var shelf = Shelf { bags: vec[] }
+    shelf.add(Bag { fs: vec[m] })
+    println(shelf.bags[0].fs[0]()())
+    println(f())
+    return 0
+}
+
+fn span_assign_helper(ints: ref mut Vec[Int32]) {
+    var view = ints.span(0, ints.len())
+    view[0] = 9
+}
+
+fn replace_helper(ints: ref mut Vec[Int32]) {
+    val old = ints.replace(0, 7)
+    println(old)
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(alloc_map_sibling((m, f)))
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(alloc_vec_sibling((m2, f2)))
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(push_shape_sibling((m3, f3)))
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    println(insert_shape_sibling((m4, f4)))
+    text = "abcd".to_string()
+    val m5 = move || make_show(ref text)
+    val f5 = m5()
+    println(alloc_field_sibling((m5, f5)))
+    text = "abcd".to_string()
+    val m6 = move || make_show(ref text)
+    val f6 = m6()
+    println(try_push_shape_sibling((m6, f6)))
+    text = "abcd".to_string()
+    val m7 = move || make_show(ref text)
+    val f7 = m7()
+    println(replace_shape_sibling((m7, f7)))
+    text = "abcd".to_string()
+    val m8 = move || make_show(ref text)
+    val f8 = m8()
+    println(helper_take_bag_sibling((m8, f8)))
+    text = "abcd".to_string()
+    val m9 = move || make_show(ref text)
+    val f9 = m9()
+    println(helper_wrap_sibling((m9, f9)))
+    text = "abcd".to_string()
+    val m10 = move || make_show(ref text)
+    val f10 = m10()
+    println(method_store_sibling((m10, f10)))
+    var ints: Vec[Int32] = vec[1, 2]
+    span_assign_helper(ref mut ints)
+    println(ints[0])
+    replace_helper(ref mut ints)
+    println(ints[0])
+    return 0
+}

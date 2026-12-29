@@ -105,6 +105,8 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_ownership/ownership_claim_env.cpp
     compiler/claw_ownership/ownership_claim_fixpoint.cpp
     compiler/claw_ownership/ownership_claim_effects.cpp
+    compiler/claw_ownership/ownership_repeated_claim.cpp
+    compiler/claw_ownership/ownership_at_most_one.cpp
     compiler/claw_ownership/ownership_provparam.cpp
     compiler/claw_ownership/ownership_provparam_checks.cpp
     compiler/claw_ownership/ownership_liveness.cpp

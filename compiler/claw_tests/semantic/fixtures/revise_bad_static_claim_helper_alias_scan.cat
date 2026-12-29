@@ -1,0 +1,13 @@
+// Integrasi52 residual: exactly one CAT0202.
+static pool: Pool[Int32, 4] = Pool[Int32, 4].new()
+fn claim() -> ref Pool[Int32, 4] { var h = pool.take() return ref h }
+fn claim_len() -> USize { var h = pool.take() return h.len() }
+
+fn grow(v: ref mut Vec[Int32]) { v.push(2) }
+fn main() -> Int32 {
+    var xs: Vec[Int32] = vec[1]
+    val r = ref mut xs
+    grow(r)
+    scan x over xs { println(claim_len()) println(x) }
+    return 0
+}

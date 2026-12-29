@@ -646,8 +646,7 @@ void OwnershipChecker::markPlainMakerTransfer(
 
 void OwnershipChecker::markStoredSiblingTransfer(
     CallExpr* call, Expr* arg) {
-    const auto* ident = dynamic_cast<const IdentExpr*>(arg);
-    if (!call || !ident) {
+    if (!call || !arg) {
         return;
     }
     const auto methodSignature =
@@ -739,8 +738,26 @@ void OwnershipChecker::markStoredSiblingTransfer(
     if (!rootIdent) {
         return;
     }
-    retargetSiblingGuards(arg, rootIdent, boundResult,
-                          call);
+    // The stored value is the guarded sibling itself
+    // (`makers.push(m)`) or an aggregate literal
+    // wrapping it (`bags.push(Bag { fs: vec[m] })`,
+    // `arena.alloc(BagMap { fs: map { 1: m } })`):
+    // every guarded element the literal moves
+    // retargets its guard to the container exactly
+    // as the plain form and the assign form do
+    // (integrasi52 audit; the nested form rejected
+    // CAT0202 where the direct binding literal and
+    // the plain store were exact). A value shape
+    // outside the aggregate grammar keeps the
+    // ordinary move conflict.
+    std::vector<Expr*> guardedElements;
+    if (!collectGuardedElements(arg, guardedElements)) {
+        return;
+    }
+    for (Expr* element : guardedElements) {
+        retargetSiblingGuards(element, rootIdent,
+                              boundResult, call);
+    }
 }
 
 bool OwnershipChecker::retargetSiblingGuards(

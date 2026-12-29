@@ -424,10 +424,16 @@ bool OwnershipChecker::checkIdentAssignStmt(AssignStmt* assign) {
                 }
                 if (assign->op == "=" &&
                     !writeThroughCarrier) {
+                    state.provenAtMostOnePlaces =
+                        assign->value
+                            ? provenAtMostOnePlacesOf(
+                                  assign->value.get())
+                            : std::set<std::vector<
+                                  std::string>>{};
                     state.provenAtMostOneElement =
-                        assign->value &&
-                        provenAtMostOneElement(
-                            assign->value.get());
+                        state.provenAtMostOnePlaces
+                            ->count(std::vector<
+                                    std::string>{}) != 0;
                     state.provenIndependentTuple =
                         provenIndependentTuple;
                     state.provenWritableSpan =
@@ -447,6 +453,13 @@ bool OwnershipChecker::checkIdentAssignStmt(AssignStmt* assign) {
                             ident->name,
                             assign->value.get());
                     }
+                }
+                if (assign->op != "=" ||
+                    writeThroughCarrier) {
+                    updateAtMostOneProofForAssign(
+                        assign->target.get(),
+                        assign->value.get(),
+                        assign->op == "=");
                 }
                 applyPlainMakerTransfers(ident->name);
                 applyBoundStoreTransfers(assign->value.get(),
