@@ -208,9 +208,14 @@ std::string formatDiagnosticsWithSources(
     }
 
     {
+        // Color only: stripped of escapes the result is the
+        // exact plain text, trailing newline included -- the
+        // line loop must not invent a final blank line the
+        // pipe form does not have.
         std::ostringstream colored;
         std::istringstream lines(formatted);
         std::string line;
+        bool firstLine = true;
         while (std::getline(lines, line)) {
             auto paint_header = [&](const char* prefix, const char* color) {
                 if (line.rfind(prefix, 0) == 0) {
@@ -225,7 +230,12 @@ std::string formatDiagnosticsWithSources(
                 if (line.rfind(" = help:", 0) == 0) line = "\033[36m = help:\033[0m" + line.substr(8);
                 else if (line.rfind(" = note:", 0) == 0) line = "\033[2;34m" + line + "\033[0m";
             }
-            colored << line << '\n';
+            if (!firstLine) colored << '\n';
+            firstLine = false;
+            colored << line;
+        }
+        if (!formatted.empty() && formatted.back() == '\n') {
+            colored << '\n';
         }
         return colored.str();
     }

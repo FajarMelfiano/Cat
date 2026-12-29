@@ -729,8 +729,9 @@ std::optional<DirectTypeInfo> resolve_type(
         // The same cycle through a buffer container (Node { kids:
         // Vec[Node] }, Set[Node], Queue[Node], or Map[K, Node]
         // reached again through the recursive element/value):
-        // the header layout ({ptr, len, cap} for Vec/Queue,
-        // {ptr, live, cap, used, first_live} for Set/Map) is
+        // the header layout ({ptr, len, cap} for Vec,
+        // {ptr, len, cap, head} for Queue, {ptr, live, cap,
+        // used, first_live} for Set/Map) is
         // known without resolving the element again; drop
         // recurses through the outlined buffer glue, reverse
         // live order, exactly once per element/pair.
@@ -760,7 +761,8 @@ std::optional<DirectTypeInfo> resolve_type(
                 (info.kind == DirectTypeKind::Set ||
                  info.kind == DirectTypeKind::Map)
                 ? 40
-                : 24;
+                : info.kind == DirectTypeKind::Queue ? 32
+                                                      : 24;
             info.align_bytes = 8;
             info.owned_drop = true;
             return info;
@@ -781,8 +783,10 @@ std::optional<DirectTypeInfo> resolve_type(
                          element_parsed->base == "Map")
                     ? 40
                     : element_parsed.has_value() &&
-                              (element_parsed->base == "Vec" ||
-                               element_parsed->base == "Queue")
+                              element_parsed->base == "Queue"
+                    ? 32
+                    : element_parsed.has_value() &&
+                              element_parsed->base == "Vec"
                     ? 24
                     : 8;
             if (element_parsed.has_value() && !element_parsed->is_ref &&
@@ -1162,8 +1166,10 @@ std::optional<DirectTypeInfo> resolve_type(
     if ((base == "Set" || base == "Queue") && parsed->args.size() == 1) {
         // Set[T]: owned hashed header {ptr, live, cap, used,
         // first_live} over dense berlubang slots (i48).
-        // Queue[T]: owned heap buffer {ptr, len, cap}, the Vec
-        // layout. Elements take the collection element boundary
+        // Queue[T]: owned heap buffer {ptr, len, cap, head}
+        // (i50 head offset; live elements are
+        // [head, head + len)). Elements take the collection
+        // element boundary
         // above, owned drop elements included. Whether T may be
         // a Set element at all (Hash and Equal) is checked at
         // the Set operations, exactly as Show is checked at its
@@ -1180,7 +1186,7 @@ std::optional<DirectTypeInfo> resolve_type(
         info.kind = base == "Set" ? DirectTypeKind::Set
                                   : DirectTypeKind::Queue;
         info.element_type = element_type;
-        info.size_bytes = base == "Set" ? 40 : 24;
+        info.size_bytes = base == "Set" ? 40 : 32;
         info.align_bytes = 8;
         info.owned_drop = true;
         return finish(info);

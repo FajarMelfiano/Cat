@@ -137,24 +137,51 @@ llvm::Value* slot_at(
         fb.temp_name(name));
 }
 
-// Reserve the append slot through the Vec growth runtime:
-// geometric growth, OOM aborts exactly like Vec.push (Set/Map
-// insert share that contract; Queue.try_push is the fallible
-// form). The caller stores the
-// element/pair, then commits.
-llvm::Value* reserve_append_slot(
+// Reserve the Queue append slot (head + len) through the
+// queue runtime (i50): room at the tail is used as-is, a
+// full tail with head >= len compacts the live range to the
+// front in place (no allocation), otherwise geometric
+// growth with the Vec.push OOM contract (try_push is the
+// fallible form and only fails when an allocation actually
+// fails). The caller stores the element, then commits.
+llvm::Value* reserve_queue_slot(
     FunctionBuilder& fb, llvm::Value* header, std::size_t stride,
-    std::size_t align_bytes) {
+    std::size_t align_bytes, bool fallible) {
     auto* pointer_type =
         llvm::PointerType::getUnqual(fb.module_builder.context);
     auto* i64_type = llvm::Type::getInt64Ty(fb.module_builder.context);
     return fb.builder.CreateCall(
         fb.module_builder.runtime_function(
-            "claw.runtime.vec.reserve", pointer_type,
-            {pointer_type, i64_type, i64_type}),
+            fallible ? "claw.runtime.queue.try_reserve"
+                     : "claw.runtime.queue.reserve",
+            pointer_type, {pointer_type, i64_type, i64_type}),
         {header, fb.builder.getInt64(static_cast<std::int64_t>(stride)),
          fb.builder.getInt64(static_cast<std::int64_t>(align_bytes))},
-        fb.temp_name("smq.reserve.slot"));
+        fb.temp_name("queue.reserve.slot"));
+}
+
+// Queue header field 3 is head (i50); fields 0..2 share the
+// buffer prefix offsets load_header_field computes.
+llvm::Value* queue_head(FunctionBuilder& fb, llvm::Value* header) {
+    llvm::Value* field = fb.builder.CreateInBoundsGEP(
+        fb.module_builder.queue_buffer_type, header,
+        {fb.builder.getInt32(0), fb.builder.getInt32(3)},
+        fb.temp_name("queue.head.ptr"));
+    llvm::LoadInst* load = fb.builder.CreateLoad(
+        llvm::Type::getInt64Ty(fb.module_builder.context), field,
+        fb.temp_name("queue.head"));
+    load->setAlignment(llvm::Align(8));
+    return load;
+}
+
+void store_queue_head(
+    FunctionBuilder& fb, llvm::Value* header, llvm::Value* head) {
+    llvm::Value* field = fb.builder.CreateInBoundsGEP(
+        fb.module_builder.queue_buffer_type, header,
+        {fb.builder.getInt32(0), fb.builder.getInt32(3)},
+        fb.temp_name("queue.head.ptr"));
+    llvm::StoreInst* store = fb.builder.CreateStore(head, field);
+    store->setAlignment(llvm::Align(8));
 }
 
 // Reserve the append slot of a Set/Map through the dense
@@ -308,65 +335,38 @@ void append_hashed_slot(
     index_insert_hashed_slot(fb, header, slot, dense_index, stored_hash);
 }
 
-// Remove the slot at `index`, preserving insertion order.
-// The caller has already moved out or dropped the removed
-// slot's owned parts directly, exactly once; the stale bits
-// left in the hole are never dropped. Caller proves index
-// names a live slot. Set/Map slots (`hashed_slots`) go
-// through the runtime's smq.remove_at (dense berlubang,
-// i48): backward-shift index deletion with no index
-// tombstones, hole marking, first_live advance, and
-// compaction only when holes > live -- no slot moves on the
-// common path, so remove is O(1) amortized. Queue slots keep
-// the plain element stride, no index, and memmove down here
-// with len -= 1.
+// Remove the Set/Map slot at `index`, preserving insertion
+// order. The caller has already moved out or dropped the
+// removed slot's owned parts directly, exactly once; the
+// stale bits left in the hole are never dropped. Caller
+// proves index names a live slot. The runtime's
+// smq.remove_at (dense berlubang, i48) does backward-shift
+// index deletion with no index tombstones, hole marking,
+// first_live advance, and compaction only when holes > live
+// -- no slot moves on the common path, so remove is O(1)
+// amortized. (Queue pop advances head instead, i50; it does
+// not come through here.)
 void remove_slot_at(
     FunctionBuilder& fb, llvm::Value* header,
-    const std::string& slot_type, llvm::Value* index, bool hashed_slots) {
+    const std::string& slot_type, llvm::Value* index) {
     const DirectTypeInfo slot = fb.type_info(slot_type);
-    const std::size_t stride = hashed_slots
-        ? direct_hash_slot_stride(slot)
-        : direct_slot_stride(slot);
+    const std::size_t stride = direct_hash_slot_stride(slot);
     auto* i64_type = llvm::Type::getInt64Ty(fb.module_builder.context);
     llvm::Value* data = buffer_data(fb, header);
-    llvm::Value* length = buffer_len(fb, header);
-    if (hashed_slots) {
-        llvm::Value* stored = slot_at(fb, data, index, stride, "smq.remove.slot");
-        llvm::Value* stored_hash = load_stored_hash(fb, stored, slot);
-        auto* pointer_type =
-            llvm::PointerType::getUnqual(fb.module_builder.context);
-        fb.builder.CreateCall(
-            fb.module_builder.runtime_function(
-                "claw.runtime.smq.remove_at",
-                llvm::Type::getVoidTy(fb.module_builder.context),
-                {pointer_type, i64_type, i64_type, i64_type, i64_type}),
-            {header,
-             fb.builder.getInt64(static_cast<std::int64_t>(stride)),
-             fb.builder.getInt64(
-                 static_cast<std::int64_t>(direct_hash_slot_offset(slot))),
-             index, stored_hash});
-        return;
-    }
-    llvm::Value* destination = slot_at(fb, data, index, stride, "smq.shift.dest");
-    llvm::Value* source = slot_at(
-        fb, data,
-        fb.builder.CreateAdd(
-            index, fb.builder.getInt64(1), fb.temp_name("smq.shift.next")),
-        stride, "smq.shift.source");
-    llvm::Value* shifted = fb.builder.CreateSub(
-        fb.builder.CreateSub(
-            length, index, fb.temp_name("smq.shift.tail")),
-        fb.builder.getInt64(1), fb.temp_name("smq.shift.count"));
-    fb.builder.CreateMemMove(
-        destination, llvm::Align(slot.align_bytes), source,
-        llvm::Align(slot.align_bytes),
-        fb.builder.CreateMul(
-            shifted, fb.builder.getInt64(static_cast<std::int64_t>(stride)),
-            fb.temp_name("smq.shift.bytes")));
-    store_buffer_len(
-        fb, header,
-        fb.builder.CreateSub(
-            length, fb.builder.getInt64(1), fb.temp_name("smq.shift.len")));
+    llvm::Value* stored = slot_at(fb, data, index, stride, "smq.remove.slot");
+    llvm::Value* stored_hash = load_stored_hash(fb, stored, slot);
+    auto* pointer_type =
+        llvm::PointerType::getUnqual(fb.module_builder.context);
+    fb.builder.CreateCall(
+        fb.module_builder.runtime_function(
+            "claw.runtime.smq.remove_at",
+            llvm::Type::getVoidTy(fb.module_builder.context),
+            {pointer_type, i64_type, i64_type, i64_type, i64_type}),
+        {header,
+         fb.builder.getInt64(static_cast<std::int64_t>(stride)),
+         fb.builder.getInt64(
+             static_cast<std::int64_t>(direct_hash_slot_offset(slot))),
+         index, stored_hash});
 }
 
 struct SearchOutcome {
@@ -968,8 +968,9 @@ void FunctionBuilder::build_smq_builtin(
     llvm::Value* header = materialize_address(receiver, receiver.type);
 
     if (tag == "Queue.push") {
-        llvm::Value* destination = reserve_append_slot(
-            *this, header, direct_slot_stride(slot), slot.align_bytes);
+        llvm::Value* destination = reserve_queue_slot(
+            *this, header, direct_slot_stride(slot), slot.align_bytes,
+            false);
         llvm::Value* operand =
             materialize_for(call.args.front(), slot_type);
         store_to_align(destination, slot_type, slot.align_bytes, operand);
@@ -1009,19 +1010,9 @@ void FunctionBuilder::build_smq_builtin(
         // element is stored, Some(value) back when allocation
         // fails, so the element is never lost or dropped here.
         llvm::Value* result_slot = maybe_slot();
-        auto* pointer_type =
-            llvm::PointerType::getUnqual(module_builder.context);
-        auto* i64_type = llvm::Type::getInt64Ty(module_builder.context);
-        llvm::Value* destination = builder.CreateCall(
-            module_builder.runtime_function(
-                "claw.runtime.vec.try_reserve", pointer_type,
-                {pointer_type, i64_type, i64_type}),
-            {header,
-             builder.getInt64(
-                 static_cast<std::int64_t>(direct_slot_stride(slot))),
-             builder.getInt64(
-                 static_cast<std::int64_t>(slot.align_bytes))},
-            temp_name("queue.try_push.slot"));
+        llvm::Value* destination = reserve_queue_slot(
+            *this, header, direct_slot_stride(slot), slot.align_bytes,
+            true);
         llvm::Value* has_slot = builder.CreateICmpNE(
             destination,
             llvm::ConstantPointerNull::get(
@@ -1058,13 +1049,60 @@ void FunctionBuilder::build_smq_builtin(
             some_block, none_block);
         builder.SetInsertPoint(some_block);
         llvm::Value* data = buffer_data(*this, header);
-        llvm::Value* front = slot_at(*this, data, builder.getInt64(0),
+        llvm::Value* head = queue_head(*this, header);
+        llvm::Value* front = slot_at(*this, data, head,
                                      direct_slot_stride(slot), "queue.pop.slot");
         llvm::Value* value = load_from_align(
             front, slot_type, slot.align_bytes, temp_name("queue.pop.value"));
-        // FIFO: the front moves to the caller, the rest shift
-        // down preserving order; nothing is dropped here.
-        remove_slot_at(*this, header, slot_type, builder.getInt64(0), false);
+        // FIFO (i50): the front moves to the caller and head
+        // advances -- no slot moves on the common path, so
+        // pop is O(1); nothing is dropped here and the stale
+        // front bits are never dropped. Compaction is
+        // proportional: only when head > len (and head >= 64,
+        // so small queues never memmove) does the live range
+        // move to the front, moving len < head elements after
+        // head pops since the last compaction, so pop stays
+        // amortized O(1) and head stays O(len) between
+        // compactions. An emptied queue resets head to 0, so
+        // refill reuses the whole capacity.
+        llvm::Value* next_len = builder.CreateSub(
+            length, builder.getInt64(1), temp_name("queue.pop.len"));
+        llvm::Value* next_head = builder.CreateAdd(
+            head, builder.getInt64(1), temp_name("queue.pop.head"));
+        llvm::Value* emptied = builder.CreateICmpEQ(
+            next_len, builder.getInt64(0), temp_name("queue.pop.emptied"));
+        store_buffer_len(*this, header, next_len);
+        store_queue_head(
+            *this, header,
+            builder.CreateSelect(emptied, builder.getInt64(0), next_head,
+                                 temp_name("queue.pop.head.stored")));
+        llvm::Value* compact = builder.CreateAnd(
+            builder.CreateICmpSGT(next_head, next_len,
+                                  temp_name("queue.pop.head.past.len")),
+            builder.CreateAnd(
+                builder.CreateICmpSGE(next_head, builder.getInt64(64),
+                                      temp_name("queue.pop.head.large")),
+                builder.CreateICmpSGT(next_len, builder.getInt64(0),
+                                      temp_name("queue.pop.still.live")),
+                temp_name("queue.pop.compact.gate")),
+            temp_name("queue.pop.compact"));
+        llvm::BasicBlock* compact_block = inline_block("queue.pop.compact");
+        llvm::BasicBlock* popped_block = inline_block("queue.pop.popped");
+        builder.CreateCondBr(compact, compact_block, popped_block);
+        builder.SetInsertPoint(compact_block);
+        auto* pointer_type =
+            llvm::PointerType::getUnqual(module_builder.context);
+        auto* i64_type = llvm::Type::getInt64Ty(module_builder.context);
+        builder.CreateCall(
+            module_builder.runtime_function(
+                "claw.runtime.queue.compact",
+                llvm::Type::getVoidTy(module_builder.context),
+                {pointer_type, i64_type}),
+            {header,
+             builder.getInt64(
+                 static_cast<std::int64_t>(direct_slot_stride(slot)))});
+        builder.CreateBr(popped_block);
+        builder.SetInsertPoint(popped_block);
         construct_some_value(result_slot, value, slot_type);
         builder.CreateBr(join_block);
         builder.SetInsertPoint(none_block);
@@ -1217,7 +1255,7 @@ void FunctionBuilder::build_smq_builtin(
             if (slot.owned_drop) {
                 emit_owned_drop(slot_type, stored);
             }
-            remove_slot_at(*this, header, slot_type, outcome.index, true);
+            remove_slot_at(*this, header, slot_type, outcome.index);
             builder.CreateStore(builder.getTrue(), result_slot);
         }
         builder.CreateBr(join_block);
@@ -1278,7 +1316,7 @@ void FunctionBuilder::build_smq_builtin(
                     temp_name("map.remove.key.ptr"));
                 emit_owned_drop(container.key_type, stored_key);
             }
-            remove_slot_at(*this, header, slot_type, outcome.index, true);
+            remove_slot_at(*this, header, slot_type, outcome.index);
             construct_some_value(result_slot, value, container.value_type);
         }
     }

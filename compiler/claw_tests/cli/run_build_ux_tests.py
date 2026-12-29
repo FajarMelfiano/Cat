@@ -759,7 +759,7 @@ def assert_unknown_backend(result: subprocess.CompletedProcess[str],
         fail(f"unknown backend must print the generic error: {expect}",
              result)
     form = ("claw run [--release] [input] [output]" if verb == "run"
-            else "claw build [--release] <input> [output]")
+            else "claw build [--release] [input] [output]")
     if f"use '{form}'" not in result.stderr:
         fail(f"unknown backend must tutor '{form}'", result)
     if "Completed" in result.stderr or "Output " in result.stderr:
@@ -788,8 +788,8 @@ def run_help_surface_tests(root: Path) -> None:
     if "--native-backend" in global_help.stdout:
         fail("help still offers a backend-selection flag", global_help)
     for needle in ("Claw, the C@ compiler", "Usage:", "Commands:",
-                   "claw build [--release] <input> [output]",
-                   "claw llvm [--release] <input>",
+                   "claw build [--release] [input] [output]",
+                   "claw llvm [--release] [input]",
                    "claw help [command]"):
         if needle not in global_help.stdout:
             fail(f"global help missing {needle!r}", global_help)
@@ -1113,6 +1113,65 @@ def run_pty_color_tests(root: Path, frontend_only: bool) -> None:
             piped.stderr):
         fail("non-TTY build must print only the exact plain summary",
              piped)
+
+    # Bare build / build --release in the workspace root (batch
+    # 50) paint the same exact progress as the explicit folder
+    # form; NO_COLOR is the exact plain summary; a bare build in
+    # a single-file folder paints no progress and its colored
+    # tutor strips to the exact pipe text.
+    for label, argv, profile, folder in (
+            ("bare build", ["build"],
+             rb"`\[debug \+ unoptimized\]`", "debug"),
+            ("bare build --release", ["build", "--release"],
+             rb"`release`", "release")):
+        rc, data = run_pty(argv, {}, prog6)
+        plain = assert_full_progress(
+            label, data, counters6, b"prog6", b"0.1.0", 6)
+        if rc != 0 or not re.search(
+                rb"Linking \[6/6\]\nCompleted prog6 v0\.1\.0\n"
+                rb"Completed " + profile + rb" build in [0-9.]+s\n"
+                rb"     Output " + re.escape(
+                    str(prog6 / "target" / folder / "prog6").encode())
+                + rb"\n\Z", plain):
+            raise AssertionError(
+                f"{label}: full progress, Completed, Output in "
+                f"exact order: {plain!r}")
+        if progress_passes(data) != passes6:
+            raise AssertionError(
+                f"{label}: exact pass sequence {passes6} expected, "
+                f"got {progress_passes(data)}: {plain!r}")
+    rc, data = run_pty(["build"], {"NO_COLOR": "1"}, prog6)
+    if rc != 0 or b"\x1b" in data or b"\r" in data \
+            or not re.fullmatch(
+                rb"Completed `\[debug \+ unoptimized\]` build in "
+                rb"[0-9.]+s\n     Output " + re.escape(
+                    str(prog6 / "target" / "debug" / "prog6").encode())
+                + rb"\n", data):
+        raise AssertionError(
+            f"NO_COLOR bare build must be the exact plain summary: "
+            f"{data!r}")
+    single = root / "pty-single"
+    single.mkdir(exist_ok=True)
+    (single / "hello.cat").write_text(
+        'fn main() -> Int32 { println("hello") return 0 }\n',
+        encoding="utf-8")
+    piped_single = run("build", cwd=single)
+    rc, data = run_pty(["build"], {}, single)
+    if rc != 1 or b"Building" in data or b"Completed" in data \
+            or b"\x1b[1;31m" not in data \
+            or strip_ansi(data) != piped_single.stderr.encode() \
+            or b"has no claw.toml" not in strip_ansi(data) \
+            or b"error: build failed for `pty-single`" \
+            not in strip_ansi(data):
+        raise AssertionError(
+            f"pty bare build in a single-file folder must be the "
+            f"colored tutor, no progress: {data!r}")
+    rc, data = run_pty(["build"], {"NO_COLOR": "1"}, single)
+    if rc != 1 or b"\x1b" in data \
+            or data != piped_single.stderr.encode():
+        raise AssertionError(
+            f"NO_COLOR bare build rejection must equal the pipe "
+            f"text exactly: {data!r}")
 
     # Two-unit project: eight steps (2 per unit + 4), and claw
     # run keeps the same order through Running and program output.
@@ -1716,6 +1775,238 @@ def run_artifact_guard_tests(root: Path) -> None:
             fail(f"artifact marker missing from {artifact}")
 
 
+def run_workspace_default_tests(root: Path, frontend_only: bool) -> None:
+    """One default-input rule (integration batch 50): every project
+    verb with no [input] means the current folder, which must be a
+    project root -- `claw build` and `claw build --release`
+    included, exactly like `claw run` already did. A folder
+    without claw.toml (a lone .cat file, a project subfolder) is
+    rejected with the init/single-file/project-root tutor on
+    every verb, never searched for an entry. `claw doc` is the
+    one exception: its .cat file stays required. fmt/clean/init
+    already defaulted to the current folder."""
+    project = root / "wsdefault-folder"
+    (project / "src").mkdir(parents=True)
+    (project / "claw.toml").write_text(
+        '[project]\nname = "wsdefault"\nversion = "0.1.0"\n'
+        'edition = "2025"\nentry = "main.cat"\n\n[dependencies]\n',
+        encoding="utf-8")
+    (project / "main.cat").write_text(
+        "import src.lib.{ add }\n\n"
+        "fn main() -> int32 {\n"
+        "    println(add(20, 22))\n"
+        "    return 0\n"
+        "}\n", encoding="utf-8")
+    (project / "src" / "lib.cat").write_text(
+        "share fn add(left: int32, right: int32) -> int32 {\n"
+        "    return left + right\n"
+        "}\n", encoding="utf-8")
+
+    # Bare inspection/check verbs in the project root print
+    # exactly what the explicit project folder prints.
+    for verb in ("check", "validate", "ast", "hir", "mir",
+                 "mir-check", "lir"):
+        bare = run(verb, cwd=project)
+        explicit = run(verb, project, cwd=root)
+        if bare.returncode != 0 or bare.stderr \
+                or bare.stdout != explicit.stdout or not bare.stdout:
+            fail(f"bare claw {verb} in a project root must match "
+                 f"the explicit folder form exactly", bare)
+        if "\x1b" in bare.stdout:
+            fail(f"piped bare claw {verb} must be plain", bare)
+    checked = run("check", cwd=project)
+    if checked.stdout != "Check passed for module: main\n":
+        fail("bare claw check summary changed", checked)
+    validated = run("validate", cwd=project)
+    if validated.stdout != ("Workspace graph validated for project "
+                            "wsdefault (edition 2025), entry module: "
+                            "main\n"):
+        fail("bare claw validate summary changed", validated)
+    ast_json = run("ast", "--json", cwd=project)
+    if ast_json.returncode != 0 or '"add"' not in ast_json.stdout \
+            or '"main"' not in ast_json.stdout:
+        fail("bare claw ast --json must dump every module", ast_json)
+    formatted = run("fmt", "--check", cwd=project)
+    if formatted.returncode != 0 \
+            or formatted.stdout != "Would format 0 files\n":
+        fail("bare claw fmt --check in a project root changed",
+             formatted)
+
+    # doc keeps its required file: no workspace default, named
+    # usage error plus the one usage form, plain through a pipe.
+    doc = run("doc", cwd=project)
+    if doc.returncode != 1 or doc.stdout \
+            or "error: missing <source.cat> for 'claw doc'" \
+            not in doc.stderr \
+            or "claw doc <source.cat>" not in doc.stderr \
+            or "\x1b" in doc.stderr:
+        fail("bare claw doc must tutor its required file", doc)
+
+    if frontend_only:
+        # The frontend-only variant rejects bare build/run/llvm
+        # honestly, naming the current folder, never `<input>`.
+        for argv in (("build",), ("build", "--release"), ("run",)):
+            rejected = run(*argv, cwd=project)
+            if rejected.returncode != 1 or rejected.stdout \
+                    or "frontend-only" not in rejected.stderr \
+                    or "error: build failed for `wsdefault-folder`" \
+                    not in rejected.stderr \
+                    or "<input>" in rejected.stderr:
+                fail(f"frontend-only bare claw {' '.join(argv)} "
+                     f"rejection wrong", rejected)
+        rejected = run("llvm", cwd=project)
+        if rejected.returncode != 1 or rejected.stdout \
+                or "'claw llvm' is unavailable" not in rejected.stderr:
+            fail("frontend-only bare claw llvm rejection wrong",
+                 rejected)
+    else:
+        for verb in ("llvm",):
+            bare = run(verb, cwd=project)
+            explicit = run(verb, project, cwd=root)
+            if bare.returncode != 0 or bare.stderr \
+                    or bare.stdout != explicit.stdout \
+                    or "define i32 @main" not in bare.stdout:
+                fail("bare claw llvm must match the explicit form",
+                     bare)
+        bare_release_ir = run("llvm", "--release", cwd=project)
+        explicit_release_ir = run("llvm", "--release", project,
+                                  cwd=root)
+        if bare_release_ir.returncode != 0 \
+                or bare_release_ir.stdout != explicit_release_ir.stdout:
+            fail("bare claw llvm --release must match the explicit "
+                 "form", bare_release_ir)
+
+        # The headline forms: bare build and bare build --release
+        # in the workspace root, exact plain summary through a
+        # pipe, default target/debug|release/<name> output.
+        debug = run("build", cwd=project)
+        debug_output = project / "target" / "debug" / \
+            f"wsdefault{EXE_SUFFIX}"
+        if debug.returncode != 0 or debug.stdout or not re.fullmatch(
+                r"Completed `\[debug \+ unoptimized\]` build in "
+                r"[0-9.]+s\n     Output " + re.escape(
+                    str(debug_output)) + r"\n", debug.stderr):
+            fail("bare claw build summary/output wrong", debug)
+        executed = subprocess.run(
+            [native_arg(debug_output)], executable=str(debug_output),
+            capture_output=True, text=True, timeout=30)
+        if executed.returncode != 0 \
+                or executed.stdout.replace("\r\n", "\n") != "42\n":
+            fail("bare claw build program output changed", executed)
+        release = run("build", "--release", cwd=project)
+        release_output = project / "target" / "release" / \
+            f"wsdefault{EXE_SUFFIX}"
+        if release.returncode != 0 or release.stdout \
+                or not re.fullmatch(
+                    r"Completed `release` build in [0-9.]+s\n"
+                    r"     Output " + re.escape(
+                        str(release_output)) + r"\n",
+                    release.stderr):
+            fail("bare claw build --release summary/output wrong",
+                 release)
+        alias = run("build-native", cwd=project)
+        if alias.returncode != 0 or alias.stdout \
+                or "Completed `[debug + unoptimized]` build in " \
+                not in alias.stderr:
+            fail("bare claw build-native must build the workspace",
+                 alias)
+        emit_alias = run("emit-ast", "--json", cwd=project)
+        if emit_alias.returncode != 0 \
+                or emit_alias.stdout != ast_json.stdout:
+            fail("bare claw emit-ast must match bare claw ast",
+                 emit_alias)
+        ran = run("run", cwd=project)
+        if ran.returncode != 0 \
+                or ran.stdout.replace("\r\n", "\n") != "42\n" \
+                or "     Running target/debug/wsdefault" \
+                not in ran.stderr:
+            fail("bare claw run in a project root changed", ran)
+        # Bare clean removes the default scopes of this root.
+        cleaned = run("clean", cwd=project)
+        if cleaned.returncode != 0 \
+                or (project / "target" / "debug").exists() \
+                or (project / "target" / "release").exists():
+            fail("bare claw clean in a project root changed", cleaned)
+
+    # Invalid usage stays exact with the default in place: the
+    # first positional is always the input, never an output.
+    for argv, needle in (
+            (("build", "--bogus"),
+             "error: unknown build option --bogus for 'claw build'"),
+            (("build", "--release", "--release"),
+             "error: option --release was given more than once"),
+            (("check", "a.cat", "b.cat"),
+             "unexpected extra argument 'b.cat' for 'claw check'"),
+            (("build", "a.cat", "b.out", "c.out"),
+             "unexpected extra argument 'c.out' for 'claw build'")):
+        result = run(*argv, cwd=project)
+        if result.returncode != 1 or result.stdout \
+                or needle not in result.stderr \
+                or "\x1b" in result.stderr:
+            fail(f"claw {' '.join(argv)} usage error wrong", result)
+    bogus = run("build", "--bogus", cwd=project)
+    if "use 'claw build [--release] [input] [output]'" \
+            not in bogus.stderr \
+            or "error: build failed for `wsdefault-folder`" \
+            not in bogus.stderr:
+        fail("bare build usage error must tutor the [input] form "
+             "and name the folder", bogus)
+
+    # A lone .cat file does not make its folder a workspace:
+    # every bare project verb rejects it with the same tutor
+    # naming the single-file form and claw init, and build
+    # creates nothing.
+    single = root / "single-hello"
+    single.mkdir()
+    (single / "hello.cat").write_text(
+        'fn main() -> Int32 { println("hello") return 0 }\n',
+        encoding="utf-8")
+    for argv in (("build",), ("build", "--release"), ("run",),
+                 ("check",), ("validate",), ("ast",), ("hir",),
+                 ("mir",), ("mir-check",), ("lir",), ("llvm",),
+                 ("llvm", "--release")):
+        result = run(*argv, cwd=single)
+        if frontend_only and argv[0] in ("build", "run", "llvm"):
+            if result.returncode != 1 or result.stdout \
+                    or "frontend-only" not in result.stderr \
+                    or "Completed" in result.stderr:
+                fail(f"frontend-only bare claw {' '.join(argv)} in "
+                     f"a single-file folder must reject honestly",
+                     result)
+            continue
+        if result.returncode != 1 or result.stdout \
+                or f"Folder '{single}' has no claw.toml" \
+                not in result.stderr \
+                or "only a single .cat file is loaded, never a " \
+                "folder" not in result.stderr \
+                or "hello.cat" not in result.stderr \
+                or "claw init" not in result.stderr \
+                or "Completed" in result.stderr \
+                or "\x1b" in result.stderr:
+            fail(f"bare claw {' '.join(argv)} in a single-file "
+                 f"folder must reject with the tutor", result)
+        if argv[0] in ("build", "run") and \
+                "error: build failed for `single-hello`" \
+                not in result.stderr:
+            fail(f"bare claw {' '.join(argv)} failure must name "
+                 f"the folder", result)
+    if (single / "target").exists() or (single / "build").exists():
+        fail("bare build in a single-file folder created output")
+
+    # A project subfolder is not the root either.
+    for argv in (("check",), ("build",), ("validate",)):
+        result = run(*argv, cwd=project / "src")
+        if frontend_only and argv[0] == "build":
+            continue
+        if result.returncode != 1 or result.stdout \
+                or "is not the project root" not in result.stderr \
+                or str(project) not in result.stderr:
+            fail(f"bare claw {argv[0]} in a project subfolder must "
+                 f"tutor the root", result)
+    print("[build-ux/pass] workspace default input on every "
+          "project verb")
+
+
 def run_cli_surface_tests(root: Path) -> None:
     """No backend flag on any verb; default build writes no .ll;
     `claw llvm [--release]` is the on-demand IR surface. On the
@@ -1724,6 +2015,7 @@ def run_cli_surface_tests(root: Path) -> None:
     frontend_only = is_frontend_only_variant()
     run_help_surface_tests(root)
     run_pty_color_tests(root, frontend_only)
+    run_workspace_default_tests(root, frontend_only)
     hello = root / "unknown-backend-hello.cat"
     hello.write_text('fn main() -> Int32 { println("unknown-backend-hello") return 0 }\n',
                      encoding="utf-8")
@@ -2006,8 +2298,7 @@ def main() -> int:
         for argv in [("build", single, release_output, "--release"),
                      ("build-native", "--release", single, release_output)]:
             assert_build(run(*argv), release_output, "optimized")
-        for argv in [("build",), ("build", "--release"),
-                     ("build", single, root / "one.exe", root / "extra.exe")]:
+        for argv in [("build", single, root / "one.exe", root / "extra.exe")]:
             result = run(*argv)
             if result.returncode != 1 or result.stdout or "error: build failed for" not in result.stderr:
                 fail("invalid build usage must fail on stderr only", result)

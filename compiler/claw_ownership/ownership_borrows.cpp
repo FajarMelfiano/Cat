@@ -973,22 +973,94 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
         // exact. A stored-element guard is tagged
         // with the sibling carrier, never either
         // key, so it still conflicts.
+        // The carrier binding may be named through a
+        // place rooted at it (`g.fs.push(...)`,
+        // `g.fs.span()`, `val fs = ref mut g.fs`
+        // where `g` is an Arena/Pool `try_get_mut`
+        // payload holding a shape with an fn field):
+        // the guard clone is tagged with the payload
+        // binding's key exactly as the direct
+        // receiver form, so the root ident's keys
+        // join the family the same way. Only a
+        // carrier binding (view/carrier type) has a
+        // family to suspend through a place: an
+        // owned root (`go(ref mut h.fs, ...)` over a
+        // holder whose stored closure borrows its
+        // sibling) keeps conflicting with its guard.
         std::vector<std::string> familyKeys{
             sourceCarrierKey};
-        if (const auto* sourceIdent =
-                dynamic_cast<const IdentExpr*>(expr)) {
-            if (!sourceIdent->backendBindingKey.empty()) {
-                familyKeys.push_back(
-                    sourceIdent->backendBindingKey);
+        const IdentExpr* sourceIdent = nullptr;
+        {
+            const Expr* root = expr;
+            while (root && !sourceIdent) {
+                if (const auto* ident =
+                        dynamic_cast<const IdentExpr*>(
+                            root)) {
+                    sourceIdent = ident;
+                } else if (const auto* call =
+                               dynamic_cast<const CallExpr*>(
+                                   root)) {
+                    const auto* member =
+                        dynamic_cast<const MemberExpr*>(
+                            call->callee.get());
+                    root = member
+                               ? member->object.get()
+                               : nullptr;
+                } else if (const auto* member =
+                               dynamic_cast<const MemberExpr*>(
+                                   root)) {
+                    root = member->object.get();
+                } else if (const auto* index =
+                               dynamic_cast<const IndexExpr*>(
+                                   root)) {
+                    root = index->object.get();
+                } else if (const auto* borrow =
+                               dynamic_cast<const BorrowExpr*>(
+                                   root)) {
+                    root = borrow->target.get();
+                } else {
+                    root = nullptr;
+                }
             }
+        }
+        if (sourceIdent) {
             const auto sourceIt =
                 varStates.find(sourceIdent->name);
-            if (sourceIt != varStates.end() &&
-                !sourceIt->second.backendBindingKey
-                     .empty()) {
-                familyKeys.push_back(
-                    sourceIt->second.backendBindingKey
-                        .str());
+            const bool placeForm =
+                dynamic_cast<const IdentExpr*>(expr) ==
+                nullptr;
+            if (!placeForm ||
+                (sourceIt != varStates.end() &&
+                 (sourceIt->second.type->isView() ||
+                  isBorrowCarrierType(
+                      sourceIt->second.type)))) {
+                if (!sourceIdent->backendBindingKey
+                         .empty()) {
+                    familyKeys.push_back(
+                        sourceIdent->backendBindingKey);
+                }
+                if (sourceIt != varStates.end() &&
+                    !sourceIt->second.backendBindingKey
+                         .empty()) {
+                    familyKeys.push_back(
+                        sourceIt->second.backendBindingKey
+                            .str());
+                }
+                // A pick payload's guard clone is
+                // tagged with the pattern binding's
+                // key, which neither the ident nor
+                // the tracked state spells: the
+                // lexical token's own carrier key
+                // names it.
+                if (sourceIt != varStates.end() &&
+                    sourceIt->second.lexicalBorrow
+                        .has_value() &&
+                    !sourceIt->second.lexicalBorrow
+                         ->carrierBindingKey.empty()) {
+                    familyKeys.push_back(
+                        sourceIt->second.lexicalBorrow
+                            ->carrierBindingKey);
+                }
             }
         }
         for (const auto& [ownerName, ownerState] : varStates) {

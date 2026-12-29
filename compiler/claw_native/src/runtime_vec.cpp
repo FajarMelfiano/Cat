@@ -23,8 +23,10 @@ llvm::Value* fieldPtr(RuntimeIr& rt, llvm::Value* buffer, unsigned index) {
 } // namespace
 
 // Buffer growth (Vec ratified 2026-12-19, PRD section 2;
-// Queue shares the header; Set/Map have their own hashed
-// header in runtime_smq.cpp since i48). The buffer header
+// Queue has its own {ptr, len, cap, head} header since i50
+// and shares the growth helper below; Set/Map have their
+// own hashed header in runtime_smq.cpp since i48). The
+// buffer header
 // {ptr, len, cap} lives in the owner's slot; reserve/try_reserve
 // grow it geometrically (cap 0 -> 4, else cap * 2) and return the
 // slot for the next element, commit publishes it (len += 1) after
@@ -157,6 +159,117 @@ void addVecDefinitions(RuntimeIr& rt) {
         rt.builder.SetInsertPoint(empty);
         rt.builder.CreateRet(nullPtr(rt));
     }
+
+    // Queue (i50 head offset): header {ptr, len, cap, head},
+    // live elements [head, head + len), head + len <= cap.
+    // pop (builder_smq.cpp) advances head and only compacts
+    // when head > len and head >= 64; reserve below appends
+    // at head + len, compacting in place when the tail is
+    // full and head >= len (moving len elements after head
+    // pops, no allocation, so try_push cannot fail there),
+    // and otherwise growing geometrically through vec_grow
+    // (the {ptr, len, cap} prefix offsets are shared, and
+    // doubling cap always passes head + len because the tail
+    // was full). Every compaction moves at most as many
+    // elements as pops since the last compaction/growth, so
+    // push and pop are both amortized O(1); capacity is
+    // retained like Vec pop (no shrink), so cap stays
+    // O(peak len) and head stays O(len) between compactions.
+    const auto queueFieldPtr = [&](llvm::Value* buffer, unsigned index) {
+        return rt.builder.CreateStructGEP(rt.queueBufferTy, buffer, index);
+    };
+    const auto loadQueueField = [&](llvm::Value* buffer, unsigned index) {
+        return rt.builder.CreateLoad(rt.i64Ty, queueFieldPtr(buffer, index));
+    };
+    // internal queue_compact(buffer, elem_size): memmove the
+    // live range to the front, head = 0. Elements move
+    // bitwise; drop glue runs only on the live range.
+    auto* compactFn = rt.defineInternal(
+        "claw.runtime.internal.queue_compact", rt.voidTy,
+        {rt.ptrTy, rt.i64Ty});
+    {
+        auto* buffer = compactFn->getArg(0);
+        auto* elemSize = compactFn->getArg(1);
+        rt.builder.SetInsertPoint(
+            llvm::BasicBlock::Create(rt.context, "entry", compactFn));
+        auto* data = rt.builder.CreateLoad(rt.ptrTy, queueFieldPtr(buffer, 0));
+        auto* len = loadQueueField(buffer, 1);
+        auto* head = loadQueueField(buffer, 3);
+        auto* source = rt.builder.CreateInBoundsGEP(
+            rt.i8Ty, data, {rt.builder.CreateMul(head, elemSize)});
+        rt.builder.CreateMemMove(
+            data, llvm::Align(1), source, llvm::Align(1),
+            rt.builder.CreateMul(len, elemSize));
+        rt.builder.CreateStore(i64(rt, 0), queueFieldPtr(buffer, 3));
+        rt.builder.CreateRetVoid();
+    }
+    { // queue.compact(buffer, elem_size): the pop-side
+      // threshold compaction entry (builder decides).
+        auto* fn = rt.defineRuntime(
+            "claw.runtime.queue.compact", rt.voidTy, {rt.ptrTy, rt.i64Ty});
+        rt.builder.SetInsertPoint(
+            llvm::BasicBlock::Create(rt.context, "entry", fn));
+        rt.builder.CreateCall(compactFn, {fn->getArg(0), fn->getArg(1)});
+        rt.builder.CreateRetVoid();
+    }
+    const auto defineQueueReserve = [&](const char* name, bool fallible) {
+        auto* fn = rt.defineRuntime(name, rt.ptrTy, {rt.ptrTy, rt.i64Ty, rt.i64Ty});
+        auto* buffer = fn->getArg(0);
+        auto* elemSize = fn->getArg(1);
+        auto* entry = llvm::BasicBlock::Create(rt.context, "entry", fn);
+        auto* full = llvm::BasicBlock::Create(rt.context, "full", fn);
+        auto* compact = llvm::BasicBlock::Create(rt.context, "compact", fn);
+        auto* grow = llvm::BasicBlock::Create(rt.context, "grow", fn);
+        auto* ready = llvm::BasicBlock::Create(rt.context, "ready", fn);
+        auto* slotBlock = llvm::BasicBlock::Create(rt.context, "slot", fn);
+        auto* failBlock = llvm::BasicBlock::Create(rt.context, "fail", fn);
+        rt.builder.SetInsertPoint(entry);
+        auto* len = loadQueueField(buffer, 1);
+        auto* tail = rt.builder.CreateAdd(len, loadQueueField(buffer, 3));
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLT(tail, loadQueueField(buffer, 2)),
+            slotBlock, full);
+        rt.builder.SetInsertPoint(full);
+        // Tail full: compact only when head >= len (and
+        // head > 0), so the memmove is paid for by the pops
+        // that created the head room; a small head grows
+        // instead, never memmoving len elements for a slot.
+        auto* head = loadQueueField(buffer, 3);
+        rt.builder.CreateCondBr(
+            rt.builder.CreateAnd(
+                rt.builder.CreateICmpSGT(head, i64(rt, 0)),
+                rt.builder.CreateICmpSGE(head, len)),
+            compact, grow);
+        rt.builder.SetInsertPoint(compact);
+        rt.builder.CreateCall(compactFn, {buffer, elemSize});
+        rt.builder.CreateBr(slotBlock);
+        rt.builder.SetInsertPoint(grow);
+        auto* ok = rt.builder.CreateCall(
+            growFn, {buffer, elemSize, fn->getArg(2)});
+        rt.builder.CreateCondBr(ok, ready, ready);
+        rt.builder.SetInsertPoint(ready);
+        auto* nowTail = rt.builder.CreateAdd(
+            loadQueueField(buffer, 1), loadQueueField(buffer, 3));
+        rt.builder.CreateCondBr(
+            rt.builder.CreateICmpSLT(nowTail, loadQueueField(buffer, 2)),
+            slotBlock, failBlock);
+        rt.builder.SetInsertPoint(slotBlock);
+        auto* data = rt.builder.CreateLoad(rt.ptrTy, queueFieldPtr(buffer, 0));
+        auto* offset = rt.builder.CreateMul(
+            rt.builder.CreateAdd(
+                loadQueueField(buffer, 1), loadQueueField(buffer, 3)),
+            elemSize);
+        rt.builder.CreateRet(
+            rt.builder.CreateInBoundsGEP(rt.i8Ty, data, {offset}));
+        rt.builder.SetInsertPoint(failBlock);
+        if (fallible) {
+            rt.builder.CreateRet(nullPtr(rt));
+        } else {
+            rt.emitFatal("fatal: collection allocation failed.\n");
+        }
+    };
+    defineQueueReserve("claw.runtime.queue.reserve", false);
+    defineQueueReserve("claw.runtime.queue.try_reserve", true);
 }
 
 } // namespace claw::native::runtime::detail
