@@ -1,0 +1,298 @@
+// Integrasi56 audit legal pairs, exact debug and
+// release: a bound-result store kept by a proven
+// helper store argument (`stash_old(bags.replace(
+// ...), ref mut olds)`, forwarding, target-first,
+// method, Map-insert, and aggregate forms) and a
+// bound-result store nested directly in another
+// keeping bound-result store's value argument
+// (`bags.replace(1, bags.replace(0, ...))` bound,
+// pushed, triple-nested, helper-kept, and branch
+// tail) are exact while every handed-back element
+// is kept and the carrier reads after the store.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+shape Pair {
+    a: Bag
+    b: Bag
+}
+shape Shelf {
+    bags: Vec[Bag]
+}
+
+fn stash_old(bag: Bag, olds: ref mut Vec[Bag]) {
+    olds.push(bag)
+}
+fn stash_fwd(bag: Bag, olds: ref mut Vec[Bag]) {
+    stash_old(bag, olds)
+}
+fn stash_first(olds: ref mut Vec[Bag], bag: Bag) {
+    olds.push(bag)
+}
+fn stash_maybe(
+    old: Maybe[Bag], olds: ref mut Vec[Maybe[Bag]]) {
+    olds.push(old)
+}
+fn stash_pair(pair: Pair, pairs: ref mut Vec[Pair]) {
+    pairs.push(pair)
+}
+
+implements Shelf {
+    fn add(self: ref mut, bag: Bag) {
+        self.bags.push(bag)
+    }
+}
+
+fn helper_direct(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[move || || true] }]
+    var olds: Vec[Bag] = vec[]
+    stash_old(bags.replace(0, Bag { fs: vec[m] }),
+              ref mut olds)
+    println(f())
+    println(olds[0].fs[0]()())
+    println(bags[0].fs[0]()())
+    return 0
+}
+
+fn helper_forward(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] }]
+    var olds: Vec[Bag] = vec[]
+    stash_fwd(bags.replace(0, Bag { fs: vec[m] }),
+              ref mut olds)
+    println(f())
+    println(olds[0].fs[0]()())
+    println(bags[0].fs[0]()())
+    return 0
+}
+
+fn helper_target_first(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] }]
+    var olds: Vec[Bag] = vec[]
+    stash_first(ref mut olds,
+                bags.replace(0, Bag { fs: vec[m] }))
+    println(f())
+    println(olds[0].fs[0]()())
+    println(bags[0].fs[0]()())
+    return 0
+}
+
+fn helper_method(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] }]
+    var shelf = Shelf { bags: vec[] }
+    shelf.add(bags.replace(0, Bag { fs: vec[m] }))
+    println(f())
+    println(shelf.bags[0].fs[0]()())
+    println(bags[0].fs[0]()())
+    return 0
+}
+
+fn helper_map_insert(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var table: Map[Int32, Bag] =
+        Map[Int32, Bag].default()
+    val seed = table.insert(
+        1, Bag { fs: vec[move || || false] })
+    var olds: Vec[Maybe[Bag]] = vec[]
+    stash_maybe(table.insert(1, Bag { fs: vec[m] }),
+                ref mut olds)
+    println(f())
+    pick seed {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(true) }
+    }
+    println(olds.len())
+    return 0
+}
+
+fn helper_aggregate(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] }]
+    var pairs: Vec[Pair] = vec[]
+    stash_pair(
+        Pair {
+            a: bags.replace(0, Bag { fs: vec[m] }),
+            b: Bag { fs: vec[move || || true] }
+        },
+        ref mut pairs)
+    println(f())
+    println(pairs[0].a.fs[0]()())
+    println(pairs[0].b.fs[0]()())
+    println(bags[0].fs[0]()())
+    return 0
+}
+
+fn helper_second_store(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[move || || true] }]
+    var olds: Vec[Bag] = vec[]
+    stash_old(bags.replace(0, Bag { fs: vec[m] }),
+              ref mut olds)
+    val old2 = bags.replace(
+        1, Bag { fs: vec[move || || true] })
+    println(f())
+    println(olds[0].fs[0]()())
+    println(old2.fs[0]()())
+    return 0
+}
+
+fn nested_bind(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[move || || true] }]
+    val old = bags.replace(
+        1, bags.replace(0, Bag { fs: vec[m] }))
+    println(f())
+    println(old.fs[0]()())
+    println(bags[0].fs[0]()())
+    println(bags[1].fs[0]()())
+    return 0
+}
+
+fn nested_push(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[move || || true] }]
+    var olds: Vec[Bag] = vec[]
+    olds.push(bags.replace(
+        1, bags.replace(0, Bag { fs: vec[m] })))
+    println(f())
+    println(olds[0].fs[0]()())
+    println(bags[0].fs[0]()())
+    println(bags[1].fs[0]()())
+    return 0
+}
+
+fn nested_triple(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[move || || true] },
+        Bag { fs: vec[move || || false] }]
+    val old = bags.replace(
+        2,
+        bags.replace(
+            1, bags.replace(0, Bag { fs: vec[m] })))
+    println(f())
+    println(old.fs[0]()())
+    println(bags[0].fs[0]()())
+    println(bags[1].fs[0]()())
+    println(bags[2].fs[0]()())
+    return 0
+}
+
+fn nested_helper(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[move || || true] }]
+    var olds: Vec[Bag] = vec[]
+    stash_old(
+        bags.replace(
+            1, bags.replace(0, Bag { fs: vec[m] })),
+        ref mut olds)
+    println(f())
+    println(olds[0].fs[0]()())
+    println(bags[0].fs[0]()())
+    println(bags[1].fs[0]()())
+    return 0
+}
+
+fn nested_branch_tail(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[move || || true] }]
+    val old = if c {
+        bags.replace(
+            1, bags.replace(0, Bag { fs: vec[m] }))
+    } else {
+        Bag { fs: vec[move || || true] }
+    }
+    println(f())
+    println(old.fs[0]()())
+    println(bags[0].fs[0]()())
+    println(bags[1].fs[0]()())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m1 = move || make_show(ref text)
+    val f1 = m1()
+    println(helper_direct((m1, f1)))
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(helper_forward((m2, f2)))
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(helper_target_first((m3, f3)))
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    println(helper_method((m4, f4)))
+    text = "abcd".to_string()
+    val m5 = move || make_show(ref text)
+    val f5 = m5()
+    println(helper_map_insert((m5, f5)))
+    text = "abcd".to_string()
+    val m6 = move || make_show(ref text)
+    val f6 = m6()
+    println(helper_aggregate((m6, f6)))
+    text = "abcd".to_string()
+    val m7 = move || make_show(ref text)
+    val f7 = m7()
+    println(helper_second_store((m7, f7)))
+    text = "abcd".to_string()
+    val m8 = move || make_show(ref text)
+    val f8 = m8()
+    println(nested_bind((m8, f8)))
+    text = "abcd".to_string()
+    val m9 = move || make_show(ref text)
+    val f9 = m9()
+    println(nested_push((m9, f9)))
+    text = "abcd".to_string()
+    val m10 = move || make_show(ref text)
+    val f10 = m10()
+    println(nested_triple((m10, f10)))
+    text = "abcd".to_string()
+    val m11 = move || make_show(ref text)
+    val f11 = m11()
+    println(nested_helper((m11, f11)))
+    text = "abcd".to_string()
+    val m12 = move || make_show(ref text)
+    val f12 = m12()
+    println(nested_branch_tail((m12, f12), true))
+    return 0
+}

@@ -1,0 +1,327 @@
+// Integrasi56 residual legal pairs, exact debug and
+// release: a bound-result store in only one branch
+// whose other branch keeps the guarded sibling in
+// the handed-back value itself (`Bag { fs: vec[m] }`,
+// `Some(m)`) is exact in every keeping context (a
+// direct bind, an assign, a place assign, a keeping
+// `push` argument, a pick-expression branch, an
+// aggregate nested in a branch, `try_push` and Map
+// `insert` branch tails, a nested branch, the
+// store in the else branch, and an aggregate
+// wrapping the branch), exactly as the
+// every-branch-store form already was. A pure
+// branch-literal wrap of the sibling (no store) is
+// exact the same way, and assigning the owner again
+// after the branch store still reads the pre-assign
+// buffer on both paths.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+shape Holder {
+    old: Bag
+}
+
+fn branch_bind(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[m] }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_assign(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var old = Bag { fs: vec[move || || true] }
+    old = if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[m] }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_place(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var holder = Holder {
+        old: Bag { fs: vec[move || || true] }
+    }
+    holder.old = if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[m] }
+    }
+    println(f())
+    println(holder.old.fs[0]()())
+    return 0
+}
+
+fn branch_push(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var olds: Vec[Bag] = vec[]
+    olds.push(if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[m] }
+    })
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn branch_pick(c: Maybe[Int32]) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = pick c {
+        Some(_) {
+            bags.replace(0, Bag { fs: vec[m] })
+        }
+        None {
+            Bag { fs: vec[m] }
+        }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_nested_agg(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val olds: Vec[Bag] = if c {
+        vec[bags.replace(0, Bag { fs: vec[m] })]
+    } else {
+        vec[Bag { fs: vec[m] }]
+    }
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn branch_try_push(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    val handed = if c {
+        makers.try_push(m)
+    } else {
+        Some(m)
+    }
+    println(f())
+    pick handed {
+        Some(g) { println(g()()) }
+        None { println(true) }
+    }
+    return 0
+}
+
+fn branch_insert(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] =
+        Map[Int32, Bag].default()
+    val _ = table.insert(
+        1, Bag { fs: vec[move || || false] })
+    val old = if c {
+        table.insert(1, Bag { fs: vec[m] })
+    } else {
+        Some(Bag { fs: vec[m] })
+    }
+    println(f())
+    pick old {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(true) }
+    }
+    return 0
+}
+
+fn branch_nested(c: Bool, d: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = if c {
+        if d {
+            bags.replace(0, Bag { fs: vec[m] })
+        } else {
+            Bag { fs: vec[m] }
+        }
+    } else {
+        Bag { fs: vec[m] }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_both_store(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[
+        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[move || || true] }]
+    val old = if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        bags.replace(1, Bag { fs: vec[m] })
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_else_store(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = if c {
+        Bag { fs: vec[m] }
+    } else {
+        bags.replace(0, Bag { fs: vec[m] })
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_agg_wrap(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val holder = if c {
+        Holder {
+            old: bags.replace(0, Bag { fs: vec[m] })
+        }
+    } else {
+        Holder { old: Bag { fs: vec[m] } }
+    }
+    println(f())
+    println(holder.old.fs[0]()())
+    return 0
+}
+
+fn branch_pure_literal(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    val old = if c {
+        Bag { fs: vec[m] }
+    } else {
+        Bag { fs: vec[m] }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_owner_reassign(c: Bool) -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[m] }
+    }
+    text = "wxyz".to_string()
+    println(f())
+    println(old.fs[0]()())
+    println(text.as_str())
+    return 0
+}
+
+fn branch_loop_reassign() -> Int32 {
+    var text = "abcd".to_string()
+    var i = 0
+    loop i < 3 {
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] =
+            vec[Bag { fs: vec[move || || false] }]
+        val old = if i == 0 {
+            bags.replace(0, Bag { fs: vec[m] })
+        } else {
+            Bag { fs: vec[m] }
+        }
+        text = "abcd".to_string()
+        println(f())
+        println(old.fs[0]()())
+        i = i + 1
+    }
+    println(text.as_str())
+    return 0
+}
+
+fn main() -> Int32 {
+    println(branch_bind(true))
+    println(branch_bind(false))
+    println(branch_assign(true))
+    println(branch_assign(false))
+    println(branch_place(true))
+    println(branch_place(false))
+    println(branch_push(true))
+    println(branch_push(false))
+    println(branch_pick(Some(1)))
+    println(branch_pick(None))
+    println(branch_nested_agg(true))
+    println(branch_nested_agg(false))
+    println(branch_try_push(true))
+    println(branch_try_push(false))
+    println(branch_insert(true))
+    println(branch_insert(false))
+    println(branch_nested(true, true))
+    println(branch_nested(true, false))
+    println(branch_nested(false, false))
+    println(branch_both_store(true))
+    println(branch_both_store(false))
+    println(branch_else_store(true))
+    println(branch_else_store(false))
+    println(branch_agg_wrap(true))
+    println(branch_agg_wrap(false))
+    println(branch_pure_literal(true))
+    println(branch_pure_literal(false))
+    println(branch_owner_reassign(true))
+    println(branch_owner_reassign(false))
+    println(branch_loop_reassign())
+    return 0
+}

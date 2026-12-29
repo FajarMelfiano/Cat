@@ -222,9 +222,13 @@ private:
     // of a guarded heap-stable element into an aggregate
     // literal binding (`val holder = Some(m)`,
     // `Holder { m: m }`, `Anchor.new(m)`, `(m, 1)`,
-    // `[m]`) while a derived result closure still
-    // borrows the element: the move transfers the
-    // element to the new binding exactly as the
+    // `[m]`, or an `if`/`pick` branch tail of those
+    // forms, including a one-branch bound-result store
+    // whose other branch keeps the element in the
+    // handed-back literal) while a derived result
+    // closure still borrows the element: the move
+    // transfers the element to the new binding
+    // exactly as the
     // aggregate transfer does, and the derived guard
     // retargets to that binding, so
     // consuming/assigning/returning it while the result
@@ -277,13 +281,15 @@ private:
                                    Expr* arg);
     // Collect the guarded elements an aggregate
     // literal value moves (the sibling itself, or
-    // nested in a shape/tuple/array/Map/Set literal
-    // or one-payload wrapper): false when the value
-    // shape leaves that grammar (a call result, a
-    // projection, a capturing closure leaf, a
-    // Map/Set literal whose keys are not proven
-    // distinct literals), so the store keeps the
-    // ordinary move conflict.
+    // nested in a shape/tuple/array/Map/Set literal,
+    // a one-payload wrapper, or an `if`/`pick` branch
+    // tail of those forms; a bound-result store tail
+    // is a leaf the store mechanism retargets):
+    // false when the value shape leaves that grammar
+    // (a call result, a projection, a capturing
+    // closure leaf, a Map/Set literal whose keys are
+    // not proven distinct literals), so the store
+    // keeps the ordinary move conflict.
     bool collectGuardedElements(
         Expr* value, std::vector<Expr*>& guarded);
     // Shared core of every keeping sibling store: the
@@ -340,12 +346,18 @@ private:
     // field) by a keeping growth store and never
     // drops, extracts, or escapes it (`stash(m, ref
     // mut makers)`), so the guard retargets to the
-    // caller's container place. A helper that may
+    // caller's container place. Returns that proven
+    // target root, so a bound-result store nested in
+    // the argument (`stash_old(bags.replace(...),
+    // ref mut olds)`) registers the same keeping
+    // place a direct `olds.push(bags.replace(...))`
+    // does (integrasi56 audit). A helper that may
     // pop/drop/return the element, a conditional
     // store, and an imported/dispatch callee with no
     // body proof keep the move conflict.
-    void markHelperSiblingTransfer(CallExpr* call,
-                                   Expr* arg);
+    std::optional<std::string>
+    markHelperSiblingTransfer(CallExpr* call,
+                              Expr* arg);
     // Known-harmless places of a literal value (see
     // TrackedVar::knownHarmlessPlaces), or nullopt
     // when the value's elements are not all known.
@@ -374,14 +386,21 @@ private:
     // { ... }`), a place assign
     // (`holder.old = bags.replace(...)`), or a
     // keeping store argument
-    // (`olds.push(bags.replace(...))`). The guard
-    // retargets to the container and to the keeping
-    // place, so consuming either before the carrier's
-    // last use conflicts. A pick scrutinee, return,
-    // consuming argument, or dropped temporary keeps
-    // the ordinary move conflict: the handed-back
-    // element would drop before the carrier's last
-    // use there (integrasi53 residual).
+    // (`olds.push(bags.replace(...))`), a proven
+    // helper store argument
+    // (`stash_old(bags.replace(...), ref mut olds)`,
+    // integrasi56 audit), or nested in another
+    // keeping bound-result store's value argument
+    // (`bags.replace(1, bags.replace(0, ...))` bound
+    // to a keeping place, integrasi56 audit). The
+    // guard retargets to the container and to the
+    // keeping place, so consuming either before the
+    // carrier's last use conflicts. A pick
+    // scrutinee, return, consuming argument, or
+    // dropped temporary keeps the ordinary move
+    // conflict: the handed-back element would drop
+    // before the carrier's last use there
+    // (integrasi53 residual).
     std::unordered_map<const Expr*, std::string>
         boundStoreTargets;
     void collectBoundStoreCalls(
