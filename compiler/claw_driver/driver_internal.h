@@ -292,7 +292,7 @@ void validateEntryPoint(
 
 std::string renderDocumentation(const claw::frontend::ModuleDecl& module);
 
-// `claw ast [--json] <input> [output]` (driver_ast.cpp): the
+// `claw ast [--json] [input] [output]` (driver_ast.cpp): the
 // parse-stage inspection dump. Colored text only on a color
 // terminal stdout; pipe/NO_COLOR/dumb TERM, --json, and an
 // [output] file are always plain. The output file may replace

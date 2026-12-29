@@ -173,3 +173,99 @@ naive-model fuzz `run_smq_dense_fuzz_tests.py`, 3 seeds × 20k mixed Map+Set
 operations, exact in debug+release against Python's `OrderedDict`; the
 fixture is in the default-matrix sanitizer subset (ASan/UBSan/LSan exact,
 empty stderr).
+
+## i50: Queue head offset + threshold compaction (2026-12-28)
+
+Measured first on the i49 basis (`2935c68e`): compile depth, Map/Set
+insert+get+remove, Queue drain/churn, and hello/collections binary size.
+Map/Set were already linear (insert+get+remove min 3.1/5.2/9.4/18.4 ms
+Set and 3.1/5.4/9.6/18.4 ms Map at 25k/50k/100k/200k, interleaved
+before/after), depth compile matched the i47 figures (depth200 check
+0.195 s, build 0.72 s, build --release 2.16 s, min of 5 interleaved),
+and hello/collections stayed 6,104/9,016 bytes. The largest measured
+debt was Queue: `pop` memmoved every remaining slot down, so draining
+or churning a queue was quadratic — the same shape i48 removed from
+Map/Set remove, left in the one container whose defining operation is
+front removal.
+
+Queue now carries a head-offset header `{ptr, len, cap, head}` (32
+bytes, frontend layout and admission the same; Vec/String stay 24,
+Set/Map stay 40). Live elements are `[head, head + len)`; `pop`
+advances head and moves no slot on the common path. Compaction moves
+the live range to the front bitwise (no clone/drop) only when
+`head > len` and `head >= 64` on pop, or when a push finds the tail
+full with `head >= len` (no allocation there, so `try_push` cannot
+fail on that path; a small head grows geometrically instead of
+memmoving `len` elements for one slot). An emptied queue resets head
+to 0; capacity is retained like Vec pop (no shrink), so `cap` stays
+O(peak len) and head stays O(len) between compactions. Every
+compaction moves at most as many elements as pops since the last
+compaction/growth, so push and pop are both amortized O(1); a
+compaction-triggering operation is O(n). Scan walks `[head, head +
+len)` front to back and drop walks it in reverse, exactly once;
+mutation during iteration stays forbidden by the borrow checker, so
+compaction is unobservable to a live scan borrow. Semantics unchanged:
+FIFO order, `push` OOM abort, `try_push` returns the element only on
+a real allocation failure, duplicate/order/drop rules untouched.
+
+Exact method: before binary = release build of basis `2935c68e`, after
+= the i50 lane on top of it; new `rt_queue_drain*`/`rt_queue_churn*`/
+`rt_set*` workloads in `bench.py` (drain = push n then pop n, churn =
+pop/push at fixed length n plus a final scan), `build --release`, 15
+runs per scale interleaved before/after on the same machine, median
+(min in the scaling table), identical stdout verified at every scale.
+Load was moderate (about 2); the interleaved ratio is what should be
+read.
+
+| workload | before (median) | after (median) | ratio |
+|---|---:|---:|---:|
+| Queue drain 25k | 0.0228 s | 0.0014 s | 16x |
+| Queue drain 50k | 0.1167 s | 0.0018 s | 66x |
+| Queue drain 100k | 0.4917 s | 0.0019 s | 262x |
+| Queue drain 200k | 1.6142 s | 0.0024 s | 677x |
+| Queue churn 25k | 0.0696 s | 0.0014 s | 48x |
+| Queue churn 50k | 0.2304 s | 0.0019 s | 119x |
+| Queue churn 100k | 0.8499 s | 0.0024 s | 354x |
+| Queue churn 200k | 3.6909 s | 0.0031 s | 1,188x |
+| Set insert+contains+remove 100k (control) | 0.0099 s | 0.0096 s | 1.0x |
+| Map insert+get+remove 100k (control) | 0.0105 s | 0.0106 s | 1.0x |
+| Map insert+get 100k (control) | 0.0069 s | 0.0069 s | 1.0x |
+| Map remove front 100k (control) | 0.0090 s | 0.0094 s | 1.0x |
+
+After scaling (min of 15 runs, ms; ratio per doubling approaching 2x
+at the larger scales = linear, the small scales are startup-bound),
+before in parentheses (median seconds, ratio far above 2x =
+quadratic):
+
+| pattern | 25k | 50k | 100k | 200k | after min ratio |
+|---|---:|---:|---:|---:|---|
+| drain | 1.2 (0.0228) | 1.3 (0.1167) | 1.5 (0.4917) | 1.9 (1.6142) | 1.1x / 1.2x / 1.3x |
+| churn | 1.4 (0.0696) | 1.5 (0.2304) | 1.9 (0.8499) | 2.6 (3.6909) | 1.1x / 1.3x / 1.4x |
+
+Compile/binary controls (5 interleaved runs, median/min): depth50
+check 0.032/0.031 -> 0.057/0.032 s, build 0.116/0.108 -> 0.111/0.109,
+release 0.308/0.283 -> 0.275/0.245; depth100 check 0.106/0.098 ->
+0.101/0.099, build 0.281/0.217 -> 0.287/0.251, release 0.902/0.657 ->
+0.708/0.616; depth200 check 0.197/0.195 -> 0.199/0.192, build
+0.762/0.723 -> 0.850/0.830, release 2.172/2.162 -> 2.274/2.195 — no
+regression beyond run-to-run contention (the depth workloads use no
+Queue; the release remainder is still the LLVM opt pipeline). Hello
+exe stays 6,104 bytes and collections 9,016 bytes (Queue push only,
+pop/compact DCE'd); the drain exe goes 7,368 -> 7,416 bytes (+48) and
+churn 7,480 -> 7,784 (+304, reserve/compact retained). The header is
++8 bytes on stack/in a field; the allocation stays one geometric
+buffer with no index.
+
+Exactness: fixture `revise_queue_head_native.cat` (12k drain past
+several pop compactions, scan with a nonzero head, refill, steady
+5k churn x20k, small-queue growth under the compaction floor,
+try_push after pops, owned String/Vec elements, shape field, Array
+of queues, returned queue, Unit/zero-size elements, generic rotate
+over plain and owned queues; expected output verified against a
+Python deque model and identical on the before binary) exact in
+debug+release and in the default-matrix sanitizer subset; the
+existing Queue OOM fault-injection fixtures pass unchanged (the
+growth allocation shape is the same). Gate: frontend 1824 counted
+cases, ctest 18/18 (native-direct-integration, default-matrix,
+direct-sweep, alloc-fault, property-fuzz, sanitizer, smq-dense-fuzz,
+inventories).

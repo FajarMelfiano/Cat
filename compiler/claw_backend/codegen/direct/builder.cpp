@@ -1096,6 +1096,11 @@ std::unique_ptr<llvm::Module> build_direct_module(
          llvm::Type::getInt64Ty(context), llvm::Type::getInt64Ty(context),
          llvm::Type::getInt64Ty(context)},
         "claw.hashed_buffer");
+    module_builder.queue_buffer_type = llvm::StructType::create(
+        context,
+        {pointer_type, llvm::Type::getInt64Ty(context),
+         llvm::Type::getInt64Ty(context), llvm::Type::getInt64Ty(context)},
+        "claw.queue_buffer");
 
     // Static string bytes intern before function string literals, matching
     // the text emitter's global numbering order. Static values carry the

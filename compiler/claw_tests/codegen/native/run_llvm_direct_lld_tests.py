@@ -344,13 +344,13 @@ def main() -> int:
             runner.results["cases"][f"default/{name}"] = "exact"
 
         # Usage offers no backend-selection flag at all: one backend,
-        # one spelling (`claw build [--release] <input> [output]`).
+        # one spelling (`claw build [--release] [input] [output]`).
         usage = runner.run([claw, "--help"])
         if usage.returncode != 0 or usage.stderr:
             raise Failure(f"--help must succeed on stdout only:\n{usage.stdout}{usage.stderr}")
         if "--native-backend" in usage.stdout:
             raise Failure(f"usage still offers a backend flag:\n{usage.stdout}")
-        if "claw build [--release] <input> [output]" not in usage.stdout:
+        if "claw build [--release] [input] [output]" not in usage.stdout:
             raise Failure(f"usage does not name the one build form:\n{usage.stdout}")
         if "\x1b" in usage.stdout:
             raise Failure("piped --help must be plain text, no escapes")

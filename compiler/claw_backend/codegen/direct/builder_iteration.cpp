@@ -94,6 +94,8 @@ void FunctionBuilder::build_scan_init(const LirScanInitInst& init) {
         // A Set/Map scan starts at first_live (dense berlubang,
         // i48) so taking the first entry repeatedly never
         // rescans a hole prefix; iter_next skips interior holes.
+        // A Queue scan starts at head (i50), front to back;
+        // the visible index still starts at 0.
         const std::string stripped =
             strip_direct_ref(normalize_direct_type(init.iterable.type));
         const DirectTypeInfo iterable_info = type_info(stripped);
@@ -104,6 +106,12 @@ void FunctionBuilder::build_scan_init(const LirScanInitInst& init) {
             llvm::Value* first_live = builder.CreateExtractValue(
                 iterable, {4}, temp_name("iter.first_live"));
             store_to_align(state.index_slot, "USize", 8, first_live);
+        } else if (iterable_info.kind == DirectTypeKind::Queue) {
+            llvm::Value* iterable =
+                materialize_value(init.iterable, init.iterable.type);
+            llvm::Value* head = builder.CreateExtractValue(
+                iterable, {3}, temp_name("iter.queue.head"));
+            store_to_align(state.index_slot, "USize", 8, head);
         } else {
             store_to_align(state.index_slot, "USize", 8, builder.getInt64(0));
         }
@@ -335,6 +343,17 @@ void FunctionBuilder::build_iter_next(const LirIterNextInst& iter, std::string_v
                               temp_name("iter.skip.index")));
         builder.CreateBr(skip_cond);
         builder.SetInsertPoint(skip_done);
+    } else if (iterable_info.kind == DirectTypeKind::Queue) {
+        // Queue scan (i50): walk [head, head + len) front to
+        // back. Mutation during the scan is rejected in
+        // check, so head/data cannot move under the walk.
+        llvm::Value* iterable = materialize_value(iter.iterable, iter.iterable.type);
+        length = builder.CreateAdd(
+            builder.CreateExtractValue(iterable, {3},
+                                       temp_name("iter.queue.head")),
+            builder.CreateExtractValue(iterable, {1},
+                                       temp_name("iter.queue.len")),
+            temp_name("iter.queue.end"));
     } else {
         llvm::Value* iterable = materialize_value(iter.iterable, iter.iterable.type);
         length = builder.CreateExtractValue(iterable, {1}, temp_name("str.len"));

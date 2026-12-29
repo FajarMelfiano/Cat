@@ -36,6 +36,8 @@ RuntimeIr::RuntimeIr(llvm::Module& moduleRef)
     bufferTy = llvm::StructType::create(context, {ptrTy, i64Ty, i64Ty}, "claw.buffer");
     hashedBufferTy = llvm::StructType::create(
         context, {ptrTy, i64Ty, i64Ty, i64Ty, i64Ty}, "claw.hashed_buffer");
+    queueBufferTy = llvm::StructType::create(
+        context, {ptrTy, i64Ty, i64Ty, i64Ty}, "claw.queue_buffer");
     arenaTy = llvm::StructType::create(
         context, {ptrTy, i64Ty, i64Ty, i64Ty, i64Ty, i64Ty, i64Ty, i64Ty}, "claw.arena");
 

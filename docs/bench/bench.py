@@ -113,6 +113,48 @@ def gen():
                    "    var total: Int64 = 0\n    " + body + "\n"
                    "    println(total)\n    println(m.len())\n"
                    "    return 0\n}\n")
+    # Queue FIFO patterns (i50 head offset): drain = push n
+    # then pop n (the old pop memmoved the rest down, so
+    # this was quadratic); churn = pop/push at fixed length
+    # n (steady state across the compaction threshold).
+    for n in (25000, 50000, 100000, 200000):
+        w[f"rt_queue_drain{n}"] = f"""fn main() -> Int32 {{
+    var q: Queue[Int32] = Queue[Int32].default()
+    scan i over 0..{n} {{ q.push(i) }}
+    var total: Int64 = 0
+    scan _ over 0..{n} {{
+        pick q.pop() {{ Some(x) {{ total = total + (x as Int64) }} None {{ total = total + 1 }} }}
+    }}
+    println(total)
+    println(q.len())
+    return 0
+}}
+"""
+        w[f"rt_queue_churn{n}"] = f"""fn main() -> Int32 {{
+    var q: Queue[Int32] = Queue[Int32].default()
+    scan i over 0..{n} {{ q.push(i) }}
+    var total: Int64 = 0
+    scan i over 0..{n} {{
+        pick q.pop() {{ Some(x) {{ total = total + (x as Int64) }} None {{ total = total + 1 }} }}
+        q.push(i + {n})
+    }}
+    scan entry over q {{ total = total + (entry as Int64) }}
+    println(total)
+    println(q.len())
+    return 0
+}}
+"""
+        w[f"rt_set{n}"] = f"""fn main() -> Int32 {{
+    var s: Set[Int32] = set()
+    scan i over 0..{n} {{ val _ = s.insert(i) }}
+    var total: Int64 = 0
+    scan i over 0..{n} {{ if s.contains(ref i) {{ total = total + 1 }} }}
+    scan i over 0..{n} {{ if s.remove(ref i) {{ total = total + 1 }} }}
+    println(total)
+    println(s.len())
+    return 0
+}}
+"""
     w["rt_closure"] = """fn main() -> Int32 {
     val base = 3
     val f = |n: Int32| n * base + 1

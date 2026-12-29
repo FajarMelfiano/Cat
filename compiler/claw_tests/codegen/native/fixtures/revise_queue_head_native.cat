@@ -1,0 +1,256 @@
+// Queue head offset + threshold compaction (i50): pop
+// advances head instead of memmoving every remaining slot;
+// compaction moves the live range to the front only when
+// head > len (and head >= 64) on pop, or when a push finds
+// the tail full with head >= len. Semantics are the
+// ratified ones, unchanged: FIFO pop, scan front to back,
+// drop of the remaining live elements in reverse order
+// exactly once, try_push returns the element only on a real
+// allocation failure. A stale head, a compaction that
+// clones/drops, or a scan/drop that starts at slot 0
+// changes a checksum below (or leaks/double frees under
+// the sanitizer relink).
+shape Holder {
+    queue: Queue[String]
+    tag: Int32
+}
+
+shape Empty {
+}
+
+fn drain(queue: ref mut Queue[Int32], count: Int32) -> Int64 {
+    var total: Int64 = 0
+    scan _ over 0..count {
+        pick queue.pop() {
+            Some(value) { total = total + (value as Int64) }
+            None { total = total + 1 }
+        }
+    }
+    return total
+}
+
+fn scan_sum(queue: ref Queue[Int32]) -> Int64 {
+    var total: Int64 = 0
+    var place: Int64 = 1
+    scan entry over queue {
+        total = total + (entry as Int64) * place
+        place = place + 1
+    }
+    return total
+}
+
+fn rotate[T](queue: ref mut Queue[T], count: Int32) -> Int64 {
+    var moved: Int64 = 0
+    scan _ over 0..count {
+        val popped = queue.pop()
+        pick popped {
+            Some(value) {
+                queue.push(value)
+                moved = moved + 1
+            }
+            None { moved = moved + 100 }
+        }
+    }
+    return moved
+}
+
+fn make_queue(count: Int32) -> Queue[Int32] {
+    var queue: Queue[Int32] = Queue[Int32].default()
+    scan i over 0..count {
+        queue.push(i * 3)
+    }
+    return queue
+}
+
+fn main() -> Int32 {
+    // Large drain past several pop compactions, scan with a
+    // nonzero head, refill, drain to empty, refill again.
+    var queue: Queue[Int32] = Queue[Int32].default()
+    scan i over 0..12000 {
+        queue.push(i)
+    }
+    println(queue.len())
+    println(drain(ref mut queue, 9000))
+    println(queue.len())
+    println(scan_sum(ref queue))
+    scan i over 12000..21000 {
+        queue.push(i)
+    }
+    println(queue.len())
+    println(drain(ref mut queue, 12000))
+    println(queue.len())
+    println(queue.is_empty())
+    pick queue.pop() {
+        Some(value) { println(value) }
+        None { println(0 - 1) }
+    }
+    scan i over 0..100 {
+        queue.push(i + 500)
+    }
+    println(drain(ref mut queue, 100))
+
+    // Steady-state churn: pop/push at a fixed length crosses
+    // the compaction threshold repeatedly.
+    var churn: Queue[Int32] = Queue[Int32].default()
+    scan i over 0..5000 {
+        churn.push(i)
+    }
+    var churn_total: Int64 = 0
+    scan i over 0..20000 {
+        pick churn.pop() {
+            Some(value) { churn_total = churn_total + (value as Int64) }
+            None { churn_total = churn_total + 1 }
+        }
+        churn.push(i + 5000)
+    }
+    println(churn_total)
+    println(churn.len())
+    println(scan_sum(ref churn))
+
+    // Small queue: head stays under the compaction floor,
+    // tail-full pushes grow instead of memmoving.
+    var small: Queue[Int32] = Queue[Int32].default()
+    scan i over 0..10 {
+        small.push(i)
+    }
+    println(drain(ref mut small, 9))
+    scan i over 10..40 {
+        small.push(i)
+    }
+    println(scan_sum(ref small))
+    println(drain(ref mut small, 31))
+
+    // try_push stored path after pops (compaction in
+    // reserve needs no allocation and must succeed).
+    var tried: Queue[Int32] = Queue[Int32].default()
+    scan i over 0..200 {
+        tried.push(i)
+    }
+    println(drain(ref mut tried, 190))
+    var stored: Int64 = 0
+    scan i over 200..400 {
+        pick tried.try_push(i) {
+            Some(value) { stored = stored + (value as Int64) }
+            None { stored = stored + 1 }
+        }
+    }
+    println(stored)
+    println(tried.len())
+    println(scan_sum(ref tried))
+
+    // Owned elements: pop moves out, scan borrows, the
+    // remaining live range drops in reverse order.
+    var words: Queue[String] = Queue[String].default()
+    scan i over 0..300 {
+        words.push(f"w{i}")
+    }
+    var word_total: Int64 = 0
+    scan _ over 0..250 {
+        val popped = words.pop()
+        pick popped {
+            Some(value) { word_total = word_total + (value.len() as Int64) }
+            None { word_total = word_total + 1 }
+        }
+    }
+    println(word_total)
+    println(words.len())
+    scan entry over words {
+        println(entry)
+    }
+
+    // Nested containers, a shape field, an Array of queues
+    // (32-byte header in the element layout), a returned
+    // queue, Unit and zero-size elements.
+    var nested: Queue[Vec[Int32]] = Queue[Vec[Int32]].default()
+    scan i over 0..150 {
+        nested.push(vec[i, i + 1])
+    }
+    var nested_total: Int64 = 0
+    scan _ over 0..120 {
+        val popped = nested.pop()
+        pick popped {
+            Some(value) { nested_total = nested_total + (value.len() as Int64) }
+            None { nested_total = nested_total + 1 }
+        }
+    }
+    println(nested_total)
+    println(nested.len())
+
+    var holder = Holder {
+        queue: Queue[String].default(),
+        tag: 7
+    }
+    holder.queue.push("first".to_string())
+    holder.queue.push("second".to_string())
+    holder.queue.push("third".to_string())
+    val holder_popped = holder.queue.pop()
+    pick holder_popped {
+        Some(value) { println(value) }
+        None { println("none") }
+    }
+    scan entry over holder.queue {
+        println(entry)
+    }
+    println(holder.tag)
+
+    var pair: Array[Queue[Int32], 2] = [
+        Queue[Int32].default(),
+        Queue[Int32].default()
+    ]
+    pair[0].push(11)
+    pair[0].push(12)
+    pair[1].push(21)
+    println(pair[0].len() + pair[1].len())
+
+    var made = make_queue(1000)
+    println(drain(ref mut made, 999))
+    println(scan_sum(ref made))
+
+    var units: Queue[Unit] = Queue[Unit].default()
+    scan _ over 0..200 {
+        units.push(())
+    }
+    var unit_count: Int64 = 0
+    scan _ over 0..200 {
+        val popped = units.pop()
+        pick popped {
+            Some(_) { unit_count = unit_count + 1 }
+            None { unit_count = unit_count + 100 }
+        }
+    }
+    println(unit_count)
+    println(units.len())
+
+    var empties: Queue[Empty] = Queue[Empty].default()
+    scan _ over 0..200 {
+        empties.push(Empty {})
+    }
+    var empty_count: Int64 = 0
+    scan _ over 0..200 {
+        val popped = empties.pop()
+        pick popped {
+            Some(_) { empty_count = empty_count + 1 }
+            None { empty_count = empty_count + 100 }
+        }
+    }
+    println(empty_count)
+    println(empties.len())
+
+    // Generic rotate over both a plain and an owned queue:
+    // pop/push churn through a monomorphized helper.
+    var spin: Queue[Int32] = Queue[Int32].default()
+    scan i over 0..1000 {
+        spin.push(i)
+    }
+    println(rotate(ref mut spin, 2500))
+    println(scan_sum(ref spin))
+    var spin_words: Queue[String] = Queue[String].default()
+    scan i over 0..100 {
+        spin_words.push(f"s{i}")
+    }
+    println(rotate(ref mut spin_words, 250))
+    scan entry over spin_words {
+        println(entry)
+    }
+    return 0
+}

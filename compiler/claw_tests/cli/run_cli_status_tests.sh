@@ -1108,6 +1108,42 @@ if (cd "$matrix_dir/proj/src" && "$CLAW_EXE" run >"$matrix_out" 2>"$matrix_err")
 fi
 grep -Fq "is not the project root" "$matrix_err" \
   || fail "folder matrix: claw run subfolder rejection lacks the tutor"
+# Bare project verbs (batch 50): no [input] means the current
+# folder on build/build --release/check/validate/ast/llvm/
+# mir-check exactly like run; a single-file folder and a
+# project subfolder reject with the same tutor, and bare doc
+# still requires its file.
+(cd "$matrix_dir/proj" && "$CLAW_EXE" build >"$matrix_out" 2>"$matrix_err") \
+  || fail "folder matrix: bare claw build in the project root failed"
+compgen -G "$matrix_dir/proj/target/debug/proj*" >/dev/null \
+  || fail "folder matrix: bare claw build did not write target/debug/proj"
+(cd "$matrix_dir/proj" && "$CLAW_EXE" build --release >"$matrix_out" 2>"$matrix_err") \
+  || fail "folder matrix: bare claw build --release in the project root failed"
+compgen -G "$matrix_dir/proj/target/release/proj*" >/dev/null \
+  || fail "folder matrix: bare claw build --release did not write target/release/proj"
+for bare_verb in check validate ast llvm mir-check; do
+  (cd "$matrix_dir/proj" && "$CLAW_EXE" "$bare_verb" >"$matrix_out" 2>"$matrix_err") \
+    || fail "folder matrix: bare claw $bare_verb in the project root failed"
+done
+if (cd "$matrix_dir/single-hello" && "$CLAW_EXE" build >"$matrix_out" 2>"$matrix_err"); then
+  fail "folder matrix: bare claw build accepted a folder without claw.toml"
+fi
+grep -Fq "has no claw.toml" "$matrix_err" \
+  || fail "folder matrix: bare claw build folder rejection lacks the tutor"
+grep -Fq 'error: build failed for `single-hello`' "$matrix_err" \
+  || fail "folder matrix: bare claw build failure must name the folder"
+[[ ! -e "$matrix_dir/single-hello/target" && ! -e "$matrix_dir/single-hello/build" ]] \
+  || fail "folder matrix: bare claw build in a single-file folder created output"
+if (cd "$matrix_dir/proj/src" && "$CLAW_EXE" build >"$matrix_out" 2>"$matrix_err"); then
+  fail "folder matrix: bare claw build accepted a project subfolder"
+fi
+grep -Fq "is not the project root" "$matrix_err" \
+  || fail "folder matrix: bare claw build subfolder rejection lacks the tutor"
+if (cd "$matrix_dir/proj" && "$CLAW_EXE" doc >"$matrix_out" 2>"$matrix_err"); then
+  fail "folder matrix: bare claw doc accepted a workspace default"
+fi
+grep -Fq "missing <source.cat> for 'claw doc'" "$matrix_err" \
+  || fail "folder matrix: bare claw doc rejection lacks the tutor"
 # fmt/doc file-tool forms: fmt formats an explicit file as
 # given and a folder recursively; doc rejects a folder with
 # the single-file tutor and renders one .cat file.

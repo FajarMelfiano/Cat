@@ -1,0 +1,229 @@
+// Integrasi50 audit: a place rooted at an Arena/Pool
+// slot carrier (`g.fs.push(...)`, `g.fs.span()`,
+// `val fs = ref mut g.fs` where `g` is the
+// `try_get_mut` payload holding a shape with an fn
+// field) is exact like the Map `get_mut` and direct
+// forms: the receiver/alias reborrow suspends the
+// carrier's own borrow family through the field
+// step. Field push of a guarded sibling (Arena,
+// Pool, nested field, Queue field, bound field
+// alias), field Map insert of a guarded sibling,
+// and harmless field pop/replace/span/len all run
+// exact debug and release; popping or assigning
+// over the guarded sibling through the field,
+// resetting the arena under a live field Span, and
+// resetting it after a field sibling push before
+// the carrier's last call stay CAT0202 (bad
+// fixtures).
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape Inner {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape Outer {
+    inner: Inner
+}
+
+shape BagQueue {
+    fs: Queue[fn() -> fn() -> Bool]
+}
+
+shape Ops {
+    fs: Vec[fn() -> Bool]
+}
+
+shape BagMap {
+    fs: Map[Int32, fn() -> fn() -> Bool]
+}
+
+fn arena_field_push_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Bag] = Arena[Bag].new()
+    val id = arena.alloc(Bag { fs: vec[move || || false] })
+    pick arena.try_get_mut(id) {
+        Ok(g) { g.fs.push(m) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    pick arena.try_get(id) {
+        Ok(g) { println(g.fs[1]()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn pool_field_push_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var pool: Pool[Bag, 4] = Pool[Bag, 4].new()
+    val id = pool.alloc(Bag { fs: vec[move || || false] })
+    pick pool.try_get_mut(id) {
+        Ok(g) { g.fs.push(m) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    pick pool.try_get(id) {
+        Ok(g) { println(g.fs[1]()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn arena_field_ops() -> Int32 {
+    var arena: Arena[Ops] = Arena[Ops].new()
+    val id = arena.alloc(Ops { fs: vec[move || true] })
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            g.fs.push(move || true)
+            println(g.fs.len())
+            val view = g.fs.span()
+            println(view[1]())
+            val old = g.fs.replace(0, move || false)
+            println(old())
+            val popped = g.fs.pop()
+            pick popped {
+                Some(h) { println(h()) }
+                None { println(0) }
+            }
+            println(g.fs[0]())
+        }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn bound_field_alias(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Bag] = Arena[Bag].new()
+    val id = arena.alloc(Bag { fs: vec[move || || false] })
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            val fs = ref mut g.fs
+            fs.push(m)
+        }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    pick arena.try_get(id) {
+        Ok(g) { println(g.fs[1]()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn nested_field_push(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[Outer] = Arena[Outer].new()
+    val id = arena.alloc(
+        Outer { inner: Inner { fs: vec[move || || false] } })
+    pick arena.try_get_mut(id) {
+        Ok(g) { g.inner.fs.push(m) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    pick arena.try_get(id) {
+        Ok(g) { println(g.inner.fs[1]()()) }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn queue_field_push(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[BagQueue] = Arena[BagQueue].new()
+    var q: Queue[fn() -> fn() -> Bool] =
+        Queue[fn() -> fn() -> Bool].default()
+    q.push(move || || false)
+    val id = arena.alloc(BagQueue { fs: q })
+    pick arena.try_get_mut(id) {
+        Ok(g) { g.fs.push(m) }
+        Fail(_) { println(0) }
+    }
+    println(f())
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            val a = g.fs.pop()
+            pick a {
+                Some(h) { println(h()()) }
+                None { println(0) }
+            }
+            val b = g.fs.pop()
+            pick b {
+                Some(h) { println(h()()) }
+                None { println(0) }
+            }
+        }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn field_map_insert_sibling(
+    p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var arena: Arena[BagMap] = Arena[BagMap].new()
+    val id = arena.alloc(
+        BagMap { fs: map { 1: move || || false } })
+    pick arena.try_get_mut(id) {
+        Ok(g) {
+            val old = g.fs.insert(2, m)
+            println(f())
+            pick old {
+                Some(h) { println(h()()) }
+                None { println(0) }
+            }
+        }
+        Fail(_) { println(0) }
+    }
+    pick arena.try_get(id) {
+        Ok(g) {
+            val k = 2
+            pick g.fs.get(ref k) {
+                Some(h) { println(h()()) }
+                None { println(0) }
+            }
+        }
+        Fail(_) { println(0) }
+    }
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(arena_field_push_sibling((m, f)))
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(pool_field_push_sibling((m2, f2)))
+    println(arena_field_ops())
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(bound_field_alias((m3, f3)))
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    println(nested_field_push((m4, f4)))
+    text = "abcd".to_string()
+    val m5 = move || make_show(ref text)
+    val f5 = m5()
+    println(queue_field_push((m5, f5)))
+    text = "abcd".to_string()
+    val m6 = move || make_show(ref text)
+    val f6 = m6()
+    println(field_map_insert_sibling((m6, f6)))
+    return 0
+}

@@ -1,0 +1,10 @@
+fn main() -> Int32 {
+    var s: Set[Int32] = set()
+    scan i over 0..200000 { val _ = s.insert(i) }
+    var total: Int64 = 0
+    scan i over 0..200000 { if s.contains(ref i) { total = total + 1 } }
+    scan i over 0..200000 { if s.remove(ref i) { total = total + 1 } }
+    println(total)
+    println(s.len())
+    return 0
+}
