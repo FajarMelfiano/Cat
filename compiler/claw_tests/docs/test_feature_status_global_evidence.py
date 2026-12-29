@@ -32,7 +32,7 @@ class TestGlobalEvidence(unittest.TestCase):
             row = next(line for line in ledger.splitlines() if line.startswith('| ' + ident + ' |'))
             self.assertIn('[diputuskan]', row)
             self.assertEqual(manifest[ident]['fixtures'], [])
-        self.assertIn('PR #26 terbuka/unmerged', ledger)
+        self.assertIn('PR #26 open/unmerged', ledger)
 
     def test_archival_encoding_is_not_generated_output_evidence(self):
         for name in ('cat-language-design-summary.md', 'cat-language-design-summary_all.md'):

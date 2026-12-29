@@ -1940,6 +1940,19 @@ ADMITTED = {
         "true\ntrue\nfalse\n0\n"
         "true\ntrue\nfalse\n0\n"
         "true\ntrue\nfalse\n0\n"),
+    # Integrasi54 residual legal pairs: bound-result
+    # stores kept by an if/pick branch tail value
+    # (bind, assign, place assign, push argument,
+    # pick branch, nested aggregate, try_push/insert
+    # branch tail, nested branch, carrier call in
+    # the other branch); exact both modes.
+    "i54-branch-bound-store-native": (
+        FIXTURES /
+        "revise_i54_branch_bound_store_native.cat",
+        "true\nfalse\n0\n" * 6
+        + "true\ntrue\n0\n"
+        + "true\nfalse\n0\n" * 2
+        + "true\ntrue\ntrue\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

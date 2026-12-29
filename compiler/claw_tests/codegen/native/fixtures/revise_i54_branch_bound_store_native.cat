@@ -1,0 +1,243 @@
+// Integrasi54 residual legal pairs, exact debug and
+// release: a bound-result store whose result an
+// `if`/`pick` branch tail value hands to a keeping
+// place (a direct bind, an assign, a place assign,
+// a keeping `push` argument, a pick-expression
+// branch, an aggregate nested in a branch, a
+// `try_push` and a Map `insert` branch tail, a
+// nested branch, and a carrier call in the other
+// branch) is exact while the carrier reads after
+// it and the handed-back element is kept.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+shape Holder {
+    old: Bag
+}
+
+fn branch_bind(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[move || || true] }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_assign(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var old = Bag { fs: vec[move || || true] }
+    old = if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[move || || true] }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_place(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var holder = Holder {
+        old: Bag { fs: vec[move || || true] }
+    }
+    holder.old = if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[move || || true] }
+    }
+    println(f())
+    println(holder.old.fs[0]()())
+    return 0
+}
+
+fn branch_push(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var olds: Vec[Bag] = vec[]
+    olds.push(if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        Bag { fs: vec[move || || true] }
+    })
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn branch_pick(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Maybe[Int32]) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = pick c {
+        Some(_) {
+            bags.replace(0, Bag { fs: vec[m] })
+        }
+        None {
+            Bag { fs: vec[move || || true] }
+        }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_nested_agg(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val olds: Vec[Bag] = if c {
+        vec[bags.replace(0, Bag { fs: vec[m] })]
+    } else {
+        vec[]
+    }
+    println(f())
+    println(olds[0].fs[0]()())
+    return 0
+}
+
+fn branch_try_push(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool) -> Int32 {
+    val (m, f) = p
+    var makers: Vec[fn() -> fn() -> Bool] = vec[]
+    val handed = if c {
+        makers.try_push(m)
+    } else {
+        None
+    }
+    println(f())
+    pick handed {
+        Some(g) { println(g()()) }
+        None { println(true) }
+    }
+    return 0
+}
+
+fn branch_insert(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool) -> Int32 {
+    val (m, f) = p
+    var table: Map[Int32, Bag] =
+        Map[Int32, Bag].default()
+    val _ = table.insert(
+        1, Bag { fs: vec[move || || false] })
+    val old = if c {
+        table.insert(1, Bag { fs: vec[m] })
+    } else {
+        None
+    }
+    println(f())
+    pick old {
+        Some(bag) { println(bag.fs[0]()()) }
+        None { println(true) }
+    }
+    return 0
+}
+
+fn branch_nested(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool, d: Bool) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = if c {
+        if d {
+            bags.replace(0, Bag { fs: vec[m] })
+        } else {
+            Bag { fs: vec[move || || true] }
+        }
+    } else {
+        Bag { fs: vec[move || || true] }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn branch_else_carrier(
+    p: (fn() -> fn() -> Bool, fn() -> Bool),
+    c: Bool) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    val old = if c {
+        bags.replace(0, Bag { fs: vec[m] })
+    } else {
+        println(f())
+        Bag { fs: vec[move || || true] }
+    }
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m1 = move || make_show(ref text)
+    val f1 = m1()
+    println(branch_bind((m1, f1), true))
+    text = "abcd".to_string()
+    val m2 = move || make_show(ref text)
+    val f2 = m2()
+    println(branch_assign((m2, f2), true))
+    text = "abcd".to_string()
+    val m3 = move || make_show(ref text)
+    val f3 = m3()
+    println(branch_place((m3, f3), true))
+    text = "abcd".to_string()
+    val m4 = move || make_show(ref text)
+    val f4 = m4()
+    println(branch_push((m4, f4), true))
+    text = "abcd".to_string()
+    val m5 = move || make_show(ref text)
+    val f5 = m5()
+    println(branch_pick((m5, f5), Some(1)))
+    text = "abcd".to_string()
+    val m6 = move || make_show(ref text)
+    val f6 = m6()
+    println(branch_nested_agg((m6, f6), true))
+    text = "abcd".to_string()
+    val m7 = move || make_show(ref text)
+    val f7 = m7()
+    println(branch_try_push((m7, f7), true))
+    text = "abcd".to_string()
+    val m8 = move || make_show(ref text)
+    val f8 = m8()
+    println(branch_insert((m8, f8), true))
+    text = "abcd".to_string()
+    val m9 = move || make_show(ref text)
+    val f9 = m9()
+    println(branch_nested((m9, f9), true, true))
+    text = "abcd".to_string()
+    val m10 = move || make_show(ref text)
+    val f10 = m10()
+    println(branch_else_carrier((m10, f10), false))
+    return 0
+}

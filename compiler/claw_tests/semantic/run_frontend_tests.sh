@@ -5434,6 +5434,36 @@ run_check_fail "i53 field assign replace over" \
 run_check_fail "i53 tuple scan mutate" \
   "$FIXTURE_DIR/revise_bad_i53_tuple_scan_mutate.cat" \
   "error[CAT0202]"
+# Integrasi54 residual: a bound-result store whose
+# result an if/pick branch tail value hands to a
+# keeping place (bind, assign, place assign, push
+# argument, pick branch, nested aggregate,
+# try_push/insert branch tail) is exact, while
+# popping or assigning over the handed-back
+# element, popping the container, a non-tail or
+# condition store, or a keeping place that drops
+# inside a loop before the carrier's last call
+# stays CAT0202.
+run_check_pass "i54 branch bound store legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i54_branch_bound_store_native.cat"
+run_check_fail "i54 branch pop old" \
+  "$FIXTURE_DIR/revise_bad_i54_branch_pop_old.cat" \
+  "error[CAT0202]"
+run_check_fail "i54 branch assign over old" \
+  "$FIXTURE_DIR/revise_bad_i54_branch_assign_over_old.cat" \
+  "error[CAT0202]"
+run_check_fail "i54 branch pop container" \
+  "$FIXTURE_DIR/revise_bad_i54_branch_pop_container.cat" \
+  "error[CAT0202]"
+run_check_fail "i54 branch nontail store" \
+  "$FIXTURE_DIR/revise_bad_i54_branch_nontail_store.cat" \
+  "error[CAT0202]"
+run_check_fail "i54 branch condition store" \
+  "$FIXTURE_DIR/revise_bad_i54_branch_condition_store.cat" \
+  "error[CAT0202]"
+run_check_fail "i54 branch loop drop" \
+  "$FIXTURE_DIR/revise_bad_i54_branch_loop_drop.cat" \
+  "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"
