@@ -1151,8 +1151,10 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
         }
         // The `ref mut` container argument of a proven
         // helper store is exempt from exactly the guard
-        // that store retargeted to the container (see
-        // siblingStoreGuardExemptions).
+        // that store retargeted to the container, and
+        // the receiver of a second bound-result store
+        // from the earlier guards its keeping place
+        // also takes (see siblingStoreGuardExemptions).
         if (token.viewKind == "ref mut" &&
             siblingStoreGuardExemptions.count(
                 {node, active.borrowId})) {
@@ -1173,12 +1175,18 @@ bool OwnershipChecker::acquireBorrowToken(const BorrowToken& token, const AstNod
         // guard a bound-result store itself
         // retargeted (`replace(1, m)` keeping the
         // sibling, old element bound) stays exempt
-        // above; a guard an earlier store left does
-        // not.
+        // above. A guard an earlier store left is
+        // exempt only for the receiver node of a
+        // second bound-result store whose keeping
+        // place also takes that guard (see
+        // markStoredSiblingTransfer); every other
+        // extracting receiver still conflicts.
         if (extractingReceiverDepth > 0 &&
             active.storedElementGuard &&
             !boundStoreGuardExemptIds.count(
                 active.borrowId) &&
+            !siblingStoreGuardExemptions.count(
+                {node, active.borrowId}) &&
             borrowPathsOverlap(active, token)) {
             reportError(
                 node,
