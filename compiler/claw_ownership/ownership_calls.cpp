@@ -172,6 +172,7 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             clearRoot(arg.get());
         }
     }
+    checkHelperDropMutation(call);
     // A borrow-capture closure literal created while
     // evaluating this call (the immediate callee, an
     // argument, or nested inside either) is consumed by the

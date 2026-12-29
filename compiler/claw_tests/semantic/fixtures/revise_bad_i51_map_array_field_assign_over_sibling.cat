@@ -1,0 +1,43 @@
+// Integrasi51 audit: the Map get_mut carrier form
+// of assigning over a guarded sibling in an Array
+// field stays CAT0202 like the Arena form.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape BagArr {
+    fs: Array[fn() -> fn() -> Bool, 2]
+}
+
+shape BagMaybe {
+    fs: Maybe[Vec[fn() -> fn() -> Bool]]
+}
+
+fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var table: Map[Int32, BagArr] = map {
+        1: BagArr { fs: [move || || false, move || || false] }
+    }
+    val k = 1
+    pick table.get_mut(ref k) {
+        Some(g) {
+            g.fs[1] = m
+            g.fs[1] = move || || true
+        }
+        None { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(run((m, f)))
+    return 0
+}

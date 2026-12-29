@@ -5052,6 +5052,43 @@ run_check_fail "i50 map carrier field assign sibling" \
 run_check_fail "i50 arena carrier whole assign sibling" \
   "$FIXTURE_DIR/revise_bad_i50_arena_carrier_whole_assign_sibling.cat" \
   "error[CAT0202]"
+# Integrasi51 audit: scanning a carrier field and a
+# sibling assign into a wrapper field are exact
+# (native fixture); assigning over the guarded
+# sibling in an Array field (element/whole
+# field/whole slot, Pool/Map carriers, helper),
+# mutating the iterable inside the scan body, and
+# assigning over a wrapper-field sibling stay
+# CAT0202.
+run_check_pass "i51 carrier scan wrapper" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i51_carrier_scan_wrapper_native.cat"
+run_check_fail "i51 array field assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_array_field_assign_over_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 array field whole assign sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_array_field_whole_assign_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 array carrier whole assign sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_array_carrier_whole_assign_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 pool array field assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_pool_array_field_assign_over_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 map array field assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_map_array_field_assign_over_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 array field helper overwrite sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_array_field_helper_overwrite_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 scan field pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_scan_field_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 scan field push" \
+  "$FIXTURE_DIR/revise_bad_i51_scan_field_push.cat" \
+  "error[CAT0202]"
+run_check_fail "i51 wrapper field assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i51_wrapper_field_assign_over_sibling.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a

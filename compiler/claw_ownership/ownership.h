@@ -302,6 +302,11 @@ private:
     // binding whose known-harmless places name the
     // whole value. Anything else is unknown.
     bool valueKnownHarmless(const Expr* value) const;
+    // Evaluation of this expression may call user
+    // code (a closure literal's body does not run;
+    // a one-payload wrapper constructor runs no
+    // user code beyond its argument).
+    bool harmlessExprMayCall(const Expr* expr) const;
     // A growth store (`push`/`try_push`/`alloc`/
     // `try_alloc`, Map/Set `insert`, `replace`) into a
     // known place: existing element places survive
@@ -1195,6 +1200,11 @@ private:
     void checkBinaryExpr(BinaryExpr* binary, Expr* expr,
                          bool isConsume);
     void checkCallExpr(CallExpr* call);
+    // A helper that may drop an element of a
+    // `ref mut` parameter place must not receive a
+    // place holding a stored-element guard (see
+    // ownership_helper_drop.cpp).
+    void checkHelperDropMutation(CallExpr* call);
     void consumePatternSource(const Expr* expr);
     // Stored-element guards rooted at a pick/destructure
     // scrutinee (`pick holder { Some(m2) ... }` where

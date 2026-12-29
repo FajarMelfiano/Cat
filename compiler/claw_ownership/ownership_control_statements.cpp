@@ -194,6 +194,116 @@ if (auto* scan = dynamic_cast<ScanStmt*>(stmt)) {
                           token->borrowId) == token->reborrowAncestorIds.end()) {
                 token->reborrowAncestorIds.push_back(token->borrowId);
             }
+            // A place rooted at a carrier binding
+            // (`scan h over g.fs` where `g` is an
+            // Arena/Pool `try_get_mut` payload, or
+            // `scan h over g` over a Vec payload):
+            // the scan is the carrier's own shared
+            // reborrow, so it nests under the
+            // carrier's whole borrow family exactly
+            // as a receiver/Span reborrow does (the
+            // guard clone tagged with the payload
+            // binding's key is `ref mut`-kind, so
+            // the scan conflicted with its own
+            // carrier while the direct, Map-carrier,
+            // and span forms were exact). A
+            // stored-element guard is tagged with
+            // the sibling carrier, never a family
+            // key, so it is not suspended: the scan
+            // token itself (a distinct shared
+            // borrow) still stops mutation of the
+            // iterable inside the body, and
+            // extracting the guarded sibling there
+            // still conflicts with its guard.
+            {
+                const Expr* root = scan->iterable.get();
+                const IdentExpr* rootIdent = nullptr;
+                while (root && !rootIdent) {
+                    if (const auto* ident =
+                            dynamic_cast<const IdentExpr*>(
+                                root)) {
+                        rootIdent = ident;
+                    } else if (const auto* member =
+                                   dynamic_cast<
+                                       const MemberExpr*>(
+                                       root)) {
+                        root = member->object.get();
+                    } else if (const auto* index =
+                                   dynamic_cast<
+                                       const IndexExpr*>(
+                                       root)) {
+                        root = index->object.get();
+                    } else if (const auto* borrow =
+                                   dynamic_cast<
+                                       const BorrowExpr*>(
+                                       root)) {
+                        root = borrow->target.get();
+                    } else {
+                        root = nullptr;
+                    }
+                }
+                const auto rootIt =
+                    rootIdent
+                        ? varStates.find(rootIdent->name)
+                        : varStates.end();
+                if (rootIdent &&
+                    rootIt != varStates.end() &&
+                    (rootIt->second.type->isView() ||
+                     isBorrowCarrierType(
+                         rootIt->second.type))) {
+                    std::vector<std::string> familyKeys;
+                    if (!rootIdent->backendBindingKey
+                             .empty()) {
+                        familyKeys.push_back(
+                            rootIdent->backendBindingKey);
+                    }
+                    if (!rootIt->second.backendBindingKey
+                             .empty()) {
+                        familyKeys.push_back(
+                            rootIt->second
+                                .backendBindingKey.str());
+                    }
+                    if (rootIt->second.lexicalBorrow
+                            .has_value() &&
+                        !rootIt->second.lexicalBorrow
+                             ->carrierBindingKey.empty()) {
+                        familyKeys.push_back(
+                            rootIt->second.lexicalBorrow
+                                ->carrierBindingKey);
+                    }
+                    for (const auto& [ownerName,
+                                      ownerState] :
+                         varStates) {
+                        (void)ownerName;
+                        for (const BorrowToken& active :
+                             ownerState.activeBorrows) {
+                            if (std::find(
+                                    familyKeys.begin(),
+                                    familyKeys.end(),
+                                    active
+                                        .carrierBindingKey) !=
+                                    familyKeys.end() &&
+                                !active.storedElementGuard &&
+                                active.borrowId != 0 &&
+                                std::find(
+                                    token
+                                        ->reborrowAncestorIds
+                                        .begin(),
+                                    token
+                                        ->reborrowAncestorIds
+                                        .end(),
+                                    active.borrowId) ==
+                                    token
+                                        ->reborrowAncestorIds
+                                        .end()) {
+                                token->reborrowAncestorIds
+                                    .push_back(
+                                        active.borrowId);
+                            }
+                        }
+                    }
+                }
+            }
             token->viewKind = "ref";
             token->borrowId = nextBorrowId++;
             token->carrierBindingKey.clear();

@@ -1,0 +1,752 @@
+#include "claw_ownership/ownership_borrow_internal.h"
+#include "claw_ownership/ownership_internal.h"
+
+#include "claw_semantic/type_checking/sema.h"
+#include "claw_frontend/ast/ast.h"
+
+#include <algorithm>
+#include <unordered_set>
+
+namespace claw::frontend {
+
+using namespace ownership_detail;
+
+void OwnershipChecker::checkHelperDropMutation(
+    CallExpr* call) {
+    // A helper that may drop an element of a
+    // `ref mut` parameter place (assign over it,
+    // pop/remove/replace/reset/insert-duplicate,
+    // forward it mutably to a dropping or unknown
+    // callee, or call a user method on it) must not
+    // receive a place whose ultimate root holds a
+    // stored-element guard: the whole-carrier
+    // argument (`overwrite(ref mut g)`) reborrows
+    // the carrier family exactly, so without this
+    // the helper dropped the guarded sibling under
+    // its carrier's last call while the direct
+    // assign and the field-argument form stayed
+    // CAT0202. Growth stores and header reads in
+    // the helper stay exact, as does assigning a
+    // place whose type holds no fn.
+    {
+        const auto helperMethod =
+            resolveMethodSignature(call->callee.get());
+        const FunctionSignature* helperSig =
+            helperMethod.has_value()
+                ? &helperMethod->function
+                : resolveCallSignature(call->callee.get());
+        const auto declIt =
+            helperSig && !helperSig->identity.empty() &&
+                    !(helperMethod.has_value() &&
+                      helperMethod->isBuiltin)
+                ? fnDeclsByIdentity.find(
+                      helperSig->identity)
+                : fnDeclsByIdentity.end();
+        if (declIt != fnDeclsByIdentity.end() &&
+            declIt->second && declIt->second->body) {
+            std::vector<Expr*> inputs;
+            if (helperMethod.has_value()) {
+                if (const auto* member =
+                        dynamic_cast<MemberExpr*>(
+                            call->callee.get())) {
+                    inputs.push_back(member->object.get());
+                }
+            }
+            for (auto& input : call->args) {
+                inputs.push_back(input.get());
+            }
+            const FnDecl* decl = declIt->second;
+            if (inputs.size() == decl->params.size()) {
+                const auto rootNameOf =
+                    [](const Expr* place)
+                    -> std::optional<std::string> {
+                    const Expr* root = place;
+                    while (root) {
+                        if (const auto* ident =
+                                dynamic_cast<
+                                    const IdentExpr*>(
+                                    root)) {
+                            return ident->name;
+                        }
+                        if (const auto* member =
+                                dynamic_cast<
+                                    const MemberExpr*>(
+                                    root)) {
+                            root = member->object.get();
+                        } else if (const auto* index =
+                                       dynamic_cast<
+                                           const IndexExpr*>(
+                                           root)) {
+                            root = index->object.get();
+                        } else if (const auto* borrow =
+                                       dynamic_cast<
+                                           const BorrowExpr*>(
+                                           root)) {
+                            root = borrow->target.get();
+                        } else {
+                            return std::nullopt;
+                        }
+                    }
+                    return std::nullopt;
+                };
+                // May this body drop an element of the
+                // named parameter place (or an alias
+                // of it)? Conservative on forwarding
+                // to an unknown callee and on user
+                // methods over an fn-holding place;
+                // exact on growth/header builtins and
+                // on places holding no fn.
+                const std::function<bool(
+                    const FnDecl*, const std::string&,
+                    std::set<std::string>&)>
+                    bodyMayDrop =
+                        [&](const FnDecl* fn,
+                            const std::string& param,
+                            std::set<std::string>&
+                                visited) -> bool {
+                    if (!fn || !fn->body) {
+                        return true;
+                    }
+                    std::set<std::string> aliases{param};
+                    std::function<bool(const Stmt*)>
+                        walkStmt;
+                    const std::function<bool(const Expr*)>
+                        walkExpr =
+                            [&](const Expr* expr) -> bool {
+                        if (!expr) {
+                            return false;
+                        }
+                        if (const auto* inner =
+                                dynamic_cast<
+                                    const CallExpr*>(
+                                    expr)) {
+                            if (const auto* member =
+                                    dynamic_cast<
+                                        const MemberExpr*>(
+                                        inner->callee
+                                            .get())) {
+                                const auto recvRoot =
+                                    rootNameOf(
+                                        member->object
+                                            .get());
+                                const bool recvAlias =
+                                    recvRoot.has_value() &&
+                                    aliases.count(
+                                        *recvRoot);
+                                const auto innerMethod =
+                                    resolveMethodSignature(
+                                        inner->callee
+                                            .get());
+                                const bool builtin =
+                                    innerMethod
+                                        .has_value() &&
+                                    innerMethod
+                                        ->isBuiltin;
+                                static const std::
+                                    unordered_set<
+                                        std::string>
+                                        extracting = {
+                                            "pop",
+                                            "remove",
+                                            "replace",
+                                            "reset",
+                                            "insert"};
+                                if (recvAlias &&
+                                    typeContainsFnDeep(
+                                        typeOfExpr(
+                                            member->object
+                                                .get())) &&
+                                    (!builtin ||
+                                     extracting.count(
+                                         member
+                                             ->member))) {
+                                    return true;
+                                }
+                            }
+                            // Forwarding the place
+                            // mutably (or by value) to
+                            // another callee.
+                            const auto innerMethod2 =
+                                resolveMethodSignature(
+                                    inner->callee.get());
+                            const FunctionSignature*
+                                innerSig =
+                                    innerMethod2
+                                            .has_value()
+                                        ? &innerMethod2
+                                               ->function
+                                        : resolveCallSignature(
+                                              inner->callee
+                                                  .get());
+                            const FnDecl* innerDecl =
+                                nullptr;
+                            if (innerSig &&
+                                !innerSig->identity
+                                     .empty() &&
+                                !(innerMethod2
+                                      .has_value() &&
+                                  innerMethod2
+                                      ->isBuiltin)) {
+                                const auto it2 =
+                                    fnDeclsByIdentity
+                                        .find(innerSig
+                                                  ->identity);
+                                if (it2 !=
+                                    fnDeclsByIdentity
+                                        .end()) {
+                                    innerDecl =
+                                        it2->second;
+                                }
+                            }
+                            std::vector<const Expr*>
+                                innerInputs;
+                            if (innerMethod2
+                                    .has_value()) {
+                                if (const auto* member =
+                                        dynamic_cast<
+                                            const MemberExpr*>(
+                                            inner->callee
+                                                .get())) {
+                                    innerInputs
+                                        .push_back(
+                                            member->object
+                                                .get());
+                                }
+                            }
+                            for (const auto& input :
+                                 inner->args) {
+                                innerInputs.push_back(
+                                    input.get());
+                            }
+                            for (size_t i = 0;
+                                 i < innerInputs.size();
+                                 ++i) {
+                                const Expr* input =
+                                    innerInputs[i];
+                                const auto* borrow =
+                                    dynamic_cast<
+                                        const BorrowExpr*>(
+                                        input);
+                                const Expr* place =
+                                    borrow
+                                        ? borrow->target
+                                              .get()
+                                        : input;
+                                const auto placeRoot =
+                                    rootNameOf(place);
+                                if (!placeRoot
+                                         .has_value() ||
+                                    !aliases.count(
+                                        *placeRoot)) {
+                                    continue;
+                                }
+                                const bool mutableHand =
+                                    (borrow &&
+                                     borrow->isMutable) ||
+                                    typeOfExpr(input)
+                                            .viewKind ==
+                                        "ref mut";
+                                const bool byValue =
+                                    !borrow &&
+                                    typeOfExpr(input)
+                                        .viewKind.empty();
+                                if (!mutableHand &&
+                                    !byValue) {
+                                    continue;
+                                }
+                                if (!typeContainsFnDeep(
+                                        typeOfExpr(
+                                            place))) {
+                                    continue;
+                                }
+                                if (innerDecl &&
+                                    innerDecl->body &&
+                                    i <
+                                        innerDecl->params
+                                            .size()) {
+                                    const std::string
+                                        key =
+                                            innerSig
+                                                ->identity +
+                                            "|" +
+                                            innerDecl
+                                                ->params[i]
+                                                .name;
+                                    if (visited.count(
+                                            key)) {
+                                        return true;
+                                    }
+                                    visited.insert(key);
+                                    if (bodyMayDrop(
+                                            innerDecl,
+                                            innerDecl
+                                                ->params[i]
+                                                .name,
+                                            visited)) {
+                                        return true;
+                                    }
+                                } else if (!innerMethod2
+                                                .has_value() ||
+                                           !innerMethod2
+                                                ->isBuiltin) {
+                                    // Unknown callee may
+                                    // drop the element.
+                                    // (A builtin receiver
+                                    // was judged above;
+                                    // builtin arguments
+                                    // are values it
+                                    // stores or reads.)
+                                    if (!(innerMethod2
+                                              .has_value() &&
+                                          i == 0)) {
+                                        return true;
+                                    }
+                                }
+                            }
+                            for (const auto& input :
+                                 inner->args) {
+                                if (walkExpr(
+                                        input.get())) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                        if (const auto* member =
+                                dynamic_cast<
+                                    const MemberExpr*>(
+                                    expr)) {
+                            return walkExpr(
+                                member->object.get());
+                        }
+                        if (const auto* index =
+                                dynamic_cast<
+                                    const IndexExpr*>(
+                                    expr)) {
+                            return walkExpr(
+                                       index->object
+                                           .get()) ||
+                                walkExpr(
+                                    index->index.get());
+                        }
+                        if (const auto* borrow =
+                                dynamic_cast<
+                                    const BorrowExpr*>(
+                                    expr)) {
+                            return walkExpr(
+                                borrow->target.get());
+                        }
+                        if (const auto* binary =
+                                dynamic_cast<
+                                    const BinaryExpr*>(
+                                    expr)) {
+                            return walkExpr(
+                                       binary->left
+                                           .get()) ||
+                                walkExpr(
+                                    binary->right.get());
+                        }
+                        if (const auto* unary =
+                                dynamic_cast<
+                                    const UnaryExpr*>(
+                                    expr)) {
+                            return walkExpr(
+                                unary->operand.get());
+                        }
+                        if (const auto* tuple =
+                                dynamic_cast<
+                                    const TupleExpr*>(
+                                    expr)) {
+                            for (const auto& element :
+                                 tuple->elements) {
+                                if (walkExpr(
+                                        element.get())) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                        if (const auto* array =
+                                dynamic_cast<
+                                    const ArrayExpr*>(
+                                    expr)) {
+                            for (const auto& element :
+                                 array->elements) {
+                                if (walkExpr(
+                                        element.get())) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                        if (const auto* shape =
+                                dynamic_cast<
+                                    const ShapeInitExpr*>(
+                                    expr)) {
+                            for (const auto& field :
+                                 shape->fields) {
+                                if (walkExpr(
+                                        field.value
+                                            .get())) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                        if (const auto* closure =
+                                dynamic_cast<
+                                    const ClosureExpr*>(
+                                    expr)) {
+                            // A closure body that
+                            // assigns over the
+                            // captured place drops
+                            // the element when
+                            // called; judged with
+                            // the same walk.
+                            if (closure->bodyExpr &&
+                                walkExpr(
+                                    closure->bodyExpr
+                                        .get())) {
+                                return true;
+                            }
+                            if (closure->bodyBlock &&
+                                walkStmt(
+                                    closure->bodyBlock
+                                        .get())) {
+                                return true;
+                            }
+                            return false;
+                        }
+                        if (const auto* fstring =
+                                dynamic_cast<
+                                    const FStringExpr*>(
+                                    expr)) {
+                            for (const auto& part :
+                                 fstring->parts) {
+                                if (part.expr &&
+                                    walkExpr(
+                                        part.expr.get())) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                        if (const auto* ifExpr =
+                                dynamic_cast<
+                                    const IfExpr*>(
+                                    expr)) {
+                            return walkExpr(
+                                       ifExpr->condition
+                                           .get()) ||
+                                walkStmt(
+                                    ifExpr->thenBlock
+                                        .get()) ||
+                                walkStmt(
+                                    ifExpr->elseBlock
+                                        .get());
+                        }
+                        if (const auto* pickExpr =
+                                dynamic_cast<
+                                    const PickExpr*>(
+                                    expr)) {
+                            if (walkExpr(
+                                    pickExpr->value
+                                        .get())) {
+                                return true;
+                            }
+                            for (const auto& branch :
+                                 pickExpr->branches) {
+                                if (walkStmt(
+                                        branch.body
+                                            .get())) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                        return false;
+                    };
+                    walkStmt =
+                        [&](const Stmt* stmt) -> bool {
+                        if (!stmt) {
+                            return false;
+                        }
+                        if (const auto* block =
+                                dynamic_cast<
+                                    const BlockStmt*>(
+                                    stmt)) {
+                            for (const auto& inner :
+                                 block->statements) {
+                                if (walkStmt(
+                                        inner.get())) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                        if (const auto* assign =
+                                dynamic_cast<
+                                    const AssignStmt*>(
+                                    stmt)) {
+                            const auto targetRoot =
+                                rootNameOf(
+                                    assign->target
+                                        .get());
+                            if (targetRoot.has_value() &&
+                                aliases.count(
+                                    *targetRoot) &&
+                                typeContainsFnDeep(
+                                    typeOfExpr(
+                                        assign->target
+                                            .get()))) {
+                                return true;
+                            }
+                            return walkExpr(
+                                assign->value.get());
+                        }
+                        if (const auto* bind =
+                                dynamic_cast<
+                                    const BindingStmt*>(
+                                    stmt)) {
+                            if (bind->value &&
+                                walkExpr(
+                                    bind->value.get())) {
+                                return true;
+                            }
+                            // Alias of the parameter
+                            // place: later assigns
+                            // through it count.
+                            if (bind->value) {
+                                const Expr* place =
+                                    bind->value.get();
+                                if (const auto* borrow =
+                                        dynamic_cast<
+                                            const BorrowExpr*>(
+                                            place)) {
+                                    place = borrow->target
+                                                .get();
+                                }
+                                const auto placeRoot =
+                                    rootNameOf(place);
+                                if (placeRoot
+                                        .has_value() &&
+                                    aliases.count(
+                                        *placeRoot) &&
+                                    (dynamic_cast<
+                                         const BorrowExpr*>(
+                                         bind->value
+                                             .get()) ||
+                                     typeOfExpr(
+                                             bind->value
+                                                 .get())
+                                             .viewKind ==
+                                         "ref mut")) {
+                                    aliases.insert(
+                                        bind->name);
+                                }
+                            }
+                            return false;
+                        }
+                        if (const auto* exprStmt =
+                                dynamic_cast<
+                                    const ExprStmt*>(
+                                    stmt)) {
+                            return walkExpr(
+                                exprStmt->expr.get());
+                        }
+                        if (const auto* ret =
+                                dynamic_cast<
+                                    const ReturnStmt*>(
+                                    stmt)) {
+                            return walkExpr(
+                                ret->value.get());
+                        }
+                        if (const auto* ifStmt =
+                                dynamic_cast<
+                                    const IfStmt*>(
+                                    stmt)) {
+                            return walkExpr(
+                                       ifStmt->condition
+                                           .get()) ||
+                                walkStmt(
+                                    ifStmt->thenBlock
+                                        .get()) ||
+                                walkStmt(
+                                    ifStmt->elseBlock
+                                        .get());
+                        }
+                        if (const auto* loop =
+                                dynamic_cast<
+                                    const LoopStmt*>(
+                                    stmt)) {
+                            return walkExpr(
+                                       loop->condition
+                                           .get()) ||
+                                walkStmt(
+                                    loop->body.get());
+                        }
+                        if (const auto* scan =
+                                dynamic_cast<
+                                    const ScanStmt*>(
+                                    stmt)) {
+                            return walkExpr(
+                                       scan->iterable
+                                           .get()) ||
+                                walkStmt(
+                                    scan->body.get());
+                        }
+                        if (const auto* scope =
+                                dynamic_cast<
+                                    const ScopeStmt*>(
+                                    stmt)) {
+                            return walkStmt(
+                                scope->body.get());
+                        }
+                        if (const auto* pick =
+                                dynamic_cast<
+                                    const PickStmt*>(
+                                    stmt)) {
+                            if (walkExpr(
+                                    pick->value.get())) {
+                                return true;
+                            }
+                            for (const auto& branch :
+                                 pick->branches) {
+                                if (walkStmt(
+                                        branch.body
+                                            .get())) {
+                                    return true;
+                                }
+                            }
+                            return false;
+                        }
+                        if (const auto* tryStmt =
+                                dynamic_cast<
+                                    const TryStmt*>(
+                                    stmt)) {
+                            return walkExpr(
+                                       tryStmt->expr
+                                           .get()) ||
+                                walkStmt(
+                                    tryStmt->failBlock
+                                        .get());
+                        }
+                        if (const auto* raw =
+                                dynamic_cast<
+                                    const RawStmt*>(
+                                    stmt)) {
+                            return walkStmt(
+                                raw->body.get());
+                        }
+                        return false;
+                    };
+                    return walkStmt(fn->body.get());
+                };
+                for (size_t i = 0; i < inputs.size();
+                     ++i) {
+                    Expr* input = inputs[i];
+                    const auto* borrow =
+                        dynamic_cast<const BorrowExpr*>(
+                            input);
+                    const bool mutableHand =
+                        (borrow && borrow->isMutable) ||
+                        typeOfExpr(input).viewKind ==
+                            "ref mut";
+                    if (!mutableHand) {
+                        continue;
+                    }
+                    const Expr* place =
+                        borrow ? borrow->target.get()
+                               : input;
+                    const auto placeRoot =
+                        rootNameOf(place);
+                    if (!placeRoot.has_value()) {
+                        continue;
+                    }
+                    const auto rootIt =
+                        varStates.find(*placeRoot);
+                    if (rootIt == varStates.end()) {
+                        continue;
+                    }
+                    bool guarded = false;
+                    const auto noteState =
+                        [&](const TrackedVar& state) {
+                            for (const BorrowToken&
+                                     active :
+                                 state.activeBorrows) {
+                                guarded = guarded ||
+                                    active
+                                        .storedElementGuard;
+                            }
+                        };
+                    noteState(rootIt->second);
+                    if (const auto* rootIdent =
+                            dynamic_cast<
+                                const IdentExpr*>(
+                                place)) {
+                        for (const auto& [key, name,
+                                          placePath] :
+                             successorUltimatePlaces(
+                                 rootIdent)) {
+                            (void)key;
+                            (void)placePath;
+                            const auto ultimate =
+                                varStates.find(name);
+                            if (ultimate !=
+                                varStates.end()) {
+                                noteState(
+                                    ultimate->second);
+                            }
+                        }
+                    } else {
+                        // Place rooted at a carrier
+                        // binding (`ref mut g` is an
+                        // ident; `ref mut g.fs` was
+                        // already judged by the
+                        // argument borrow itself):
+                        // judge the ultimates of the
+                        // root binding.
+                        IdentExpr rootProbe;
+                        rootProbe.name = *placeRoot;
+                        for (const auto& [key, name,
+                                          placePath] :
+                             successorUltimatePlaces(
+                                 &rootProbe)) {
+                            (void)key;
+                            (void)placePath;
+                            const auto ultimate =
+                                varStates.find(name);
+                            if (ultimate !=
+                                varStates.end()) {
+                                noteState(
+                                    ultimate->second);
+                            }
+                        }
+                    }
+                    if (!guarded) {
+                        continue;
+                    }
+                    std::set<std::string> visited;
+                    if (bodyMayDrop(
+                            decl, decl->params[i].name,
+                            visited)) {
+                        reportError(
+                            call,
+                            "Cannot mutate `" +
+                                *placeRoot +
+                                "` through this call "
+                                "while a closure that "
+                                "borrows a stored element "
+                                "is still alive. Hint: "
+                                "finish using the closure "
+                                "first, or mutate a "
+                                "disjoint place directly.");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+} // namespace claw::frontend

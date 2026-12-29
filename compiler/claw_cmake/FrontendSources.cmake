@@ -88,6 +88,7 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_ownership/ownership_control_statements.cpp
     compiler/claw_ownership/ownership_expressions.cpp
     compiler/claw_ownership/ownership_calls.cpp
+    compiler/claw_ownership/ownership_helper_drop.cpp
     compiler/claw_ownership/ownership_scopes.cpp
     compiler/claw_ownership/ownership_borrows.cpp
     compiler/claw_ownership/ownership_borrow_candidates.cpp

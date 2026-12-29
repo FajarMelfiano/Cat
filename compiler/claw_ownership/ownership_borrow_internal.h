@@ -50,7 +50,6 @@ bool harmlessSegmentMatches(const std::string& place,
 bool harmlessPlaceUnder(
     const std::vector<std::string>& place,
     const std::vector<std::string>& prefix);
-bool harmlessExprMayCall(const Expr* expr);
 
 } // namespace ownership_detail
 
