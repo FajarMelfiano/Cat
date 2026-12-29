@@ -20,7 +20,8 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }, Bag { fs: vec[move || || true] }]
     var olds: Vec[Bag] = vec[]
     var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
-    drop_bag(bags2.replace(0, bags.replace(0, Bag { fs: vec[m] })))
+    bags2.push(Bag { fs: vec[m] })
+    drop_bag(bags2.replace(1, bags.replace(0, Bag { fs: vec[move || || true] })))
     println(f())
     println(olds.len())
     return 0

@@ -219,6 +219,17 @@ struct MirOperandEvent {
     // over the same receiver carries a different value
     // and keeps the conflict.
     std::string boundStoreDest;
+    // Mutate/BorrowMut only: a bound extraction kept
+    // intact (`val gone = table.remove(ref key)`, a
+    // proven extraction helper's target argument).
+    // The element moves into the keeping place
+    // instead of dropping, so the mutation does not
+    // destroy a stored element's environment slot a
+    // sibling closure borrows (placeRoot root, the
+    // growthMutate exemption shape); a Span/view root
+    // still conflicts with the reallocation, and a
+    // discard or consuming extraction sets no stamp.
+    bool keepingExtractionMutate = false;
 };
 
 // Coverage counters for the shapes classification could not

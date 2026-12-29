@@ -67,6 +67,12 @@ bool harmlessHelperExpr(const Expr* expr,
                         const std::string& valueName);
 bool targetOnlyHeaderRead(const Expr* expr,
                           const std::string& targetName);
+// An aggregate literal that moves the named value
+// exactly once and nothing else that could run user
+// code or drop it on the way (`Bag { fs: vec[m] }`,
+// `Some(m)`, proven-distinct Map/Set literal keys).
+bool aggregateMovesValueOnce(const Expr* expr,
+                             const std::string& valueName);
 
 } // namespace ownership_detail
 

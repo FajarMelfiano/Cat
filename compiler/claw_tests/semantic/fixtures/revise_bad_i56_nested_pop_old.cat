@@ -14,13 +14,9 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
         Bag { fs: vec[move || || false] },
         Bag { fs: vec[move || || true] }]
     var old = bags.replace(1, bags.replace(0, Bag { fs: vec[m] }))
-    val popped = old.fs.pop()
+    val _ = old.fs.pop()
     println(f())
     println(bags[0].fs[0]()())
-    pick popped {
-        Some(g) { println(g()()) }
-        None { println(true) }
-    }
     return 0
 }
 fn main() -> Int32 {

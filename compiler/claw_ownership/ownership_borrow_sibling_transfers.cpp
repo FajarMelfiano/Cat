@@ -775,229 +775,225 @@ bool OwnershipChecker::markAssignSiblingTransfer(
 
 namespace {
 
-bool exprHasCall(const Expr* expr) {
-    if (!expr) {
-        return false;
-    }
-    if (dynamic_cast<const CallExpr*>(expr)) {
-        return true;
-    }
-    if (const auto* member =
-            dynamic_cast<const MemberExpr*>(expr)) {
-        return exprHasCall(member->object.get());
-    }
-    if (const auto* index =
-            dynamic_cast<const IndexExpr*>(expr)) {
-        return exprHasCall(index->object.get()) ||
-            exprHasCall(index->index.get());
-    }
-    if (const auto* borrow =
-            dynamic_cast<const BorrowExpr*>(expr)) {
-        return exprHasCall(borrow->target.get());
-    }
-    if (const auto* binary =
-            dynamic_cast<const BinaryExpr*>(expr)) {
-        return exprHasCall(binary->left.get()) ||
-            exprHasCall(binary->right.get());
-    }
-    if (const auto* unary =
-            dynamic_cast<const UnaryExpr*>(expr)) {
-        return exprHasCall(unary->operand.get());
-    }
-    if (const auto* tuple =
-            dynamic_cast<const TupleExpr*>(expr)) {
-        for (const auto& element : tuple->elements) {
-            if (exprHasCall(element.get())) return true;
+// Input expressions in parameter order (self first
+// for a method), matching FnDecl::params.
+std::vector<Expr*> helperCallInputs(
+    CallExpr* call,
+    const std::optional<MethodSignature>& method) {
+    std::vector<Expr*> inputs;
+    if (method.has_value()) {
+        if (const auto* member =
+                dynamic_cast<MemberExpr*>(
+                    call->callee.get())) {
+            inputs.push_back(member->object.get());
         }
-        return false;
     }
-    if (const auto* array =
-            dynamic_cast<const ArrayExpr*>(expr)) {
-        for (const auto& element : array->elements) {
-            if (exprHasCall(element.get())) return true;
-        }
-        return false;
+    for (auto& input : call->args) {
+        inputs.push_back(input.get());
     }
-    if (const auto* shape =
-            dynamic_cast<const ShapeInitExpr*>(expr)) {
-        for (const ShapeInitField& field : shape->fields) {
-            if (exprHasCall(field.value.get())) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (dynamic_cast<const ClosureExpr*>(expr) ||
-        dynamic_cast<const IfExpr*>(expr) ||
-        dynamic_cast<const PickExpr*>(expr)) {
-        return true;
-    }
-    return false;
+    return inputs;
 }
 
-// An aggregate literal that moves the named value
-// exactly once and nothing else that could run user
-// code or drop it on the way (`Bag { fs: vec[m] }`,
-// `Some(m)`, `map { 1: m }` with proven-distinct
-// literal keys): the helper-store proof's stored
-// argument form beside the plain ident. Any other
-// ident leaf, a call, a projection, a capturing
-// closure, or a Map/Set literal whose keys are not
-// proven distinct literals keeps the conflict,
-// exactly as the call-site aggregate grammar does.
-bool aggregateMovesValueOnce(const Expr* expr,
-                             const std::string& valueName) {
-    int moves = 0;
-    const std::function<bool(const Expr*)> walk =
-        [&](const Expr* node) -> bool {
-        if (!node) {
-            return false;
+const IdentExpr* placeRootIdent(const Expr* place) {
+    while (place) {
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(place)) {
+            place = member->object.get();
+        } else if (const auto* index =
+                       dynamic_cast<const IndexExpr*>(
+                           place)) {
+            place = index->object.get();
+        } else if (const auto* borrow =
+                       dynamic_cast<const BorrowExpr*>(
+                           place)) {
+            place = borrow->target.get();
+        } else {
+            break;
         }
-        if (const auto* ident =
-                dynamic_cast<const IdentExpr*>(node)) {
-            if (ident->name != valueName) {
-                return false;
-            }
-            ++moves;
-            return moves == 1;
-        }
-        if (const auto* array =
-                dynamic_cast<const ArrayExpr*>(node)) {
-            const int movesBefore = moves;
-            for (size_t i = 0; i < array->elements.size();
-                 ++i) {
-                if (array->isMap && i % 2 == 0) {
-                    continue;
-                }
-                if (!walk(array->elements[i].get())) {
-                    return false;
-                }
-            }
-            if ((array->isMap || array->isSet) &&
-                moves > movesBefore) {
-                const size_t stride = array->isMap ? 2 : 1;
-                if (array->elements.size() > stride) {
-                    std::set<std::string> seen;
-                    for (size_t i = 0;
-                         i < array->elements.size();
-                         i += stride) {
-                        const Expr* key =
-                            array->elements[i].get();
-                        std::string spelling;
-                        if (const auto* boolean =
-                                dynamic_cast<const BoolExpr*>(
-                                    key)) {
-                            spelling =
-                                boolean->value ? "b:1" : "b:0";
-                        } else if (const auto* text =
-                                       dynamic_cast<
-                                           const StringExpr*>(
-                                           key)) {
-                            spelling = "s:" + text->value;
-                        } else if (const auto* ch =
-                                       dynamic_cast<
-                                           const CharExpr*>(
-                                           key)) {
-                            spelling = "c:" +
-                                std::to_string(ch->value);
-                        } else {
-                            const IntExpr* integer =
-                                dynamic_cast<const IntExpr*>(
-                                    key);
-                            std::string sign;
-                            if (const auto* unary =
-                                    dynamic_cast<
-                                        const UnaryExpr*>(key);
-                                unary && unary->op == "-") {
-                                integer = dynamic_cast<
-                                    const IntExpr*>(
-                                    unary->operand.get());
-                                sign = "-";
-                            }
-                            if (integer &&
-                                !integer->value.empty() &&
-                                std::all_of(
-                                    integer->value.begin(),
-                                    integer->value.end(),
-                                    [](char c) {
-                                        return c >= '0' &&
-                                               c <= '9';
-                                    }) &&
-                                !(integer->value.size() > 1 &&
-                                  integer->value.front() ==
-                                      '0')) {
-                                spelling = "i:" + sign +
-                                           integer->value;
-                            }
-                        }
-                        if (spelling.empty() ||
-                            !seen.insert(spelling).second) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            return true;
-        }
-        if (const auto* shape =
-                dynamic_cast<const ShapeInitExpr*>(node)) {
-            for (const ShapeInitField& field :
-                 shape->fields) {
-                if (!walk(field.value.get())) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        if (const auto* tuple =
-                dynamic_cast<const TupleExpr*>(node)) {
-            for (const auto& element : tuple->elements) {
-                if (!walk(element.get())) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        if (const auto* call =
-                dynamic_cast<const CallExpr*>(node)) {
-            const auto* calleeIdent =
-                dynamic_cast<const IdentExpr*>(
-                    call->callee.get());
-            const auto* member =
-                dynamic_cast<const MemberExpr*>(
-                    call->callee.get());
-            const auto* memberObject =
-                member ? dynamic_cast<const IdentExpr*>(
-                             member->object.get())
-                       : nullptr;
-            const bool wrapperCall =
-                call->args.size() == 1 &&
-                ((calleeIdent &&
-                  (calleeIdent->name == "Some" ||
-                   calleeIdent->name == "Ok" ||
-                   calleeIdent->name == "Err")) ||
-                 (member && member->member == "new" &&
-                  memberObject &&
-                  memberObject->name == "Anchor"));
-            return wrapperCall &&
-                   walk(call->args.front().get());
-        }
-        if (const auto* closure =
-                dynamic_cast<const ClosureExpr*>(node)) {
-            return closure->captures.empty();
-        }
-        return dynamic_cast<const BoolExpr*>(node) ||
-               dynamic_cast<const IntExpr*>(node) ||
-               dynamic_cast<const FloatExpr*>(node) ||
-               dynamic_cast<const CharExpr*>(node) ||
-               dynamic_cast<const StringExpr*>(node);
-    };
-    return walk(expr) && moves == 1;
+    }
+    return dynamic_cast<const IdentExpr*>(place);
 }
 
 } // namespace
 
-std::optional<std::string>
+void OwnershipChecker::collectStoredGuardExemptions(
+    const std::string& rootName,
+    std::vector<BorrowToken>& cloneGuards,
+    std::vector<size_t>& exemptIds) {
+    IdentExpr rootIdent;
+    rootIdent.name = rootName;
+    std::vector<std::string> names{rootName};
+    for (const auto& [key, name, placePath] :
+         successorUltimatePlaces(&rootIdent)) {
+        (void)key;
+        (void)placePath;
+        if (std::find(names.begin(), names.end(),
+                      name) == names.end()) {
+            names.push_back(name);
+        }
+    }
+    std::vector<std::string> identities;
+    for (const std::string& name : names) {
+        const auto it = varStates.find(name);
+        if (it != varStates.end() &&
+            !it->second.bindingIdentity.empty()) {
+            identities.push_back(
+                it->second.bindingIdentity);
+        }
+        if (it == varStates.end()) {
+            continue;
+        }
+        for (const BorrowToken& active :
+             it->second.activeBorrows) {
+            if (!active.storedElementGuard) {
+                continue;
+            }
+            bool present = false;
+            for (const BorrowToken& kept :
+                 cloneGuards) {
+                present = present ||
+                    kept.borrowId == active.borrowId;
+            }
+            if (!present) {
+                cloneGuards.push_back(active);
+            }
+        }
+    }
+    std::vector<std::string> carrierKeys;
+    for (const BorrowToken& guard : cloneGuards) {
+        if (!guard.carrierBindingKey.empty()) {
+            carrierKeys.push_back(
+                guard.carrierBindingKey);
+        }
+    }
+    const auto rootMatches =
+        [&](const BorrowToken& token) {
+            if (!token.rootBindingIdentity.empty() &&
+                !identities.empty()) {
+                return std::find(
+                           identities.begin(),
+                           identities.end(),
+                           token.rootBindingIdentity) !=
+                    identities.end();
+            }
+            return std::find(names.begin(), names.end(),
+                             token.rootName) !=
+                names.end();
+        };
+    for (const auto& [name, state] : varStates) {
+        (void)name;
+        for (const BorrowToken& active :
+             state.activeBorrows) {
+            if (!rootMatches(active)) {
+                continue;
+            }
+            const bool adopted =
+                !active.carrierBindingKey.empty() &&
+                std::find(carrierKeys.begin(),
+                          carrierKeys.end(),
+                          active.carrierBindingKey) !=
+                    carrierKeys.end();
+            if ((active.storedElementGuard ||
+                 adopted) &&
+                std::find(exemptIds.begin(),
+                          exemptIds.end(),
+                          active.borrowId) ==
+                    exemptIds.end()) {
+                exemptIds.push_back(active.borrowId);
+            }
+        }
+    }
+}
+
+bool OwnershipChecker::helperCallHandsBack(
+    CallExpr* call) const {
+    if (!call) {
+        return false;
+    }
+    const auto methodSignature =
+        resolveMethodSignature(call->callee.get());
+    const FunctionSignature* signature =
+        methodSignature.has_value()
+            ? &methodSignature->function
+            : resolveCallSignature(call->callee.get());
+    if (!signature || signature->identity.empty() ||
+        (methodSignature.has_value() &&
+         methodSignature->isBuiltin)) {
+        return false;
+    }
+    const auto declIt =
+        fnDeclsByIdentity.find(signature->identity);
+    if (declIt == fnDeclsByIdentity.end()) {
+        return false;
+    }
+    if (proveHelperExtraction(declIt->second)
+            .has_value()) {
+        return true;
+    }
+    const std::vector<Expr*> inputs =
+        helperCallInputs(call, methodSignature);
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        const auto proof =
+            proveHelperStore(declIt->second, i);
+        if (proof.has_value() &&
+            (proof->handBackIncoming ||
+             proof->handBackOld)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<Expr*>
+OwnershipChecker::provenHandBackTargetExprs(
+    CallExpr* call) const {
+    std::vector<Expr*> targets;
+    if (!call) {
+        return targets;
+    }
+    const auto methodSignature =
+        resolveMethodSignature(call->callee.get());
+    const FunctionSignature* signature =
+        methodSignature.has_value()
+            ? &methodSignature->function
+            : resolveCallSignature(call->callee.get());
+    if (!signature || signature->identity.empty() ||
+        (methodSignature.has_value() &&
+         methodSignature->isBuiltin)) {
+        return targets;
+    }
+    const auto declIt =
+        fnDeclsByIdentity.find(signature->identity);
+    if (declIt == fnDeclsByIdentity.end()) {
+        return targets;
+    }
+    const std::vector<Expr*> inputs =
+        helperCallInputs(call, methodSignature);
+    const auto noteTarget = [&](size_t index) {
+        if (index < inputs.size() &&
+            std::find(targets.begin(), targets.end(),
+                      inputs[index]) == targets.end()) {
+            targets.push_back(inputs[index]);
+        }
+    };
+    if (const auto extraction =
+            proveHelperExtraction(declIt->second);
+        extraction.has_value()) {
+        noteTarget(extraction->targetParam);
+    }
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        const auto proof =
+            proveHelperStore(declIt->second, i);
+        if (proof.has_value() &&
+            (proof->handBackIncoming ||
+             proof->handBackOld)) {
+            noteTarget(proof->targetParam);
+        }
+    }
+    return targets;
+}
+
+std::optional<OwnershipChecker::HelperTransfer>
 OwnershipChecker::markHelperSiblingTransfer(
     CallExpr* call, Expr* arg) {
     if (!call || !arg) {
@@ -1019,19 +1015,8 @@ OwnershipChecker::markHelperSiblingTransfer(
     if (declIt == fnDeclsByIdentity.end()) {
         return std::nullopt;
     }
-    // Input expressions in parameter order (self first
-    // for a method), matching FnDecl::params.
-    std::vector<Expr*> inputs;
-    if (methodSignature.has_value()) {
-        if (const auto* member =
-                dynamic_cast<MemberExpr*>(
-                    call->callee.get())) {
-            inputs.push_back(member->object.get());
-        }
-    }
-    for (auto& input : call->args) {
-        inputs.push_back(input.get());
-    }
+    const std::vector<Expr*> inputs =
+        helperCallInputs(call, methodSignature);
     std::optional<size_t> valueParam;
     for (size_t i = 0; i < inputs.size(); ++i) {
         if (inputs[i] == arg) {
@@ -1041,474 +1026,111 @@ OwnershipChecker::markHelperSiblingTransfer(
     if (!valueParam.has_value()) {
         return std::nullopt;
     }
-    // Prove the callee body stores its value parameter
-    // into a `ref mut` parameter place by a keeping
-    // growth store and never drops, extracts, calls,
-    // or escapes it: exactly one unconditional
-    // top-level store statement, the value mentioned
-    // only there, the target mentioned only there and
-    // in header reads, and no other call anywhere in
-    // the body (a call could reach the container
-    // through a capture or an alias parameter).
-    // Forwarding through another proven helper
-    // composes. A body that returns a value is the
-    // same proof with a harmless return expression
-    // after the store (`kept.push(bag); return 7`,
-    // integrasi59 residual; see harmlessHelperExpr):
-    // a return before the store drops the value on
-    // that path and keeps the conflict. Anything
-    // else keeps the conflict.
-    const std::function<std::optional<
-        std::pair<size_t, std::vector<std::string>>>(
-        FnDecl*, size_t, int)>
-        proveStore = [&](FnDecl* fn, size_t valueIndex,
-                         int depth)
-        -> std::optional<
-            std::pair<size_t, std::vector<std::string>>> {
-        if (!fn || !fn->body || depth > 4 ||
-            valueIndex >= fn->params.size() ||
-            fn->params[valueIndex].isSelf) {
-            return std::nullopt;
-        }
-        const FunctionSignature* fnSig =
-            semantic ? semantic->lookupFunctionSignature(fn)
-                     : nullptr;
-        if (!fnSig) {
-            return std::nullopt;
-        }
-        const bool hasSelf = !fn->params.empty() &&
-            fn->params.front().isSelf;
-        const auto paramType =
-            [&](size_t index) -> std::optional<ResolvedType> {
-            if (index == 0 && hasSelf) {
-                return fnSig->receiverType;
-            }
-            const size_t plain = index - (hasSelf ? 1 : 0);
-            if (plain < fnSig->paramTypes.size()) {
-                return fnSig->paramTypes[plain];
-            }
-            return std::nullopt;
-        };
-        const auto valueType = paramType(valueIndex);
-        if (!valueType.has_value() ||
-            !valueType->viewKind.empty()) {
-            return std::nullopt;
-        }
-        const std::string valueName =
-            fn->params[valueIndex].name;
-        std::optional<std::pair<
-            size_t, std::vector<std::string>>>
-            store;
-        std::string targetName;
-        const Stmt* storeStmt = nullptr;
-        std::vector<const Stmt*> growthStmts;
-        const auto noteStore =
-            [&](size_t targetIndex,
-                std::vector<std::string> path,
-                const Stmt* stmt) {
-                if (store.has_value() ||
-                    targetIndex >= fn->params.size()) {
-                    return false;
-                }
-                const auto targetType =
-                    paramType(targetIndex);
-                if (!targetType.has_value() ||
-                    targetType->viewKind != "ref mut") {
-                    return false;
-                }
-                store = std::pair{targetIndex,
-                                  std::move(path)};
-                targetName = fn->params[targetIndex].name;
-                storeStmt = stmt;
-                return true;
-            };
-        const auto paramIndexOf =
-            [&](const std::string& name)
-            -> std::optional<size_t> {
-            for (size_t i = 0; i < fn->params.size();
-                 ++i) {
-                if (fn->params[i].name == name) {
-                    return i;
-                }
-            }
-            return std::nullopt;
-        };
-        // Classify one top-level statement's expression
-        // as the store, a header read, or neither.
-        const std::function<bool(const Expr*, const Stmt*)>
-            classifyCall = [&](const Expr* expr,
-                               const Stmt* stmt) {
-                const auto* innerCall =
-                    dynamic_cast<const CallExpr*>(expr);
-                if (!innerCall) {
-                    return false;
-                }
-                const auto* member =
-                    dynamic_cast<const MemberExpr*>(
-                        innerCall->callee.get());
-                if (member &&
-                    (member->member == "push" ||
-                     member->member == "alloc") &&
-                    innerCall->args.size() == 1) {
-                    // The stored argument is the value
-                    // itself (`makers.push(m)`) or an
-                    // aggregate literal wrapping it
-                    // (`bags.push(Bag { fs: vec[m] })`):
-                    // the literal moves it exactly once
-                    // into the keeping store, so the
-                    // guard retargets exactly as the
-                    // plain form does (integrasi52
-                    // audit; the nested form rejected
-                    // CAT0202 where the plain helper
-                    // store was exact).
-                    if (!aggregateMovesValueOnce(
-                            innerCall->args[0].get(),
-                            valueName)) {
-                        // Another keeping growth store
-                        // in the same body
-                        // (`stash_two(a, b, olds)` pushes
-                        // both arguments) drops nothing
-                        // stored, so it does not defeat
-                        // the proof for this value while
-                        // it mentions neither the value
-                        // nor a call that could reach the
-                        // container through a capture or
-                        // an alias parameter (integrasi57
-                        // audit: the two-argument helper
-                        // store rejected CAT0202 where
-                        // the one-argument form is
-                        // exact). The target-mention
-                        // scan below still rejects a
-                        // growth argument that mentions
-                        // the proven target itself.
-                        if (exprMentionsName(
-                                innerCall->args[0].get(),
-                                valueName) ||
-                            exprMentionsName(
-                                member->object.get(),
-                                valueName) ||
-                            exprHasCall(
-                                innerCall->args[0].get())) {
-                            return false;
-                        }
-                        growthStmts.push_back(stmt);
-                        return true;
-                    }
-                    const auto place = placeRootAndPath(
-                        member->object.get());
-                    if (!place.has_value()) {
-                        return false;
-                    }
-                    const auto targetIndex =
-                        paramIndexOf(place->first);
-                    return targetIndex.has_value() &&
-                        noteStore(*targetIndex,
-                                  place->second, stmt);
-                }
-                if (member &&
-                    (member->member == "len" ||
-                     member->member == "is_empty" ||
-                     member->member == "capacity")) {
-                    // Header read of the target place,
-                    // decided after the store is known:
-                    // recorded by the mention scan below
-                    // through targetName; here it only
-                    // must not mention the value.
-                    for (const auto& input :
-                         innerCall->args) {
-                        if (exprMentionsName(
-                                input.get(), valueName)) {
-                            return false;
-                        }
-                    }
-                    return true;
-                }
-                // Forwarding call: the value goes to a
-                // proven helper at some parameter, and
-                // that helper's target actual is a
-                // place of one of this body's
-                // parameters.
-                const auto innerMethod =
-                    resolveMethodSignature(
-                        innerCall->callee.get());
-                const FunctionSignature* innerSig =
-                    innerMethod.has_value()
-                        ? &innerMethod->function
-                        : resolveCallSignature(
-                              innerCall->callee.get());
-                if (!innerSig ||
-                    innerSig->identity.empty() ||
-                    (innerMethod.has_value() &&
-                     innerMethod->isBuiltin)) {
-                    return false;
-                }
-                const auto innerDecl = fnDeclsByIdentity
-                    .find(innerSig->identity);
-                if (innerDecl == fnDeclsByIdentity.end()) {
-                    return false;
-                }
-                std::vector<const Expr*> innerInputs;
-                if (innerMethod.has_value()) {
-                    if (const auto* innerMember =
-                            dynamic_cast<const MemberExpr*>(
-                                innerCall->callee.get())) {
-                        innerInputs.push_back(
-                            innerMember->object.get());
-                    }
-                }
-                for (const auto& input : innerCall->args) {
-                    innerInputs.push_back(input.get());
-                }
-                std::optional<size_t> innerValue;
-                for (size_t i = 0;
-                     i < innerInputs.size(); ++i) {
-                    if (aggregateMovesValueOnce(
-                            innerInputs[i], valueName)) {
-                        innerValue = i;
-                    }
-                }
-                if (!innerValue.has_value()) {
-                    return false;
-                }
-                const auto innerStore = proveStore(
-                    innerDecl->second, *innerValue,
-                    depth + 1);
-                if (!innerStore.has_value() ||
-                    innerStore->first >=
-                        innerInputs.size()) {
-                    return false;
-                }
-                const auto place = placeRootAndPath(
-                    innerInputs[innerStore->first]);
-                if (!place.has_value()) {
-                    return false;
-                }
-                const auto targetIndex =
-                    paramIndexOf(place->first);
-                if (!targetIndex.has_value()) {
-                    return false;
-                }
-                std::vector<std::string> path =
-                    place->second;
-                path.insert(path.end(),
-                            innerStore->second.begin(),
-                            innerStore->second.end());
-                return noteStore(*targetIndex,
-                                 std::move(path), stmt);
-            };
-        for (const auto& stmtPtr : fn->body->statements) {
-            const Stmt* stmt = stmtPtr.get();
-            const Expr* stmtExpr = nullptr;
-            bool isReturn = false;
-            if (const auto* exprStmt =
-                    dynamic_cast<const ExprStmt*>(stmt)) {
-                stmtExpr = exprStmt->expr.get();
-            } else if (const auto* bind =
-                           dynamic_cast<const BindingStmt*>(
-                               stmt)) {
-                stmtExpr = bind->value.get();
-                // A binding shadowing a parameter would
-                // make every later mention ambiguous:
-                // the store could land in the shadow
-                // while the proof names the parameter.
-                if (paramIndexOf(bind->name).has_value()) {
-                    return std::nullopt;
-                }
-            } else if (const auto* ret =
-                           dynamic_cast<const ReturnStmt*>(
-                               stmt)) {
-                stmtExpr = ret->value.get();
-                isReturn = true;
-            } else if (const auto* assign =
-                           dynamic_cast<const AssignStmt*>(
-                               stmt)) {
-                // An assign beside the store
-                // (`n = kept.len() as Int32` after it,
-                // `id = kept.alloc(bag)` as it): the
-                // target place is neither the value
-                // nor (by the target scan below) the
-                // proven container, and the value is
-                // the classified store/forwarding call
-                // or a harmless expression.
-                const auto place = placeRootAndPath(
-                    assign->target.get());
-                if (!place.has_value() ||
-                    place->first == valueName ||
-                    !harmlessHelperExpr(
-                        assign->target.get(), valueName)) {
-                    return std::nullopt;
-                }
-                const Expr* value = assign->value.get();
-                if (dynamic_cast<const CallExpr*>(value) &&
-                    classifyCall(value, stmt)) {
-                    continue;
-                }
-                if (!harmlessHelperExpr(value, valueName)) {
-                    return std::nullopt;
-                }
-                continue;
-            } else {
-                return std::nullopt;
-            }
-            if (!stmtExpr) {
-                // A bare `return` before the store
-                // drops the value on that path; after
-                // it, it is the Unit helper's exit.
-                if (isReturn && !store.has_value()) {
-                    return std::nullopt;
-                }
-                continue;
-            }
-            if (dynamic_cast<const CallExpr*>(stmtExpr) &&
-                classifyCall(stmtExpr, stmt)) {
-                // The store itself, a forwarding call
-                // returning the helper's value
-                // (`return stash_ret(bag, ref mut
-                // kept)`), another keeping growth
-                // store, or a header read. A return
-                // that classifies without noting the
-                // store (an early `return kept.len()`)
-                // drops the value on that path and
-                // keeps the conflict.
-                if (isReturn && !store.has_value()) {
-                    return std::nullopt;
-                }
-                continue;
-            }
-            // A harmless bind, tail, statement, or
-            // return value beside the store
-            // (integrasi59 residual: the returning
-            // helper). A return before the store
-            // drops the value however harmless its
-            // expression, so it keeps the conflict
-            // exactly as the early-return form did
-            // when every return failed the proof.
-            if (isReturn && !store.has_value()) {
-                return std::nullopt;
-            }
-            if (!harmlessHelperExpr(stmtExpr, valueName)) {
-                return std::nullopt;
-            }
-        }
-        if (!store.has_value()) {
-            return std::nullopt;
-        }
-        // The target may be mentioned only in the store
-        // statement, in header reads of its place, and
-        // as the receiver of another keeping growth
-        // store whose argument does not mention it;
-        // any other mention (a pop, a reset, a hand-off,
-        // an extraction) could drop the element.
-        for (const auto& stmtPtr : fn->body->statements) {
-            const Stmt* stmt = stmtPtr.get();
-            if (stmt == storeStmt) {
-                continue;
-            }
-            if (std::find(growthStmts.begin(),
-                          growthStmts.end(), stmt) !=
-                growthStmts.end()) {
-                const Expr* growthExpr = nullptr;
-                if (const auto* exprStmt =
-                        dynamic_cast<const ExprStmt*>(
-                            stmt)) {
-                    growthExpr = exprStmt->expr.get();
-                } else if (const auto* bind =
-                               dynamic_cast<
-                                   const BindingStmt*>(
-                                   stmt)) {
-                    growthExpr = bind->value.get();
-                } else if (const auto* ret =
-                               dynamic_cast<
-                                   const ReturnStmt*>(
-                                   stmt)) {
-                    growthExpr = ret->value.get();
-                } else if (const auto* assign =
-                               dynamic_cast<
-                                   const AssignStmt*>(
-                                   stmt)) {
-                    if (exprMentionsName(
-                            assign->target.get(),
-                            targetName)) {
-                        return std::nullopt;
-                    }
-                    growthExpr = assign->value.get();
-                }
-                const auto* growthCall =
-                    dynamic_cast<const CallExpr*>(
-                        growthExpr);
-                if (!growthCall ||
-                    growthCall->args.size() != 1 ||
-                    exprMentionsName(
-                        growthCall->args[0].get(),
-                        targetName)) {
-                    return std::nullopt;
-                }
-                continue;
-            }
-            const Expr* stmtExpr = nullptr;
-            if (const auto* exprStmt =
-                    dynamic_cast<const ExprStmt*>(stmt)) {
-                stmtExpr = exprStmt->expr.get();
-            } else if (const auto* bind =
-                           dynamic_cast<const BindingStmt*>(
-                               stmt)) {
-                stmtExpr = bind->value.get();
-            } else if (const auto* ret =
-                           dynamic_cast<const ReturnStmt*>(
-                               stmt)) {
-                stmtExpr = ret->value.get();
-            } else if (const auto* assign =
-                           dynamic_cast<const AssignStmt*>(
-                               stmt)) {
-                // The assign target is never the
-                // proven container place, and its
-                // value mentions the target only as a
-                // header read's receiver
-                // (`n = kept.len() as Int32`).
-                if (exprMentionsName(assign->target.get(),
-                                     targetName) ||
-                    !targetOnlyHeaderRead(
-                        assign->value.get(), targetName)) {
-                    return std::nullopt;
-                }
-                continue;
-            }
-            if (!stmtExpr ||
-                targetOnlyHeaderRead(stmtExpr,
-                                     targetName)) {
-                continue;
-            }
-            return std::nullopt;
-        }
-        return store;
-    };
-    const auto store =
-        proveStore(declIt->second, *valueParam, 0);
-    if (!store.has_value() ||
-        store->first >= inputs.size()) {
+    const auto proof =
+        proveHelperStore(declIt->second, *valueParam);
+    if (!proof.has_value() ||
+        proof->targetParam >= inputs.size()) {
         return std::nullopt;
     }
-    const auto place = placeRootAndPath(inputs[store->first]);
+    const auto place =
+        placeRootAndPath(inputs[proof->targetParam]);
     if (!place.has_value()) {
         return std::nullopt;
     }
     IdentExpr rootIdent;
     rootIdent.name = place->first;
+    // Record the proven store for the MIR gate: the
+    // argument move is a stored-element move into
+    // the target place (integrasi60 residual).
+    {
+        auto& recorded = ownershipResult
+                             .provenHelperStores[call];
+        const ProvenHelperStore stamp{
+            *valueParam, proof->targetParam,
+            proof->handBackIncoming,
+            proof->handBackOld, false};
+        bool present = false;
+        for (const ProvenHelperStore& existing :
+             recorded) {
+            present = present ||
+                (existing.sourceInput ==
+                     stamp.sourceInput &&
+                 existing.targetInput ==
+                     stamp.targetInput &&
+                 !existing.extraction);
+        }
+        if (!present) {
+            recorded.push_back(stamp);
+        }
+    }
+    const bool handBack = proof->handBackIncoming ||
+        proof->handBackOld ||
+        proof->paramPlaceParam.has_value();
+    const auto boundTarget =
+        boundStoreTargets.find(call);
+    std::string keepingPlace;
+    if (boundTarget != boundStoreTargets.end() &&
+        boundTarget->second != "_") {
+        keepingPlace = boundTarget->second;
+    } else if (proof->paramPlaceParam.has_value() &&
+               *proof->paramPlaceParam < inputs.size()) {
+        if (const IdentExpr* holder = placeRootIdent(
+                inputs[*proof->paramPlaceParam])) {
+            keepingPlace = holder->name;
+        }
+    }
+    const bool keepingResult = !keepingPlace.empty();
+    // Earlier stored-element guards on the target
+    // container: a growth or try_push helper store
+    // drops nothing stored, so its `ref mut` target
+    // argument is exempt from them exactly as a
+    // direct growth receiver is. An insert/replace
+    // helper hands the old element back: the
+    // exemption (and the guard clone onto the
+    // keeping place) applies only while that result
+    // is kept or returned; a discarded or consumed
+    // old element keeps the ordinary extracting
+    // conflict at the target argument.
+    const bool exemptEarlier =
+        !proof->handBackOld || keepingResult;
+    if (exemptEarlier) {
+        std::vector<BorrowToken> earlierGuards;
+        std::vector<size_t> exemptIds;
+        collectStoredGuardExemptions(
+            place->first, earlierGuards, exemptIds);
+        for (const size_t guardId : exemptIds) {
+            siblingStoreGuardExemptions.insert(
+                {inputs[proof->targetParam], guardId});
+            if (const IdentExpr* root =
+                    placeRootIdent(
+                        inputs[proof->targetParam])) {
+                siblingStoreGuardExemptions.insert(
+                    {root, guardId});
+            }
+        }
+        if (proof->handBackOld && keepingResult &&
+            !earlierGuards.empty()) {
+            pendingBoundStoreTransfers.push_back(
+                {call, earlierGuards, keepingPlace});
+        }
+    }
     // The handed-over argument is the guarded sibling
     // itself (`stash(m, ref mut makers)`) or an
-    // aggregate literal wrapping it (`stash(Bag { fs:
-    // vec[m] }, ref mut bags)`, a method store
-    // `shelf.add(Bag { fs: vec[m] })`): every guarded
+    // aggregate literal wrapping it (`stash(Bag {
+    // fs: vec[m] }, ref mut bags)`): every guarded
     // element the literal moves retargets its guard
     // to the caller's container exactly as the plain
-    // form and the direct keeping store do
-    // (integrasi52 audit).
+    // form and the direct keeping store do.
     std::vector<Expr*> guardedElements;
     if (collectGuardedElements(arg, guardedElements)) {
         for (Expr* element : guardedElements) {
             retargetSiblingGuards(
-                element, &rootIdent, false, call,
-                inputs[store->first]);
+                element, &rootIdent,
+                handBack && keepingResult, call,
+                inputs[proof->targetParam],
+                handBack && keepingResult
+                    ? keepingPlace
+                    : std::string{});
         }
         // A maker whose carrier's last use already
         // passed has no live guard to retarget; the
@@ -1517,6 +1139,22 @@ OwnershipChecker::markHelperSiblingTransfer(
         // residual).
         recordNoGuardStoreExemptions(call, arg,
                                      &rootIdent);
+        if (proof->handBackIncoming &&
+            !keepingResult) {
+            // A discarded or consumed try_push result
+            // may hand the incoming element itself
+            // back and drop it before the carrier's
+            // last use: the guarded element keeps the
+            // ordinary move conflict, exactly one
+            // CAT0202 (the retargeted guard and its
+            // exemption entry stay, so the provenance
+            // pair check does not re-report it),
+            // exactly as the direct discard form
+            // (integrasi59 residual).
+            for (Expr* element : guardedElements) {
+                aggregateTransferIdents.erase(element);
+            }
+        }
     }
     // The proof stands even when the argument itself
     // moves no guarded element directly: a
@@ -1527,7 +1165,155 @@ OwnershipChecker::markHelperSiblingTransfer(
     // does, so the caller registers that keeping
     // place before checking the argument
     // (integrasi56 audit).
-    return place->first;
+    HelperTransfer transfer;
+    transfer.rootName = place->first;
+    transfer.targetInput = proof->targetParam;
+    transfer.handBackIncoming =
+        proof->handBackIncoming;
+    transfer.handBackOld = proof->handBackOld;
+    transfer.paramPlaceParam = proof->paramPlaceParam;
+    return transfer;
+}
+
+void OwnershipChecker::markExtractionTransfer(
+    CallExpr* call) {
+    if (!call) {
+        return;
+    }
+    const auto boundTarget =
+        boundStoreTargets.find(call);
+    std::string keepingPlace;
+    if (boundTarget != boundStoreTargets.end() &&
+        boundTarget->second != "_") {
+        keepingPlace = boundTarget->second;
+    }
+    const auto methodSignature =
+        resolveMethodSignature(call->callee.get());
+    const bool directExtraction =
+        methodSignature.has_value() &&
+        methodSignature->isBuiltin &&
+        ((methodSignature->name == "pop" &&
+          (methodSignature->receiverType.name ==
+               "Vec" ||
+           methodSignature->receiverType.name ==
+               "Queue")) ||
+         (methodSignature->name == "remove" &&
+          methodSignature->receiverType.name ==
+              "Map"));
+    Expr* targetInput = nullptr;
+    std::string rootName;
+    if (directExtraction) {
+        const auto* member =
+            dynamic_cast<const MemberExpr*>(
+                call->callee.get());
+        if (!member) {
+            return;
+        }
+        targetInput = member->object.get();
+        const IdentExpr* root =
+            placeRootIdent(targetInput);
+        if (!root) {
+            return;
+        }
+        rootName = root->name;
+        ownershipResult.keepingExtractionCalls.insert(
+            call);
+    } else {
+        // Extraction through a proven helper
+        // (`val gone = take_pop(ref mut bags)`).
+        const FunctionSignature* signature =
+            methodSignature.has_value()
+                ? &methodSignature->function
+                : resolveCallSignature(
+                      call->callee.get());
+        if (!signature || signature->identity.empty() ||
+            (methodSignature.has_value() &&
+             methodSignature->isBuiltin)) {
+            return;
+        }
+        const auto declIt =
+            fnDeclsByIdentity.find(signature->identity);
+        if (declIt == fnDeclsByIdentity.end()) {
+            return;
+        }
+        const auto proof =
+            proveHelperExtraction(declIt->second);
+        if (!proof.has_value()) {
+            return;
+        }
+        std::vector<Expr*> inputs =
+            helperCallInputs(call, methodSignature);
+        if (proof->targetParam >= inputs.size()) {
+            return;
+        }
+        if (keepingPlace.empty() &&
+            proof->paramPlaceParam.has_value() &&
+            *proof->paramPlaceParam < inputs.size()) {
+            // `take_into(ref mut bags, ref mut
+            // holder)`: the holder place keeps the
+            // extracted element.
+            if (const IdentExpr* holder =
+                    placeRootIdent(
+                        inputs[*proof
+                                    ->paramPlaceParam])) {
+                keepingPlace = holder->name;
+            }
+        }
+        targetInput = inputs[proof->targetParam];
+        const IdentExpr* root =
+            placeRootIdent(targetInput);
+        if (!root) {
+            return;
+        }
+        rootName = root->name;
+        auto& recorded = ownershipResult
+                             .provenHelperStores[call];
+        bool present = false;
+        for (const ProvenHelperStore& existing :
+             recorded) {
+            present = present || existing.extraction;
+        }
+        if (!present) {
+            recorded.push_back(ProvenHelperStore{
+                proof->targetParam,
+                proof->targetParam, false, false,
+                true});
+        }
+    }
+    // Clone every stored-element guard on the
+    // container (and its ultimate roots through an
+    // alias) onto the keeping place, and exempt
+    // this extraction's receiver/target mutation
+    // from exactly those guards: the extracted
+    // element stays intact in the keeping place, so
+    // consuming either place before the carrier's
+    // last use conflicts, while the extraction
+    // itself destroys nothing (integrasi60
+    // residual). The container keeps its guard too:
+    // which element the extraction took is not
+    // tracked, so a later drop or extraction of the
+    // container still conflicts.
+    std::vector<BorrowToken> guards;
+    std::vector<size_t> exemptIds;
+    collectStoredGuardExemptions(rootName, guards,
+                                 exemptIds);
+    if (guards.empty() || keepingPlace.empty()) {
+        // A discard or consuming extraction drops
+        // the extracted element: the ordinary
+        // extracting conflict decides it.
+        return;
+    }
+    for (const size_t guardId : exemptIds) {
+        siblingStoreGuardExemptions.insert(
+            {targetInput, guardId});
+        if (const IdentExpr* root =
+                placeRootIdent(targetInput)) {
+            siblingStoreGuardExemptions.insert(
+                {root, guardId});
+        }
+    }
+    pendingBoundStoreTransfers.push_back(
+        {call, guards, keepingPlace});
 }
 
 void OwnershipChecker::applyBoundStoreTransfers(

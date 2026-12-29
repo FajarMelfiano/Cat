@@ -23,12 +23,11 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     val seed: Maybe[Bag] = table.insert(1, Bag { fs: vec[move || || true] })
     val old: Maybe[Bag] = table.insert(1, bags.replace(0, Bag { fs: vec[m] }))
     val key = 1
-    val gone: Maybe[Bag] = table.remove(ref key)
+    val _ = table.remove(ref key)
     println(f())
     println(bags[0].fs[0]()())
     pick seed { Some(b) { println(b.fs[0]()()) } None { println(true) } }
     pick old { Some(b) { println(b.fs[0]()()) } None { println(true) } }
-    pick gone { Some(b) { println(b.fs[0]()()) } None { println(true) } }
     return 0
 }
 fn main() -> Int32 {

@@ -1,4 +1,7 @@
 // Integrasi54 residual: exactly one CAT0202.
+// Discarding the popped container element before
+// the carrier's last call. (Keeping it bound
+// intact is exact since integrasi60.)
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -9,7 +12,7 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool), c: Bool) -> Int32 {
     val (m, f) = p
     var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
     val old = if c { bags.replace(0, Bag { fs: vec[m] }) } else { Bag { fs: vec[move || || true] } }
-    val popped = bags.pop()
+    val _ = bags.pop()
     println(f())
     println(old.fs[0]()())
     return 0

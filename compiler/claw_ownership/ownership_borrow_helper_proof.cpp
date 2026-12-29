@@ -158,6 +158,90 @@ void OwnershipChecker::recordNoGuardStoreExemptions(
 
 namespace ownership_detail {
 
+bool exprMentionsName(const Expr* expr,
+                      const std::string& name);
+
+namespace {
+
+// Does this statement mention `name`? A binding or
+// pattern that shadows `name` counts as a mention:
+// later mentions would be ambiguous, so the proof
+// never guesses which binding they name.
+bool stmtMentionsName(const Stmt* stmt,
+                      const std::string& name) {
+    if (!stmt) {
+        return false;
+    }
+    if (const auto* exprStmt =
+            dynamic_cast<const ExprStmt*>(stmt)) {
+        return exprMentionsName(exprStmt->expr.get(),
+                                name);
+    }
+    if (const auto* bind =
+            dynamic_cast<const BindingStmt*>(stmt)) {
+        return bind->name == name ||
+            bind->tuplePattern != nullptr ||
+            exprMentionsName(bind->value.get(), name);
+    }
+    if (const auto* ret =
+            dynamic_cast<const ReturnStmt*>(stmt)) {
+        return exprMentionsName(ret->value.get(), name);
+    }
+    if (const auto* assign =
+            dynamic_cast<const AssignStmt*>(stmt)) {
+        return exprMentionsName(assign->target.get(),
+                                name) ||
+            exprMentionsName(assign->value.get(), name);
+    }
+    if (const auto* block =
+            dynamic_cast<const BlockStmt*>(stmt)) {
+        for (const auto& inner : block->statements) {
+            if (stmtMentionsName(inner.get(), name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* ifStmt =
+            dynamic_cast<const IfStmt*>(stmt)) {
+        return exprMentionsName(ifStmt->condition.get(),
+                                name) ||
+            stmtMentionsName(ifStmt->thenBlock.get(),
+                             name) ||
+            stmtMentionsName(ifStmt->elseBlock.get(),
+                             name);
+    }
+    if (const auto* pick =
+            dynamic_cast<const PickStmt*>(stmt)) {
+        if (exprMentionsName(pick->value.get(), name)) {
+            return true;
+        }
+        for (const PickBranch& branch : pick->branches) {
+            for (const std::string& binding :
+                 branch.bindings) {
+                if (binding == name) {
+                    return true;
+                }
+            }
+            if (stmtMentionsName(branch.body.get(),
+                                 name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // Loops, scans, scopes, try, raw: unlisted
+    // statements are treated as mentioning.
+    return true;
+}
+
+bool blockMentionsName(const BlockStmt* block,
+                       const std::string& name) {
+    return stmtMentionsName(block, name);
+}
+
+} // namespace
+
 // Does this expression mention `name` as a binding
 // (closure bodies included: a capture mentions it)?
 bool exprMentionsName(const Expr* expr,
@@ -297,8 +381,40 @@ bool exprMentionsName(const Expr* expr,
         // Unit form was exact).
         return false;
     }
-    // If/pick expressions and anything unlisted: treat
-    // as mentioning, never guess a body is clean.
+    if (const auto* ifExpr =
+            dynamic_cast<const IfExpr*>(expr)) {
+        // A branch expression mentions exactly what
+        // its condition and branch statements mention
+        // (integrasi60 residual: the branch store and
+        // the branch-tail compute form beside it).
+        return exprMentionsName(ifExpr->condition.get(),
+                                name) ||
+            blockMentionsName(ifExpr->thenBlock.get(),
+                              name) ||
+            blockMentionsName(ifExpr->elseBlock.get(),
+                              name);
+    }
+    if (const auto* pick =
+            dynamic_cast<const PickExpr*>(expr)) {
+        if (exprMentionsName(pick->value.get(), name)) {
+            return true;
+        }
+        for (const PickBranch& branch : pick->branches) {
+            for (const std::string& binding :
+                 branch.bindings) {
+                if (binding == name) {
+                    return true;
+                }
+            }
+            if (blockMentionsName(branch.body.get(),
+                                  name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // Anything unlisted: treat as mentioning, never
+    // guess a body is clean.
     return true;
 }
 
@@ -609,9 +725,569 @@ bool targetOnlyHeaderRead(const Expr* expr,
         }
         return true;
     }
+    if (const auto* fstring =
+            dynamic_cast<const FStringExpr*>(expr)) {
+        for (const auto& part : fstring->parts) {
+            if (part.expr &&
+                !targetOnlyHeaderRead(part.expr.get(),
+                                      targetName)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // A branch side expression: the condition or
+    // scrutinee and every branch statement mention
+    // the target only as a header read's receiver.
+    // Branch statements other than expression, bind,
+    // assign, and return keep the conflict through
+    // the mentioning default.
+    const auto blockHeaderOnly =
+        [&](const BlockStmt* block) {
+            if (!block) {
+                return true;
+            }
+            for (const auto& stmt : block->statements) {
+                const Expr* stmtExpr = nullptr;
+                if (const auto* exprStmt =
+                        dynamic_cast<const ExprStmt*>(
+                            stmt.get())) {
+                    stmtExpr = exprStmt->expr.get();
+                } else if (const auto* bind =
+                               dynamic_cast<
+                                   const BindingStmt*>(
+                                   stmt.get())) {
+                    if (bind->name == targetName ||
+                        bind->tuplePattern) {
+                        return false;
+                    }
+                    stmtExpr = bind->value.get();
+                } else if (const auto* ret =
+                               dynamic_cast<
+                                   const ReturnStmt*>(
+                                   stmt.get())) {
+                    stmtExpr = ret->value.get();
+                } else if (const auto* assign =
+                               dynamic_cast<
+                                   const AssignStmt*>(
+                                   stmt.get())) {
+                    if (exprMentionsName(
+                            assign->target.get(),
+                            targetName) ||
+                        !targetOnlyHeaderRead(
+                            assign->value.get(),
+                            targetName)) {
+                        return false;
+                    }
+                    continue;
+                } else {
+                    return false;
+                }
+                if (stmtExpr &&
+                    !targetOnlyHeaderRead(stmtExpr,
+                                          targetName)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+    if (const auto* ifExpr =
+            dynamic_cast<const IfExpr*>(expr)) {
+        return targetOnlyHeaderRead(
+                   ifExpr->condition.get(), targetName) &&
+            blockHeaderOnly(ifExpr->thenBlock.get()) &&
+            blockHeaderOnly(ifExpr->elseBlock.get());
+    }
+    if (const auto* pick =
+            dynamic_cast<const PickExpr*>(expr)) {
+        if (!targetOnlyHeaderRead(pick->value.get(),
+                                  targetName)) {
+            return false;
+        }
+        for (const PickBranch& branch : pick->branches) {
+            for (const std::string& binding :
+                 branch.bindings) {
+                if (binding == targetName) {
+                    return false;
+                }
+            }
+            if (!blockHeaderOnly(branch.body.get())) {
+                return false;
+            }
+        }
+        return true;
+    }
     return !exprMentionsName(expr, targetName);
 }
 
+// An aggregate literal that moves the named value
+// exactly once and nothing else that could run user
+// code or drop it on the way (`Bag { fs: vec[m] }`,
+// `Some(m)`, `map { 1: m }` with proven-distinct
+// literal keys): the helper-store proof's stored
+// argument form beside the plain ident. Any other
+// ident leaf, a call, a projection, a capturing
+// closure, or a Map/Set literal whose keys are not
+// proven distinct literals keeps the conflict,
+// exactly as the call-site aggregate grammar does.
+bool aggregateMovesValueOnce(const Expr* expr,
+                             const std::string& valueName) {
+    int moves = 0;
+    const std::function<bool(const Expr*)> walk =
+        [&](const Expr* node) -> bool {
+        if (!node) {
+            return false;
+        }
+        if (const auto* ident =
+                dynamic_cast<const IdentExpr*>(node)) {
+            if (ident->name != valueName) {
+                return false;
+            }
+            ++moves;
+            return moves == 1;
+        }
+        if (const auto* array =
+                dynamic_cast<const ArrayExpr*>(node)) {
+            const int movesBefore = moves;
+            for (size_t i = 0; i < array->elements.size();
+                 ++i) {
+                if (array->isMap && i % 2 == 0) {
+                    continue;
+                }
+                if (!walk(array->elements[i].get())) {
+                    return false;
+                }
+            }
+            if ((array->isMap || array->isSet) &&
+                moves > movesBefore) {
+                const size_t stride = array->isMap ? 2 : 1;
+                if (array->elements.size() > stride) {
+                    std::set<std::string> seen;
+                    for (size_t i = 0;
+                         i < array->elements.size();
+                         i += stride) {
+                        const Expr* key =
+                            array->elements[i].get();
+                        std::string spelling;
+                        if (const auto* boolean =
+                                dynamic_cast<const BoolExpr*>(
+                                    key)) {
+                            spelling =
+                                boolean->value ? "b:1" : "b:0";
+                        } else if (const auto* text =
+                                       dynamic_cast<
+                                           const StringExpr*>(
+                                           key)) {
+                            spelling = "s:" + text->value;
+                        } else if (const auto* ch =
+                                       dynamic_cast<
+                                           const CharExpr*>(
+                                           key)) {
+                            spelling = "c:" +
+                                std::to_string(ch->value);
+                        } else {
+                            const IntExpr* integer =
+                                dynamic_cast<const IntExpr*>(
+                                    key);
+                            std::string sign;
+                            if (const auto* unary =
+                                    dynamic_cast<
+                                        const UnaryExpr*>(key);
+                                unary && unary->op == "-") {
+                                integer = dynamic_cast<
+                                    const IntExpr*>(
+                                    unary->operand.get());
+                                sign = "-";
+                            }
+                            if (integer &&
+                                !integer->value.empty() &&
+                                std::all_of(
+                                    integer->value.begin(),
+                                    integer->value.end(),
+                                    [](char c) {
+                                        return c >= '0' &&
+                                               c <= '9';
+                                    }) &&
+                                !(integer->value.size() > 1 &&
+                                  integer->value.front() ==
+                                      '0')) {
+                                spelling = "i:" + sign +
+                                           integer->value;
+                            }
+                        }
+                        if (spelling.empty() ||
+                            !seen.insert(spelling).second) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        if (const auto* shape =
+                dynamic_cast<const ShapeInitExpr*>(node)) {
+            for (const ShapeInitField& field :
+                 shape->fields) {
+                if (!walk(field.value.get())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (const auto* tuple =
+                dynamic_cast<const TupleExpr*>(node)) {
+            for (const auto& element : tuple->elements) {
+                if (!walk(element.get())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (const auto* call =
+                dynamic_cast<const CallExpr*>(node)) {
+            const auto* calleeIdent =
+                dynamic_cast<const IdentExpr*>(
+                    call->callee.get());
+            const auto* member =
+                dynamic_cast<const MemberExpr*>(
+                    call->callee.get());
+            const auto* memberObject =
+                member ? dynamic_cast<const IdentExpr*>(
+                             member->object.get())
+                       : nullptr;
+            const bool wrapperCall =
+                call->args.size() == 1 &&
+                ((calleeIdent &&
+                  (calleeIdent->name == "Some" ||
+                   calleeIdent->name == "Ok" ||
+                   calleeIdent->name == "Err")) ||
+                 (member && member->member == "new" &&
+                  memberObject &&
+                  memberObject->name == "Anchor"));
+            return wrapperCall &&
+                   walk(call->args.front().get());
+        }
+        if (const auto* closure =
+                dynamic_cast<const ClosureExpr*>(node)) {
+            return closure->captures.empty();
+        }
+        return dynamic_cast<const BoolExpr*>(node) ||
+               dynamic_cast<const IntExpr*>(node) ||
+               dynamic_cast<const FloatExpr*>(node) ||
+               dynamic_cast<const CharExpr*>(node) ||
+               dynamic_cast<const StringExpr*>(node);
+    };
+    return walk(expr) && moves == 1;
+}
+
+
 } // namespace ownership_detail
+
+// Harmless helper-body side expression (see the
+// declaration in ownership.h): the integrasi59
+// grammar plus plain-`fn` calls, f-strings,
+// println/print, and branch expressions whose tails
+// are side expressions. A plain `fn` callee cannot
+// reach the stored value or the container: it
+// receives only side arguments (no borrow argument,
+// no value or bound-result mention), so whatever it
+// computes, prints, or drops is its own. A closure
+// variable callee could capture the container, a
+// method callee could alias it through its
+// receiver, and a foreign callee is admitted only
+// on the same argument rule (it receives no pointer
+// to either place).
+bool OwnershipChecker::harmlessHelperSideExpr(
+    const Expr* expr, const std::string& valueName,
+    const std::string& boundResultName) const {
+    if (!expr) {
+        return false;
+    }
+    const auto forbidden = [&](const std::string& name) {
+        return name == valueName ||
+            (!boundResultName.empty() &&
+             name == boundResultName);
+    };
+    if (dynamic_cast<const BoolExpr*>(expr) ||
+        dynamic_cast<const IntExpr*>(expr) ||
+        dynamic_cast<const FloatExpr*>(expr) ||
+        dynamic_cast<const CharExpr*>(expr) ||
+        dynamic_cast<const StringExpr*>(expr)) {
+        return true;
+    }
+    if (const auto* ident =
+            dynamic_cast<const IdentExpr*>(expr)) {
+        return !forbidden(ident->name);
+    }
+    if (const auto* member =
+            dynamic_cast<const MemberExpr*>(expr)) {
+        // A projection of the value itself
+        // (`bag.fs`) is not a header read; only the
+        // header call below admits the value place.
+        const auto place =
+            placeRootAndPath(member->object.get());
+        if (place.has_value() && forbidden(place->first)) {
+            return false;
+        }
+        return harmlessHelperSideExpr(
+            member->object.get(), valueName,
+            boundResultName);
+    }
+    if (const auto* index =
+            dynamic_cast<const IndexExpr*>(expr)) {
+        const auto place =
+            placeRootAndPath(index->object.get());
+        if (place.has_value() && forbidden(place->first)) {
+            return false;
+        }
+        return harmlessHelperSideExpr(
+                   index->object.get(), valueName,
+                   boundResultName) &&
+            harmlessHelperSideExpr(index->index.get(),
+                                   valueName,
+                                   boundResultName);
+    }
+    if (const auto* unary =
+            dynamic_cast<const UnaryExpr*>(expr)) {
+        return harmlessHelperSideExpr(
+            unary->operand.get(), valueName,
+            boundResultName);
+    }
+    if (const auto* binary =
+            dynamic_cast<const BinaryExpr*>(expr)) {
+        return harmlessHelperSideExpr(
+                   binary->left.get(), valueName,
+                   boundResultName) &&
+            harmlessHelperSideExpr(binary->right.get(),
+                                   valueName,
+                                   boundResultName);
+    }
+    if (const auto* tuple =
+            dynamic_cast<const TupleExpr*>(expr)) {
+        for (const auto& element : tuple->elements) {
+            if (!harmlessHelperSideExpr(
+                    element.get(), valueName,
+                    boundResultName)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (const auto* array =
+            dynamic_cast<const ArrayExpr*>(expr)) {
+        for (const auto& element : array->elements) {
+            if (!harmlessHelperSideExpr(
+                    element.get(), valueName,
+                    boundResultName)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (const auto* shape =
+            dynamic_cast<const ShapeInitExpr*>(expr)) {
+        for (const ShapeInitField& field : shape->fields) {
+            if (!harmlessHelperSideExpr(
+                    field.value.get(), valueName,
+                    boundResultName)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (const auto* closure =
+            dynamic_cast<const ClosureExpr*>(expr)) {
+        return closure->captures.empty();
+    }
+    if (const auto* fstring =
+            dynamic_cast<const FStringExpr*>(expr)) {
+        // Interpolation runs `Show` on each part: a
+        // side part (a literal, a header read, a
+        // compute result) shows only its own value.
+        for (const auto& part : fstring->parts) {
+            if (part.expr &&
+                !harmlessHelperSideExpr(
+                    part.expr.get(), valueName,
+                    boundResultName)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    const auto sideBlock =
+        [&](const BlockStmt* block) {
+            if (!block || block->statements.empty()) {
+                return false;
+            }
+            for (size_t i = 0;
+                 i < block->statements.size(); ++i) {
+                const Stmt* stmt =
+                    block->statements[i].get();
+                const bool last =
+                    i + 1 == block->statements.size();
+                if (const auto* exprStmt =
+                        dynamic_cast<const ExprStmt*>(
+                            stmt)) {
+                    if (!harmlessHelperSideExpr(
+                            exprStmt->expr.get(),
+                            valueName,
+                            boundResultName)) {
+                        return false;
+                    }
+                } else if (const auto* bind =
+                               dynamic_cast<
+                                   const BindingStmt*>(
+                                   stmt)) {
+                    if (bind->tuplePattern ||
+                        forbidden(bind->name) ||
+                        !harmlessHelperSideExpr(
+                            bind->value.get(), valueName,
+                            boundResultName)) {
+                        return false;
+                    }
+                } else if (const auto* assign =
+                               dynamic_cast<
+                                   const AssignStmt*>(
+                                   stmt)) {
+                    const auto place = placeRootAndPath(
+                        assign->target.get());
+                    if (!place.has_value() ||
+                        forbidden(place->first) ||
+                        !harmlessHelperSideExpr(
+                            assign->value.get(),
+                            valueName,
+                            boundResultName)) {
+                        return false;
+                    }
+                } else if (const auto* ret =
+                               dynamic_cast<
+                                   const ReturnStmt*>(
+                                   stmt)) {
+                    // A return inside a side branch
+                    // leaves the helper; the proof's
+                    // return handling decides it, never
+                    // the side grammar.
+                    (void)ret;
+                    return false;
+                } else {
+                    return false;
+                }
+                (void)last;
+            }
+            return true;
+        };
+    if (const auto* ifExpr =
+            dynamic_cast<const IfExpr*>(expr)) {
+        return harmlessHelperSideExpr(
+                   ifExpr->condition.get(), valueName,
+                   boundResultName) &&
+            sideBlock(ifExpr->thenBlock.get()) &&
+            sideBlock(ifExpr->elseBlock.get());
+    }
+    if (const auto* pick =
+            dynamic_cast<const PickExpr*>(expr)) {
+        if (!harmlessHelperSideExpr(pick->value.get(),
+                                    valueName,
+                                    boundResultName) ||
+            pick->branches.empty()) {
+            return false;
+        }
+        for (const PickBranch& branch : pick->branches) {
+            for (const std::string& binding :
+                 branch.bindings) {
+                if (forbidden(binding)) {
+                    return false;
+                }
+            }
+            if (!sideBlock(branch.body.get())) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (const auto* call =
+            dynamic_cast<const CallExpr*>(expr)) {
+        const auto* calleeIdent =
+            dynamic_cast<const IdentExpr*>(
+                call->callee.get());
+        const auto* member =
+            dynamic_cast<const MemberExpr*>(
+                call->callee.get());
+        const auto argsSide = [&] {
+            for (const auto& arg : call->args) {
+                // No borrow argument: a `ref mut`
+                // place handed to a side call is a
+                // place it could store into or drop
+                // from, exactly the alias reach the
+                // proof excludes.
+                if (dynamic_cast<const BorrowExpr*>(
+                        arg.get()) ||
+                    typeOfExpr(arg.get()).viewKind ==
+                        "ref mut" ||
+                    !harmlessHelperSideExpr(
+                        arg.get(), valueName,
+                        boundResultName)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        // Choice wrapper / Anchor.new: moves its
+        // payload, runs no user code.
+        const bool wrapper =
+            calleeIdent && !calleeIdent->name.empty() &&
+            calleeIdent->name.front() >= 'A' &&
+            calleeIdent->name.front() <= 'Z';
+        const auto* memberObject =
+            member ? dynamic_cast<const IdentExpr*>(
+                         member->object.get())
+                   : nullptr;
+        const bool anchorNew =
+            member && member->member == "new" &&
+            memberObject &&
+            memberObject->name == "Anchor" &&
+            call->args.size() == 1;
+        if (wrapper || anchorNew) {
+            return argsSide();
+        }
+        if (calleeIdent &&
+            (calleeIdent->name == "println" ||
+             calleeIdent->name == "print")) {
+            return argsSide();
+        }
+        if (member &&
+            (member->member == "len" ||
+             member->member == "is_empty" ||
+             member->member == "capacity")) {
+            // Header read of any place, the value and
+            // the target included: it drops nothing
+            // and reads only the header.
+            const auto place =
+                placeRootAndPath(member->object.get());
+            if (!place.has_value() ||
+                (!boundResultName.empty() &&
+                 place->first == boundResultName)) {
+                return false;
+            }
+            return argsSide();
+        }
+        if (member && member->member == "to_string" &&
+            call->args.empty() &&
+            dynamic_cast<const StringExpr*>(
+                member->object.get())) {
+            return true;
+        }
+        // Plain-`fn` call (`return compute()`): a
+        // resolved function signature, never a
+        // closure variable (no signature) and never
+        // a method (receiver alias reach).
+        if (calleeIdent && !forbidden(calleeIdent->name) &&
+            resolveCallSignature(call->callee.get())) {
+            return argsSide();
+        }
+        return false;
+    }
+    return false;
+}
 
 } // namespace claw::frontend

@@ -11,15 +11,11 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool), q: (fn() -> fn() -> Bool, fn() -
     var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }, Bag { fs: vec[move || || true] }]
     val old1 = bags.replace(0, Bag { fs: vec[m] })
     val old2 = bags.replace(1, Bag { fs: vec[m2] })
-    val popped = bags.pop()
+    val _ = bags.pop()
     println(f())
     println(f2())
     println(old1.fs[0]()())
     println(old2.fs[0]()())
-    pick popped {
-        Some(bag) { println(bag.fs[0]()()) }
-        None { println(true) }
-    }
     return 0
 }
 fn main() -> Int32 {

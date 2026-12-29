@@ -15,12 +15,8 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
         Bag { fs: vec[move || || true] }]
     var olds: Vec[Bag] = vec[]
     stash_old(bags.replace(0, Bag { fs: vec[m] }), ref mut olds)
-    val popped = olds.pop()
+    val _ = olds.pop()
     println(f())
-    pick popped {
-        Some(bag) { println(bag.fs[0]()()) }
-        None { println(true) }
-    }
     return 0
 }
 fn main() -> Int32 {

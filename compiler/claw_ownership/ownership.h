@@ -362,21 +362,133 @@ private:
     // Helper store of a guarded sibling: a local
     // callee whose body provably stores the argument
     // into a `ref mut` parameter place (or its own
-    // field) by a keeping growth store and never
-    // drops, extracts, or escapes it (`stash(m, ref
-    // mut makers)`), so the guard retargets to the
-    // caller's container place. Returns that proven
-    // target root, so a bound-result store nested in
-    // the argument (`stash_old(bags.replace(...),
-    // ref mut olds)`) registers the same keeping
-    // place a direct `olds.push(bags.replace(...))`
-    // does (integrasi56 audit). A helper that may
-    // pop/drop/return the element, a conditional
-    // store, and an imported/dispatch callee with no
-    // body proof keep the move conflict.
-    std::optional<std::string>
+    // field) on every path and never drops, extracts,
+    // or escapes it (`stash(m, ref mut makers)`, the
+    // branch/compute/f-string/println neighbours and
+    // the bound-result store returning its result,
+    // integrasi60 residual), so the guard retargets
+    // to the caller's container place. Returns that
+    // proven target root, so a bound-result store
+    // nested in the argument
+    // (`stash_old(bags.replace(...), ref mut olds)`)
+    // registers the same keeping place a direct
+    // `olds.push(bags.replace(...))` does
+    // (integrasi56 audit). A helper that may
+    // pop/drop/return the element, a store on only
+    // some paths, and an imported/dispatch callee
+    // with no body proof keep the move conflict.
+    struct HelperStoreProof {
+        size_t targetParam = 0;
+        std::vector<std::string> path;
+        // The helper's result may hand the incoming
+        // element back (`return kept.try_push(bag)`)
+        // or the replaced old element out (`return
+        // table.insert(1, bag)`): the caller context
+        // then decides exactly as the direct
+        // bound-result store's does.
+        bool handBackIncoming = false;
+        bool handBackOld = false;
+        // The handed-back element is instead kept in
+        // this `ref mut` parameter place (`holder =
+        // kept.try_push(bag)`): the caller's place
+        // holds it, so no caller result context
+        // decides it and the guard clones there.
+        std::optional<size_t> paramPlaceParam;
+    };
+    std::optional<HelperStoreProof> proveHelperStore(
+        FnDecl* fn, size_t valueIndex) const;
+    std::optional<HelperStoreProof>
+    proveHelperStoreInner(
+        FnDecl* fn, size_t valueIndex, int depth,
+        std::set<std::pair<const FnDecl*, size_t>>&
+            visiting) const;
+    // A helper whose every return path extracts from
+    // one `ref mut` parameter place and hands the
+    // element back intact (`return kept.pop()`):
+    // the bound extraction through a helper.
+    std::optional<HelperStoreProof>
+    proveHelperExtraction(FnDecl* fn) const;
+    std::optional<HelperStoreProof>
+    proveHelperExtractionInner(
+        FnDecl* fn, int depth,
+        std::set<const FnDecl*>& visiting) const;
+    std::optional<HelperStoreProof> proveHelperBody(
+        FnDecl* fn, const std::string& valueName,
+        bool extractionMode, int depth,
+        std::set<std::pair<const FnDecl*, size_t>>&
+            visitingStore,
+        std::set<const FnDecl*>& visitingExtraction) const;
+    // Proof caches: a body proof depends only on the
+    // declaration, never on the call-site state.
+    mutable std::map<std::pair<const FnDecl*, size_t>,
+                     std::optional<HelperStoreProof>>
+        helperStoreProofCache;
+    mutable std::map<const FnDecl*,
+                     std::optional<HelperStoreProof>>
+        helperExtractionProofCache;
+    // A harmless helper-body side expression beside
+    // the store (integrasi60 residual): the
+    // integrasi59 harmless grammar plus a plain-`fn`
+    // call whose arguments are side expressions
+    // (`return compute()`, `compute(kept.len() as
+    // Int32)`), an f-string of side parts, a
+    // `println`/`print` of a side argument, and an
+    // `if`/`pick` expression whose branch tails are
+    // side expressions. It mentions neither the
+    // stored value (except as a header read's
+    // receiver) nor the pending bound result, and
+    // takes no borrow argument, so it cannot reach
+    // the container through a capture or an alias
+    // parameter. The proven target is scanned
+    // separately (header reads only).
+    bool harmlessHelperSideExpr(
+        const Expr* expr, const std::string& valueName,
+        const std::string& boundResultName) const;
+    struct HelperTransfer {
+        std::string rootName;
+        size_t targetInput = 0;
+        bool handBackIncoming = false;
+        bool handBackOld = false;
+        std::optional<size_t> paramPlaceParam;
+    };
+    std::optional<HelperTransfer>
     markHelperSiblingTransfer(CallExpr* call,
                               Expr* arg);
+    // Whether this call is a proven bound-result
+    // helper store or extraction helper, so a
+    // keeping context registers it exactly as a
+    // direct bound-result store (collectBoundStoreCalls).
+    bool helperCallHandsBack(CallExpr* call) const;
+    // Target input expressions of a proven
+    // bound-result store or extraction helper: the
+    // result hands an element out of that place, so
+    // it does not borrow the place itself exactly
+    // as a direct pop/insert result does not borrow
+    // its receiver (integrasi60 residual).
+    std::vector<Expr*> provenHandBackTargetExprs(
+        CallExpr* call) const;
+    // A direct extraction (`bags.pop()`,
+    // `table.remove(ref key)`) or extraction helper
+    // whose result a keeping context holds: exempt
+    // the receiver/target mutation from the stored
+    // guards and clone them onto the keeping place
+    // (integrasi60 residual). A discard or consuming
+    // context registers nothing and keeps the
+    // ordinary extracting conflict.
+    void markExtractionTransfer(CallExpr* call);
+    // Stored-element guards on a container root (and
+    // its ultimate roots), plus every token id a
+    // keeping mutation of that root is exempt from:
+    // the guards themselves and the adopted carrier
+    // tokens a proven helper store parked on the
+    // root for the same carrier (integrasi60
+    // residual: a second keeping insert after a
+    // helper insert conflicted with the adopted
+    // token where the direct form is exact).
+    void collectStoredGuardExemptions(
+        const std::string& rootName,
+        std::vector<BorrowToken>& cloneGuards,
+        std::vector<size_t>& exemptIds);
     // Known-harmless places of a literal value (see
     // TrackedVar::knownHarmlessPlaces), or nullopt
     // when the value's elements are not all known.
@@ -502,6 +614,14 @@ private:
     std::set<std::tuple<const Expr*, std::string,
                         std::string>>
         storedSiblingExemptions;
+    // (call, element name) pairs whose carrier
+    // argument already reported its move conflict at
+    // the argument (`drop_maker(m, ref mut makers)`
+    // while `f` borrows `m`): the provenance pair
+    // check for that call must not report the same
+    // drop a second time (integrasi60 residual).
+    std::set<std::pair<const Expr*, std::string>>
+        provParamReportedConflicts;
     // Stored-element guards retargeted by an assign or
     // helper store, keyed by (store node, borrow id):
     // that very store (the assign's place mutation, the

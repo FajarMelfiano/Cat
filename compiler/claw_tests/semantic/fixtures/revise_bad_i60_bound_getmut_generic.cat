@@ -1,0 +1,30 @@
+// Integrasi60 audit: exactly one CAT0202.
+// The generic form of the bound `get_mut` pick assign.
+// Passed `check` on the integrasi59 basis.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn overwrite_g[T](kept: ref mut Map[Int32, T], value: T) {
+    var key = 1
+    val maybe_slot = kept.get_mut(ref key)
+    pick maybe_slot {
+        Some(slot) { slot = value }
+        None { println(0) }
+    }
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var table: Map[Int32, Bag] = map { 1: Bag { fs: vec[move || || true] } }
+    val old = table.insert(1, bags.replace(0, Bag { fs: vec[m] }))
+    overwrite_g(ref mut table, Bag { fs: vec[move || || true] })
+    println(f())
+    pick old { Some(b) { println(b.fs[0]()()) } None { println(0) } }
+    return 0
+}

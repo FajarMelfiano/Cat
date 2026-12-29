@@ -15,7 +15,7 @@ fn run() -> Bag {
     val f = m()
     var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
     val old = bags.replace(0, Bag { fs: vec[m] })
-    val popped = bags.pop()
+    val _ = bags.pop()
     println(f())
     return old
 }

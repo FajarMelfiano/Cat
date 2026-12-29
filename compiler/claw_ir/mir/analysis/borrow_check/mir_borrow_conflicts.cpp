@@ -362,6 +362,35 @@ void BorrowCheckState::scanConflicts() {
                             continue;
                         }
                     }
+                    // Keeping extraction (`val gone =
+                    // table.remove(ref key)`): the
+                    // element moves into the keeping
+                    // place intact, so the receiver
+                    // mutation destroys no stored
+                    // element's environment slot; a
+                    // Span/view root is not a placeRoot
+                    // and still conflicts.
+                    if ((event.kind == MirEventKind::Mutate ||
+                         event.kind ==
+                             MirEventKind::BorrowMut) &&
+                        event.keepingExtractionMutate) {
+                        bool envSlotRoot = false;
+                        for (const Root& root : borrowRoots) {
+                            if (!root.placeRoot) {
+                                continue;
+                            }
+                            envSlotRoot = envSlotRoot ||
+                                root.key == event.key;
+                            for (const Root& eventRoot :
+                                 eventRoots) {
+                                envSlotRoot = envSlotRoot ||
+                                    eventRoot.key == root.key;
+                            }
+                        }
+                        if (envSlotRoot) {
+                            continue;
+                        }
+                    }
                     // Plain maker move (`val m2 = m`): the
                     // environment slot transfers to the new
                     // plain binding and the borrower's root

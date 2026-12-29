@@ -21,10 +21,9 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     var olds: Vec[Bag] = vec[]
     var q: Queue[Bag] = Queue[Bag].default()
     val kept: Maybe[Bag] = q.try_push(bags.replace(0, Bag { fs: vec[m] }))
-    val gone = q.pop()
+    val _ = q.pop()
     println(f())
     pick kept { Some(b) { println(b.fs[0]()()) } None { println(true) } }
-    pick gone { Some(b) { println(b.fs[0]()()) } None { println(true) } }
     return 0
 }
 fn main() -> Int32 {

@@ -720,8 +720,26 @@ OwnershipChecker::borrowCandidateSet(Expr* expr) const {
             // provenance stays unknown, as in the MIR gate.
             return std::nullopt;
         }
-        if (const auto sourceInputs =
+        if (auto sourceInputs =
                 callSourceInputExprs(call, signature, methodSignature)) {
+            // A proven bound-result store or
+            // extraction helper hands an element out
+            // of its target place: the result does
+            // not borrow that place itself, exactly
+            // as a direct pop/insert result does not
+            // borrow its receiver (integrasi60
+            // residual).
+            const std::vector<Expr*> provenTargets =
+                provenHandBackTargetExprs(call);
+            std::erase_if(
+                *sourceInputs,
+                [&](const CallSourceInput& input) {
+                    return std::find(
+                               provenTargets.begin(),
+                               provenTargets.end(),
+                               input.expr) !=
+                        provenTargets.end();
+                });
             // Builtin or body-proven may-set: the result
             // borrows exactly the union of its source inputs'
             // candidate sets (empty for a static return), so
@@ -1089,8 +1107,19 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                 resolveCallSignature(call->callee.get());
             const auto methodSignature =
                 resolveMethodSignature(call->callee.get());
-            if (const auto sourceInputs = callSourceInputExprs(
+            if (auto sourceInputs = callSourceInputExprs(
                     call, signature, methodSignature)) {
+                const std::vector<Expr*> provenTargets =
+                    provenHandBackTargetExprs(call);
+                std::erase_if(
+                    *sourceInputs,
+                    [&](const CallSourceInput& input) {
+                        return std::find(
+                                   provenTargets.begin(),
+                                   provenTargets.end(),
+                                   input.expr) !=
+                            provenTargets.end();
+                    });
                 // Exact may-set (builtin source, body-proven
                 // set, or static): collect exactly the named
                 // source inputs. This path is the fallback

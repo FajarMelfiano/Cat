@@ -13,8 +13,7 @@ fn run(c: Bool) -> Int32 {
     var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
     var olds: Vec[Bag] = vec[]
     olds.push(if c { bags.replace(0, Bag { fs: vec[m] }) } else { Bag { fs: vec[m] } })
-    val popped = olds.pop()
-    println(olds[0].fs[0]()())
+    val _ = olds.pop()
     println(f())
     return 0
 }

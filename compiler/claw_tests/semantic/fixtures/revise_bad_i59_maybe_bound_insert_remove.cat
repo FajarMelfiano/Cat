@@ -1,9 +1,11 @@
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
+
 shape Bag {
     fs: Vec[fn() -> fn() -> Bool]
 }
+
 
 fn main() -> Int32 {
     var text = "abcd".to_string()
@@ -12,13 +14,9 @@ fn main() -> Int32 {
     var table: Map[Int32, Bag] = Map[Int32, Bag].default()
     val old: Maybe[Bag] = table.insert(1, Bag { fs: vec[m] })
     val key = 1
-    val gone: Maybe[Bag] = table.remove(ref key)
+    val _ = table.remove(ref key)
     println(f())
     pick old {
-        Some(bag) { println(bag.fs[0]()()) }
-        None { println(true) }
-    }
-    pick gone {
         Some(bag) { println(bag.fs[0]()()) }
         None { println(true) }
     }

@@ -21,7 +21,10 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
         Bag { fs: vec[move || || false] },
         Bag { fs: vec[move || || true] }]
     var olds: Vec[Bag] = vec[]
-    stash_cond(bags.replace(0, Bag { fs: vec[m] }), ref mut olds, true)
+    bags.push(Bag { fs: vec[m] })
+    var text2 = "abcd".to_string()
+    val m2 = move || make_show(ref text2)
+    stash_cond(bags.replace(0, Bag { fs: vec[m2] }), ref mut olds, true)
     println(f())
     println(olds[0].fs[0]()())
     return 0

@@ -1,0 +1,149 @@
+// Integrasi60 audit legal pairs, exact debug and
+// release: a helper view that arrives wrapped or
+// computed (an `if` / `pick` expression span, a
+// bound `get_mut` / `try_get_mut` wrapper kept for
+// a later `pick`, a closure-returned span, a
+// forwarded wrapper) may read while the carrier
+// is live, a wrapper binding may be rebound, and
+// assigning over the guarded element through any
+// of them is exact only after the carrier's last
+// call.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+fn if_span_read(kept: ref mut Vec[Bag]) -> USize {
+    var view =
+        if kept.len() > 0 { kept.span() } else { kept.span() }
+    return view.len()
+}
+fn pick_span_read(kept: ref mut Vec[Bag]) -> USize {
+    var view = pick Some(kept.len()) {
+        Some(_) { kept.span() }
+        None { kept.span() }
+    }
+    return view.len()
+}
+fn bound_getmut_read(kept: ref mut Map[Int32, Bag]) -> USize {
+    var key = 1
+    val maybe_slot = kept.get_mut(ref key)
+    pick maybe_slot {
+        Some(slot) { println(slot.fs.len()) }
+        None { println(0) }
+    }
+    return kept.len()
+}
+fn bound_getmut_rebind(kept: ref mut Map[Int32, Bag]) -> USize {
+    var key = 1
+    var maybe_slot = kept.get_mut(ref key)
+    maybe_slot = None
+    return kept.len()
+}
+fn closure_span_read(kept: ref mut Vec[Bag]) -> USize {
+    val mk = || kept.span()
+    var view = mk()
+    return view.len()
+}
+fn wrapper_read(ms: Maybe[ref mut Bag]) {
+    pick ms {
+        Some(slot) { println(slot.fs.len()) }
+        None { println(0) }
+    }
+}
+fn forward_wrapper_read(kept: ref mut Map[Int32, Bag]) {
+    var key = 1
+    val ms = kept.get_mut(ref key)
+    wrapper_read(ms)
+}
+fn if_span_overwrite(kept: ref mut Vec[Bag], value: Bag) {
+    var view =
+        if kept.len() > 0 { kept.span() } else { kept.span() }
+    view[0] = value
+}
+fn bound_getmut_overwrite(
+    kept: ref mut Map[Int32, Bag], value: Bag) {
+    var key = 1
+    val maybe_slot = kept.get_mut(ref key)
+    pick maybe_slot {
+        Some(slot) { slot = value }
+        None { println(0) }
+    }
+}
+fn bound_trygetmut_overwrite(
+    kept: ref mut Arena[Bag], id: Id[Bag], value: Bag) {
+    val maybe_cell = kept.try_get_mut(id)
+    pick maybe_cell {
+        Ok(cell) { cell = value }
+        Fail(_) { println(0) }
+    }
+}
+fn wrapped_view_reads() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    var table: Map[Int32, Bag] =
+        map { 1: Bag { fs: vec[move || || true] } }
+    val old = table.insert(
+        1, bags.replace(0, Bag { fs: vec[m] }))
+    val old2 = bags2.replace(
+        0, Bag { fs: vec[move || || true] })
+    println(if_span_read(ref mut bags2))
+    println(pick_span_read(ref mut bags2))
+    println(bound_getmut_read(ref mut table))
+    println(bound_getmut_rebind(ref mut table))
+    println(closure_span_read(ref mut bags2))
+    forward_wrapper_read(ref mut table)
+    println(f())
+    pick old {
+        Some(b) { println(b.fs[0]()()) }
+        None { println(0) }
+    }
+    println(old2.fs[0]()())
+    return 0
+}
+
+fn wrapped_view_assign_after_carrier() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    var table: Map[Int32, Bag] =
+        map { 1: Bag { fs: vec[move || || true] } }
+    var arena: Arena[Bag] = Arena[Bag].new()
+    val old = table.insert(
+        1, bags.replace(0, Bag { fs: vec[m] }))
+    val old2 = bags2.replace(
+        0, Bag { fs: vec[move || || true] })
+    val id = arena.alloc(
+        Bag { fs: vec[move || || true] })
+    println(f())
+    if_span_overwrite(
+        ref mut bags2, Bag { fs: vec[move || || true] })
+    bound_getmut_overwrite(
+        ref mut table, Bag { fs: vec[move || || true] })
+    bound_trygetmut_overwrite(
+        ref mut arena, id, Bag { fs: vec[move || || false] })
+    pick old {
+        Some(b) { println(b.fs[0]()()) }
+        None { println(0) }
+    }
+    println(old2.fs[0]()())
+    println(bags2.len())
+    println(table.len())
+    return 0
+}
+
+fn main() -> Int32 {
+    println(wrapped_view_reads())
+    println(wrapped_view_assign_after_carrier())
+    return 0
+}

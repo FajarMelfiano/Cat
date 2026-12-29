@@ -20,9 +20,8 @@ fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }, Bag { fs: vec[move || || true] }]
     var olds: Vec[Bag] = vec[]
     stash_two(bags.replace(0, Bag { fs: vec[m] }), Bag { fs: vec[move || || true] }, ref mut olds)
-    val gone = olds.pop()
+    val _ = olds.pop()
     println(f())
-    pick gone { Some(b) { println(b.fs[0]()()) } None { println(true) } }
     return 0
 }
 fn main() -> Int32 {

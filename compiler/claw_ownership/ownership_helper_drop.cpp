@@ -142,6 +142,18 @@ void OwnershipChecker::checkHelperDropMutation(
                         return true;
                     }
                     std::set<std::string> aliases{param};
+                    // Bindings holding a `Maybe` /
+                    // `Result` of a derived view (a
+                    // bound `get_mut` / `try_get_mut`
+                    // result kept for a later `pick`):
+                    // the pick payload aliases the
+                    // element, while rebinding the
+                    // wrapper itself drops no element.
+                    std::set<std::string> wrappers;
+                    // Closure bindings whose body
+                    // returns a derived view: calling
+                    // one hands back the same view.
+                    std::set<std::string> closureViewFns;
                     // A view derived from the parameter
                     // place (`kept.get_mut(...)` /
                     // `try_get_mut(...)` slot,
@@ -156,12 +168,40 @@ void OwnershipChecker::checkHelperDropMutation(
                     // view passed check on an
                     // intermediate container where the
                     // direct form conflicts, plain and
-                    // generic alike).
+                    // generic alike). The view may
+                    // also arrive wrapped or computed:
+                    // bound in a `Maybe` / `Result`
+                    // for a later `pick`, produced by
+                    // an `if` / `pick` expression tail,
+                    // wrapped in `Some` / `Ok`, or
+                    // returned by a local closure
+                    // (integrasi60 audit: each of
+                    // those forms passed check on the
+                    // integrasi59 basis, as did
+                    // forwarding a bound wrapper to a
+                    // dropping helper).
+                    std::function<bool(const Expr*)>
+                        derivedView;
                     const std::function<bool(
-                        const Expr*)>
-                        derivedView =
-                            [&](const Expr* expr)
+                        const BlockStmt*)>
+                        tailDerived =
+                            [&](const BlockStmt* block)
                                 -> bool {
+                        if (!block ||
+                            block->statements.empty()) {
+                            return false;
+                        }
+                        const auto* tail =
+                            dynamic_cast<
+                                const ExprStmt*>(
+                                block->statements.back()
+                                    .get());
+                        return tail &&
+                               derivedView(
+                                   tail->expr.get());
+                    };
+                    derivedView =
+                        [&](const Expr* expr) -> bool {
                         if (!expr) {
                             return false;
                         }
@@ -170,7 +210,9 @@ void OwnershipChecker::checkHelperDropMutation(
                                     const IdentExpr*>(
                                     expr)) {
                             return aliases.count(
-                                ident->name);
+                                       ident->name) ||
+                                   wrappers.count(
+                                       ident->name);
                         }
                         if (const auto* borrow =
                                 dynamic_cast<
@@ -184,31 +226,128 @@ void OwnershipChecker::checkHelperDropMutation(
                                    aliases.count(
                                        *root);
                         }
+                        if (const auto* ifExpr =
+                                dynamic_cast<
+                                    const IfExpr*>(expr)) {
+                            return tailDerived(
+                                       ifExpr->thenBlock
+                                           .get()) ||
+                                   tailDerived(
+                                       ifExpr->elseBlock
+                                           .get());
+                        }
+                        if (const auto* pickExpr =
+                                dynamic_cast<
+                                    const PickExpr*>(
+                                    expr)) {
+                            const bool scrutinee =
+                                derivedView(
+                                    pickExpr->value
+                                        .get());
+                            for (const auto& branch :
+                                 pickExpr->branches) {
+                                if (tailDerived(
+                                        branch.body
+                                            .get())) {
+                                    return true;
+                                }
+                                // A branch handing its
+                                // payload of a derived
+                                // scrutinee back out.
+                                if (scrutinee &&
+                                    branch.body &&
+                                    !branch.body
+                                         ->statements
+                                         .empty()) {
+                                    const auto* tail =
+                                        dynamic_cast<
+                                            const ExprStmt*>(
+                                            branch.body
+                                                ->statements
+                                                .back()
+                                                .get());
+                                    const auto* tailIdent =
+                                        tail ? dynamic_cast<
+                                                   const IdentExpr*>(
+                                                   tail->expr
+                                                       .get())
+                                             : nullptr;
+                                    if (tailIdent &&
+                                        std::find(
+                                            branch.bindings
+                                                .begin(),
+                                            branch.bindings
+                                                .end(),
+                                            tailIdent
+                                                ->name) !=
+                                            branch.bindings
+                                                .end()) {
+                                        return true;
+                                    }
+                                }
+                            }
+                            return false;
+                        }
                         if (const auto* call =
                                 dynamic_cast<
                                     const CallExpr*>(
                                     expr)) {
-                            const auto* member =
-                                dynamic_cast<
-                                    const MemberExpr*>(
-                                    call->callee
-                                        .get());
-                            if (!member ||
-                                (member->member !=
-                                     "get_mut" &&
-                                 member->member !=
-                                     "try_get_mut" &&
-                                 member->member !=
-                                     "span")) {
-                                return false;
+                            if (const auto* member =
+                                    dynamic_cast<
+                                        const MemberExpr*>(
+                                        call->callee
+                                            .get())) {
+                                if (member->member !=
+                                        "get_mut" &&
+                                    member->member !=
+                                        "try_get_mut" &&
+                                    member->member !=
+                                        "span") {
+                                    return false;
+                                }
+                                const auto root =
+                                    rootNameOf(
+                                        member->object
+                                            .get());
+                                return root.has_value() &&
+                                       aliases.count(
+                                           *root);
                             }
-                            const auto root =
-                                rootNameOf(
-                                    member->object
-                                        .get());
-                            return root.has_value() &&
-                                   aliases.count(
-                                       *root);
+                            if (const auto* callee =
+                                    dynamic_cast<
+                                        const IdentExpr*>(
+                                        call->callee
+                                            .get())) {
+                                if ((callee->name ==
+                                         "Some" ||
+                                     callee->name ==
+                                         "Ok") &&
+                                    call->args.size() ==
+                                        1) {
+                                    return derivedView(
+                                        call->args[0]
+                                            .get());
+                                }
+                                return closureViewFns
+                                    .count(callee->name);
+                            }
+                            if (const auto* closure =
+                                    dynamic_cast<
+                                        const ClosureExpr*>(
+                                        call->callee
+                                            .get())) {
+                                return (closure
+                                            ->bodyExpr &&
+                                        derivedView(
+                                            closure
+                                                ->bodyExpr
+                                                .get())) ||
+                                       tailDerived(
+                                           closure
+                                               ->bodyBlock
+                                               .get());
+                            }
+                            return false;
                         }
                         return false;
                     };
@@ -221,6 +360,50 @@ void OwnershipChecker::checkHelperDropMutation(
                                         .empty() ||
                                    type.name == "Span";
                         };
+                    // Record a binding (or rebind)
+                    // whose value is a derived view:
+                    // a `Maybe` / `Result` wrapper
+                    // goes to `wrappers` (its pick
+                    // payload aliases, rebinding it
+                    // drops nothing), a plain view
+                    // to `aliases`. A closure whose
+                    // body returns a derived view is
+                    // remembered so calling it counts
+                    // as deriving the view.
+                    const auto noteDerivedBinding =
+                        [&](const std::string& name,
+                            const Expr* value) {
+                        if (!value) {
+                            return;
+                        }
+                        if (const auto* closure =
+                                dynamic_cast<
+                                    const ClosureExpr*>(
+                                    value)) {
+                            if ((closure->bodyExpr &&
+                                 derivedView(
+                                     closure->bodyExpr
+                                         .get())) ||
+                                tailDerived(
+                                    closure->bodyBlock
+                                        .get())) {
+                                closureViewFns.insert(
+                                    name);
+                            }
+                            return;
+                        }
+                        if (!derivedView(value)) {
+                            return;
+                        }
+                        const ResolvedType type =
+                            typeOfExpr(value);
+                        if (type.name == "Maybe" ||
+                            type.name == "Result") {
+                            wrappers.insert(name);
+                        } else if (isViewValue(value)) {
+                            aliases.insert(name);
+                        }
+                    };
                     std::function<bool(const Stmt*)>
                         walkStmt;
                     const std::function<bool(const Expr*)>
@@ -347,10 +530,21 @@ void OwnershipChecker::checkHelperDropMutation(
                                         : input;
                                 const auto placeRoot =
                                     rootNameOf(place);
-                                if (!placeRoot
-                                         .has_value() ||
-                                    !aliases.count(
-                                        *placeRoot)) {
+                                // Forwarding a derived
+                                // view or its bound
+                                // wrapper hands the
+                                // element over exactly
+                                // as forwarding the
+                                // place does.
+                                const bool derivedHand =
+                                    derivedView(input) &&
+                                    !(borrow &&
+                                      !borrow->isMutable);
+                                if (!derivedHand &&
+                                    (!placeRoot
+                                          .has_value() ||
+                                     !aliases.count(
+                                         *placeRoot))) {
                                     continue;
                                 }
                                 const bool mutableHand =
@@ -363,7 +557,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                     !borrow &&
                                     typeOfExpr(input)
                                         .viewKind.empty();
-                                if (!mutableHand &&
+                                if (!derivedHand &&
+                                    !mutableHand &&
                                     !byValue) {
                                     continue;
                                 }
@@ -635,27 +830,30 @@ void OwnershipChecker::checkHelperDropMutation(
                                 rootNameOf(
                                     assign->target
                                         .get());
-                            // Rebinding a Span or
-                            // shared-view binding
-                            // itself drops no
-                            // element; assigning
-                            // through a `ref mut`
-                            // slot or into a view
-                            // element does.
-                            const bool viewRebind =
+                            // Rebinding a Span, a
+                            // shared-view binding, or
+                            // a `Maybe` / `Result`
+                            // wrapper of a view itself
+                            // drops no element;
+                            // assigning through a
+                            // `ref mut` slot or into a
+                            // view element does.
+                            const ResolvedType
+                                targetType = typeOfExpr(
+                                    assign->target.get());
+                            const auto* targetIdent0 =
                                 dynamic_cast<
                                     const IdentExpr*>(
                                     assign->target
-                                        .get()) &&
-                                (typeOfExpr(
-                                     assign->target
-                                         .get())
-                                         .name ==
+                                        .get());
+                            const bool viewRebind =
+                                targetIdent0 &&
+                                (targetType.name ==
                                      "Span" ||
-                                 typeOfExpr(
-                                     assign->target
-                                         .get())
-                                         .viewKind ==
+                                 wrappers.count(
+                                     targetIdent0
+                                         ->name) ||
+                                 targetType.viewKind ==
                                      "ref");
                             if (!viewRebind &&
                                 targetRoot
@@ -673,24 +871,11 @@ void OwnershipChecker::checkHelperDropMutation(
                                         .get())) {
                                 return true;
                             }
-                            if (assign->value &&
-                                derivedView(
+                            if (targetIdent0) {
+                                noteDerivedBinding(
+                                    targetIdent0->name,
                                     assign->value
-                                        .get()) &&
-                                isViewValue(
-                                    assign->value
-                                        .get())) {
-                                if (const auto*
-                                        targetIdent =
-                                            dynamic_cast<
-                                                const IdentExpr*>(
-                                                assign
-                                                    ->target
-                                                    .get())) {
-                                    aliases.insert(
-                                        targetIdent
-                                            ->name);
-                                }
+                                        .get());
                             }
                             return false;
                         }
@@ -718,28 +903,25 @@ void OwnershipChecker::checkHelperDropMutation(
                                 }
                                 const auto placeRoot =
                                     rootNameOf(place);
-                                if ((placeRoot
-                                         .has_value() &&
-                                     aliases.count(
-                                         *placeRoot) &&
-                                     (dynamic_cast<
-                                          const BorrowExpr*>(
-                                          bind->value
-                                              .get()) ||
-                                      typeOfExpr(
-                                              bind->value
-                                                  .get())
-                                              .viewKind ==
-                                          "ref mut")) ||
-                                    (derivedView(
+                                if (placeRoot
+                                        .has_value() &&
+                                    aliases.count(
+                                        *placeRoot) &&
+                                    (dynamic_cast<
+                                         const BorrowExpr*>(
                                          bind->value
-                                             .get()) &&
-                                     isViewValue(
-                                         bind->value
-                                             .get()))) {
+                                             .get()) ||
+                                     typeOfExpr(
+                                             bind->value
+                                                 .get())
+                                             .viewKind ==
+                                         "ref mut")) {
                                     aliases.insert(
                                         bind->name);
                                 }
+                                noteDerivedBinding(
+                                    bind->name,
+                                    bind->value.get());
                             }
                             return false;
                         }
@@ -961,6 +1143,70 @@ void OwnershipChecker::checkHelperDropMutation(
                     }
                     if (!guarded) {
                         continue;
+                    }
+                    // A proven extraction or
+                    // insert/replace helper whose
+                    // handed-back result is kept
+                    // intact (`val gone =
+                    // take_pop(ref mut bags)`, `val
+                    // old = stash_insert(bag, ref
+                    // mut table)`) drops nothing: the
+                    // guard clones onto the keeping
+                    // place exactly as the direct
+                    // bound form, so this call is not
+                    // the dropping mutation judged
+                    // here. A discard or consuming
+                    // result keeps the report
+                    // (integrasi60 residual).
+                    {
+                        const auto boundTarget =
+                            boundStoreTargets.find(
+                                call);
+                        const bool keeping =
+                            boundTarget !=
+                                boundStoreTargets
+                                    .end() &&
+                            boundTarget->second != "_";
+                        {
+                            FnDecl* mutableDecl =
+                                declIt->second;
+                            const auto extraction =
+                                proveHelperExtraction(
+                                    mutableDecl);
+                            if (extraction
+                                    .has_value() &&
+                                extraction
+                                        ->targetParam ==
+                                    i &&
+                                (keeping ||
+                                 extraction
+                                     ->paramPlaceParam
+                                     .has_value())) {
+                                continue;
+                            }
+                            bool provenBound = false;
+                            for (size_t v = 0;
+                                 v < inputs.size();
+                                 ++v) {
+                                const auto proof =
+                                    proveHelperStore(
+                                        mutableDecl, v);
+                                provenBound =
+                                    provenBound ||
+                                    (proof.has_value() &&
+                                     proof->targetParam ==
+                                         i &&
+                                     ((keeping &&
+                                       proof
+                                           ->handBackOld) ||
+                                      proof
+                                          ->paramPlaceParam
+                                          .has_value()));
+                            }
+                            if (provenBound) {
+                                continue;
+                            }
+                        }
                     }
                     std::set<std::string> visited;
                     if (bodyMayDrop(

@@ -1,0 +1,29 @@
+// Integrasi60 audit: exactly one CAT0202.
+// A bound Arena `try_get_mut` result kept for a later `pick` assigns over the intermediate cell through a helper.
+// Passed `check` on the integrasi59 basis.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn overwrite(kept: ref mut Arena[Bag], id: Id[Bag], value: Bag) {
+    val maybe_cell = kept.try_get_mut(id)
+    pick maybe_cell {
+        Ok(cell) { cell = value }
+        Fail(e) { println(0) }
+    }
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
+    var arena: Arena[Bag] = Arena[Bag].new()
+    val id = arena.alloc(bags2.replace(0, bags.replace(0, Bag { fs: vec[m] })))
+    overwrite(ref mut arena, id, Bag { fs: vec[move || || true] })
+    println(f())
+    return 0
+}

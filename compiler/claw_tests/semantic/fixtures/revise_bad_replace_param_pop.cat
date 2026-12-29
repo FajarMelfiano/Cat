@@ -10,13 +10,9 @@ fn go(
     makers: ref mut Vec[fn() -> fn() -> Bool]) -> Int32 {
     val (m, f) = p
     val old = makers.replace(0, m)
-    val out = makers.pop()
+    val _ = makers.pop()
     println(f())
     println(old()())
-    pick out {
-        Some(o) { println(o()()) }
-        None { println(true) }
-    }
     return 0
 }
 

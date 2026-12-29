@@ -562,6 +562,12 @@ void OwnershipChecker::provParamCheckCall(
                 decided = true;
             }
         }
+        if (provParamReportedConflicts.count(
+                {call, alias.candidate.rootName})) {
+            // The carrier argument itself already
+            // reported this drop exactly once.
+            decided = true;
+        }
         if (!decided && sig && !sig->identity.empty()) {
             const auto declIt =
                 fnDeclsByIdentity.find(sig->identity);
@@ -750,9 +756,31 @@ void OwnershipChecker::provParamCheckCall(
             conflict = true;
         }
         if (conflict) {
-            reportError(call,
-                        provParamMessage(
-                            alias.candidate.rootName));
+            // The claim-effect check for this same
+            // call may already have reported the
+            // drop (`drop_maker(m, ref mut makers)`
+            // where the callee calls the maker):
+            // one diagnostic decides it.
+            bool alreadyReported = false;
+            const std::string prefix =
+                "Cannot change `" +
+                alias.candidate.rootName + "`";
+            for (const Diagnostic& diagnostic :
+                 diagnostics) {
+                alreadyReported = alreadyReported ||
+                    (diagnostic.span.line ==
+                         call->span.line &&
+                     diagnostic.message.rfind(
+                         prefix, 0) == 0);
+            }
+            if (!alreadyReported) {
+                provParamReportedConflicts.insert(
+                    {call, alias.candidate.rootName});
+                reportError(call,
+                            provParamMessage(
+                                alias.candidate
+                                    .rootName));
+            }
         }
     }
 }
