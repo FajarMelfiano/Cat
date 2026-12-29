@@ -130,6 +130,10 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
          source.provenWritableSpan) &&
         (!target.provenAtMostOneElement ||
          source.provenAtMostOneElement) &&
+        (target.provenAtMostOnePlaces ==
+             source.provenAtMostOnePlaces ||
+         !target.provenAtMostOnePlaces.has_value() ||
+         target.provenAtMostOnePlaces->empty()) &&
         target.knownHarmlessPlaces ==
             source.knownHarmlessPlaces &&
         (!source.isClosureCapture || target.isClosureCapture) &&
@@ -161,6 +165,23 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
     target.provenAtMostOneElement =
         target.provenAtMostOneElement &&
         source.provenAtMostOneElement;
+    {
+        std::set<std::vector<std::string>> joined;
+        if (target.provenAtMostOnePlaces.has_value() &&
+            source.provenAtMostOnePlaces.has_value()) {
+            for (const auto& place :
+                 *target.provenAtMostOnePlaces) {
+                if (source.provenAtMostOnePlaces->count(
+                        place)) {
+                    joined.insert(place);
+                }
+            }
+        }
+        target.provenAtMostOnePlaces = std::move(joined);
+        target.provenAtMostOneElement =
+            target.provenAtMostOnePlaces->count(
+                std::vector<std::string>{}) != 0;
+    }
     if (target.knownHarmlessPlaces.has_value() &&
         source.knownHarmlessPlaces.has_value()) {
         std::set<std::vector<std::string>> joined;

@@ -10,30 +10,8 @@ namespace claw::frontend {
 
 using namespace ownership_detail;
 
-bool OwnershipChecker::markAssignSiblingTransfer(
-    AssignStmt* assign) {
-    if (assign) {
-        // A re-marked assign (loop second pass) must
-        // re-prove the harmless place; drop any proof
-        // an earlier pass recorded for this node.
-        harmlessAssignPreexistingGuards.erase(assign);
-    }
-    if (!assign || assign->op != "=" || !assign->value ||
-        !assign->target) {
-        return false;
-    }
-    // The stored value is the guarded sibling itself
-    // (`makers[0] = m`) or an aggregate literal wrapping
-    // it (`makers[0] = vec[m]`, `g = vec[m]` through a
-    // slot carrier, `outer.bag = Bag { f: m }`,
-    // `makers[0] = Some(m)`): the old value at the
-    // place must be wholly known harmless, and every
-    // guarded element the literal moves retargets its
-    // guard to the container exactly as the plain form
-    // does. A value shape outside that grammar (a call
-    // result, a projection, a capturing closure leaf)
-    // keeps the ordinary move conflict.
-    std::vector<Expr*> guardedElements;
+bool OwnershipChecker::collectGuardedElements(
+    Expr* value, std::vector<Expr*>& guardedElementsOut) {
     bool valueShapeOk = true;
     const std::function<void(Expr*)> collectValue =
         [&](Expr* node) {
@@ -47,14 +25,14 @@ bool OwnershipChecker::markAssignSiblingTransfer(
                 if (elementIt != varStates.end() &&
                     !elementIt->second.activeBorrows
                          .empty()) {
-                    guardedElements.push_back(node);
+                    guardedElementsOut.push_back(node);
                 }
                 return;
             }
             if (auto* array =
                     dynamic_cast<ArrayExpr*>(node)) {
                 const size_t guardedBefore =
-                    guardedElements.size();
+                    guardedElementsOut.size();
                 for (size_t i = 0;
                      i < array->elements.size(); ++i) {
                     if (array->isMap && i % 2 == 0) {
@@ -81,7 +59,7 @@ bool OwnershipChecker::markAssignSiblingTransfer(
                 // markPlainMakerTransfer already
                 // applies to binding targets).
                 if ((array->isMap || array->isSet) &&
-                    guardedElements.size() >
+                    guardedElementsOut.size() >
                         guardedBefore) {
                     const size_t stride =
                         array->isMap ? 2 : 1;
@@ -225,8 +203,36 @@ bool OwnershipChecker::markAssignSiblingTransfer(
             }
             valueShapeOk = false;
         };
-    collectValue(assign->value.get());
-    if (!valueShapeOk) {
+    collectValue(value);
+    return valueShapeOk;
+}
+
+bool OwnershipChecker::markAssignSiblingTransfer(
+    AssignStmt* assign) {
+    if (assign) {
+        // A re-marked assign (loop second pass) must
+        // re-prove the harmless place; drop any proof
+        // an earlier pass recorded for this node.
+        harmlessAssignPreexistingGuards.erase(assign);
+    }
+    if (!assign || assign->op != "=" || !assign->value ||
+        !assign->target) {
+        return false;
+    }
+    // The stored value is the guarded sibling itself
+    // (`makers[0] = m`) or an aggregate literal wrapping
+    // it (`makers[0] = vec[m]`, `g = vec[m]` through a
+    // slot carrier, `outer.bag = Bag { f: m }`,
+    // `makers[0] = Some(m)`): the old value at the
+    // place must be wholly known harmless, and every
+    // guarded element the literal moves retargets its
+    // guard to the container exactly as the plain form
+    // does. A value shape outside that grammar (a call
+    // result, a projection, a capturing closure leaf)
+    // keeps the ordinary move conflict.
+    std::vector<Expr*> guardedElements;
+    if (!collectGuardedElements(assign->value.get(),
+                                guardedElements)) {
         return false;
     }
     // A write-through carrier binding target (`g = m`
@@ -786,12 +792,171 @@ placeRootAndPath(const Expr* place) {
     return std::pair{ident->name, std::move(path)};
 }
 
+// An aggregate literal that moves the named value
+// exactly once and nothing else that could run user
+// code or drop it on the way (`Bag { fs: vec[m] }`,
+// `Some(m)`, `map { 1: m }` with proven-distinct
+// literal keys): the helper-store proof's stored
+// argument form beside the plain ident. Any other
+// ident leaf, a call, a projection, a capturing
+// closure, or a Map/Set literal whose keys are not
+// proven distinct literals keeps the conflict,
+// exactly as the call-site aggregate grammar does.
+bool aggregateMovesValueOnce(const Expr* expr,
+                             const std::string& valueName) {
+    int moves = 0;
+    const std::function<bool(const Expr*)> walk =
+        [&](const Expr* node) -> bool {
+        if (!node) {
+            return false;
+        }
+        if (const auto* ident =
+                dynamic_cast<const IdentExpr*>(node)) {
+            if (ident->name != valueName) {
+                return false;
+            }
+            ++moves;
+            return moves == 1;
+        }
+        if (const auto* array =
+                dynamic_cast<const ArrayExpr*>(node)) {
+            const int movesBefore = moves;
+            for (size_t i = 0; i < array->elements.size();
+                 ++i) {
+                if (array->isMap && i % 2 == 0) {
+                    continue;
+                }
+                if (!walk(array->elements[i].get())) {
+                    return false;
+                }
+            }
+            if ((array->isMap || array->isSet) &&
+                moves > movesBefore) {
+                const size_t stride = array->isMap ? 2 : 1;
+                if (array->elements.size() > stride) {
+                    std::set<std::string> seen;
+                    for (size_t i = 0;
+                         i < array->elements.size();
+                         i += stride) {
+                        const Expr* key =
+                            array->elements[i].get();
+                        std::string spelling;
+                        if (const auto* boolean =
+                                dynamic_cast<const BoolExpr*>(
+                                    key)) {
+                            spelling =
+                                boolean->value ? "b:1" : "b:0";
+                        } else if (const auto* text =
+                                       dynamic_cast<
+                                           const StringExpr*>(
+                                           key)) {
+                            spelling = "s:" + text->value;
+                        } else if (const auto* ch =
+                                       dynamic_cast<
+                                           const CharExpr*>(
+                                           key)) {
+                            spelling = "c:" +
+                                std::to_string(ch->value);
+                        } else {
+                            const IntExpr* integer =
+                                dynamic_cast<const IntExpr*>(
+                                    key);
+                            std::string sign;
+                            if (const auto* unary =
+                                    dynamic_cast<
+                                        const UnaryExpr*>(key);
+                                unary && unary->op == "-") {
+                                integer = dynamic_cast<
+                                    const IntExpr*>(
+                                    unary->operand.get());
+                                sign = "-";
+                            }
+                            if (integer &&
+                                !integer->value.empty() &&
+                                std::all_of(
+                                    integer->value.begin(),
+                                    integer->value.end(),
+                                    [](char c) {
+                                        return c >= '0' &&
+                                               c <= '9';
+                                    }) &&
+                                !(integer->value.size() > 1 &&
+                                  integer->value.front() ==
+                                      '0')) {
+                                spelling = "i:" + sign +
+                                           integer->value;
+                            }
+                        }
+                        if (spelling.empty() ||
+                            !seen.insert(spelling).second) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        if (const auto* shape =
+                dynamic_cast<const ShapeInitExpr*>(node)) {
+            for (const ShapeInitField& field :
+                 shape->fields) {
+                if (!walk(field.value.get())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (const auto* tuple =
+                dynamic_cast<const TupleExpr*>(node)) {
+            for (const auto& element : tuple->elements) {
+                if (!walk(element.get())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (const auto* call =
+                dynamic_cast<const CallExpr*>(node)) {
+            const auto* calleeIdent =
+                dynamic_cast<const IdentExpr*>(
+                    call->callee.get());
+            const auto* member =
+                dynamic_cast<const MemberExpr*>(
+                    call->callee.get());
+            const auto* memberObject =
+                member ? dynamic_cast<const IdentExpr*>(
+                             member->object.get())
+                       : nullptr;
+            const bool wrapperCall =
+                call->args.size() == 1 &&
+                ((calleeIdent &&
+                  (calleeIdent->name == "Some" ||
+                   calleeIdent->name == "Ok" ||
+                   calleeIdent->name == "Err")) ||
+                 (member && member->member == "new" &&
+                  memberObject &&
+                  memberObject->name == "Anchor"));
+            return wrapperCall &&
+                   walk(call->args.front().get());
+        }
+        if (const auto* closure =
+                dynamic_cast<const ClosureExpr*>(node)) {
+            return closure->captures.empty();
+        }
+        return dynamic_cast<const BoolExpr*>(node) ||
+               dynamic_cast<const IntExpr*>(node) ||
+               dynamic_cast<const FloatExpr*>(node) ||
+               dynamic_cast<const CharExpr*>(node) ||
+               dynamic_cast<const StringExpr*>(node);
+    };
+    return walk(expr) && moves == 1;
+}
+
 } // namespace
 
 void OwnershipChecker::markHelperSiblingTransfer(
     CallExpr* call, Expr* arg) {
-    if (!call || !arg ||
-        !dynamic_cast<const IdentExpr*>(arg)) {
+    if (!call || !arg) {
         return;
     }
     const auto methodSignature =
@@ -934,11 +1099,20 @@ void OwnershipChecker::markHelperSiblingTransfer(
                     (member->member == "push" ||
                      member->member == "alloc") &&
                     innerCall->args.size() == 1) {
-                    const auto* stored =
-                        dynamic_cast<const IdentExpr*>(
-                            innerCall->args[0].get());
-                    if (!stored ||
-                        stored->name != valueName) {
+                    // The stored argument is the value
+                    // itself (`makers.push(m)`) or an
+                    // aggregate literal wrapping it
+                    // (`bags.push(Bag { fs: vec[m] })`):
+                    // the literal moves it exactly once
+                    // into the keeping store, so the
+                    // guard retargets exactly as the
+                    // plain form does (integrasi52
+                    // audit; the nested form rejected
+                    // CAT0202 where the plain helper
+                    // store was exact).
+                    if (!aggregateMovesValueOnce(
+                            innerCall->args[0].get(),
+                            valueName)) {
                         return false;
                     }
                     const auto place = placeRootAndPath(
@@ -1009,11 +1183,8 @@ void OwnershipChecker::markHelperSiblingTransfer(
                 std::optional<size_t> innerValue;
                 for (size_t i = 0;
                      i < innerInputs.size(); ++i) {
-                    if (const auto* ident =
-                            dynamic_cast<const IdentExpr*>(
-                                innerInputs[i]);
-                        ident &&
-                        ident->name == valueName) {
+                    if (aggregateMovesValueOnce(
+                            innerInputs[i], valueName)) {
                         innerValue = i;
                     }
                 }
@@ -1173,8 +1344,23 @@ void OwnershipChecker::markHelperSiblingTransfer(
     }
     IdentExpr rootIdent;
     rootIdent.name = place->first;
-    retargetSiblingGuards(arg, &rootIdent, false, call,
-                          inputs[store->first]);
+    // The handed-over argument is the guarded sibling
+    // itself (`stash(m, ref mut makers)`) or an
+    // aggregate literal wrapping it (`stash(Bag { fs:
+    // vec[m] }, ref mut bags)`, a method store
+    // `shelf.add(Bag { fs: vec[m] })`): every guarded
+    // element the literal moves retargets its guard
+    // to the caller's container exactly as the plain
+    // form and the direct keeping store do
+    // (integrasi52 audit).
+    std::vector<Expr*> guardedElements;
+    if (!collectGuardedElements(arg, guardedElements)) {
+        return;
+    }
+    for (Expr* element : guardedElements) {
+        retargetSiblingGuards(element, &rootIdent, false,
+                              call, inputs[store->first]);
+    }
 }
 
 void OwnershipChecker::applyBoundStoreTransfers(

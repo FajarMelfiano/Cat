@@ -1,0 +1,38 @@
+// Integrasi52 audit: removing the aggregate that
+// holds a guarded sibling stored by a Map insert
+// of a shape wrapping it drops it under the
+// carrier's last call: CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape BagMap {
+    fs: Map[Int32, fn() -> fn() -> Bool]
+}
+
+fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
+    val (m, f) = p
+    var table: Map[Int32, Bag] =
+        Map[Int32, Bag].default()
+    val _ = table.insert(1, Bag { fs: vec[m] })
+    val key = 1
+    val old = table.remove(ref key)
+    pick old {
+        Some(g) { println(g.fs[0]()()) }
+        None { println(0) }
+    }
+    println(f())
+    return 0
+}
+
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(run((m, f)))
+    return 0
+}

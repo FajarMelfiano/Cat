@@ -19,11 +19,22 @@ void OwnershipChecker::checkIfExpr(
     checkExpr(ifExpr->condition.get(), false);
     const auto baseline = varStates;
     const bool baselineReachable = pathReachable;
+    const auto baselineExecuted =
+        snapshotRepeatedExecuted();
     const auto literalCondition =
         literalBoolCondition(ifExpr->condition.get());
     const auto checkBranch = [&](BlockStmt* block, bool dead) {
         varStates = baseline;
+        restoreRepeatedExecuted(baselineExecuted);
         pathReachable = baselineReachable;
+        const bool guarded =
+            block &&
+            onceGuardBlocks.count(block) != 0;
+        if (guarded) {
+            onceGuardStack.push_back(OnceGuardContext{
+                nextRepeatedClaimFrameId - 1,
+                closureBodyDepth});
+        }
         if (dead) {
             ++deadBranchDepth;
         }
@@ -59,10 +70,16 @@ void OwnershipChecker::checkIfExpr(
         }
         const bool branchReachable = pathReachable;
         exitScope();
+        if (guarded) {
+            onceGuardStack.pop_back();
+        }
         if (dead) {
             --deadBranchDepth;
         }
-        return std::pair{retainExistingStates(baseline, varStates), branchReachable};
+        return std::tuple{
+            retainExistingStates(baseline, varStates),
+            branchReachable,
+            snapshotRepeatedExecuted()};
     };
 
     const auto thenResult = checkBranch(
@@ -72,7 +89,8 @@ void OwnershipChecker::checkIfExpr(
         ? checkBranch(
               ifExpr->elseBlock.get(),
               literalCondition == std::optional<bool>(true))
-        : std::pair{baseline, baselineReachable};
+        : std::tuple{baseline, baselineReachable,
+                     baselineExecuted};
 
     const auto branchTail = [](const BlockStmt* block) -> Expr* {
         if (!block || block->statements.empty()) return nullptr;
@@ -92,8 +110,8 @@ void OwnershipChecker::checkIfExpr(
     // the dead branch's borrow token cannot trigger a merge
     // error. Both branches were still checked above.
     const auto literal = literalBoolCondition(ifExpr->condition.get());
-    const bool thenFlows = thenResult.second && literal != std::optional<bool>(false);
-    const bool elseFlows = elseResult.second && literal != std::optional<bool>(true);
+    const bool thenFlows = std::get<1>(thenResult) && literal != std::optional<bool>(false);
+    const bool elseFlows = std::get<1>(elseResult) && literal != std::optional<bool>(true);
     // A branch merge is legal when the union of the
     // branches' proven candidate may-sets is complete,
     // however many owners it names: two different owners,
@@ -181,19 +199,32 @@ void OwnershipChecker::checkIfExpr(
         }
     }
     if (thenFlows && elseFlows) {
-        auto merged = thenResult.first;
+        auto merged = std::get<0>(thenResult);
         for (auto& [name, state] : merged) {
-            mergeTrackedState(state, elseResult.first.at(name));
+            mergeTrackedState(state, std::get<0>(elseResult).at(name));
         }
         varStates = std::move(merged);
     } else if (thenFlows) {
-        varStates = thenResult.first;
+        varStates = std::get<0>(thenResult);
     } else if (elseFlows) {
-        varStates = elseResult.first;
+        varStates = std::get<0>(elseResult);
     } else {
         varStates = baseline;
     }
     pathReachable = thenFlows || elseFlows;
+    {
+        std::vector<RepeatedExecutedSnapshot> flowing;
+        if (thenFlows) {
+            flowing.push_back(std::get<2>(thenResult));
+        }
+        if (elseFlows) {
+            flowing.push_back(std::get<2>(elseResult));
+        }
+        if (flowing.empty()) {
+            flowing.push_back(baselineExecuted);
+        }
+        mergeRepeatedExecuted(flowing);
+    }
     return;
 }
 
@@ -403,9 +434,13 @@ void OwnershipChecker::checkPickExpr(
         });
     std::optional<std::unordered_map<std::string, TrackedVar>> mergedState;
     std::vector<Expr*> reachableTails;
+    const auto baselineExecuted =
+        snapshotRepeatedExecuted();
+    std::vector<RepeatedExecutedSnapshot> flowingExecuted;
     for (size_t branchIndex = 0; branchIndex < pickExpr->branches.size(); ++branchIndex) {
         const auto& branch = pickExpr->branches[branchIndex];
         varStates = baseline;
+        restoreRepeatedExecuted(baselineExecuted);
         if (prePickScrutinee.has_value() &&
             !pickBranchConsumesScrutinee(
                 pickExpr->branches, branchIndex, pickedType)) {
@@ -462,6 +497,8 @@ void OwnershipChecker::checkPickExpr(
         if (!branchReachable) {
             continue;
         }
+        flowingExecuted.push_back(
+            snapshotRepeatedExecuted());
         if (branch.body && !branch.body->statements.empty()) {
             if (auto* tailStmt = dynamic_cast<ExprStmt*>(
                     branch.body->statements.back().get());
@@ -573,6 +610,10 @@ void OwnershipChecker::checkPickExpr(
     }
     pathReachable = mergedState.has_value() || (pickExpr->branches.empty() && baselineReachable);
     varStates = mergedState.has_value() ? std::move(*mergedState) : baseline;
+    if (flowingExecuted.empty()) {
+        flowingExecuted.push_back(baselineExecuted);
+    }
+    mergeRepeatedExecuted(flowingExecuted);
     // The pick result may itself carry the borrow out (a
     // branch tail returning the payload); provenance
     // recorded above lets the receiving binding

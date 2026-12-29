@@ -275,6 +275,17 @@ private:
     // this frame; anything else keeps the conflict.
     void markStoredSiblingTransfer(CallExpr* call,
                                    Expr* arg);
+    // Collect the guarded elements an aggregate
+    // literal value moves (the sibling itself, or
+    // nested in a shape/tuple/array/Map/Set literal
+    // or one-payload wrapper): false when the value
+    // shape leaves that grammar (a call result, a
+    // projection, a capturing closure leaf, a
+    // Map/Set literal whose keys are not proven
+    // distinct literals), so the store keeps the
+    // ordinary move conflict.
+    bool collectGuardedElements(
+        Expr* value, std::vector<Expr*>& guarded);
     // Shared core of every keeping sibling store: the
     // guarded element `arg` moves into the place rooted
     // at `targetRoot` and stays there (or lands in the
@@ -822,24 +833,119 @@ private:
     // run again claims the same root on the next
     // iteration, where `take()` panics `already
     // taken`: the claim event is recorded on every
-    // enclosing repeated-body frame, and a frame whose
-    // body can reach its back edge reports it
-    // CAT0202. A body proven to run at most once (a
+    // enclosing repeated-body frame, and a frame
+    // reports it CAT0202 only when a path that
+    // executed the claim reaches the frame's back
+    // edge (fallthrough or `skip`), so a claim whose
+    // every continuation stops/returns, a claim after
+    // a `skip` guard that then stops, and a claim
+    // under a proven once-guard (a Bool flag declared
+    // false outside the body, set true unconditionally
+    // in the guarded branch, and never reset or handed
+    // out mutably anywhere in the function) stay
+    // exact. A body proven to run at most once (a
     // scan over a proven at-most-one-element iterable,
-    // a `loop false`, a claim after which every path
-    // stops/returns) records nothing or reaches no
-    // back edge, so the one legal claim stays exact.
+    // a `loop false`) records nothing. A symbolic or
+    // unknown event records only its concrete roots:
+    // in a definition check a parameter closure and a
+    // builtin call both carry unknown summaries, so
+    // unknown itself cannot be the recorded claim
+    // without rejecting every harmless loop call; the
+    // instantiation recheck composes the dependency
+    // with the actual closure and records there.
+    struct RepeatedClaim {
+        const Expr* site = nullptr;
+        std::string root;
+        bool operator==(
+            const RepeatedClaim& other) const {
+            return site == other.site &&
+                root == other.root;
+        }
+    };
     struct RepeatedClaimFrame {
         bool mayRepeat = false;
         size_t closureDepth = 0;
-        std::vector<std::pair<const Expr*, std::string>>
-            claims;
+        size_t loopDepth = 0;
+        size_t id = 0;
+        // Claims executed on some path reaching the
+        // current point of this body (branch joins
+        // union the flowing branches).
+        std::vector<RepeatedClaim> executed;
+        // Claims executed on a path that reached this
+        // frame's back edge.
+        std::vector<RepeatedClaim> backEdge;
     };
     std::vector<RepeatedClaimFrame> repeatedClaimFrames;
+    size_t nextRepeatedClaimFrameId = 1;
+    // Once-guard contexts active at the current point:
+    // claims record on frames pushed after the guard
+    // was entered (a nested loop inside the guard can
+    // still repeat), never on the frames the guard
+    // itself sits inside.
+    struct OnceGuardContext {
+        size_t frameWatermark = 0;
+        size_t closureDepth = 0;
+        // Guard-stop span end: the context pops after
+        // this statement is checked. Null for a
+        // then-block guard, popped by its branch walk.
+        const Stmt* endStmt = nullptr;
+    };
+    std::vector<OnceGuardContext> onceGuardStack;
+    // Then-blocks proven once-guards in the function
+    // being checked (see computeOnceGuardBlocks), and
+    // guard-stop spans (`if done { stop } ... done =
+    // true`) keyed by their first statement, ending at
+    // the last statement of their block: everything
+    // after the guard in that block runs only on the
+    // first entry.
+    std::unordered_set<const BlockStmt*>
+        onceGuardBlocks;
+    std::unordered_map<const Stmt*, const Stmt*>
+        onceGuardStopSpans;
+    // Loop bodies proven to run at most once by a
+    // flag condition (`var go = true; loop go { ...
+    // go = false }`, no skip before the assignment).
+    std::unordered_set<const BlockStmt*>
+        onceGuardLoopBodies;
+    void computeOnceGuardBlocks(FnDecl* fn);
     void recordRepeatedClaim(const Expr* expr);
+    void recordRepeatedClaimEvent(
+        const Expr* expr,
+        const FnClaimSummary& event);
+    // A `skip` reaches the innermost frame's back
+    // edge with the claims executed on its path.
+    void recordRepeatedSkip();
+    using RepeatedExecutedSnapshot =
+        std::map<size_t, std::vector<RepeatedClaim>>;
+    RepeatedExecutedSnapshot
+    snapshotRepeatedExecuted() const;
+    void restoreRepeatedExecuted(
+        const RepeatedExecutedSnapshot& snapshot);
+    void mergeRepeatedExecuted(
+        const std::vector<RepeatedExecutedSnapshot>&
+            flowing);
     // True when `expr`'s value is proven to hold at
     // most one element (see TrackedVar).
     bool provenAtMostOneElement(const Expr* expr) const;
+    // Places inside `expr`'s value proven at most one
+    // element (empty path = the value itself).
+    std::set<std::vector<std::string>>
+    provenAtMostOnePlacesOf(const Expr* expr) const;
+    // Length-proof maintenance for one call: growth
+    // at a place ends its proof (through aliases,
+    // fields, indexes, and helper `ref mut` hand-offs
+    // alike), shrinking keeps it, clear/reset prove
+    // the place empty, and a user method or helper
+    // receiving a place mutably ends the proof at and
+    // under it.
+    void updateAtMostOneProofForCall(CallExpr* call);
+    // A plain/compound assignment to a place: the
+    // assigned value's proven places land at the
+    // place (plain `=` only); a compound assignment
+    // ends the proof at the place it grows.
+    void updateAtMostOneProofForAssign(
+        const Expr* target, const Expr* value,
+        bool plainAssign);
     void checkClaimEffects(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);

@@ -231,6 +231,44 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
                        isBorrowCarrierType(resultType)) {
                 summary = claimEventSummaryIn(
                     closure->bodyExpr.get(), bodyEnv, depth + 1);
+                // A view result carries the viewed
+                // value's claim summary (`|x| ref x`
+                // returning `ref Holder`): the body's
+                // own-parameter dependency at depth 1
+                // (calling the parameter claims) becomes
+                // a depth-0 dependency of the result
+                // value, composed with the actual
+                // argument at the call site. Without it
+                // a generic accessor returning
+                // `ref Holder` lost the holder's
+                // claiming field and a loop claiming
+                // through it passed `check` to abort
+                // `already taken`.
+                Summary viewed = claimSummaryIn(
+                    closure->bodyExpr.get(), bodyEnv,
+                    depth + 1);
+                for (auto& [path, byDepth] :
+                     viewed.callDeps) {
+                    const auto depthIt =
+                        byDepth.find(1);
+                    if (depthIt == byDepth.end()) {
+                        continue;
+                    }
+                    std::set<Summary::ClaimDep> own;
+                    for (const Summary::ClaimDep& dep :
+                         depthIt->second) {
+                        if (ownPlaceholderIds.contains(
+                                dep.placeholderId)) {
+                            own.insert(dep);
+                        }
+                    }
+                    if (!own.empty()) {
+                        summary.callDeps[path][0].insert(
+                            own.begin(), own.end());
+                    }
+                }
+                summary.unknown =
+                    summary.unknown || viewed.unknown;
             }
             Summary events;
             collectExpr(closure->bodyExpr.get(), events);
@@ -253,6 +291,8 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
             unionClaimSummary(merged, part);
         }
         routeClosureClaimDeps(merged, ownPlaceholderIds);
+        merged.closureOrigins = {std::to_string(
+            reinterpret_cast<uintptr_t>(closure))};
         return merged;
     }
     if (const auto* member = dynamic_cast<const MemberExpr*>(expr)) {
@@ -641,8 +681,53 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
         // root and a second live claim through it passed
         // `check` to abort `already taken`, while the
         // direct extractor call was CAT0202.
-        Summary result = shiftedDownClaimSummary(
-            claimSummaryIn(call->callee.get(), env, depth + 1));
+        const Summary calleeSummary = claimSummaryIn(
+            call->callee.get(), env, depth + 1);
+        Summary result =
+            shiftedDownClaimSummary(calleeSummary);
+        // Depth-0 own-closure dependencies name the
+        // viewed result value itself (`|x| ref x`):
+        // the result summary is the actual argument
+        // subvalue's summary.
+        for (const auto& [path, byDepth] :
+             calleeSummary.callDeps) {
+            const auto depthIt = byDepth.find(0);
+            if (depthIt == byDepth.end()) {
+                continue;
+            }
+            for (const Summary::ClaimDep& dep :
+                 depthIt->second) {
+                const bool ownClosureDep =
+                    dep.placeholderId.starts_with(
+                        "closure-param:") &&
+                    [&]() {
+                        const std::string rest =
+                            dep.placeholderId.substr(14);
+                        const size_t colon =
+                            rest.find(':');
+                        return colon !=
+                                   std::string::npos &&
+                               calleeSummary
+                                   .closureOrigins
+                                   .contains(rest.substr(
+                                       0, colon));
+                    }();
+                if (!ownClosureDep ||
+                    dep.input >= call->args.size()) {
+                    continue;
+                }
+                unionClaimSummary(
+                    result,
+                    prefixedClaimSummary(
+                        claimSummaryAtPath(
+                            claimSummaryIn(
+                                call->args[dep.input]
+                                    .get(),
+                                env, depth + 1),
+                            dep.path),
+                        path));
+            }
+        }
         if (const auto pathIt = result.paramDeps.find("");
             pathIt != result.paramDeps.end()) {
             if (const auto depthIt = pathIt->second.find(0);
@@ -663,6 +748,123 @@ Summary OwnershipChecker::claimSummaryIn(const Expr* expr,
                 }
                 depthIt->second = std::move(recorded);
             }
+        }
+        // A concrete callee's call dependencies name
+        // this call's arguments (`get(ref h)` where the
+        // seeded extractor `|x| x.f` claims through its
+        // argument's field when the result is called):
+        // compose them with the actual argument
+        // summaries now, at the depth the result claims
+        // at. Leaving them for the outer call composed
+        // them with that call's arguments instead, the
+        // dependency input fell out of range, and the
+        // claim vanished into an unknown event with no
+        // root -- a loop/scan repeating the extractor
+        // claim, and two live extractor claims, passed
+        // `check` and aborted `already taken`.
+        if (!result.callDeps.empty()) {
+            std::vector<Summary> argSummaries;
+            for (const auto& arg : call->args) {
+                argSummaries.push_back(claimSummaryIn(
+                    arg.get(), env, depth + 1));
+            }
+            Summary composed;
+            composed.unknown = result.unknown;
+            composed.claims = result.claims;
+            composed.paramDeps = result.paramDeps;
+            composed.dispatches = result.dispatches;
+            composed.closureOrigins =
+                result.closureOrigins;
+            for (const auto& [path, byDepth] :
+                 result.callDeps) {
+                for (const auto& [depDepth, deps] :
+                     byDepth) {
+                    std::set<Summary::ClaimDep> concrete;
+                    for (const Summary::ClaimDep& dep :
+                         deps) {
+                        // A closure-parameter placeholder
+                        // naming a literal this callee may
+                        // be (`|x| x`, `|x| x.f` seeded as
+                        // the extractor) is bound by this
+                        // call's arguments and composes
+                        // now. One naming a nested literal
+                        // (`|| |f| apply(f)`) is bound by
+                        // the next call of the returned
+                        // value; composing it here lost
+                        // its claim or invented an
+                        // unknown. An enclosing
+                        // fn-parameter placeholder stays
+                        // for that namespace.
+                        const bool ownClosureDep =
+                            dep.placeholderId.starts_with(
+                                "closure-param:") &&
+                            [&]() {
+                                const std::string rest =
+                                    dep.placeholderId.substr(
+                                        14);
+                                const size_t colon =
+                                    rest.find(':');
+                                return colon !=
+                                           std::string::
+                                               npos &&
+                                       result
+                                           .closureOrigins
+                                           .contains(
+                                               rest.substr(
+                                                   0,
+                                                   colon));
+                            }();
+                        if (depDepth >= 1 &&
+                            ownClosureDep &&
+                            dep.input <
+                                argSummaries.size()) {
+                            // The result value is the
+                            // argument subvalue itself
+                            // (`|x| x.f`, `|x| ref x`):
+                            // its whole summary rides the
+                            // result, shifted to the depth
+                            // this dependency claims at.
+                            // Composing only the root
+                            // claim lost a viewed Holder's
+                            // claiming field.
+                            Summary subvalue =
+                                claimSummaryAtPath(
+                                    argSummaries[dep.input],
+                                    dep.path);
+                            for (size_t shift = 1;
+                                 shift < depDepth;
+                                 ++shift) {
+                                subvalue =
+                                    shiftedUpClaimSummary(
+                                        subvalue);
+                            }
+                            unionClaimSummary(
+                                composed,
+                                prefixedClaimSummary(
+                                    subvalue, path));
+                        } else if (depDepth >= 1 &&
+                                   dep.placeholderId
+                                       .empty()) {
+                            concrete.insert(dep);
+                        } else {
+                            composed.callDeps[path]
+                                             [depDepth]
+                                .insert(dep);
+                        }
+                    }
+                    if (!concrete.empty()) {
+                        unionClaimSummary(
+                            composed,
+                            prefixedClaimSummary(
+                                applyClaimCallDeps(
+                                    concrete,
+                                    argSummaries,
+                                    depDepth),
+                                path));
+                    }
+                }
+            }
+            result = std::move(composed);
         }
         return result;
     }

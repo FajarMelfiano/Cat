@@ -371,6 +371,12 @@ int compareSummary(const Summary& left, const Summary& right,
             return order;
         }
     }
+    if (left.closureOrigins != right.closureOrigins) {
+        return left.closureOrigins <
+                       right.closureOrigins
+                   ? -1
+                   : 1;
+    }
     return 0;
 }
 
@@ -638,6 +644,12 @@ bool unionClaimSummary(Summary& target, const Summary& source) {
     };
     unionDeps(target.paramDeps, source.paramDeps);
     unionDeps(target.callDeps, source.callDeps);
+    for (const std::string& origin :
+         source.closureOrigins) {
+        changed =
+            target.closureOrigins.insert(origin).second ||
+            changed;
+    }
     for (const DispatchTerm& term : source.dispatches) {
         changed = addDispatch(target, term) || changed;
     }
@@ -648,6 +660,7 @@ Summary prefixedClaimSummary(const Summary& source,
                              const std::string& prefix) {
     Summary result;
     result.unknown = source.unknown;
+    result.closureOrigins = source.closureOrigins;
     for (const auto& [path, byDepth] : source.claims) {
         result.claims[prefix + path] = byDepth;
     }
@@ -669,6 +682,7 @@ Summary claimSummaryAtPath(const Summary& source,
                            const std::string& path) {
     Summary result;
     result.unknown = source.unknown;
+    result.closureOrigins = source.closureOrigins;
     for (const auto& [candidate, byDepth] : source.claims) {
         if (candidate == path) {
             for (const auto& [depth, roots] : byDepth) {
@@ -833,6 +847,7 @@ Summary claimSummaryAtElement(
 Summary shiftedDownClaimSummary(const Summary& source) {
     Summary result;
     result.unknown = source.unknown;
+    result.closureOrigins = source.closureOrigins;
     for (const auto& [path, byDepth] : source.claims) {
         for (const auto& [depth, roots] : byDepth) {
             if (depth >= 2) {
@@ -881,6 +896,7 @@ Summary shiftedDownClaimSummary(const Summary& source) {
 Summary shiftedUpClaimSummary(const Summary& inner) {
     Summary result;
     result.unknown = inner.unknown;
+    result.closureOrigins = inner.closureOrigins;
     // Depths saturate at kMaxClaimDepth instead of
     // dropping: a claim deeper than the cap is still a
     // claim, recorded at the cap. Dropping it made a
@@ -1804,7 +1820,19 @@ Summary substituteSeedDeps(const Summary& arg,
 
 Summary applyClaimCallDeps(
     const std::set<Summary::ClaimDep>& deps,
-    const std::vector<Summary>& inputs) {
+    const std::vector<Summary>& inputs,
+    size_t baseDepth) {
+    // The claim lands at `baseDepth` of the result:
+    // depth 1 for a claim event (the call itself
+    // claims), deeper when composing the summary of a
+    // closure call whose result claims only when it is
+    // itself called (`get(ref h)()` where `get` is a
+    // seeded extractor closure: its call dependency
+    // names the holder field, and composing it with
+    // the actual holder argument at summary time is
+    // what names the root; leaving it for the outer
+    // call composed it with that call's arguments
+    // instead and the claim vanished into unknown).
     Summary result;
     for (const Summary::ClaimDep& dep : deps) {
         if (dep.identityPlaceholder) {
@@ -1816,7 +1844,7 @@ Summary applyClaimCallDeps(
             Summary::ClaimDep recorded = dep;
             recorded.identityPlaceholder = false;
             recorded.args = inputs;
-            result.callDeps[""][1].insert(
+            result.callDeps[""][baseDepth].insert(
                 std::move(recorded));
             continue;
         }
@@ -1830,7 +1858,8 @@ Summary applyClaimCallDeps(
         }
         const Summary place =
             claimSummaryAtPath(actual, dep.path);
-        long targetDepth = 1L + dep.delta;
+        long targetDepth =
+            static_cast<long>(baseDepth) + dep.delta;
         if (targetDepth < 1) {
             continue;
         }
@@ -1844,7 +1873,7 @@ Summary applyClaimCallDeps(
             if (const auto depthIt =
                     pathIt->second.find(depth);
                 depthIt != pathIt->second.end()) {
-                result.claims[""][1].insert(
+                result.claims[""][baseDepth].insert(
                     depthIt->second.begin(),
                     depthIt->second.end());
             }
@@ -1857,7 +1886,8 @@ Summary applyClaimCallDeps(
                     found != pathIt->second.end()) {
                     for (auto innerDep : found->second) {
                         innerDep.delta += dep.delta;
-                        result.paramDeps[""][1].insert(
+                        result.paramDeps[""][baseDepth]
+                            .insert(
                             std::move(innerDep));
                     }
                 }
@@ -1883,7 +1913,8 @@ Summary applyClaimCallDeps(
                 unionClaimSummary(
                     result,
                     applyClaimCallDeps(innerDeps,
-                                       invocationArgs));
+                                       invocationArgs,
+                                       baseDepth));
             }
         }
         for (DispatchTerm term : place.dispatches) {
@@ -1892,9 +1923,10 @@ Summary applyClaimCallDeps(
             }
             if (term.onlyDepth == 0 ||
                 term.onlyDepth == depth) {
-                term.onlyDepth = 1;
+                term.onlyDepth = baseDepth;
                 term.depthDelta +=
-                    1 - static_cast<int>(depth);
+                    static_cast<int>(baseDepth) -
+                    static_cast<int>(depth);
                 // The place itself is being called with
                 // `dep.args`: if the place is a dispatch
                 // result (or its subvalue at

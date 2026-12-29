@@ -107,6 +107,5 @@ the English text. Still in that queue: the G2 ledger
 `docs/design/FEATURE-STATUS.md` itself (its quoted excerpts from
 already-translated sources and its link anchors move with those
 sources; its own row text moves with the ledger slice),
-`docs/design/prd/PRD.md` with its generated `PRD-RINGKAS.md`,
-`docs/language/syntax-appendix.md`, and the historical summaries under
-`docs/design/archive/` and `docs/archive/`.
+`docs/design/prd/PRD.md` with its generated `PRD-RINGKAS.md`, and the
+historical summaries under `docs/design/archive/` and `docs/archive/`.

@@ -98,6 +98,13 @@ void OwnershipChecker::checkPlaceAssignStmt(AssignStmt* assign) {
     if (assign->value) {
         checkExpr(assign->value.get(), typeOfExpr(assign->value.get()).isOwned());
     }
+    // The assigned place's length proof follows the
+    // value just stored (plain `=`), or ends when a
+    // compound assignment grows it; aliases and
+    // ultimate owners of the place update with it.
+    updateAtMostOneProofForAssign(
+        assign->target.get(), assign->value.get(),
+        assign->op == "=");
     {
         const Expr* root = assign->target.get();
         while (root) {

@@ -52,23 +52,38 @@ if (auto* ifStmt = dynamic_cast<IfStmt*>(stmt)) {
 // per binding per nesting level.
 auto baseline = varStates;
     const bool baselineReachable = pathReachable;
+    const auto baselineExecuted =
+        snapshotRepeatedExecuted();
     pathReachable = baselineReachable;
     if (literalCondition == std::optional<bool>(false)) {
         ++deadBranchDepth;
+    }
+    const bool thenGuarded =
+        onceGuardBlocks.count(ifStmt->thenBlock.get()) != 0;
+    if (thenGuarded) {
+        onceGuardStack.push_back(OnceGuardContext{
+            nextRepeatedClaimFrameId - 1,
+            closureBodyDepth});
     }
     enterScope(ifStmt->thenBlock.get(), ScopeKind::Normal);
     for (auto& stmtInBlock : ifStmt->thenBlock->statements) {
         checkStmt(stmtInBlock.get());
     }
     exitScope();
+    if (thenGuarded) {
+        onceGuardStack.pop_back();
+    }
     if (literalCondition == std::optional<bool>(false)) {
         --deadBranchDepth;
     }
     const auto thenState = retainExistingStates(baseline, varStates);
     const bool thenReachable = pathReachable;
+    const auto thenExecuted = snapshotRepeatedExecuted();
+    restoreRepeatedExecuted(baselineExecuted);
 
     std::unordered_map<std::string, TrackedVar> elseState = baseline;
     bool elseReachable = baselineReachable;
+    auto elseExecuted = baselineExecuted;
     if (ifStmt->elseBlock) {
         varStates = baseline;
         pathReachable = baselineReachable;
@@ -85,6 +100,7 @@ auto baseline = varStates;
         }
         elseState = retainExistingStates(baseline, varStates);
         elseReachable = pathReachable;
+        elseExecuted = snapshotRepeatedExecuted();
     }
 
     // A literal condition decides which branch can run, so
@@ -111,6 +127,19 @@ auto baseline = varStates;
         varStates = baseline;
     }
     pathReachable = thenFlows || elseFlows;
+    {
+        std::vector<RepeatedExecutedSnapshot> flowing;
+        if (thenFlows) {
+            flowing.push_back(thenExecuted);
+        }
+        if (elseFlows) {
+            flowing.push_back(elseExecuted);
+        }
+        if (flowing.empty()) {
+            flowing.push_back(baselineExecuted);
+        }
+        mergeRepeatedExecuted(flowing);
+    }
     return;
 }
 
@@ -136,7 +165,10 @@ if (auto* loop = dynamic_cast<LoopStmt*>(stmt)) {
         if (entry == LoopEntry::NeverEnter) {
             --deadBranchDepth;
         }
-    }, entry, entry != LoopEntry::NeverEnter);
+    }, entry,
+    entry != LoopEntry::NeverEnter &&
+        !onceGuardLoopBodies.contains(
+            loop->body.get()));
     return;
 }
 
@@ -346,6 +378,31 @@ if (auto* scan = dynamic_cast<ScanStmt*>(stmt)) {
         enterScope(scan->body.get(), ScopeKind::LoopBoundary);
         TrackedVar itemState{itemType, false, StorageState::Initialized, {}, std::nullopt};
         itemState.backendBindingKey = scan->itemBindingKey;
+        {
+            // The item's proven places are the
+            // iterable's element places shifted out:
+            // scanning a field of a one-element scan
+            // item whose field is proven one-element
+            // enters at most once.
+            std::set<std::vector<std::string>>
+                itemPlaces;
+            for (const auto& place :
+                 provenAtMostOnePlacesOf(
+                     scan->iterable.get())) {
+                if (!place.empty() &&
+                    place.front() == "[]") {
+                    itemPlaces.insert(
+                        std::vector<std::string>(
+                            place.begin() + 1,
+                            place.end()));
+                }
+            }
+            itemState.provenAtMostOnePlaces =
+                std::move(itemPlaces);
+            itemState.provenAtMostOneElement =
+                itemState.provenAtMostOnePlaces->count(
+                    std::vector<std::string>{}) != 0;
+        }
         defineTrackedVar(scan->itemName, itemState);
         if (typeContainsFnDeep(itemType)) {
             // The item's claim summary is the iterable's
@@ -640,9 +697,13 @@ auto baseline = varStates;
                  pickTypeContainsOwned(pickedType, ownedVisiting));
         });
     std::optional<std::unordered_map<std::string, TrackedVar>> mergedState;
+    const auto baselineExecuted =
+        snapshotRepeatedExecuted();
+    std::vector<RepeatedExecutedSnapshot> flowingExecuted;
     for (size_t branchIndex = 0; branchIndex < pick->branches.size(); ++branchIndex) {
         const auto& branch = pick->branches[branchIndex];
         varStates = baseline;
+        restoreRepeatedExecuted(baselineExecuted);
         if (prePickScrutinee.has_value() &&
             !pickBranchConsumesScrutinee(
                 pick->branches, branchIndex, pickedType)) {
@@ -680,6 +741,8 @@ auto baseline = varStates;
         if (!branchReachable) {
             continue;
         }
+        flowingExecuted.push_back(
+            snapshotRepeatedExecuted());
         if (!mergedState.has_value()) {
             mergedState = branchState;
         } else {
@@ -691,6 +754,10 @@ auto baseline = varStates;
 
     pathReachable = mergedState.has_value() || (pick->branches.empty() && baselineReachable);
     varStates = mergedState.has_value() ? std::move(*mergedState) : baseline;
+    if (flowingExecuted.empty()) {
+        flowingExecuted.push_back(baselineExecuted);
+    }
+    mergeRepeatedExecuted(flowingExecuted);
     for (const BorrowToken& token : pickBorrows) {
         releaseBorrowTokenById(token);
     }
@@ -744,6 +811,8 @@ if (auto* tryStmt = dynamic_cast<TryStmt*>(stmt)) {
 // per binding per nesting level.
 auto baseline = varStates;
         const bool baselineReachable = pathReachable;
+        const auto baselineExecuted =
+            snapshotRepeatedExecuted();
         pathReachable = baselineReachable;
         enterScope(tryStmt->failBlock.get(), ScopeKind::Normal);
         defineTrackedVar(
@@ -755,6 +824,7 @@ auto baseline = varStates;
         exitScope();
         varStates = baseline;
         pathReachable = baselineReachable;
+        restoreRepeatedExecuted(baselineExecuted);
     }
 
     if (tryStmt->autoPropagate) {
@@ -854,6 +924,7 @@ if (auto* stop = dynamic_cast<StopStmt*>(stmt)) {
 }
 
 if (auto* skip = dynamic_cast<SkipStmt*>(stmt)) {
+    recordRepeatedSkip();
     if (!loopEdgeStack.empty()) {
         loopEdgeStack.back().skipStates.push_back(varStates);
     }

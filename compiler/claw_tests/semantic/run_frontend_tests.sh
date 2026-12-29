@@ -5089,6 +5089,38 @@ run_check_fail "i51 scan field push" \
 run_check_fail "i51 wrapper field assign over sibling" \
   "$FIXTURE_DIR/revise_bad_i51_wrapper_field_assign_over_sibling.cat" \
   "error[CAT0202]"
+# Integrasi52 audit: a guarded sibling nested in
+# an aggregate literal argument of a keeping store
+# (alloc/push/insert/replace/try_push of a shape
+# wrapping it, a proven helper/method store of
+# the aggregate or wrapping it inside) is exact
+# like the plain store (native fixture); popping,
+# assigning over, removing, or resetting the
+# stored sibling before the carrier's last call
+# stays CAT0202.
+run_check_pass "i52 aggregate store sibling" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i52_aggregate_store_sibling_native.cat"
+run_check_fail "i52 push shape pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_push_shape_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 push shape assign over sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_push_shape_assign_over_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 alloc aggregate reset sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_alloc_aggregate_reset_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 insert shape remove sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_insert_shape_remove_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 helper take bag pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_helper_take_bag_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 helper wrap pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_helper_wrap_pop_sibling.cat" \
+  "error[CAT0202]"
+run_check_fail "i52 method store pop sibling" \
+  "$FIXTURE_DIR/revise_bad_i52_method_store_pop_sibling.cat" \
+  "error[CAT0202]"
 # Integrasi42 audit2: self-store provenance compositions
 # (method arm, direct sibling mutation, free helper,
 # self-referential return, local escape through a
@@ -5292,6 +5324,52 @@ run_check_fail "static claim scan repeat" \
   "error[CAT0202]"
 run_check_fail "static claim loop repeat" \
   "$FIXTURE_DIR/revise_bad_static_claim_loop_repeat.cat" \
+  "error[CAT0202]"
+# Integrasi52 residual: an extractor parameter
+# returning the claiming closure, repeated in a loop
+# or scan, and a proven one-element scan defeated by
+# alias/helper/field mutation stay CAT0202 (exactly
+# one each); a reset or nested-loop once-guard and a
+# flag loop with a skip before the assignment stay
+# CAT0202; the legal guard/field/index/pop/extractor
+# pairs run exact in the native fixture.
+run_check_pass "i52 residual legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i52_residual_legal_native.cat"
+run_check_fail "static claim extractor loop" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extractor_loop.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim extractor scan" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extractor_scan.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim alias push scan" \
+  "$FIXTURE_DIR/revise_bad_static_claim_alias_push_scan.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim helper alias scan" \
+  "$FIXTURE_DIR/revise_bad_static_claim_helper_alias_scan.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim field alias scan" \
+  "$FIXTURE_DIR/revise_bad_static_claim_field_alias_scan.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim guard reset" \
+  "$FIXTURE_DIR/revise_bad_static_claim_guard_reset.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim guard nested loop" \
+  "$FIXTURE_DIR/revise_bad_static_claim_guard_nested_loop.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim loop flag skip" \
+  "$FIXTURE_DIR/revise_bad_static_claim_loop_flag_skip.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim nested literal scan" \
+  "$FIXTURE_DIR/revise_bad_static_claim_nested_literal_scan.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim extractor field loop" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extractor_field_loop.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim extractor vec loop" \
+  "$FIXTURE_DIR/revise_bad_static_claim_extractor_vec_loop.cat" \
+  "error[CAT0202]"
+run_check_fail "static claim ref extractor loop" \
+  "$FIXTURE_DIR/revise_bad_static_claim_ref_extractor_loop.cat" \
   "error[CAT0202]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
