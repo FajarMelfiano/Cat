@@ -225,7 +225,8 @@ fi
 # map to the same identity in the borrow check. Before this, the
 # fixture reported scan-borrows=0, tracked-borrows=0, and
 # untracked-borrow-bindings=1. With borrow provenance merged,
-# the Span parameter carrier is counted too (tracked-borrows=8).
+# the Span parameter carrier is counted too (tracked-borrows=9
+# since integrasi55 bound-store provenance counting).
 # Definite paths (push through the parameter root during the
 # scan / while a reborrow is live) are in
 # mir_borrow_analysis_tests.cpp.
@@ -234,7 +235,7 @@ check_ok "mir-dataflow-param-root" "$param_root_fixture"
 report="$("$CLAW_EXE" mir-check "$param_root_fixture" 2>&1)"
 for expect in \
   "scan-borrows=3" \
-  "tracked-borrows=8" \
+  "tracked-borrows=9" \
   "untracked-borrow-bindings=0"; do
   if [[ "$report" != *"$expect"* ]]; then
     echo "mir-check param-root fixture missing $expect" >&2
@@ -252,7 +253,7 @@ provenance_fixture="$SCRIPT_DIR/fixtures/mir-borrow-provenance.cat"
 check_ok "mir-borrow-provenance" "$provenance_fixture"
 report="$("$CLAW_EXE" mir-check "$provenance_fixture" 2>&1)"
 for expect in \
-  "tracked-borrows=11" \
+  "tracked-borrows=12" \
   "untracked-borrow-bindings=0"; do
   if [[ "$report" != *"$expect"* ]]; then
     echo "mir-check provenance fixture missing $expect" >&2
