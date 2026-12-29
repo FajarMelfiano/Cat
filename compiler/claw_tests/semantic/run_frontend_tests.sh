@@ -5490,6 +5490,7 @@ run_check_fail "i55 loop pop old" \
   "error[CAT0202]"
 run_check_fail "i55 loop assign container elem" \
   "$FIXTURE_DIR/revise_bad_i55_loop_assign_container_elem.cat" \
+  "error[CAT0202]"
 # Integrasi55 audit: a second bound-result store
 # into a container an earlier sibling store froze
 # is exact when its handed-back element lands in a
