@@ -9,4 +9,4 @@ sema/ownership/backend follow toward a fully self-hosted 1.0. It is not
 written now, and no stdlib API is claimed here. What exists today is the
 compiler's builtin surface — see [implementation status](../compiler/STATUS.md)
 and the [builtin audit](../compiler/builtin-methods.md). Canonical staging:
-[PRD decision, 23 Dec 2026](../design/prd/PRD.md#keputusan-self-hosting-23-des-2026-mulai-05-penuh-menuju-10).
+[PRD decision, 23 Dec 2026](../design/prd/PRD.md#self-hosting-decision-23-dec-2026-starting-at-05-fully-toward-10).

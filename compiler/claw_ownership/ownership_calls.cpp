@@ -455,6 +455,15 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
          methodSignature->name == "insert" ||
          methodSignature->name == "replace");
     const size_t closureFrameDepth = pendingClosureCaptureFrames.size();
+    // Bound-result stores whose result this call's
+    // keeping store argument holds
+    // (`olds.push(bags.replace(...))`): applied to
+    // the receiver root once the whole call is
+    // checked, so the store does not conflict with
+    // the guard it creates.
+    std::vector<std::pair<std::vector<const Expr*>,
+                          std::string>>
+        boundStoreApplies;
 
     for (size_t i = 0; i < call->args.size(); ++i) {
         // An instantiation recheck decides this body at the
@@ -522,6 +531,69 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             // `f` may borrow `m`) retargets its guard to
             // the container instead of conflicting with
             // the move; see markStoredSiblingTransfer.
+            // A keeping store that holds its argument
+            // outright (`push`/`alloc`, Map `insert`
+            // and `replace` values) also keeps a
+            // bound-result store nested in that
+            // argument: register its result against
+            // the receiver root. `try_push`/
+            // `try_alloc`/Set `insert` can hand the
+            // argument back or drop it, so they keep
+            // the ordinary move conflict there.
+            std::vector<const Expr*> boundCalls;
+            std::string boundRoot;
+            if (storingBuiltinMethod &&
+                methodSignature.has_value() &&
+                paramType.isOwned() &&
+                ((methodSignature->name == "push" ||
+                  methodSignature->name == "alloc") &&
+                     i == 0 ||
+                 (methodSignature->name == "insert" &&
+                  methodSignature->receiverType.name ==
+                      "Map" &&
+                  i == 1) ||
+                 (methodSignature->name == "replace" &&
+                  i == 1))) {
+                if (const auto* member =
+                        dynamic_cast<const MemberExpr*>(
+                            call->callee.get())) {
+                    const Expr* root =
+                        member->object.get();
+                    while (root) {
+                        if (const auto* inner =
+                                dynamic_cast<
+                                    const MemberExpr*>(
+                                    root)) {
+                            root = inner->object.get();
+                        } else if (const auto* inner =
+                                       dynamic_cast<
+                                           const IndexExpr*>(
+                                           root)) {
+                            root = inner->object.get();
+                        } else if (const auto* inner =
+                                       dynamic_cast<
+                                           const BorrowExpr*>(
+                                           root)) {
+                            root = inner->target.get();
+                        } else {
+                            break;
+                        }
+                    }
+                    if (const auto* ident =
+                            dynamic_cast<
+                                const IdentExpr*>(root)) {
+                        boundRoot = ident->name;
+                        boundCalls =
+                            registerBoundStoreTargets(
+                                arg, boundRoot);
+                        if (!boundCalls.empty()) {
+                            boundStoreApplies.push_back(
+                                {boundCalls,
+                                 boundRoot});
+                        }
+                    }
+                }
+            }
             if (storingBuiltinMethod &&
                 paramType.isOwned()) {
                 markStoredSiblingTransfer(call, arg);
@@ -535,6 +607,10 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
             ++fnExtractionTransferDepth;
             checkExpr(arg, paramType.isOwned());
             --fnExtractionTransferDepth;
+            if (!boundRoot.empty()) {
+                unregisterBoundStoreTargets(boundCalls,
+                                            boundRoot);
+            }
         }
         if (storingBuiltinMethod &&
             typeContainsFnDeep(typeOfExpr(arg))) {
@@ -1240,6 +1316,10 @@ void OwnershipChecker::checkCallExpr(CallExpr* call) {
         checkImplicitClaimExpr(call, implicitInputs);
     }
     provParamCheckCall(call, signature, methodSignature, provFrame);
+    for (const auto& [calls, target] :
+         boundStoreApplies) {
+        applyBoundStoreTransfers(calls, target);
+    }
     finishTransient();
     finishProvParam();
 }

@@ -1365,13 +1365,23 @@ void OwnershipChecker::markHelperSiblingTransfer(
 
 void OwnershipChecker::applyBoundStoreTransfers(
     const Expr* value, const std::string& targetName) {
+    std::vector<const Expr*> calls;
+    collectBoundStoreCalls(
+        const_cast<Expr*>(value), calls);
+    applyBoundStoreTransfers(calls, targetName);
+}
+
+void OwnershipChecker::applyBoundStoreTransfers(
+    const std::vector<const Expr*>& calls,
+    const std::string& targetName) {
     if (pendingBoundStoreTransfers.empty()) {
         return;
     }
     const auto targetIt = varStates.find(targetName);
     std::vector<BoundStoreTransfer> remaining;
     for (auto& transfer : pendingBoundStoreTransfers) {
-        if (transfer.call != value ||
+        if (std::find(calls.begin(), calls.end(),
+                      transfer.call) == calls.end() ||
             targetIt == varStates.end()) {
             remaining.push_back(std::move(transfer));
             continue;

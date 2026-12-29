@@ -95,8 +95,55 @@ void OwnershipChecker::checkPlaceAssignStmt(AssignStmt* assign) {
             }
         }
     }
+    // A bound-result store whose result this place
+    // assign keeps (`holder.old = bags.replace(...)`,
+    // `bags[0] = table.insert(...)`): the guard
+    // retargets to the place root once the assign
+    // itself is checked, so the assign does not
+    // conflict with the guard it creates and
+    // consuming the root before the carrier's last
+    // use still does (integrasi53 residual). Only a
+    // plain owned local root qualifies; a view or
+    // carrier root keeps the move conflict.
+    std::string boundPlaceRoot;
+    std::vector<const Expr*> boundPlaceCalls;
+    if (assign->value && assign->op == "=") {
+        const Expr* root = assign->target.get();
+        while (root) {
+            if (const auto* member =
+                    dynamic_cast<const MemberExpr*>(
+                        root)) {
+                root = member->object.get();
+            } else if (const auto* index =
+                           dynamic_cast<
+                               const IndexExpr*>(root)) {
+                root = index->object.get();
+            } else {
+                break;
+            }
+        }
+        if (const auto* ident =
+                dynamic_cast<const IdentExpr*>(root)) {
+            const auto rootIt =
+                varStates.find(ident->name);
+            if (rootIt != varStates.end() &&
+                !rootIt->second.type->isView() &&
+                !isBorrowCarrierType(
+                    rootIt->second.type)) {
+                boundPlaceRoot = ident->name;
+                boundPlaceCalls =
+                    registerBoundStoreTargets(
+                        assign->value.get(),
+                        boundPlaceRoot);
+            }
+        }
+    }
     if (assign->value) {
         checkExpr(assign->value.get(), typeOfExpr(assign->value.get()).isOwned());
+    }
+    if (!boundPlaceRoot.empty()) {
+        unregisterBoundStoreTargets(boundPlaceCalls,
+                                    boundPlaceRoot);
     }
     // The assigned place's length proof follows the
     // value just stored (plain `=`), or ends when a
@@ -1019,6 +1066,10 @@ void OwnershipChecker::checkPlaceAssignStmt(AssignStmt* assign) {
         checkPathMutation(member->object.get(), assign->target.get());
     } else if (auto* index = dynamic_cast<IndexExpr*>(assign->target.get())) {
         checkPathMutation(index->object.get(), index);
+    }
+    if (!boundPlaceRoot.empty()) {
+        applyBoundStoreTransfers(boundPlaceCalls,
+                                 boundPlaceRoot);
     }
     return;
 }

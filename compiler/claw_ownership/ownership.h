@@ -293,11 +293,11 @@ private:
     // so its guards retarget to that root. Returns
     // false, changing nothing, when any guard or the
     // container shape does not qualify.
-    bool retargetSiblingGuards(Expr* arg,
-                               const IdentExpr* targetRoot,
-                               bool boundResult,
-                               const Expr* storeCall,
-                               const void* exemptNode = nullptr);
+    bool retargetSiblingGuards(
+        Expr* arg, const IdentExpr* targetRoot,
+        bool boundResult, const Expr* storeCall,
+        const void* exemptNode = nullptr,
+        const std::string& boundTargetName = "");
     // Assign store of a guarded sibling into a place
     // whose old element is known harmless
     // (`makers[0] = m`, `bag.f = m`, `v[0] = m` through
@@ -354,20 +354,41 @@ private:
     struct BoundStoreTransfer {
         const Expr* call = nullptr;
         std::vector<BorrowToken> guards;
+        std::string targetName;
     };
     std::vector<BoundStoreTransfer> pendingBoundStoreTransfers;
     void applyBoundStoreTransfers(const Expr* value,
                                const std::string& targetName);
-    // The bound-result store call (`try_push`,
-    // `Map.insert`, `replace`) whose result the
-    // enclosing bind/assign directly binds, set only
-    // while that value is checked: a sibling store of
-    // that family qualifies only there, where the
-    // handed-back element lands in a named binding the
-    // guard can retarget to. A pick scrutinee, return,
-    // or nested temporary keeps the ordinary move
-    // conflict.
-    const Expr* expectedBoundStoreCall = nullptr;
+    void applyBoundStoreTransfers(
+        const std::vector<const Expr*>& calls,
+        const std::string& targetName);
+    // Bound-result store calls (`try_push`,
+    // `Map.insert`, `replace`) whose result a keeping
+    // context holds, registered only while that
+    // context's value is checked: the enclosing
+    // bind/assign directly or through an aggregate
+    // literal (`val olds = vec[bags.replace(...)]`,
+    // `val holder = Holder { old: bags.replace(...) }`),
+    // a place assign (`holder.old = bags.replace(...)`),
+    // or a keeping store argument
+    // (`olds.push(bags.replace(...))`). The guard
+    // retargets to the container and to the keeping
+    // place, so consuming either before the carrier's
+    // last use conflicts. A pick scrutinee, return,
+    // consuming argument, or dropped temporary keeps
+    // the ordinary move conflict: the handed-back
+    // element would drop before the carrier's last
+    // use there (integrasi53 residual).
+    std::unordered_map<const Expr*, std::string>
+        boundStoreTargets;
+    void collectBoundStoreCalls(
+        Expr* value,
+        std::vector<const Expr*>& calls);
+    std::vector<const Expr*> registerBoundStoreTargets(
+        Expr* value, const std::string& targetName);
+    void unregisterBoundStoreTargets(
+        const std::vector<const Expr*>& calls,
+        const std::string& targetName);
     // >0 while acquiring the deferred receiver borrow of
     // a growth store (`push`/`alloc`): that borrow is
     // exempt from stored-element guards on the receiver

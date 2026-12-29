@@ -95,11 +95,13 @@ bool OwnershipChecker::checkIdentAssignStmt(AssignStmt* assign) {
                 const bool consumeValue = assignedValueType.isOwned() &&
                     (!isBorrowCarrierType(it->second.type) ||
                      writeThroughValue);
-                const Expr* savedBoundStore =
-                    expectedBoundStoreCall;
-                expectedBoundStoreCall = assign->value.get();
+                const auto boundCalls =
+                    registerBoundStoreTargets(
+                        assign->value.get(),
+                        ident->name);
                 checkExpr(assign->value.get(), consumeValue);
-                expectedBoundStoreCall = savedBoundStore;
+                unregisterBoundStoreTargets(
+                    boundCalls, ident->name);
             } else if (assign->value) {
                 checkExpr(assign->value.get(), assignedValueType.isOwned());
             }

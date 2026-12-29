@@ -1,0 +1,9 @@
+// Integrasi53 residual: exactly one CAT0202.
+fn main() -> Int32 {
+    var xs: Vec[(fn() -> Int32, Int32)] = vec[(|| 7, 1)]
+    scan pair over xs {
+        println(pair.0())
+        xs.push((|| 8, 2))
+    }
+    return 0
+}

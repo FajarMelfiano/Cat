@@ -4,9 +4,9 @@ This companion document to the [PRD](prd/PRD.md) shows syntax replacements, not 
 
 ## Config — shape/choice and identity
 
-> **Partly superseded (2026-12-19):** the `r1 is r2` example below uses the old `ref` identity meaning. PRD section 22 point 9 establishes that `is` only tests a `choice` variant; this example is preserved as a migration archive and is not rewritten — the reference in force is [PRD sections 21–22](prd/PRD.md#21-arena-final-arenat-dan-idt).
+> **Partly superseded (2026-12-19):** the `r1 is r2` example below uses the old `ref` identity meaning. PRD section 22 point 9 establishes that `is` only tests a `choice` variant; this example is preserved as a migration archive and is not rewritten — the reference in force is [PRD sections 21–22](prd/PRD.md#21-final-arena-arenat-and-idt).
 
-[PRD section 1](prd/PRD.md#1-konstruksi-shape-dan-named-arguments) already shows `Config.new` returning a `Result` and the `Config { ... }` literal in the defining module. The replacement for the historical section 22 identity example below uses the same constructor, rather than treating a `Result` result directly as a `Config`. The `Equal` contract and the identity error matrix remain outside this syntax proof.
+[PRD section 1](prd/PRD.md#1-shape-construction-and-named-arguments) already shows `Config.new` returning a `Result` and the `Config { ... }` literal in the defining module. The replacement for the historical section 22 identity example below uses the same constructor, rather than treating a `Result` result directly as a `Config`. The `Equal` contract and the identity error matrix remain outside this syntax proof.
 
 ```cat proposal
 val a = try Config.new("localhost", 8080) else err { return Fail(err) }
@@ -63,7 +63,7 @@ val v3 = v1 + v2
 
 ## Node and Cache — syntax migration, not Arena acceptance
 
-> **Superseded (2026-12-19 to 2026-12-21):** the statement "Arena remains experimental" and the ref-returning `arena.alloc(...)` form below have been replaced by the final `Arena[T]`/`Id[T]` contract (PRD section 21) and the `Pool[T, N]` revision (PRD section 22 point 14), both accepted and implemented on the default backend. The example is preserved as-is as a migration archive, not the surface in force — reference [PRD sections 21–22](prd/PRD.md#21-arena-final-arenat-dan-idt).
+> **Superseded (2026-12-19 to 2026-12-21):** the statement "Arena remains experimental" and the ref-returning `arena.alloc(...)` form below have been replaced by the final `Arena[T]`/`Id[T]` contract (PRD section 21) and the `Pool[T, N]` revision (PRD section 22 point 14), both accepted and implemented on the default backend. The example is preserved as-is as a migration archive, not the surface in force — reference [PRD sections 21–22](prd/PRD.md#21-final-arena-arenat-and-idt).
 
 The replacement for the historical section 11 calls below only demonstrates positional arguments. `Node.new` and `Cache.new` are assumed to be provided by the defining module. `Maybe[ref Node]` uses `Some`/`None`; borrowed storage, lifetimes, and recursion are not compiler-support claims. Arena remains experimental, outside the v1 gate; doubly-linked/graph migration to `vec` + indices and the safety audit remain separate residuals. `Cache` uses an owned `String` per PRD section 12, not the historical claim that `Str` is owned.
 
