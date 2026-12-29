@@ -1,0 +1,25 @@
+// Integrasi54 residual: exactly one CAT0202.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+fn run(p: (fn() -> fn() -> Bool, fn() -> Bool), c: Bool) -> Int32 {
+    val (m, f) = p
+    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    val x = if c {
+        val t = bags.replace(0, Bag { fs: vec[m] })
+        1
+    } else { 2 }
+    println(f())
+    println(x)
+    return 0
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    println(run((m, f), true))
+    return 0
+}
