@@ -366,11 +366,14 @@ private:
     // `Map.insert`, `replace`) whose result a keeping
     // context holds, registered only while that
     // context's value is checked: the enclosing
-    // bind/assign directly or through an aggregate
+    // bind/assign directly, through an aggregate
     // literal (`val olds = vec[bags.replace(...)]`,
     // `val holder = Holder { old: bags.replace(...) }`),
-    // a place assign (`holder.old = bags.replace(...)`),
-    // or a keeping store argument
+    // or through an `if`/`pick` branch tail value
+    // (`val old = if c { bags.replace(...) } else
+    // { ... }`), a place assign
+    // (`holder.old = bags.replace(...)`), or a
+    // keeping store argument
     // (`olds.push(bags.replace(...))`). The guard
     // retargets to the container and to the keeping
     // place, so consuming either before the carrier's

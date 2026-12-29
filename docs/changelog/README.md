@@ -8,6 +8,7 @@ This index is generated from file names (newest first; titles are taken from eac
 - [`2026-12-29-integrasi53-audit.md`](./2026-12-29-integrasi53-audit.md) — Integrasi53 audit: once-guard polarity, else, and conjunction neighbours exact — 2026-12-29
 - [`2026-12-29-integrasi53-residual.md`](./2026-12-29-integrasi53-residual.md) — Integrasi53 residual: counter once-guards, kept bound-result stores, and spelled owned-field tuples — 2026-12-29
 - [`2026-12-29-docs-english-i54.md`](./2026-12-29-docs-english-i54.md) — Docs in English (i54 lane): G2 ledger translated — 2026-12-29
+- [`2026-12-29-integrasi54-residual.md`](./2026-12-29-integrasi54-residual.md) — Integrasi54 residual: branch-tail bound-result stores — 2026-12-29
 - [`2026-12-29-integrasi52-residual.md`](./2026-12-29-integrasi52-residual.md) — Integrasi52 residual: extractor claim composition, once-guards, and one-element scan proof places — 2026-12-29
 - [`2026-12-29-integrasi52-audit.md`](./2026-12-29-integrasi52-audit.md) — Integrasi52 audit: aggregate-literal sibling stores exact, bounded-span void fallthrough fixed — 2026-12-29
 - [`2026-12-29-docs-english-i52.md`](./2026-12-29-docs-english-i52.md) — Docs in English (i52 lane): canonical syntax appendix translated — 2026-12-29

@@ -646,13 +646,20 @@ void OwnershipChecker::markPlainMakerTransfer(
 
 // Bound-result store calls nested in a keeping
 // aggregate grammar: the call itself, a shape/tuple/
-// array/Map/Set literal element or field, or a
+// array/Map/Set literal element or field, a
 // one-payload wrapper constructor argument
-// (`Some(...)`, `Ok(...)`, `Anchor.new(...)`). A
-// consuming call, projection, closure, or branch
-// between the store and the keeping place drops or
-// hides the handed-back element, so the walk stops
-// there and that form keeps the move conflict.
+// (`Some(...)`, `Ok(...)`, `Anchor.new(...)`), or
+// the tail value of an `if`/`pick` branch
+// (`val old = if c { bags.replace(...) } else
+// { ... }`): the handed-back element moves
+// straight from the branch tail into the keeping
+// place, exactly as the direct form does, and no
+// statement after the tail can consume it first.
+// A consuming call, projection, closure, condition,
+// scrutinee, or non-tail branch statement between
+// the store and the keeping place drops or hides
+// the handed-back element, so the walk stops there
+// and that form keeps the move conflict.
 void OwnershipChecker::collectBoundStoreCalls(
     Expr* expr, std::vector<const Expr*>& calls) {
     if (!expr) {
@@ -715,6 +722,29 @@ void OwnershipChecker::collectBoundStoreCalls(
         }
         return;
     }
+    const auto collectBranchTail =
+        [this, &calls](const BlockStmt* block) {
+            if (!block || block->statements.empty()) {
+                return;
+            }
+            if (auto* tail = dynamic_cast<ExprStmt*>(
+                    block->statements.back().get())) {
+                collectBoundStoreCalls(tail->expr.get(),
+                                       calls);
+            }
+        };
+    if (auto* ifExpr = dynamic_cast<IfExpr*>(expr)) {
+        collectBranchTail(ifExpr->thenBlock.get());
+        collectBranchTail(ifExpr->elseBlock.get());
+        return;
+    }
+    if (auto* pickExpr =
+            dynamic_cast<PickExpr*>(expr)) {
+        for (auto& branch : pickExpr->branches) {
+            collectBranchTail(branch.body.get());
+        }
+        return;
+    }
 }
 
 std::vector<const Expr*>
@@ -765,9 +795,10 @@ void OwnershipChecker::markStoredSiblingTransfer(
     // container and hand the replaced old element out
     // in the result, so those qualify only when a
     // keeping context holds that result
-    // (boundStoreTargets: a direct or aggregate
-    // bind/assign, a place assign, or a keeping store
-    // argument) and the guard can retarget to both
+    // (boundStoreTargets: a direct, aggregate, or
+    // branch-tail bind/assign, a place assign, or a
+    // keeping store argument) and the guard can
+    // retarget to both
     // places: the carrier may borrow the stored
     // element's environment or the old element's, so
     // consuming either place before its last use
