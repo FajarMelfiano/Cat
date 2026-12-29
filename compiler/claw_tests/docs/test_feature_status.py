@@ -24,7 +24,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
         (temp / "evidence.md").write_text("# Evidence\n\n## Proof\n", encoding="utf-8")
         (temp / "compiler/claw_tests/semantic/fixtures/g2.cat").write_text("fixture\n", encoding="utf-8")
         (temp / "compiler/claw_tests/semantic/run_fixture.sh").write_text("run g2.cat\nassertion text\n", encoding="utf-8")
-        content = "# Feature status\n\n| ID | Sumber | Irisan | Label | Keputusan semantik | Lingkup implementasi | Bukti penerimaan | Sisa | Dimensi non-compiler |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n" + "\n".join(rows) + "\n" + extra
+        content = "# Feature status\n\n| ID | Source | Slice | Label | Semantic decision | Implementation scope | Acceptance evidence | Remainder | Non-compiler dimension |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n" + "\n".join(rows) + "\n" + extra
         (temp / "docs/design/FEATURE-STATUS.md").write_text(content, encoding="utf-8")
         atoms = {}
         for i, source in enumerate(["PRD:1", "PRD:2"] + [f"PLAN:G{i}" for i in range(1, 9)] + [f"PLAN:M{i:02d}" for i in range(1, 11)]):
@@ -44,7 +44,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
         rows = []
         for i, source in enumerate(sources):
             label = "[diterima compiler]" if accepted and i == 0 else "[diusulkan]"
-            scope = "Teruji: fixture boundary" if label == "[diterima compiler]" else "Belum diimplementasikan"
+            scope = "Tested: fixture boundary" if label == "[diterima compiler]" else "Not yet implemented"
             evidence = "[proof](../../evidence.md#proof) [fixture](../../compiler/claw_tests/semantic/fixtures/g2.cat) [runner](../../compiler/claw_tests/semantic/run_fixture.sh)" if label == "[diterima compiler]" else "[context](../../evidence.md#proof)"
             if source.startswith("PRD:"):
                 number = source.split(":")[1]
@@ -87,7 +87,7 @@ class TestFeatureStatusValidator(unittest.TestCase):
         self.assertIn("exactly 9 cells", self.validate_cli(self.make_repo(rows)).stderr)
 
     def test_duplicate_header_and_dynamic_prd_heading(self):
-        result = self.validate_cli(self.make_repo(self.valid_rows(), prd_numbers=(1, 2), extra="| ID | Sumber | Irisan | Label | Keputusan semantik | Lingkup implementasi | Bukti penerimaan | Sisa | Dimensi non-compiler |\n"))
+        result = self.validate_cli(self.make_repo(self.valid_rows(), prd_numbers=(1, 2), extra="| ID | Source | Slice | Label | Semantic decision | Implementation scope | Acceptance evidence | Remainder | Non-compiler dimension |\n"))
         self.assertIn("duplicate FEATURE-STATUS", result.stderr)
         self.assertIn("PRD:3", self.validate_cli(self.make_repo(self.valid_rows(), prd_numbers=(1, 2, 3))).stderr)
 
@@ -98,9 +98,9 @@ class TestFeatureStatusValidator(unittest.TestCase):
         result = self.validate_cli(self.make_repo(rows)); self.assertTrue(any(x in result.stderr for x in ("safe relative", "anchor not found", "does not exist")))
 
     def test_accepted_scope_overclaim_and_bounded_negative(self):
-        rows = self.valid_rows(accepted=True); rows[0] = rows[0].replace("Teruji: fixture boundary", "all cases fully supported").replace("keputusan terbatas", "all cases are supported")
-        result = self.validate_cli(self.make_repo(rows)); self.assertIn("must start with 'Teruji:'", result.stderr); self.assertIn("broad/unbounded", result.stderr)
-        rows = self.valid_rows(accepted=True); rows[0] = rows[0].replace("keputusan terbatas", "tidak diperluas ke seluruh kasus")
+        rows = self.valid_rows(accepted=True); rows[0] = rows[0].replace("Tested: fixture boundary", "all cases fully supported").replace("bounded decision", "all cases are supported")
+        result = self.validate_cli(self.make_repo(rows)); self.assertIn("must start with 'Tested:'", result.stderr); self.assertIn("broad/unbounded", result.stderr)
+        rows = self.valid_rows(accepted=True); rows[0] = rows[0].replace("bounded decision", "tidak diperluas ke seluruh kasus")
         self.assertNotIn("broad/unbounded", self.validate_cli(self.make_repo(rows)).stderr)
 
     def test_missing_label_and_empty_field(self):

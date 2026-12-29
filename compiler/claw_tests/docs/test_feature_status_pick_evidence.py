@@ -16,7 +16,7 @@ class TestPickEvidence(unittest.TestCase):
         self.assertIn('[diterima compiler]', row)
         self.assertIn('606, 0, -1', row)
         self.assertNotIn('wildcard 606, 707, 808', row)
-        self.assertIn('Tidak membuktikan exhaustiveness', row)
+        self.assertIn('Does not prove exhaustiveness', row)
         fixture = (ROOT / 'compiler/claw_tests/codegen/native/fixtures/revise_if_pick_values.cat').read_text(encoding='utf-8')
         for call in ('pick_with_wildcard(left(606))', 'pick_with_wildcard(right(707))',
                      'pick_statement_with_wildcard(right(808))'):

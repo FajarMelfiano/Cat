@@ -12,7 +12,7 @@ from feature_status_shell_checks import STDOUT_IF, stdout_check_errors
 from feature_status_source_index import validate_source_index
 from feature_status_roadmap import validate_roadmap_inventory
 
-HEADERS = ("ID", "Sumber", "Irisan", "Label", "Keputusan semantik", "Lingkup implementasi", "Bukti penerimaan", "Sisa", "Dimensi non-compiler")
+HEADERS = ("ID", "Source", "Slice", "Label", "Semantic decision", "Implementation scope", "Acceptance evidence", "Remainder", "Non-compiler dimension")
 LABELS = ("[diusulkan]", "[diputuskan]", "[diterima compiler]")
 SOURCE_RE = re.compile(r"^(?:PRD:\d+|PLAN:(?:G[1-8]|M(?:0[1-9]|10)|S\d+)|ROADMAP:\d+)$")
 PRD_HEADING_RE = re.compile(r"^##\s+(\d+)(?:[.:\s]|$)")
@@ -348,13 +348,13 @@ def validate(root: Path) -> list[str]:
         if source.startswith("ROADMAP:") and label != "[diusulkan]": errors.append(f"line {line}: ROADMAP sources are design proposals and must remain [diusulkan]")
         if sum(" | ".join(cells).count(candidate) for candidate in LABELS) != 1: errors.append(f"line {line}: labels may occur only once, in the Label cell")
         evidence = cells[6]; links = list(LINK_RE.finditer(evidence)); resolved_links: list[Path] = []
-        if not links: errors.append(f"line {line}: Bukti penerimaan needs a local Markdown link")
+        if not links: errors.append(f"line {line}: acceptance evidence needs a local Markdown link")
         for link in links:
             try: resolved, _ = local_link_target(root, doc.parent, link.group(2), line); resolved_links.append(resolved)
             except ValidationError as exc: errors.append(str(exc))
         if label == "[diterima compiler]":
-            if not cells[5].startswith("Teruji:"): errors.append(f"line {line}: accepted implementation scope must start with 'Teruji:'")
-            if NONE_RE.fullmatch(cells[7].strip()): errors.append(f"line {line}: accepted row must document a non-empty Sisa limitation")
+            if not cells[5].startswith("Tested:"): errors.append(f"line {line}: accepted implementation scope must start with 'Tested:'")
+            if NONE_RE.fullmatch(cells[7].strip()): errors.append(f"line {line}: accepted row must document a non-empty Remainder limitation")
             # Residuals describe what is NOT accepted; broad vocabulary there is
             # not a positive implementation claim. Semantic intent is separate.
             if UNIVERSAL_RE.search(_bounded_text(cells[5])): errors.append(f"line {line}: broad/unbounded completion claim is not allowed")

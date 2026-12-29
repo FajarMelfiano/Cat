@@ -100,11 +100,9 @@ neither is a second documentation language:
   anchors into not-yet-translated design documents likewise keep their
   current slugs until those documents are translated.
 
-Large internal design documents that predate this policy are being
-translated in slices; until a document's slice lands, its Indonesian text
-remains the ratified record and must not be quoted as if it were already
-the English text. Still in that queue: the G2 ledger
-`docs/design/FEATURE-STATUS.md` itself (its quoted excerpts from
-already-translated sources and its link anchors move with those
-sources; its own row text moves with the ledger slice) and the
-historical summaries under `docs/design/archive/` and `docs/archive/`.
+Large internal design documents that predate this policy were translated
+in slices; the last active document, the G2 ledger
+`docs/design/FEATURE-STATUS.md`, moved with the ledger slice. What
+remains untranslated is historical only: the summaries under
+`docs/design/archive/` and `docs/archive/`, which are preserved as
+evidence of their time and are not rewritten.

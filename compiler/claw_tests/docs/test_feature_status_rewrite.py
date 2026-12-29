@@ -68,14 +68,14 @@ class TestRewriteSourceOwnership(unittest.TestCase):
         row = self.rows[ident]
         self.assertEqual(row[1], 'PRD:15')
         self.assertEqual(row[3], '[diputuskan]')
-        self.assertIn('Hanya staging/keberadaan rewrite', row[4])
+        self.assertIn('Only rewrite staging/existence', row[4])
         self.assertIn('✅ Decided: enters **v1.x**, not v1.', self.index[ident]['source_excerpt'])
         self.assertEqual(self.manifest[ident]['source_anchor'], 'docs/design/prd/PRD.md#15-foreign-c-annotations-and-rewrite')
-        self.assertIn('header ROADMAP', row[6])
-        self.assertIn('S80 hanya provenance migrasi historis', row[7])
+        self.assertIn('ROADMAP header', row[6])
+        self.assertIn('S80 is only historical migration provenance', row[7])
         self.assertEqual(self.rows['G2-PLAN-M10'][1], 'PLAN:M10')
-        self.assertIn('G2 tetap NOT CLOSED', self.ledger)
-        self.assertNotIn('Discrepancy untuk rekonsiliasi terpisah', self.ledger)
+        self.assertIn('G2 remains NOT CLOSED', self.ledger)
+        self.assertNotIn('Discrepancy for separate reconciliation', self.ledger)
 
     def test_roadmap_header_and_historical_migration_are_not_rewritten(self):
         roadmap = (BASE / 'roadmap/ROADMAP-v1-plus.md').read_text(encoding='utf-8')

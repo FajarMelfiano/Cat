@@ -122,7 +122,7 @@ class TestRoadmapInventory(unittest.TestCase):
         for ident in ('G2-PRD-15-REWRITE', 'G2-PLAN-EDITION-STABILITY', 'G2-PRD-20-SEND',
                       'G2-PRD-20-SYNC', 'G2-PRD-20-CLOSURE-MOVE', 'G2-PLAN-ARENA-EXPERIMENTAL'):
             self.assertEqual(self.row_map[ident][3], '[diputuskan]')
-        self.assertIn('G2 tetap NOT CLOSED', self.ledger)
+        self.assertIn('G2 remains NOT CLOSED', self.ledger)
 
     def test_source_header_remains_proposal_not_ratification(self):
         source = (ROOT / 'docs/design/roadmap/ROADMAP-v1-plus.md').read_text(encoding='utf-8')
