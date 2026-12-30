@@ -102,7 +102,12 @@ record hashes pinned against hashlib, hit inode/mtime/hash
 stability, invalidation proven by fingerprint record and
 new executable inode (never mtime alone),
 touch-without-change hit, explicit output,
-clean then build, concurrent builds, warning repetition
+clean then build, concurrent builds (serialized by an
+advisory flock on the package-root folder -- no lock file;
+both succeed, the second a cache hit, no staging litter;
+before the lock both judged the same prior identities and
+their publishes could refuse both, measured 3 of 90 pairs
+locally), warning repetition
 on a hit, collections exact debug/release, standalone
 unchanged. Build-UX suite, frontend 2036 counted cases,
 mir-check, and public examples pass. Product build with
@@ -113,4 +118,9 @@ incremental (stage 4) are not claimed; `[link]` library
 file contents and system CRT/libc are named in the
 fingerprint only by library name, as planned; an orphaned
 record remains if the package is renamed; a record over
-the 16 MiB read bound would always miss and rebuild.
+the 16 MiB read bound would always miss and rebuild. The
+build lock is advisory and structured-project only:
+standalone builds, two projects writing one explicit
+output, and a concurrent `claw clean` keep the named
+publish refusal; a filesystem without flock builds
+unlocked rather than refusing.

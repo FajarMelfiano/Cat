@@ -429,7 +429,14 @@ def main() -> int:
         assert_no_empty_dirs(project)
         assert_hit(project, exe, "hello", "debug")
 
-        # --- Concurrent builds: no corruption, named outcome ---
+        # --- Concurrent builds: serialized, both succeed ---
+        # The project build lock serializes the pair: one
+        # rebuilds, the other then sees its record and
+        # artifacts and is a cache hit. Before the lock both
+        # judged the same prior identities and their
+        # publishes could refuse BOTH (measured 3 of 90
+        # pairs), leaving staging litter; pin both-succeed
+        # and no litter, not merely a named loser.
         (project / "main.cat").write_text(
             HELLO.replace("Hello, Cat!", "Hello, race!"),
             encoding="utf-8")
@@ -439,14 +446,22 @@ def main() -> int:
             for _ in range(2)]
         results = [p.communicate(timeout=120) for p in procs]
         codes = [p.returncode for p in procs]
-        if 0 not in codes:
+        if codes != [0, 0]:
             raise AssertionError(
-                f"both concurrent builds failed: {results}")
-        for code, (_, stderr) in zip(codes, results):
-            if code != 0 and "refusing" not in stderr \
-                    and "Unable" not in stderr:
+                f"concurrent builds must both succeed: "
+                f"codes={codes} results={results}")
+        for _, stderr in results:
+            if "Completed `" not in stderr:
                 raise AssertionError(
-                    f"concurrent loser unnamed: {stderr!r}")
+                    f"concurrent build lost Completed: {stderr!r}")
+        litter = [str(p.relative_to(project))
+                  for p in (project / "target").rglob("*")
+                  if ".claw-staging" in p.name
+                  or ".claw-link-staging" in p.name
+                  or ".claw-runtime-staging" in p.name]
+        if litter:
+            raise AssertionError(
+                f"concurrent builds left staging litter: {litter}")
         build(project)
         assert_run_exact(exe, "Hello, race!\n42\n")
         assert_hit(project, exe, "hello", "debug")

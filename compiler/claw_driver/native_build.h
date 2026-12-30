@@ -76,6 +76,59 @@ struct NativeBuildResult {
     bool cacheHit = false;
 };
 
+// Advisory lock serializing builds of one structured
+// project. Two concurrent `claw build` processes of the
+// same project each judge the same prior artifact
+// identities at preflight; without serialization their
+// validate-and-exchange publishes interleave and BOTH can
+// be refused ("changed during the build" / "is not
+// replaceable"), leaving staging litter behind -- measured
+// 3 of 90 concurrent pairs before this lock. The lock is
+// an flock on the package-root directory itself: no lock
+// file is created, `claw clean` scopes are unchanged, and
+// the kernel releases it when a holder dies. It is held
+// across buildNativeExecutable + writeStructuredAuxiliary
+// (fingerprint computation and every identity judgment
+// happen inside it, so the second build then sees the
+// first build's record and artifacts and is a cache hit),
+// and released before the built program runs. It is
+// advisory: a non-Claw process swapping artifacts
+// mid-build is still refused by the publish validators
+// exactly as before. Standalone single-file builds and
+// non-POSIX builds take no lock (Windows has no native
+// backend today); two different projects writing one
+// explicit output path are not serialized either and keep
+// the named publish refusal.
+class ProjectBuildLock {
+public:
+    ProjectBuildLock() = default;
+    ~ProjectBuildLock();
+    ProjectBuildLock(const ProjectBuildLock&) = delete;
+    ProjectBuildLock& operator=(const ProjectBuildLock&) = delete;
+    ProjectBuildLock(ProjectBuildLock&& other) noexcept
+        : fd_(other.fd_) {
+        other.fd_ = -1;
+    }
+    ProjectBuildLock& operator=(ProjectBuildLock&& other) noexcept;
+    // Release early (before running the built program);
+    // the destructor releases whatever is still held.
+    void release() noexcept;
+
+private:
+    friend ProjectBuildLock acquireProjectBuildLock(
+        const claw::workspace::LoadedProject& project,
+        const std::function<void()>& onWait);
+    explicit ProjectBuildLock(int fd) : fd_(fd) {}
+    int fd_ = -1;
+};
+
+// Blocks until this process holds the project's build
+// lock; onWait runs once, only when another build already
+// holds it, so the caller can say why it is waiting.
+ProjectBuildLock acquireProjectBuildLock(
+    const claw::workspace::LoadedProject& project,
+    const std::function<void()>& onWait);
+
 NativeBuildResult buildNativeExecutable(
     const claw::workspace::LoadedProject& project,
     std::string_view entryModule,

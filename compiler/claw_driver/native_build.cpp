@@ -43,6 +43,7 @@
 #else
 #include <fcntl.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -649,6 +650,76 @@ std::filesystem::path defaultNativeOutputPath(const claw::workspace::LoadedProje
             (profile == NativeBuildProfile::Release ? "release" : "debug") / fileName;
     }
     return project.packageRoot / "build" / fileName;
+}
+
+ProjectBuildLock::~ProjectBuildLock() { release(); }
+
+ProjectBuildLock& ProjectBuildLock::operator=(
+    ProjectBuildLock&& other) noexcept {
+    if (this != &other) {
+        release();
+        fd_ = other.fd_;
+        other.fd_ = -1;
+    }
+    return *this;
+}
+
+void ProjectBuildLock::release() noexcept {
+    if (fd_ >= 0) {
+#if defined(CLAW_DRIVER_FS_POSIX)
+        // Closing the fd would release the flock too; the
+        // explicit unlock keeps the intent readable.
+        ::flock(fd_, LOCK_UN);
+        ::close(fd_);
+#endif
+        fd_ = -1;
+    }
+}
+
+ProjectBuildLock acquireProjectBuildLock(
+    const claw::workspace::LoadedProject& project,
+    const std::function<void()>& onWait) {
+#if defined(CLAW_DRIVER_FS_POSIX)
+    if (!project.structuredPackage) {
+        return ProjectBuildLock{};
+    }
+    // Pinning canonicalizes first, so two spellings of the
+    // same project folder (a symlinked path and the real
+    // one) lock the same directory inode.
+    Fd root = pinDirectory(project.packageRoot);
+    if (::flock(root.get(), LOCK_EX | LOCK_NB) != 0) {
+        if (errno == EWOULDBLOCK) {
+            if (onWait) {
+                onWait();
+            }
+            while (::flock(root.get(), LOCK_EX) != 0) {
+                if (errno != EINTR) {
+                    throw std::runtime_error(
+                        "Unable to lock the project folder '" +
+                        project.packageRoot.string() + "' (" +
+                        std::strerror(errno) + ").");
+                }
+            }
+        } else if (errno == ENOLCK || errno == EOPNOTSUPP) {
+            // A filesystem without flock (some network
+            // mounts): build unlocked rather than refuse a
+            // build that worked before the lock existed.
+            // Concurrent builds there keep the named publish
+            // refusal; every sentinel guarantee is unchanged.
+            return ProjectBuildLock{};
+        } else {
+            throw std::runtime_error(
+                "Unable to lock the project folder '" +
+                project.packageRoot.string() + "' (" +
+                std::strerror(errno) + ").");
+        }
+    }
+    return ProjectBuildLock(root.release());
+#else
+    (void)project;
+    (void)onWait;
+    return ProjectBuildLock{};
+#endif
 }
 
 NativeBuildResult buildNativeExecutable(

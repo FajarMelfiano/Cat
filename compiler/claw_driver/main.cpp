@@ -845,6 +845,20 @@ int runClawMain(int argc, char** argv) {
                     ? claw::driver::defaultNativeOutputPath(project, buildProfile)
                     : resolveOutputPath(outputArg);
                 buildProgress.setContext(buildUnitContext(project, project.units[project.entryIndex], projectName));
+                // Serialize builds of one structured project:
+                // concurrent builds judge the same prior
+                // artifact identities and their publishes can
+                // refuse both. Held across the build and the
+                // auxiliary publish, released before the
+                // built program runs (see ProjectBuildLock).
+                auto buildLock = claw::driver::acquireProjectBuildLock(
+                    project, [&buildProgress]() {
+                        buildProgress.beforeMessage();
+                        std::cerr << "Blocking waiting for another "
+                                     "Claw build of this project "
+                                     "to finish\n";
+                        std::cerr.flush();
+                    });
                 const auto buildResult = claw::driver::buildNativeExecutable(
                     project,
                     project.units[project.entryIndex].ast->name,
@@ -864,6 +878,7 @@ int runClawMain(int argc, char** argv) {
                 claw::driver::writeStructuredAuxiliary(
                     project, builtPath, buildProfile, projectName,
                     buildResult);
+                buildLock.release();
                 // Linking and the auxiliary publish -- the last
                 // counted step -- have both returned successfully,
                 // so count that step and close the progress line
