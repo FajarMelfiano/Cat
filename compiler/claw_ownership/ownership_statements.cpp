@@ -542,6 +542,8 @@ void OwnershipChecker::checkRepeatedBody(const std::function<void()>& runIterati
                     b.provenAtMostOneElement &&
                 a.provenAtMostOnePlaces ==
                     b.provenAtMostOnePlaces &&
+                a.provenExactElementCount ==
+                    b.provenExactElementCount &&
                 a.knownHarmlessPlaces ==
                     b.knownHarmlessPlaces;
         };

@@ -1,6 +1,7 @@
 #include "claw_ownership/ownership_claim_internal.h"
 
 #include "claw_frontend/ast/ast.h"
+#include "claw_semantic/type_checking/sema.h"
 
 #include <algorithm>
 #include <set>
@@ -556,6 +557,15 @@ void applyProofUpdate(
         }
         state.provenAtMostOnePlaces = std::move(places);
         syncAtMostOneBool(state);
+        if (path.empty() &&
+            update != ProofUpdate::SetExact) {
+            // An uncounted length change at the root
+            // ends the exact-count proof with the
+            // at-most-one proof; a counted store or
+            // extraction re-records its count after
+            // this update (integrasi61 residual).
+            state.provenExactElementCount.reset();
+        }
         touched.insert(name);
     };
     // The spelled root binding itself (an alias whose
@@ -611,7 +621,176 @@ void applyProofUpdate(
     }
 }
 
+// The exact element count proven at a root place:
+// the ultimate owner's count when the spelled root
+// is an alias, else the spelled root's own. A
+// field/index place names no tracked count.
+std::optional<size_t> exactCountAt(
+    const std::unordered_map<std::string, TrackedVar>&
+        varStates,
+    const PlaceRef& place) {
+    if (!place.path.empty()) {
+        return std::nullopt;
+    }
+    for (const PlaceRef& ultimate :
+         ultimatePlaces(varStates, place)) {
+        if (!ultimate.path.empty()) {
+            continue;
+        }
+        const auto found =
+            varStates.find(ultimate.rootName);
+        if (found != varStates.end() &&
+            found->second.provenExactElementCount
+                .has_value()) {
+            return found->second
+                .provenExactElementCount;
+        }
+    }
+    const auto found = varStates.find(place.rootName);
+    if (found == varStates.end() ||
+        found->second.type->isView() ||
+        isBorrowCarrierType(found->second.type)) {
+        return std::nullopt;
+    }
+    return found->second.provenExactElementCount;
+}
+
+void setExactCountAt(
+    std::unordered_map<std::string, TrackedVar>&
+        varStates,
+    const PlaceRef& place,
+    std::optional<size_t> count) {
+    if (!place.path.empty()) {
+        return;
+    }
+    const auto setOn = [&](const std::string& name) {
+        const auto found = varStates.find(name);
+        if (found != varStates.end()) {
+            found->second.provenExactElementCount =
+                count;
+        }
+    };
+    setOn(place.rootName);
+    for (const PlaceRef& ultimate :
+         ultimatePlaces(varStates, place)) {
+        if (ultimate.path.empty()) {
+            setOn(ultimate.rootName);
+        }
+    }
+}
+
 } // namespace
+
+std::optional<size_t>
+OwnershipChecker::provenExactCountOf(
+    const Expr* expr) const {
+    if (!expr) {
+        return std::nullopt;
+    }
+    if (const auto* array =
+            dynamic_cast<const ArrayExpr*>(expr)) {
+        if (array->isMap) {
+            // A duplicate key drops an entry at
+            // construction: only a single entry's
+            // count is exact without a distinct-key
+            // proof.
+            return array->elements.size() <= 2
+                ? std::optional<size_t>(
+                      array->elements.size() / 2)
+                : std::nullopt;
+        }
+        if (array->isSet) {
+            return array->elements.size() <= 1
+                ? std::optional<size_t>(
+                      array->elements.size())
+                : std::nullopt;
+        }
+        return array->elements.size();
+    }
+    if (const auto* ident =
+            dynamic_cast<const IdentExpr*>(expr)) {
+        return exactCountAt(
+            varStates, PlaceRef{ident->name, {}});
+    }
+    if (const auto* borrow =
+            dynamic_cast<const BorrowExpr*>(expr)) {
+        return provenExactCountOf(borrow->target.get());
+    }
+    if (const auto* call =
+            dynamic_cast<const CallExpr*>(expr)) {
+        const auto* member =
+            dynamic_cast<const MemberExpr*>(
+                call->callee.get());
+        if (member && call->args.empty() &&
+            (member->member == "default" ||
+             member->member == "new")) {
+            const ResolvedType type = typeOfExpr(expr);
+            if (type.name == "Map" ||
+                type.name == "Set" ||
+                type.name == "Queue" ||
+                type.name == "Vec" ||
+                type.name == "Arena" ||
+                type.name == "Pool") {
+                return size_t{0};
+            }
+            if (type.name == "Anchor") {
+                return size_t{1};
+            }
+        }
+        if (member && member->member == "clone" &&
+            call->args.empty()) {
+            return provenExactCountOf(
+                member->object.get());
+        }
+        return std::nullopt;
+    }
+    const auto branchTailCount =
+        [&](const BlockStmt* block)
+        -> std::optional<size_t> {
+        if (!block || block->statements.empty()) {
+            return std::nullopt;
+        }
+        const auto* tail =
+            dynamic_cast<const ExprStmt*>(
+                block->statements.back().get());
+        return tail
+            ? provenExactCountOf(tail->expr.get())
+            : std::nullopt;
+    };
+    if (const auto* ifExpr =
+            dynamic_cast<const IfExpr*>(expr)) {
+        const auto thenCount =
+            branchTailCount(ifExpr->thenBlock.get());
+        const auto elseCount =
+            branchTailCount(ifExpr->elseBlock.get());
+        return thenCount.has_value() &&
+                thenCount == elseCount
+            ? thenCount
+            : std::nullopt;
+    }
+    if (const auto* pick =
+            dynamic_cast<const PickExpr*>(expr)) {
+        if (pick->branches.empty()) {
+            return std::nullopt;
+        }
+        const auto first =
+            branchTailCount(pick->branches.front()
+                                .body.get());
+        if (!first.has_value()) {
+            return std::nullopt;
+        }
+        for (size_t i = 1; i < pick->branches.size();
+             ++i) {
+            if (branchTailCount(
+                    pick->branches[i].body.get()) !=
+                first) {
+                return std::nullopt;
+            }
+        }
+        return first;
+    }
+    return std::nullopt;
+}
 
 void OwnershipChecker::updateAtMostOneProofForAssign(
     const Expr* target, const Expr* value,
@@ -627,6 +806,10 @@ void OwnershipChecker::updateAtMostOneProofForAssign(
     }
     applyProofUpdate(varStates, *place,
                      ProofUpdate::ClearAtOrUnder);
+    if (place->path.empty()) {
+        setExactCountAt(varStates, *place,
+                        provenExactCountOf(value));
+    }
     if (!value ||
         std::find(place->path.begin(), place->path.end(),
                   "[]") != place->path.end()) {
@@ -672,6 +855,12 @@ void OwnershipChecker::updateAtMostOneProofForCall(
     if (!call) {
         return;
     }
+    // Exact-count verdicts for this call node are
+    // re-decided on every check of it (a loop second
+    // pass reads the merged state, not the first
+    // pass's proof).
+    emptyingExtractionCalls.erase(call);
+    boundResultOldHarmlessCalls.erase(call);
     const auto method =
         resolveMethodSignature(call->callee.get());
     const auto* member =
@@ -714,23 +903,165 @@ void OwnershipChecker::updateAtMostOneProofForCall(
             }
         };
 
+    // A proven helper store/extraction target input:
+    // its exact-count effect is the store's own
+    // (growth +1, extraction -1, a bound insert into
+    // a proven-empty container hands back `None`),
+    // not the generic hand-off clear. Only a target
+    // whose count is proven is decided here; every
+    // other input keeps the generic rule below.
+    std::set<size_t> countedInputs;
+    {
+        const FunctionSignature* signature =
+            method.has_value()
+                ? &method->function
+                : resolveCallSignature(
+                      call->callee.get());
+        FnDecl* decl = nullptr;
+        if (signature && !signature->identity.empty() &&
+            !(method.has_value() && method->isBuiltin)) {
+            const auto declIt =
+                fnDeclsByIdentity.find(
+                    signature->identity);
+            if (declIt != fnDeclsByIdentity.end()) {
+                decl = declIt->second;
+            }
+        }
+        if (decl) {
+            std::vector<Expr*> inputs;
+            if (method.has_value() && member) {
+                inputs.push_back(member->object.get());
+            }
+            for (auto& arg : call->args) {
+                inputs.push_back(arg.get());
+            }
+            const auto countedTarget =
+                [&](size_t targetInput)
+                -> std::optional<PlaceRef> {
+                if (targetInput >= inputs.size()) {
+                    return std::nullopt;
+                }
+                const auto place = resolvePlaceRef(
+                    inputs[targetInput]);
+                if (!place.has_value() ||
+                    !exactCountAt(varStates, *place)
+                         .has_value()) {
+                    return std::nullopt;
+                }
+                return place;
+            };
+            if (const auto extraction =
+                    proveHelperExtraction(decl);
+                extraction.has_value()) {
+                if (const auto place = countedTarget(
+                        extraction->targetParam)) {
+                    const size_t before =
+                        *exactCountAt(varStates, *place);
+                    const size_t after =
+                        before == 0 ? 0 : before - 1;
+                    setExactCountAt(varStates, *place,
+                                    after);
+                    if (after == 0) {
+                        emptyingExtractionCalls.insert(
+                            call);
+                    }
+                    countedInputs.insert(
+                        extraction->targetParam);
+                }
+            }
+            for (size_t i = 0; i < inputs.size(); ++i) {
+                const auto proof =
+                    proveHelperStore(decl, i);
+                if (!proof.has_value()) {
+                    continue;
+                }
+                const auto place =
+                    countedTarget(proof->targetParam);
+                if (!place.has_value() ||
+                    countedInputs.count(
+                        proof->targetParam)) {
+                    continue;
+                }
+                const size_t before =
+                    *exactCountAt(varStates, *place);
+                if (proof->handBackIncoming) {
+                    // try_push may hand the element
+                    // back: the count is unproven.
+                    setExactCountAt(varStates, *place,
+                                    std::nullopt);
+                } else if (proof->handBackOld ||
+                           proof->paramPlaceParam
+                               .has_value()) {
+                    if (before == 0) {
+                        setExactCountAt(varStates,
+                                        *place,
+                                        size_t{1});
+                        boundResultOldHarmlessCalls
+                            .insert(call);
+                    } else {
+                        setExactCountAt(
+                            varStates, *place,
+                            std::nullopt);
+                    }
+                } else {
+                    setExactCountAt(varStates, *place,
+                                    before + 1);
+                }
+                countedInputs.insert(
+                    proof->targetParam);
+            }
+        }
+    }
+
     if (member) {
         if (const auto receiver =
                 resolvePlaceRef(member->object.get())) {
             const std::string& name = member->member;
+            const std::optional<size_t> before =
+                exactCountAt(varStates, *receiver);
             if (builtinMethod) {
                 if (name == "push" ||
                     name == "try_push" ||
                     name == "insert" || name == "alloc" ||
                     name == "try_alloc") {
+                    // A bound insert into a proven-empty
+                    // Map hands back `None`: no guard
+                    // clones onto its result, so
+                    // assigning over it stays exact.
+                    // The replaced element of a
+                    // `replace` at a literal index is
+                    // the same when that element is
+                    // known harmless (below).
+                    const bool insertEmpty =
+                        name == "insert" &&
+                        before.has_value() &&
+                        *before == 0;
                     applyProofUpdate(
                         varStates, *receiver,
                         ProofUpdate::ClearExact);
+                    if ((name == "push" ||
+                         name == "alloc") &&
+                        before.has_value()) {
+                        setExactCountAt(
+                            varStates, *receiver,
+                            *before + 1);
+                    } else if (insertEmpty) {
+                        setExactCountAt(
+                            varStates, *receiver,
+                            size_t{1});
+                        if (method->receiverType.name ==
+                            "Map") {
+                            boundResultOldHarmlessCalls
+                                .insert(call);
+                        }
+                    }
                 } else if (name == "clear" ||
                            name == "reset") {
                     applyProofUpdate(
                         varStates, *receiver,
                         ProofUpdate::SetExact);
+                    setExactCountAt(varStates, *receiver,
+                                    size_t{0});
                 } else if (method->receiverType.viewKind ==
                            "ref mut") {
                     // Shrinking and length-preserving
@@ -752,15 +1083,150 @@ void OwnershipChecker::updateAtMostOneProofForCall(
                         applyProofUpdate(
                             varStates, *receiver,
                             ProofUpdate::ClearAtOrUnder);
+                    } else if ((name == "pop" ||
+                                name == "remove" ||
+                                name == "swap_remove") &&
+                               before.has_value()) {
+                        const size_t after =
+                            *before == 0
+                                ? 0
+                                : *before - 1;
+                        setExactCountAt(
+                            varStates, *receiver,
+                            after);
+                        if (after == 0) {
+                            emptyingExtractionCalls
+                                .insert(call);
+                        }
+                    } else if (name == "truncate") {
+                        setExactCountAt(
+                            varStates, *receiver,
+                            std::nullopt);
+                    } else if (name == "replace" &&
+                               !call->args.empty()) {
+                        // The replaced element at a
+                        // literal index is known
+                        // harmless: its whole shape is
+                        // recorded harmless, so no
+                        // guard clones onto the result.
+                        const auto* literal =
+                            dynamic_cast<const IntExpr*>(
+                                call->args.front()
+                                    .get());
+                        const auto rootIt = varStates.find(
+                            receiver->rootName);
+                        if (literal &&
+                            receiver->path.empty() &&
+                            rootIt != varStates.end() &&
+                            rootIt->second
+                                .knownHarmlessPlaces
+                                .has_value() &&
+                            !method->receiverType
+                                 .params.empty()) {
+                            const PlaceSet& places =
+                                *rootIt->second
+                                     .knownHarmlessPlaces;
+                            const std::function<bool(
+                                PlacePath,
+                                const ResolvedType&)>
+                                wholly =
+                                    [&](PlacePath path,
+                                        const ResolvedType&
+                                            type) -> bool {
+                                if (places.count(path)) {
+                                    return true;
+                                }
+                                if (type.name ==
+                                        "Vec" ||
+                                    type.name ==
+                                        "Queue" ||
+                                    type.name ==
+                                        "Maybe" ||
+                                    type.name ==
+                                        "Anchor" ||
+                                    type.name ==
+                                        "Array") {
+                                    path.push_back(
+                                        "[]");
+                                    return places
+                                        .count(path);
+                                }
+                                if (type.name ==
+                                    "Tuple") {
+                                    for (size_t i = 0;
+                                         i <
+                                         type.params
+                                             .size();
+                                         ++i) {
+                                        PlacePath next =
+                                            path;
+                                        next.push_back(
+                                            std::to_string(
+                                                i));
+                                        if (!wholly(
+                                                next,
+                                                type.params
+                                                    [i])) {
+                                            return false;
+                                        }
+                                    }
+                                    return !type.params
+                                                .empty();
+                                }
+                                if (semantic) {
+                                    if (const ShapeInfo*
+                                            shape =
+                                                semantic
+                                                    ->lookupShapeForType(
+                                                        type)) {
+                                        for (const auto&
+                                                 [fieldName,
+                                                  fieldType] :
+                                             shape
+                                                 ->fields) {
+                                            PlacePath
+                                                next =
+                                                    path;
+                                            next.push_back(
+                                                fieldName);
+                                            if (!wholly(
+                                                    next,
+                                                    fieldType)) {
+                                                return false;
+                                            }
+                                        }
+                                        return !shape
+                                                    ->fields
+                                                    .empty();
+                                    }
+                                }
+                                return false;
+                            };
+                            const ResolvedType element =
+                                method->receiverType
+                                    .params.front();
+                            if (wholly(
+                                    {"[" +
+                                     literal->value +
+                                     "]"},
+                                    element) ||
+                                wholly({"[]"},
+                                       element)) {
+                                boundResultOldHarmlessCalls
+                                    .insert(call);
+                            }
+                        }
                     }
                 }
             } else if (method.has_value()) {
                 if (method->receiverType.viewKind ==
-                    "ref mut") {
+                        "ref mut" &&
+                    !countedInputs.count(0)) {
                     applyProofUpdate(
                         varStates, *receiver,
                         ProofUpdate::ClearAtOrUnder);
-                } else {
+                } else if (method->receiverType
+                               .viewKind != "ref mut") {
                     // A shared-receiver method may still
                     // invoke a closure field capturing a
                     // proven collection mutably.
@@ -778,7 +1244,11 @@ void OwnershipChecker::updateAtMostOneProofForCall(
         clearCaptureOwners(call->callee.get());
     }
 
-    for (const auto& arg : call->args) {
+    const size_t inputOffset =
+        method.has_value() && member ? 1 : 0;
+    for (size_t argIndex = 0;
+         argIndex < call->args.size(); ++argIndex) {
+        const auto& arg = call->args[argIndex];
         if (!arg) {
             continue;
         }
@@ -811,9 +1281,14 @@ void OwnershipChecker::updateAtMostOneProofForCall(
         if (!handedMutably) {
             continue;
         }
-        if (const auto place = resolvePlaceRef(arg.get())) {
-            applyProofUpdate(varStates, *place,
-                             ProofUpdate::ClearAtOrUnder);
+        if (!countedInputs.count(argIndex +
+                                 inputOffset)) {
+            if (const auto place =
+                    resolvePlaceRef(arg.get())) {
+                applyProofUpdate(
+                    varStates, *place,
+                    ProofUpdate::ClearAtOrUnder);
+            }
         }
         if (!builtinMethod &&
             typeContainsFnDeep(argType)) {

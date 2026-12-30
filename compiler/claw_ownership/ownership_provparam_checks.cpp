@@ -532,6 +532,7 @@ void OwnershipChecker::provParamCheckCall(
     const auto bindings =
         sig ? claimCallTypeBindings(call, sig, methodSignature)
             : std::unordered_map<std::string, ResolvedType>{};
+    std::set<std::string> reportedCarrierKeys;
     for (const ProvParamAlias& alias : frame.aliases) {
         const bool usedAfter =
             provParamSourceUsedAfter(call, frame, alias);
@@ -763,8 +764,7 @@ void OwnershipChecker::provParamCheckCall(
             // one diagnostic decides it.
             bool alreadyReported = false;
             const std::string prefix =
-                "Cannot change `" +
-                alias.candidate.rootName + "`";
+                "Cannot change `";
             for (const Diagnostic& diagnostic :
                  diagnostics) {
                 alreadyReported = alreadyReported ||
@@ -773,7 +773,19 @@ void OwnershipChecker::provParamCheckCall(
                      diagnostic.message.rfind(
                          prefix, 0) == 0);
             }
+            // Two aliases of one carrier at one call
+            // (the maker and its container) are the
+            // same danger: report it once.
+            if (!alias.candidate.carrierBindingKey
+                     .empty() &&
+                reportedCarrierKeys.count(
+                    alias.candidate
+                        .carrierBindingKey)) {
+                alreadyReported = true;
+            }
             if (!alreadyReported) {
+                reportedCarrierKeys.insert(
+                    alias.candidate.carrierBindingKey);
                 provParamReportedConflicts.insert(
                     {call, alias.candidate.rootName});
                 reportError(call,

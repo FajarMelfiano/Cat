@@ -1,8 +1,9 @@
-// Integrasi42: a sibling `Map.insert` whose old
-// element is not bound (pick scrutinee) keeps the
-// move conflict CAT0202 when that old element is
-// the guarded sibling. (Consuming an unguarded
-// old element is exact since integrasi60.)
+// Integrasi42, repurposed in integrasi61: a
+// sibling `Map.insert` whose old element is not
+// bound (pick scrutinee) reports exactly one
+// CAT0201 tutor diagnostic; binding it first
+// keeps the move conflict CAT0202 when that old
+// element is the guarded sibling.
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }

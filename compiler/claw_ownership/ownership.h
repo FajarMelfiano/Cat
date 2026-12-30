@@ -310,7 +310,8 @@ private:
     // carrier keeps its conflict.
     void recordNoGuardStoreExemptions(
         const Expr* call, Expr* arg,
-        const IdentExpr* containerRoot);
+        const IdentExpr* containerRoot,
+        bool literalKeeping = true);
     // Shared core of every keeping sibling store: the
     // guarded element `arg` moves into the place rooted
     // at `targetRoot` and stays there (or lands in the
@@ -443,7 +444,9 @@ private:
     // separately (header reads only).
     bool harmlessHelperSideExpr(
         const Expr* expr, const std::string& valueName,
-        const std::string& boundResultName) const;
+        const std::string& boundResultName,
+        const std::set<std::string>* sideClosures =
+            nullptr) const;
     struct HelperTransfer {
         std::string rootName;
         size_t targetInput = 0;
@@ -498,6 +501,12 @@ private:
         const Expr* call = nullptr;
         std::vector<BorrowToken> guards;
         std::string targetName;
+        // Extraction container root, when the
+        // transfer is a keeping extraction: an
+        // emptying extraction also releases the
+        // result's provenance borrow of the
+        // container at apply time.
+        std::string containerRoot;
     };
     std::vector<BoundStoreTransfer> pendingBoundStoreTransfers;
     void applyBoundStoreTransfers(const Expr* value,
@@ -548,6 +557,25 @@ private:
     void unregisterBoundStoreTargets(
         const std::vector<const Expr*>& calls,
         const std::string& targetName);
+    // Calls whose exact-count proof (recorded by
+    // updateAtMostOneProofForCall before the call is
+    // checked, erased and re-decided on every check
+    // of the same node so a loop second pass never
+    // reads a stale proof) shows a keeping
+    // extraction empties its container, or a bound
+    // insert/replace hands back a proven-harmless
+    // old element (`None` from a proven-empty Map,
+    // a known-harmless replaced element): the
+    // container guard then transfers to the keeping
+    // place alone, or no guard clones onto the
+    // result place, so dropping/reassigning the
+    // empty container or assigning over the result
+    // stays exact while the carrier lives
+    // (integrasi61 residual).
+    std::unordered_set<const Expr*>
+        emptyingExtractionCalls;
+    std::unordered_set<const Expr*>
+        boundResultOldHarmlessCalls;
     // Bound-result stores in the return value being
     // checked (integrasi57 residual): registered
     // against a sentinel target no binding can name,
@@ -1160,6 +1188,13 @@ private:
     void updateAtMostOneProofForAssign(
         const Expr* target, const Expr* value,
         bool plainAssign);
+    // The exact element count `expr`'s value is
+    // proven to hold (a collection literal/default
+    // of known length, or a binding whose counted
+    // stores/extractions kept the proof), or
+    // nullopt when it is not proven.
+    std::optional<size_t> provenExactCountOf(
+        const Expr* expr) const;
     void checkClaimEffects(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);
@@ -1496,6 +1531,14 @@ private:
     // proved a second way, not a second error.
     std::unordered_set<std::string>
         reportedDeferredCarrierKeys;
+    // Carriers an exitScope stored-element guard
+    // already reported in this module: the payload
+    // drop inside a pick branch and the keeping
+    // binding's scope exit are the same element
+    // dropping, not two errors (integrasi61
+    // residual).
+    std::unordered_set<std::string>
+        reportedScopeGuardCarrierKeys;
     void resolveDeferredCarrierScopeEscapes(
         size_t frameDepth, const BlockStmt* block);
     // Returning a value that holds a borrow-capture closure

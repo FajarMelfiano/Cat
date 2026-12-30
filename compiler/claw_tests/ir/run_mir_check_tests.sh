@@ -439,12 +439,26 @@ check_ok "i59-maybe-return-helper-ret" \
 # summary, decides the stored-element move.
 check_ok "i60-residual" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_i60_residual_native.cat"
+# Integrasi61 residual: emptied-container drops,
+# exactly-once loop/scan helper stores, maker
+# literal stores, and harmless bound-result
+# assigns lower through the MIR gate with no
+# definite findings.
+check_ok "i61-residual" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i61_residual_native.cat"
 # Integrasi60 audit: wrapped or computed helper
 # views reading/rebinding with the carrier live
 # and assigning after its last call lower
 # through the MIR gate with no definite findings.
 check_ok "i60-wrapped-view-legal" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_i60_wrapped_view_legal_native.cat"
+# Integrasi61 audit: closure block-body-returned,
+# closure-alias, and picked try_span helper views
+# reading with the carrier live and assigning
+# after its last call lower through the MIR gate
+# with no definite findings.
+check_ok "i61-block-view-legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i61_block_view_legal_native.cat"
 mutate_fixture="$SCRIPT_DIR/fixtures/mir-scan-projection-mutate.cat"
 if gate_output="$("$CLAW_EXE" check "$mutate_fixture" 2>&1)"; then
   echo "check scan-projection mutate unexpectedly passed" >&2

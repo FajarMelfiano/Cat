@@ -235,7 +235,46 @@ void OwnershipChecker::checkPickExpr(
     const auto savedPickStoredGuards =
         pendingPickStoredGuards;
     pendingPickStoredGuards.clear();
+    // Temporary owned-payload scrutinee: the tutor
+    // diagnostic alone, as in the pick statement
+    // (integrasi61 residual).
+    std::vector<const Expr*> pickBoundCalls;
+    {
+        const ResolvedType scrutineeType =
+            typeOfExpr(pickExpr->value.get());
+        std::unordered_set<std::string> visiting;
+        if (!dynamic_cast<IdentExpr*>(
+                 pickExpr->value.get()) &&
+            !scrutineeType.isUnknown() &&
+            !scrutineeType.isView() &&
+            semantic->lookupChoiceForType(
+                scrutineeType) &&
+            pickTypeContainsOwned(scrutineeType,
+                                  visiting)) {
+            pickBoundCalls =
+                registerBoundStoreTargets(
+                    pickExpr->value.get(),
+                    "\x1fpick");
+        }
+    }
     checkExpr(pickExpr->value.get(), false);
+    if (!pickBoundCalls.empty()) {
+        unregisterBoundStoreTargets(pickBoundCalls,
+                                    "\x1fpick");
+        pendingBoundStoreTransfers.erase(
+            std::remove_if(
+                pendingBoundStoreTransfers.begin(),
+                pendingBoundStoreTransfers.end(),
+                [&](const BoundStoreTransfer&
+                        transfer) {
+                    return std::find(
+                               pickBoundCalls.begin(),
+                               pickBoundCalls.end(),
+                               transfer.call) !=
+                        pickBoundCalls.end();
+                }),
+            pendingBoundStoreTransfers.end());
+    }
     const ResolvedType pickedType = typeOfExpr(pickExpr->value.get());
     if (pickedType.name == "Tuple" && std::any_of(pickExpr->branches.begin(), pickExpr->branches.end(), [](const PickBranch& branch) {
             return static_cast<bool>(branch.tuplePattern);

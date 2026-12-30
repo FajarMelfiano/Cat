@@ -500,7 +500,50 @@ if (auto* pick = dynamic_cast<PickStmt*>(stmt)) {
     const auto savedPickStoredGuards =
         pendingPickStoredGuards;
     pendingPickStoredGuards.clear();
+    // A temporary owned-payload scrutinee is rejected
+    // below with the tutor diagnostic alone
+    // (`pick bags.pop()`, integrasi61 residual):
+    // register its bound stores/extractions against
+    // a sentinel keeping place so the extraction
+    // itself does not also report the guard
+    // conflict. Following the tutor (bind first)
+    // still reports that conflict exactly once.
+    std::vector<const Expr*> pickBoundCalls;
+    {
+        const ResolvedType scrutineeType =
+            typeOfExpr(pick->value.get());
+        std::unordered_set<std::string> visiting;
+        if (!dynamic_cast<IdentExpr*>(
+                 pick->value.get()) &&
+            !scrutineeType.isUnknown() &&
+            !scrutineeType.isView() &&
+            semantic->lookupChoiceForType(
+                scrutineeType) &&
+            pickTypeContainsOwned(scrutineeType,
+                                  visiting)) {
+            pickBoundCalls =
+                registerBoundStoreTargets(
+                    pick->value.get(), "\x1fpick");
+        }
+    }
     checkExpr(pick->value.get(), false);
+    if (!pickBoundCalls.empty()) {
+        unregisterBoundStoreTargets(pickBoundCalls,
+                                    "\x1fpick");
+        pendingBoundStoreTransfers.erase(
+            std::remove_if(
+                pendingBoundStoreTransfers.begin(),
+                pendingBoundStoreTransfers.end(),
+                [&](const BoundStoreTransfer&
+                        transfer) {
+                    return std::find(
+                               pickBoundCalls.begin(),
+                               pickBoundCalls.end(),
+                               transfer.call) !=
+                        pickBoundCalls.end();
+                }),
+            pendingBoundStoreTransfers.end());
+    }
 
     const ResolvedType pickedType = typeOfExpr(pick->value.get());
     if (pickedType.name == "Tuple" && std::any_of(pick->branches.begin(), pick->branches.end(), [](const PickBranch& branch) {

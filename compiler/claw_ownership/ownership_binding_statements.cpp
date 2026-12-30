@@ -452,6 +452,10 @@ const auto bindingTypeIt = semantic->result().bindingTypes.find(bind);
     state.provenAtMostOneElement =
         state.provenAtMostOnePlaces->count(
             std::vector<std::string>{}) != 0;
+    state.provenExactElementCount =
+        bind->value
+            ? provenExactCountOf(bind->value.get())
+            : std::nullopt;
     if (typeCarriesBorrow(bindingType) && bind->value) {
         // The initializer moves a source Span binding, so a proven
         // mutable Span keeps its proof on the copy. A value

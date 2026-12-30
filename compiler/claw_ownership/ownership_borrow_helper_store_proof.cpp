@@ -75,6 +75,17 @@ struct ProofContext {
     // and never as an assign target.
     std::vector<const Expr*> sideExprs;
     std::vector<const Expr*> assignTargets;
+    // Local closure bindings proven side beside the
+    // store (integrasi61 residual): defined in this
+    // body from a closure literal capturing only
+    // body locals, with a side body. Scoped by
+    // proveBlock save/restore, so a shadowing inner
+    // definition never leaks out.
+    std::set<std::string> sideClosures;
+    // Exit-state collectors of enclosing exactly-once
+    // loop/scan bodies: a `stop` appends its states
+    // to the innermost collector.
+    std::vector<std::vector<ProofState>*> loopExits;
     bool failed = false;
 };
 
@@ -183,12 +194,120 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
             return true;
         };
 
+    // Register a local closure binding as side when
+    // its literal captures only body locals (never a
+    // parameter place, the value, or a pending bound
+    // result) and its body is a side expression or
+    // side statements: calling it beside the store
+    // then reaches neither the value nor the target
+    // (integrasi61 residual). Any other definition
+    // of the name unregisters it.
+    const auto noteSideClosure =
+        [&](const std::string& name, const Expr* value,
+            const std::vector<ProofState>& states) {
+            ctx.sideClosures.erase(name);
+            const auto* closure =
+                dynamic_cast<const ClosureExpr*>(value);
+            if (!closure || name == valueName ||
+                paramIndexOf(name).has_value()) {
+                return;
+            }
+            for (const ClosureCapture& capture :
+                 closure->captures) {
+                if (capture.name == valueName ||
+                    paramIndexOf(capture.name)
+                        .has_value()) {
+                    return;
+                }
+                for (const ProofState& state : states) {
+                    if (!state.boundResult.empty() &&
+                        capture.name ==
+                            state.boundResult) {
+                        return;
+                    }
+                }
+            }
+            const std::string boundName =
+                states.empty()
+                    ? std::string{}
+                    : states.front().boundResult;
+            bool side = false;
+            if (closure->bodyExpr) {
+                side = harmlessHelperSideExpr(
+                    closure->bodyExpr.get(), valueName,
+                    boundName, &ctx.sideClosures);
+            } else if (closure->bodyBlock) {
+                side = true;
+                for (const auto& stmt :
+                     closure->bodyBlock->statements) {
+                    const Expr* stmtExpr = nullptr;
+                    if (const auto* exprStmt =
+                            dynamic_cast<
+                                const ExprStmt*>(
+                                stmt.get())) {
+                        stmtExpr = exprStmt->expr.get();
+                    } else if (const auto* bind =
+                                   dynamic_cast<
+                                       const BindingStmt*>(
+                                       stmt.get())) {
+                        if (bind->tuplePattern ||
+                            paramIndexOf(bind->name)
+                                .has_value() ||
+                            bind->name == valueName) {
+                            side = false;
+                            break;
+                        }
+                        stmtExpr = bind->value.get();
+                    } else if (const auto* ret =
+                                   dynamic_cast<
+                                       const ReturnStmt*>(
+                                       stmt.get())) {
+                        stmtExpr = ret->value.get();
+                    } else if (const auto* assign =
+                                   dynamic_cast<
+                                       const AssignStmt*>(
+                                       stmt.get())) {
+                        const auto place =
+                            placeRootAndPath(
+                                assign->target.get());
+                        if (!place.has_value() ||
+                            place->first == valueName ||
+                            paramIndexOf(place->first)
+                                .has_value()) {
+                            side = false;
+                            break;
+                        }
+                        stmtExpr = assign->value.get();
+                    } else {
+                        side = false;
+                        break;
+                    }
+                    if (stmtExpr &&
+                        !harmlessHelperSideExpr(
+                            stmtExpr, valueName,
+                            boundName,
+                            &ctx.sideClosures)) {
+                        side = false;
+                        break;
+                    }
+                }
+            }
+            if (side) {
+                ctx.sideClosures.insert(name);
+                ctx.sideExprs.push_back(value);
+            }
+        };
+
     std::vector<ProofState> returns;
 
     std::function<std::optional<std::vector<ProofState>>(
         const BlockStmt*, std::vector<ProofState>, int,
         std::optional<ExprContext>, const std::string&)>
         proveBlock;
+    std::function<std::optional<std::vector<ProofState>>(
+        const BlockStmt*, std::vector<ProofState>, int,
+        std::optional<ExprContext>, const std::string&)>
+        proveBlockInner;
     std::function<std::optional<std::vector<ProofState>>(
         const Expr*, ProofState, ExprContext,
         const std::string&, int)>
@@ -349,7 +468,8 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                             !harmlessHelperSideExpr(
                                      borrow->target.get(),
                                      valueName,
-                                     state.boundResult)) {
+                                     state.boundResult,
+                                     &ctx.sideClosures)) {
                             return std::nullopt;
                         }
                         ctx.sideExprs.push_back(
@@ -358,7 +478,8 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                     }
                     if (!harmlessHelperSideExpr(
                             arg, valueName,
-                            state.boundResult)) {
+                            state.boundResult,
+                            &ctx.sideClosures)) {
                         return std::nullopt;
                     }
                     ctx.sideExprs.push_back(arg);
@@ -606,7 +727,7 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                                              inputs[j],
                                              valueName,
                                              state
-                                                 .boundResult)) {
+                                                 .boundResult, &ctx.sideClosures)) {
                                     return std::nullopt;
                                 }
                                 ctx.sideExprs.push_back(
@@ -706,7 +827,7 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                                          inputs[j],
                                          valueName,
                                          state
-                                             .boundResult)) {
+                                             .boundResult, &ctx.sideClosures)) {
                                 return std::nullopt;
                             }
                             ctx.sideExprs.push_back(
@@ -845,7 +966,8 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                 dynamic_cast<const IfExpr*>(expr)) {
             if (!harmlessHelperSideExpr(
                     ifExpr->condition.get(), valueName,
-                    state.boundResult)) {
+                    state.boundResult,
+                                     &ctx.sideClosures)) {
                 return std::nullopt;
             }
             ctx.sideExprs.push_back(
@@ -887,7 +1009,8 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
             if (pick->branches.empty() ||
                 !harmlessHelperSideExpr(
                     pick->value.get(), valueName,
-                    state.boundResult)) {
+                    state.boundResult,
+                                     &ctx.sideClosures)) {
                 return std::nullopt;
             }
             ctx.sideExprs.push_back(pick->value.get());
@@ -931,7 +1054,8 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
         }
         // Side expression beside the store.
         if (harmlessHelperSideExpr(
-                expr, valueName, state.boundResult)) {
+                expr, valueName, state.boundResult,
+                                     &ctx.sideClosures)) {
             ctx.sideExprs.push_back(expr);
             return std::vector{state};
         }
@@ -961,7 +1085,7 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
             return out;
         };
 
-    proveBlock =
+    proveBlockInner =
         [&](const BlockStmt* block,
             std::vector<ProofState> states, int blockDepth,
             std::optional<ExprContext> tailContext,
@@ -1028,6 +1152,13 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                         return std::nullopt;
                     }
                 }
+                if (bind->value) {
+                    noteSideClosure(bind->name,
+                                    bind->value.get(),
+                                    states);
+                } else {
+                    ctx.sideClosures.erase(bind->name);
+                }
             } else if (const auto* assign =
                            dynamic_cast<const AssignStmt*>(
                                stmt)) {
@@ -1073,6 +1204,13 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                         return std::nullopt;
                     }
                 }
+                if (place->second.empty()) {
+                    noteSideClosure(place->first,
+                                    assign->value.get(),
+                                    states);
+                } else {
+                    ctx.sideClosures.erase(place->first);
+                }
             } else if (const auto* ret =
                            dynamic_cast<const ReturnStmt*>(
                                stmt)) {
@@ -1113,7 +1251,8 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                     if (!harmlessHelperSideExpr(
                             ifStmt->condition.get(),
                             valueName,
-                            state.boundResult)) {
+                            state.boundResult,
+                            &ctx.sideClosures)) {
                         return std::nullopt;
                     }
                 }
@@ -1152,7 +1291,8 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                 for (const ProofState& state : states) {
                     if (!harmlessHelperSideExpr(
                             pick->value.get(), valueName,
-                            state.boundResult)) {
+                            state.boundResult,
+                            &ctx.sideClosures)) {
                         return std::nullopt;
                     }
                 }
@@ -1177,6 +1317,10 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                             }
                         }
                     }
+                    for (const std::string& binding :
+                         branch.bindings) {
+                        ctx.sideClosures.erase(binding);
+                    }
                     auto branchStates = proveBlock(
                         branch.body.get(), states,
                         blockDepth + 1, std::nullopt,
@@ -1198,11 +1342,178 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                     return std::nullopt;
                 }
                 next = std::move(*innerStates);
+            } else if (dynamic_cast<const StopStmt*>(
+                           stmt)) {
+                // `stop` leaves the innermost
+                // exactly-once loop/scan body with its
+                // current states; outside one it proves
+                // nothing.
+                if (ctx.loopExits.empty()) {
+                    return std::nullopt;
+                }
+                ctx.loopExits.back()->insert(
+                    ctx.loopExits.back()->end(),
+                    states.begin(), states.end());
+                next.clear();
+            } else if (const auto* loop =
+                           dynamic_cast<const LoopStmt*>(
+                               stmt)) {
+                // An unconditional loop whose body
+                // stores and then stops or returns on
+                // every path runs the store exactly
+                // once (`loop { kept.push(bag) stop }`,
+                // integrasi61 residual). A conditional
+                // loop may run zero times, and a body
+                // path falling through would iterate
+                // again: both stay conservative. A
+                // `skip` likewise never proves.
+                const auto* condition =
+                    loop->condition
+                        ? dynamic_cast<const BoolExpr*>(
+                              loop->condition.get())
+                        : nullptr;
+                if ((loop->condition &&
+                     (!condition || !condition->value)) ||
+                    !loop->body) {
+                    return std::nullopt;
+                }
+                std::vector<ProofState> exits;
+                ctx.loopExits.push_back(&exits);
+                auto fallthrough = proveBlock(
+                    loop->body.get(), states,
+                    blockDepth + 1, std::nullopt, "");
+                ctx.loopExits.pop_back();
+                if (!fallthrough.has_value() ||
+                    !fallthrough->empty()) {
+                    return std::nullopt;
+                }
+                next = std::move(exits);
+            } else if (const auto* scan =
+                           dynamic_cast<const ScanStmt*>(
+                               stmt)) {
+                // A scan over a provably nonempty
+                // literal whose body stores and then
+                // stops or returns on every path runs
+                // the store exactly once on its first
+                // element (`scan n over vec[1] {
+                // kept.push(bag) stop }`, integrasi61
+                // residual); an exactly-one literal
+                // also proves a falling-through body.
+                // A scan over a parameter or another
+                // place may run zero times and stays
+                // conservative.
+                if (!scan->body || !scan->iterable ||
+                    paramIndexOf(scan->itemName)
+                        .has_value() ||
+                    scan->itemName == valueName ||
+                    (!scan->indexName.empty() &&
+                     (paramIndexOf(scan->indexName)
+                          .has_value() ||
+                      scan->indexName == valueName))) {
+                    return std::nullopt;
+                }
+                for (const ProofState& state : states) {
+                    if (!state.boundResult.empty() &&
+                        (scan->itemName ==
+                             state.boundResult ||
+                         scan->indexName ==
+                             state.boundResult)) {
+                        return std::nullopt;
+                    }
+                    if (!harmlessHelperSideExpr(
+                            scan->iterable.get(),
+                            valueName,
+                            state.boundResult,
+                            &ctx.sideClosures)) {
+                        return std::nullopt;
+                    }
+                }
+                bool nonempty = false;
+                bool exactlyOne = false;
+                if (const auto* array =
+                        dynamic_cast<const ArrayExpr*>(
+                            scan->iterable.get())) {
+                    const size_t count =
+                        array->isMap
+                            ? array->elements.size() / 2
+                            : array->elements.size();
+                    nonempty = count >= 1;
+                    exactlyOne = count == 1;
+                } else if (const auto* string =
+                               dynamic_cast<
+                                   const StringExpr*>(
+                                   scan->iterable
+                                       .get())) {
+                    nonempty = !string->value.empty();
+                    exactlyOne =
+                        string->value.size() == 1;
+                } else if (const auto* range =
+                               dynamic_cast<
+                                   const BinaryExpr*>(
+                                   scan->iterable
+                                       .get());
+                           range &&
+                           (range->op == ".." ||
+                            range->op == "..=")) {
+                    const auto literalInt =
+                        [](const Expr* expr)
+                        -> std::optional<long long> {
+                        const auto* intExpr =
+                            dynamic_cast<
+                                const IntExpr*>(expr);
+                        if (!intExpr) {
+                            return std::nullopt;
+                        }
+                        try {
+                            return std::stoll(
+                                intExpr->value);
+                        } catch (...) {
+                            return std::nullopt;
+                        }
+                    };
+                    const auto start =
+                        literalInt(range->left.get());
+                    const auto end =
+                        literalInt(range->right.get());
+                    if (start.has_value() &&
+                        end.has_value()) {
+                        const long long count =
+                            *end - *start +
+                            (range->op == "..=" ? 1 : 0);
+                        nonempty = count >= 1;
+                        exactlyOne = count == 1;
+                    }
+                }
+                if (!nonempty) {
+                    return std::nullopt;
+                }
+                ctx.sideExprs.push_back(
+                    scan->iterable.get());
+                ctx.sideClosures.erase(scan->itemName);
+                if (!scan->indexName.empty()) {
+                    ctx.sideClosures.erase(
+                        scan->indexName);
+                }
+                std::vector<ProofState> exits;
+                ctx.loopExits.push_back(&exits);
+                auto fallthrough = proveBlock(
+                    scan->body.get(), states,
+                    blockDepth + 1, std::nullopt, "");
+                ctx.loopExits.pop_back();
+                if (!fallthrough.has_value() ||
+                    (!exactlyOne &&
+                     !fallthrough->empty())) {
+                    return std::nullopt;
+                }
+                next = std::move(exits);
+                next.insert(next.end(),
+                            fallthrough->begin(),
+                            fallthrough->end());
             } else {
-                // Loops, scans, scopes, try, raw,
-                // stop/skip: a store inside one may
-                // run zero or many times, so it never
-                // proves the unconditional store.
+                // Scopes, try, raw, skip: a store
+                // inside one is not proven exactly
+                // once, so it never proves the
+                // unconditional store.
                 return std::nullopt;
             }
             states = dedupStates(std::move(next));
@@ -1227,6 +1538,23 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
             }
         }
         return states;
+    };
+    proveBlock =
+        [&](const BlockStmt* block,
+            std::vector<ProofState> states,
+            int blockDepth,
+            std::optional<ExprContext> tailContext,
+            const std::string& tailBindName)
+        -> std::optional<std::vector<ProofState>> {
+        // Side-closure registrations are scoped to
+        // the block that defines them.
+        const std::set<std::string> saved =
+            ctx.sideClosures;
+        auto result = proveBlockInner(
+            block, std::move(states), blockDepth,
+            tailContext, tailBindName);
+        ctx.sideClosures = saved;
+        return result;
     };
 
     const bool returnsValue =

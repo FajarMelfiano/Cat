@@ -90,11 +90,31 @@ void OwnershipChecker::exitScope() {
                 blockEnd = context->endSequence;
             }
         }
+        std::unordered_set<std::string>
+            reportedCarrierKeys;
         for (const auto& binding : frame.bindings) {
             const auto current = varStates.find(binding.name);
             if (current == varStates.end() ||
                 current->second.bindingIdentity !=
                     binding.bindingIdentity) {
+                continue;
+            }
+            // A binding whose value already moved out
+            // (a pick payload, a consuming call, an
+            // assign to an outer place) drops nothing
+            // at this exit: the move itself was the
+            // conflict, or the guard cloned onto the
+            // keeping place decides there. Reporting
+            // the empty binding again doubled the
+            // diagnostic (inner-scope extraction then
+            // pick, integrasi61 residual). A maybe-
+            // moved binding may still drop here.
+            if (current->second.storageState ==
+                    StorageState::Moved ||
+                current->second.storageState ==
+                    StorageState::Uninitialized ||
+                current->second.storageState ==
+                    StorageState::MaybeUnavailable) {
                 continue;
             }
             for (const BorrowToken& active :
@@ -150,7 +170,13 @@ void OwnershipChecker::exitScope() {
                 }
                 if (usedAfter &&
                     !reportedDeferredCarrierKeys.count(
-                        active.carrierBindingKey)) {
+                        active.carrierBindingKey) &&
+                    reportedCarrierKeys
+                        .insert(active.carrierBindingKey)
+                        .second &&
+                    reportedScopeGuardCarrierKeys
+                        .insert(active.carrierBindingKey)
+                        .second) {
                     reportError(
                         frame.block,
                         "Cannot drop `" + binding.name +

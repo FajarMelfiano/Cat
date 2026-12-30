@@ -1,0 +1,99 @@
+// Integrasi61 audit legal pairs, exact debug and
+// release: a helper view that arrives through a
+// closure block body return, an alias copy of a
+// view closure, or a picked `try_span` wrapper
+// may read while the carrier is live, and
+// assigning over the guarded element through any
+// of them is exact only after the carrier's last
+// call.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+fn closure_block_span_read(kept: ref mut Vec[Bag]) -> USize {
+    val mk = || -> { return kept.span() }
+    var view = mk()
+    return view.len()
+}
+fn closure_alias_read(kept: ref mut Vec[Bag]) -> USize {
+    val mk = || kept.span()
+    val mk2 = mk
+    var view = mk2()
+    return view.len()
+}
+fn try_span_read(kept: ref mut Vec[Bag]) -> USize {
+    pick kept.try_span(0, 1) {
+        Some(view) { return view.len() }
+        None { return 0 }
+    }
+}
+fn closure_block_overwrite(
+    kept: ref mut Vec[Bag], value: Bag) {
+    val mk = || -> { return kept.span() }
+    var view = mk()
+    view[0] = value
+}
+fn closure_alias_overwrite(
+    kept: ref mut Vec[Bag], value: Bag) {
+    val mk = || kept.span()
+    val mk2 = mk
+    var view = mk2()
+    view[0] = value
+}
+fn try_span_overwrite(kept: ref mut Vec[Bag], value: Bag) {
+    pick kept.try_span(0, 1) {
+        Some(view) {
+            var slot = view
+            slot[0] = value
+        }
+        None { println(0) }
+    }
+}
+fn block_view_reads() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    val old = bags2.replace(
+        0, bags.replace(0, Bag { fs: vec[m] }))
+    println(closure_block_span_read(ref mut bags2))
+    println(closure_alias_read(ref mut bags2))
+    println(try_span_read(ref mut bags2))
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}
+
+fn block_view_assign_after_carrier() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] =
+        vec[Bag { fs: vec[move || || false] }]
+    var bags2: Vec[Bag] =
+        vec[Bag { fs: vec[move || || true] }]
+    val old = bags2.replace(
+        0, bags.replace(0, Bag { fs: vec[m] }))
+    println(f())
+    closure_block_overwrite(
+        ref mut bags2, Bag { fs: vec[move || || true] })
+    closure_alias_overwrite(
+        ref mut bags2, Bag { fs: vec[move || || false] })
+    try_span_overwrite(
+        ref mut bags2, Bag { fs: vec[move || || true] })
+    println(old.fs[0]()())
+    println(bags2.len())
+    println(bags2[0].fs[0]()())
+    return 0
+}
+
+fn main() -> Int32 {
+    println(block_view_reads())
+    println(block_view_assign_after_carrier())
+    return 0
+}
