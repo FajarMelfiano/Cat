@@ -1,0 +1,36 @@
+// Integrasi63 residual legal: a bound `try_span`
+// wrapper from a local closure (block and
+// expression forms) assigning through in a
+// helper is exact, exactly as the direct bound
+// form is. Check-only: the native backend does
+// not lower a closure capturing a `ref mut`
+// carrier yet.
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+fn empty_bag() -> Bag {
+    return Bag { fs: vec[move || || true] }
+}
+
+fn overwrite_closure(kept: ref mut Vec[Bag], value: Bag) {
+    val mk = || -> { return kept.try_span(0, 1) }
+    val w = mk()
+    pick w { Some(view) { var v = view v[0] = value } None { println(0) } }
+}
+
+fn overwrite_closure_expr(kept: ref mut Vec[Bag], value: Bag) {
+    val mk = || kept.try_span(0, 1)
+    val w = mk()
+    pick w { Some(view) { var v = view v[0] = value } None { println(0) } }
+}
+
+fn main() {
+    var bags: Vec[Bag] = vec[empty_bag()]
+    overwrite_closure(ref mut bags, empty_bag())
+    println(bags.len())
+    println(bags[0].fs[0]()())
+    overwrite_closure_expr(ref mut bags, empty_bag())
+    println(bags.len())
+    println(bags[0].fs[0]()())
+}

@@ -13,6 +13,7 @@
 #include "claw_frontend/ast/ast.h"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
 
 namespace claw::frontend::ownership_detail {
@@ -322,6 +323,7 @@ void helperApplyCountEffect(
 // reads and println/print arguments read only.
 void helperEraseSideEffects(
     const Expr* expr, HelperCountMap& counts,
+    std::set<std::vector<std::string>>* mutated,
     const std::map<std::string,
                    std::set<std::string>>&
         sideClosureCaptures,
@@ -333,6 +335,13 @@ void helperEraseSideEffects(
     if (!expr) {
         return;
     }
+    const auto eraseAt =
+        [&](const std::vector<std::string>& key) {
+            helperEraseCountsAtUnder(counts, key);
+            if (mutated) {
+                mutated->insert(key);
+            }
+        };
     if (const auto* call =
             dynamic_cast<const CallExpr*>(expr)) {
         const auto* calleeIdent =
@@ -358,8 +367,7 @@ void helperEraseSideEffects(
                 sideClosureCaptures.end()) {
                 for (const std::string& name :
                      captures->second) {
-                    helperEraseCountsAtUnder(counts,
-                                       {name});
+                    eraseAt({name});
                 }
             } else if (!printCall &&
                        resolveCall(
@@ -398,52 +406,51 @@ void helperEraseSideEffects(
                         key.end(),
                         place->second.begin(),
                         place->second.end());
-                    helperEraseCountsAtUnder(counts,
-                                       key);
+                    eraseAt(key);
                 }
             }
         }
-        helperEraseSideEffects(call->callee.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+        helperEraseSideEffects(call->callee.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
         for (const auto& arg : call->args) {
-            helperEraseSideEffects(arg.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+            helperEraseSideEffects(arg.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
         }
         return;
     }
     if (const auto* member =
             dynamic_cast<const MemberExpr*>(
                 expr)) {
-        helperEraseSideEffects(member->object.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+        helperEraseSideEffects(member->object.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
     } else if (const auto* index =
                    dynamic_cast<const IndexExpr*>(
                        expr)) {
-        helperEraseSideEffects(index->object.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
-        helperEraseSideEffects(index->index.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+        helperEraseSideEffects(index->object.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
+        helperEraseSideEffects(index->index.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
     } else if (const auto* borrow =
                    dynamic_cast<const BorrowExpr*>(
                        expr)) {
-        helperEraseSideEffects(borrow->target.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+        helperEraseSideEffects(borrow->target.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
     } else if (const auto* unary =
                    dynamic_cast<const UnaryExpr*>(
                        expr)) {
-        helperEraseSideEffects(unary->operand.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+        helperEraseSideEffects(unary->operand.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
     } else if (const auto* binary =
                    dynamic_cast<const BinaryExpr*>(
                        expr)) {
-        helperEraseSideEffects(binary->left.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
-        helperEraseSideEffects(binary->right.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+        helperEraseSideEffects(binary->left.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
+        helperEraseSideEffects(binary->right.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
     } else if (const auto* tuple =
                    dynamic_cast<const TupleExpr*>(
                        expr)) {
         for (const auto& element :
              tuple->elements) {
-            helperEraseSideEffects(element.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+            helperEraseSideEffects(element.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
         }
     } else if (const auto* array =
                    dynamic_cast<const ArrayExpr*>(
                        expr)) {
         for (const auto& element :
              array->elements) {
-            helperEraseSideEffects(element.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+            helperEraseSideEffects(element.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
         }
     } else if (const auto* shape =
                    dynamic_cast<
@@ -451,14 +458,14 @@ void helperEraseSideEffects(
                        expr)) {
         for (const ShapeInitField& field :
              shape->fields) {
-            helperEraseSideEffects(field.value.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+            helperEraseSideEffects(field.value.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
         }
     } else if (const auto* fstring =
                    dynamic_cast<
                        const FStringExpr*>(expr)) {
         for (const auto& part : fstring->parts) {
             if (part.expr) {
-                helperEraseSideEffects(part.expr.get(), counts, sideClosureCaptures, resolveCall, resolveMethod);
+                helperEraseSideEffects(part.expr.get(), counts, mutated, sideClosureCaptures, resolveCall, resolveMethod);
             }
         }
     }

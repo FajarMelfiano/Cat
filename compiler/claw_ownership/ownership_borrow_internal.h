@@ -62,13 +62,23 @@ bool harmlessPlaceUnder(
 // read's receiver.
 bool exprMentionsName(const Expr* expr,
                       const std::string& name);
+// Whether evaluating this expression may run user
+// code (a call, an operator, a branch containing
+// one): a plain place/borrow/literal/aggregate of
+// such parts runs nothing, a closure literal only
+// captures. Used to decide whether another call
+// argument could mutate a place whose exact count
+// a proof precondition relies on (integrasi63
+// residual).
+bool exprMayRunCode(const Expr* expr);
 std::optional<std::pair<std::string,
                         std::vector<std::string>>>
 placeRootAndPath(const Expr* place);
 bool harmlessHelperExpr(const Expr* expr,
                         const std::string& valueName);
-bool targetOnlyHeaderRead(const Expr* expr,
-                          const std::string& targetName);
+bool targetOnlyHeaderRead(
+    const Expr* expr, const std::string& targetName,
+    const std::vector<std::string>& targetPath = {});
 // An aggregate literal that moves the named value
 // exactly once and nothing else that could run user
 // code or drop it on the way (`Bag { fs: vec[m] }`,
@@ -97,6 +107,7 @@ void helperApplyCountEffect(
     const std::string& effect);
 void helperEraseSideEffects(
     const Expr* expr, HelperCountMap& counts,
+    std::set<std::vector<std::string>>* mutated,
     const std::map<std::string,
                    std::set<std::string>>&
         sideClosureCaptures,

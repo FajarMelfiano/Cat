@@ -345,6 +345,121 @@ void publishArtifact(
     staging.release();
 }
 
+// Stage-3 object-cache populate (integrasi63): copy the
+// object this build just produced (held by fd) to
+// target/build/objects/<object-fingerprint>.cat.o, creating
+// the chain component by component inside the pinned
+// package root so a symlinked component is bypassed, never
+// followed. The cache is advisory, so every failure here
+// is a silent bypass, never a failed build: a later build
+// simply redoes codegen, and the fingerprint record's hash
+// proof means a wrong or partial cache entry can never be
+// trusted. An existing entry is replaced only when it is
+// exactly the file judged here and a proven prior Claw
+// relocatable object (a corrupt/tampered cache entry is
+// repaired); a symlink, non-regular file, or user file at
+// the cache path is left byte-identical and the cache is
+// bypassed. An entry already holding the exact bytes is
+// left untouched, mtime included. The objects/ folder is
+// created only by a build that writes the entry into it.
+void populateObjectCache(
+    const claw::driver::fingerprint_detail::ComputedFingerprint&
+        computed,
+    const std::filesystem::path& packageRoot, int sourceFd,
+    const std::string& sourceHash) {
+    using namespace claw::driver::fs_detail;
+    try {
+        if (sourceHash.empty() || sourceFd < 0) {
+            return;
+        }
+        Fd current = pinDirectory(packageRoot);
+        std::filesystem::path display = packageRoot;
+        for (const char* component : {"target", "build", "objects"}) {
+            display /= component;
+            int err = 0;
+            Fd next = ensureDirAt(current.get(), component, err);
+            if (!next) {
+                return; // symlink/file component: bypass
+            }
+            current = std::move(next);
+        }
+        const std::string name =
+            computed.objectCachePath.filename().string();
+        Destination destination;
+        destination.display = computed.objectCachePath;
+        destination.publish = computed.objectCachePath;
+        destination.role = "cached object artifact";
+        destination.implicit = true;
+        destination.relocatableObject = true;
+        struct stat st {};
+        int err = 0;
+        if (statAtNoFollow(current.get(), name.c_str(), st, err)) {
+            if (!S_ISREG(st.st_mode)) {
+                return; // symlink/non-regular: bypass intact
+            }
+            Fd existing =
+                openFileAtNoFollow(current.get(), name.c_str(), err);
+            struct stat existingStat {};
+            if (!existing ||
+                ::fstat(existing.get(), &existingStat) != 0 ||
+                existingStat.st_dev != st.st_dev ||
+                existingStat.st_ino != st.st_ino ||
+                !looksLikePriorArtifactFd(
+                    existing.get(),
+                    static_cast<std::uint64_t>(existingStat.st_size),
+                    true)) {
+                return; // user file or swap: bypass intact
+            }
+            const auto existingHash =
+                claw::driver::fingerprint_detail::hashRegularFile(
+                    computed.objectCachePath);
+            if (existingHash.has_value() &&
+                *existingHash == sourceHash) {
+                return; // already exact: leave untouched
+            }
+            destination.expectedPresent = true;
+            destination.expectedDevice =
+                static_cast<unsigned long long>(st.st_dev);
+            destination.expectedInode =
+                static_cast<unsigned long long>(st.st_ino);
+        } else if (err != ENOENT) {
+            return;
+        }
+        UniqueStagingFile staging = UniqueStagingFile::create(
+            current, computed.objectCachePath.parent_path(), name);
+        if (::lseek(sourceFd, 0, SEEK_SET) < 0) {
+            return;
+        }
+        std::array<char, 64 * 1024> buffer{};
+        for (;;) {
+            const ssize_t got =
+                ::read(sourceFd, buffer.data(), buffer.size());
+            if (got < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                return;
+            }
+            if (got == 0) {
+                break;
+            }
+            int writeErr = 0;
+            if (!writeAll(staging.fd(),
+                          std::string_view(
+                              buffer.data(),
+                              static_cast<size_t>(got)),
+                          writeErr)) {
+                return;
+            }
+        }
+        publishArtifact(staging, destination, false, {});
+    } catch (...) {
+        // Advisory cache: populate failure never fails the
+        // build that already produced its artifacts.
+        return;
+    }
+}
+
 // LLD is the one writer that cannot take an fd: it publishes
 // its output by renaming a temporary over the -o path
 // (measured integration batch 32: a staging name swapped for a
@@ -613,6 +728,85 @@ void publishStagingFile(const std::filesystem::path& staging,
     }
 #endif
 }
+
+// Stage-3 object-cache populate, non-POSIX form: path-based
+// and conservative -- an existing entry is never replaced
+// here (the prior-artifact fd proof is POSIX-only), so a
+// corrupt entry on this path stays a permanent miss rather
+// than a risk. Windows has no native backend today and
+// this form is not live-proven there; the fd-pinned form
+// above is the proven GNU/Linux one. Advisory like the
+// POSIX form: every failure is a bypass, never a failed
+// build, and objects/ is created only when filled.
+void populateObjectCache(
+    const claw::driver::fingerprint_detail::ComputedFingerprint&
+        computed,
+    const std::filesystem::path& packageRoot,
+    const std::filesystem::path& sourcePath,
+    const std::string& sourceHash) {
+    try {
+        if (sourceHash.empty()) {
+            return;
+        }
+        const auto objectsDir =
+            computed.objectCachePath.parent_path();
+        for (const auto& dir :
+             {packageRoot / "target", packageRoot / "target" / "build",
+              objectsDir}) {
+            std::error_code error;
+            const auto status =
+                std::filesystem::symlink_status(dir, error);
+            if (!error &&
+                status.type() !=
+                    std::filesystem::file_type::not_found &&
+                status.type() !=
+                    std::filesystem::file_type::directory) {
+                return; // symlink/file component: bypass
+            }
+        }
+        std::error_code error;
+        const auto existing = std::filesystem::symlink_status(
+            computed.objectCachePath, error);
+        if (!error &&
+            existing.type() !=
+                std::filesystem::file_type::not_found) {
+            return; // never replace an existing entry here
+        }
+        std::filesystem::create_directories(objectsDir, error);
+        if (error) {
+            return;
+        }
+        std::ifstream in(sourcePath, std::ios::binary);
+        if (!in) {
+            return;
+        }
+        const std::string bytes(
+            (std::istreambuf_iterator<char>(in)),
+            std::istreambuf_iterator<char>());
+        if (in.bad() ||
+            claw::driver::fingerprint_detail::sha256Hex(bytes) !=
+                sourceHash) {
+            return;
+        }
+        UniqueStagingFile staging = UniqueStagingFile::create(
+            objectsDir,
+            computed.objectCachePath.filename().string(), "");
+        {
+            std::ofstream out(staging.path(),
+                              std::ios::binary | std::ios::trunc);
+            out << bytes;
+            out.close();
+            if (!out) {
+                return;
+            }
+        }
+        publishStagingFile(staging.path(),
+                           computed.objectCachePath, false);
+        staging.release();
+    } catch (...) {
+        return;
+    }
+}
 #endif
 
 } // namespace
@@ -766,7 +960,7 @@ NativeBuildResult buildNativeExecutable(
     // below runs with its existing guards unchanged.
     const auto computedFingerprint =
         claw::driver::fingerprint_detail::computeFingerprint(
-            project, releaseProfile, absoluteOutput);
+            project, releaseProfile, absoluteOutput, entryModule);
 #if defined(CLAW_ENABLE_LLVM_OBJECT)
     if (computedFingerprint.has_value() &&
         claw::driver::fingerprint_detail::isCacheHit(
@@ -813,6 +1007,57 @@ NativeBuildResult buildNativeExecutable(
         const auto auxiliaryGuard =
             guardStructuredAuxiliary(project, outputDir,
                                      releaseProfile);
+        // Stage 3: a no-op hit also populates the object
+        // cache from the proven `.cat.o` when the entry is
+        // absent (first build after the cache landed, or
+        // objects/ deleted by hand), so a later link-only
+        // change can reuse it. An entry that is present in
+        // any form is left alone here -- a corrupt one is
+        // repaired by the full codegen its proof failure
+        // forces later -- which keeps the hit path at one
+        // stat. Advisory: populate failure bypasses
+        // silently and the hit still writes no artifact.
+        {
+            std::error_code cacheStatusError;
+            const auto cacheStatus =
+                std::filesystem::symlink_status(
+                    computedFingerprint->objectCachePath,
+                    cacheStatusError);
+            if (!cacheStatusError &&
+                cacheStatus.type() !=
+                    std::filesystem::file_type::not_found) {
+                // Present: nothing to populate.
+            } else
+#if defined(CLAW_DRIVER_FS_POSIX)
+            {
+            const auto objectHash =
+                claw::driver::fingerprint_detail::hashRegularFile(
+                    nativeInputPath);
+            const int objectFd = ::open(
+                nativeInputPath.c_str(),
+                O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (objectHash.has_value() && objectFd >= 0) {
+                populateObjectCache(*computedFingerprint,
+                                    project.packageRoot, objectFd,
+                                    *objectHash);
+            }
+            if (objectFd >= 0) {
+                ::close(objectFd);
+            }
+            }
+#else
+            {
+            const auto objectHash =
+                claw::driver::fingerprint_detail::hashRegularFile(
+                    nativeInputPath);
+            if (objectHash.has_value()) {
+                populateObjectCache(*computedFingerprint,
+                                    project.packageRoot,
+                                    nativeInputPath, *objectHash);
+            }
+            }
+#endif
+        }
         if (onStage) {
             onStage(claw::driver::NativeBuildStage::Lowering);
             onStage(claw::driver::NativeBuildStage::Emitting);
@@ -821,13 +1066,38 @@ NativeBuildResult buildNativeExecutable(
         return NativeBuildResult{absoluteOutput,
                                  auxiliaryGuard.buildInfo,
                                  auxiliaryGuard.fingerprint,
-                                 computedFingerprint, true};
+                                 computedFingerprint, true, false};
     }
 #endif
+    // Stage 3 object cache: when the full fingerprint
+    // missed but the prior record proves the cached
+    // whole-program object current for exactly this build's
+    // codegen inputs (only a link-input/output-name change,
+    // a deleted/tampered executable, or a default clean
+    // separates this build from the recorded one), reuse
+    // those proven bytes and run only the link below:
+    // lowering, admission, and backend emission are
+    // skipped, while every artifact guard, the `.cat.o`
+    // publish, the link, and the auxiliary publish run
+    // exactly as a full build's. Any doubt -- changed
+    // source, corrupt/tampered/symlinked/unproven cache
+    // entry -- is a miss and codegen runs in full, after
+    // which the cache entry is repaired or bypassed.
+    std::optional<std::string> cachedObject;
+#if defined(CLAW_ENABLE_LLVM_OBJECT)
+    if (computedFingerprint.has_value()) {
+        cachedObject = claw::driver::fingerprint_detail::
+            provenCachedObject(*computedFingerprint);
+    }
+#endif
+    const bool objectCacheHit = cachedObject.has_value();
     if (onStage) {
         onStage(claw::driver::NativeBuildStage::Lowering);
     }
-    const auto lir = claw::frontend::buildLirProgram(entryModule, units);
+    std::optional<claw::frontend::LirProgram> lir;
+    if (!objectCacheHit) {
+        lir = claw::frontend::buildLirProgram(entryModule, units);
+    }
     if (onStage) {
         onStage(claw::driver::NativeBuildStage::Emitting);
     }
@@ -851,11 +1121,13 @@ NativeBuildResult buildNativeExecutable(
                 "language today; this program uses something outside "
                 "that subset. No fallback was attempted.");
         };
-        try {
-            claw::codegen::admitDirectNativeProgram(
-                lir, moduleSourcePaths(project));
-        } catch (const std::exception& error) {
-            rethrowWithBoundary(error);
+        if (!objectCacheHit) {
+            try {
+                claw::codegen::admitDirectNativeProgram(
+                    *lir, moduleSourcePaths(project));
+            } catch (const std::exception& error) {
+                rethrowWithBoundary(error);
+            }
         }
         // Artifact guard, after admission and before the output
         // directory or any artifact is created. the ratified design rule
@@ -991,15 +1263,33 @@ NativeBuildResult buildNativeExecutable(
         UniqueStagingFile objectStaging = UniqueStagingFile::create(
             objectDirFd, outputDir,
             absoluteOutput.filename().string() + ".cat.o");
-        try {
-            // Emit into the held staging fd, never by path: a
-            // staging name swapped during emission cannot
-            // redirect the object write or be replaced by it.
-            claw::codegen::emitDirectNativeObjectFd(
-                lir, objectStaging.fd(), release,
-                moduleSourcePaths(project));
-        } catch (const std::exception& error) {
-            rethrowWithBoundary(error);
+        if (objectCacheHit) {
+            // Write the proven cached bytes into the held
+            // staging fd, exactly as emission would: the
+            // publish, identity hold, and link below are
+            // unchanged, so the `.cat.o` beside the
+            // executable is byte-identical to the cached
+            // object and LLD reads it through the held fd.
+            int writeErr = 0;
+            if (!claw::driver::fs_detail::writeAll(
+                    objectStaging.fd(), *cachedObject, writeErr)) {
+                throw std::runtime_error(
+                    "Unable to stage the cached object artifact '" +
+                    nativeInputPath.string() + "' (" +
+                    std::strerror(writeErr) + ").");
+            }
+        } else {
+            try {
+                // Emit into the held staging fd, never by
+                // path: a staging name swapped during
+                // emission cannot redirect the object write
+                // or be replaced by it.
+                claw::codegen::emitDirectNativeObjectFd(
+                    *lir, objectStaging.fd(), release,
+                    moduleSourcePaths(project));
+            } catch (const std::exception& error) {
+                rethrowWithBoundary(error);
+            }
         }
         publishArtifact(objectStaging, objectDestination, false,
                         protectedInodes);
@@ -1025,15 +1315,58 @@ NativeBuildResult buildNativeExecutable(
                     "' for linking; it changed during the build.");
             }
         }
+        if (!objectCacheHit && computedFingerprint.has_value()) {
+            // Populate/repair the object cache from the
+            // object just emitted (read through the held,
+            // identity-verified fd above; the staging fd is
+            // write-only), before the link: the object is
+            // valid codegen output even if the link then
+            // fails, and the record written after a
+            // successful build is what proves it. A failed
+            // link writes no record, so an unproven entry
+            // is simply never trusted. Advisory: populate
+            // failure never fails this build.
+            const auto objectHash =
+                claw::driver::fingerprint_detail::hashRegularFile(
+                    nativeInputPath);
+            if (objectHash.has_value()) {
+                populateObjectCache(*computedFingerprint,
+                                    project.packageRoot,
+                                    catObjectFd.get(), *objectHash);
+            }
+        }
 #else
         ensureDirectory(outputDir);
         ensureDirectory(outputDestination.publish.parent_path());
-        try {
-            claw::codegen::emitDirectNativeObject(
-                lir, nativeInputPath, release,
-                moduleSourcePaths(project));
-        } catch (const std::exception& error) {
-            rethrowWithBoundary(error);
+        if (objectCacheHit) {
+            std::ofstream out(nativeInputPath,
+                              std::ios::binary | std::ios::trunc);
+            out << *cachedObject;
+            out.close();
+            if (!out) {
+                throw std::runtime_error(
+                    "Unable to write the cached object artifact '" +
+                    nativeInputPath.string() + "'.");
+            }
+        } else {
+            try {
+                claw::codegen::emitDirectNativeObject(
+                    *lir, nativeInputPath, release,
+                    moduleSourcePaths(project));
+            } catch (const std::exception& error) {
+                rethrowWithBoundary(error);
+            }
+            if (computedFingerprint.has_value()) {
+                const auto objectHash =
+                    claw::driver::fingerprint_detail::
+                        hashRegularFile(nativeInputPath);
+                if (objectHash.has_value()) {
+                    populateObjectCache(*computedFingerprint,
+                                        project.packageRoot,
+                                        nativeInputPath,
+                                        *objectHash);
+                }
+            }
         }
 #endif
         if (onStage) {
@@ -1156,7 +1489,8 @@ NativeBuildResult buildNativeExecutable(
         return NativeBuildResult{absoluteOutput,
                                  auxiliaryGuard.buildInfo,
                                  auxiliaryGuard.fingerprint,
-                                 computedFingerprint, false};
+                                 computedFingerprint, false,
+                                 objectCacheHit};
     }
 #endif
     (void)absoluteOutput;

@@ -979,18 +979,23 @@ bool OwnershipChecker::helperCallHandsBack(
     if (declIt == fnDeclsByIdentity.end()) {
         return false;
     }
-    if (proveHelperExtraction(declIt->second)
-            .has_value()) {
-        return true;
-    }
     const std::vector<Expr*> inputs =
         helperCallInputs(call, methodSignature);
+    if (const auto extraction =
+            proveHelperExtraction(declIt->second);
+        extraction.has_value() &&
+        helperProofPreconditionsHold(*extraction,
+                                     inputs, call)) {
+        return true;
+    }
     for (size_t i = 0; i < inputs.size(); ++i) {
         const auto proof =
             proveHelperStore(declIt->second, i);
         if (proof.has_value() &&
             (proof->handBackIncoming ||
-             proof->handBackOld)) {
+             proof->handBackOld) &&
+            helperProofPreconditionsHold(*proof,
+                                         inputs, call)) {
             return true;
         }
     }
@@ -1031,7 +1036,9 @@ OwnershipChecker::provenHandBackTargetExprs(
     };
     if (const auto extraction =
             proveHelperExtraction(declIt->second);
-        extraction.has_value()) {
+        extraction.has_value() &&
+        helperProofPreconditionsHold(*extraction,
+                                     inputs, call)) {
         noteTarget(extraction->targetParam);
     }
     for (size_t i = 0; i < inputs.size(); ++i) {
@@ -1039,7 +1046,9 @@ OwnershipChecker::provenHandBackTargetExprs(
             proveHelperStore(declIt->second, i);
         if (proof.has_value() &&
             (proof->handBackIncoming ||
-             proof->handBackOld)) {
+             proof->handBackOld) &&
+            helperProofPreconditionsHold(*proof,
+                                         inputs, call)) {
             noteTarget(proof->targetParam);
         }
     }
@@ -1082,7 +1091,8 @@ OwnershipChecker::markHelperSiblingTransfer(
     const auto proof =
         proveHelperStore(declIt->second, *valueParam);
     if (!proof.has_value() ||
-        proof->targetParam >= inputs.size()) {
+        proof->targetParam >= inputs.size() ||
+        !helperProofPreconditionsHold(*proof, inputs, call)) {
         return std::nullopt;
     }
     const auto place =
@@ -1313,7 +1323,9 @@ void OwnershipChecker::markExtractionTransfer(
         }
         std::vector<Expr*> inputs =
             helperCallInputs(call, methodSignature);
-        if (proof->targetParam >= inputs.size()) {
+        if (proof->targetParam >= inputs.size() ||
+            !helperProofPreconditionsHold(*proof,
+                                          inputs, call)) {
             return;
         }
         if (keepingPlace.empty() &&

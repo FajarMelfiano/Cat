@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Black-box tests for the target/ fingerprint + no-op cache
-(integrasi62 stages 1-2).
+(integrasi62 stages 1-2) and the whole-program object
+cache (integrasi63 stage 3).
 
 A structured build writes exactly the directories it fills
 (no display folders), records a content fingerprint at
@@ -14,7 +15,16 @@ removed module, deleted/tampered/symlinked artifact,
 corrupt record -- is a miss that rebuilds, and implicit
 paths planted with user files or symlinks refuse with the
 sentinel byte-identical, exactly as before the cache.
-Standalone single-file builds write no fingerprint.
+Stage 3 caches the whole-program object at
+target/build/objects/<object-fingerprint>.cat.o: a build
+that only changes link inputs or the output name reuses
+the proven cached object and runs only the link, a
+corrupt/symlinked/user-file cache entry is repaired or
+bypassed intact, default clean keeps the cache, and
+`clean --cache` removes objects+fingerprints+legacy cache
+while keeping the executable. No per-module incremental
+claim. Standalone single-file builds write no fingerprint
+and keep no cache.
 """
 from __future__ import annotations
 
@@ -132,7 +142,7 @@ def assert_no_empty_dirs(project: Path) -> None:
     if empty:
         raise AssertionError(f"empty display directories remain: {empty}")
     for display in ("target/build/cache", "target/build/intermediate",
-                    "target/build/objects", "target/build/diagnostics",
+                    "target/build/diagnostics",
                     "target/build/incremental", "target/debug/deps",
                     "target/debug/examples", "target/debug/symbols",
                     "target/release/deps", "target/release/examples",
@@ -502,6 +512,186 @@ def main() -> int:
             collections / "target" / "release" / "collections",
             expected)
         assert_no_empty_dirs(collections)
+
+        # --- Stage 3: whole-program object cache, link-only ---
+        # A fresh structured build caches the emitted object at
+        # target/build/objects/<object-fingerprint>.cat.o, and
+        # the record carries the object fingerprint that names
+        # it. Link-only reuse is proven black-box by forging a
+        # consistent cache+record pair with appended marker
+        # bytes: a link-input or output-name change must copy
+        # those exact bytes to the new .cat.o (full codegen
+        # would emit the clean object instead), while the
+        # cache entry itself stays untouched. A corrupt,
+        # symlinked, or user-file cache entry is never trusted
+        # or overwritten: codegen redoes the object and the
+        # entry is repaired or bypassed byte-identical.
+        cacheproj = make_project(root, "cacheproj")
+        build(cacheproj)
+        cexe = cacheproj / "target" / "debug" / "cacheproj"
+        cobj = Path(str(cexe) + ".cat.o")
+        crec = read_record(cacheproj, "cacheproj", "debug")
+        if len(crec.get("object_fingerprint", "")) != 64:
+            raise AssertionError("record lacks object_fingerprint")
+        cache_entry = (cacheproj / "target" / "build" / "objects"
+                       / (crec["object_fingerprint"] + ".cat.o"))
+        if not cache_entry.is_file() or \
+                sha256(cache_entry) != sha256(cobj) or \
+                sha256(cache_entry) != crec["object_sha256"]:
+            raise AssertionError("cached object missing or unproven")
+        assert_no_empty_dirs(cacheproj)
+        toml_text = (cacheproj / "claw.toml").read_text(
+            encoding="utf-8")
+        with cache_entry.open("ab") as handle:
+            handle.write(b"cache-probe-marker")
+        forged = read_record(cacheproj, "cacheproj", "debug")
+        forged["object_sha256"] = sha256(cache_entry)
+        record_path(cacheproj, "cacheproj", "debug").write_text(
+            json.dumps(forged, separators=(",", ":")) + "\n",
+            encoding="utf-8")
+        cache_stamp = stamp(cache_entry)
+        exe_stamp = stamp(cexe)
+        (cacheproj / "claw.toml").write_text(
+            toml_text + '\n[link]\nlibraries = ["m"]\n',
+            encoding="utf-8")
+        build(cacheproj)
+        if not cobj.read_bytes().endswith(b"cache-probe-marker"):
+            raise AssertionError(
+                "link change did not reuse cached object")
+        if stamp(cache_entry) != cache_stamp or \
+                stamp(cexe)[0] == exe_stamp[0]:
+            raise AssertionError(
+                "link-only build touched cache or kept exe")
+        assert_run_exact(cexe, HELLO_OUT)
+        after = read_record(cacheproj, "cacheproj", "debug")
+        if after["link_libraries"] != ["m"] or \
+                after["object_fingerprint"] != \
+                crec["object_fingerprint"]:
+            raise AssertionError(
+                "link change moved the object fingerprint")
+        alt = root / "alt-cacheproj"
+        build(cacheproj, output=alt)
+        if not Path(str(alt) + ".cat.o").read_bytes().endswith(
+                b"cache-probe-marker"):
+            raise AssertionError(
+                "output-name change did not reuse cached object")
+        assert_run_exact(alt, HELLO_OUT)
+        build(cacheproj)
+        # Corrupt cache (record proof no longer matches):
+        # full codegen, entry repaired to the clean object.
+        with cache_entry.open("ab") as handle:
+            handle.write(b"corrupt")
+        build(cacheproj, output=alt)
+        if Path(str(alt) + ".cat.o").read_bytes().endswith(
+                b"corrupt") or \
+                sha256(cache_entry) != \
+                sha256(Path(str(alt) + ".cat.o")):
+            raise AssertionError("corrupt cache not rebuilt/repaired")
+        assert_run_exact(alt, HELLO_OUT)
+        build(cacheproj)
+        # Symlink cache entry: bypassed, sentinel and link
+        # intact, build succeeds from full codegen.
+        saved_entry = root / "saved-cache-entry.cat.o"
+        cache_entry.rename(saved_entry)
+        cache_entry.symlink_to(sentinel)
+        result = run_claw("build", cacheproj, alt)
+        if result.returncode != 0 or \
+                sentinel.read_text(encoding="utf-8") != \
+                "sentinel\n" or not cache_entry.is_symlink():
+            fail("symlink cache entry must bypass intact", result)
+        assert_run_exact(alt, HELLO_OUT)
+        cache_entry.unlink()
+        saved_entry.rename(cache_entry)
+        build(cacheproj)
+        # User file at the cache path: bypassed byte-identical.
+        cache_entry.rename(saved_entry)
+        cache_entry.write_text("my notes\n", encoding="utf-8")
+        result = run_claw("build", cacheproj, alt)
+        if result.returncode != 0 or \
+                cache_entry.read_text(encoding="utf-8") != \
+                "my notes\n":
+            fail("user-file cache entry must bypass intact", result)
+        cache_entry.unlink()
+        saved_entry.rename(cache_entry)
+        build(cacheproj)
+        # Symlinked objects/ folder: bypassed, elsewhere
+        # untouched, build succeeds; no folder is followed.
+        objects_dir = cacheproj / "target" / "build" / "objects"
+        saved_objects = root / "saved-objects"
+        objects_dir.rename(saved_objects)
+        objects_dir.symlink_to(elsewhere, target_is_directory=True)
+        result = run_claw("build", cacheproj, alt)
+        if result.returncode != 0 or any(elsewhere.iterdir()) or \
+                not objects_dir.is_symlink():
+            fail("symlinked objects dir must bypass intact", result)
+        objects_dir.unlink()
+        saved_objects.rename(objects_dir)
+        build(cacheproj)
+        assert_hit(cacheproj, cexe, "cacheproj", "debug")
+        # Default clean keeps cache+record; rebuild restores
+        # the identical executable (link-only).
+        cexe_hash = sha256(cexe)
+        cleaned = run_claw("clean", cacheproj)
+        if cleaned.returncode != 0 or cexe.exists() or \
+                not cache_entry.is_file() or \
+                not record_path(cacheproj, "cacheproj",
+                                "debug").is_file():
+            fail("default clean must keep the object cache",
+                 cleaned)
+        build(cacheproj)
+        if sha256(cexe) != cexe_hash:
+            raise AssertionError(
+                "rebuild after default clean not identical")
+        assert_run_exact(cexe, HELLO_OUT)
+        # clean --cache is real: objects, fingerprints, and
+        # the legacy cache folder go; the executable stays.
+        legacy = cacheproj / "target" / "build" / "cache"
+        legacy.mkdir(parents=True, exist_ok=True)
+        (legacy / "old").write_text("x", encoding="utf-8")
+        cleaned = run_claw("clean", "--cache", cacheproj)
+        if cleaned.returncode != 0 or objects_dir.exists() or \
+                (cacheproj / "target" / "build"
+                 / "fingerprints").exists() or \
+                legacy.exists() or not cexe.is_file():
+            fail("clean --cache must remove the real cache only",
+                 cleaned)
+        build(cacheproj)
+        if not cache_entry.is_file():
+            raise AssertionError(
+                "build after clean --cache did not repopulate")
+        assert_run_exact(cexe, HELLO_OUT)
+        # Source change: a new object-fingerprint entry, the
+        # old one remains, and no per-module claim is made.
+        (cacheproj / "main.cat").write_text(
+            HELLO.replace("Hello, Cat!", "Hello, cache!"),
+            encoding="utf-8")
+        build(cacheproj)
+        moved = read_record(cacheproj, "cacheproj", "debug")
+        new_entry = (objects_dir
+                     / (moved["object_fingerprint"] + ".cat.o"))
+        if not new_entry.is_file() or new_entry == cache_entry or \
+                not cache_entry.is_file():
+            raise AssertionError(
+                "source change did not move the cache entry")
+        assert_run_exact(cexe, "Hello, cache!\n42\n")
+        (cacheproj / "main.cat").write_text(HELLO, encoding="utf-8")
+        build(cacheproj)
+        # Release has its own cache entry (whole-program
+        # merged object), distinct from debug.
+        build(cacheproj, release=True)
+        release_record = read_record(cacheproj, "cacheproj",
+                                     "release")
+        release_entry = (objects_dir / (
+            release_record["object_fingerprint"] + ".cat.o"))
+        release_exe = (cacheproj / "target" / "release"
+                       / "cacheproj")
+        if not release_entry.is_file() or \
+                release_entry == cache_entry or \
+                sha256(release_entry) != \
+                sha256(Path(str(release_exe) + ".cat.o")):
+            raise AssertionError("release cache entry wrong")
+        assert_run_exact(release_exe, HELLO_OUT)
+        assert_no_empty_dirs(cacheproj)
 
         # --- Standalone single file: unchanged, no fingerprint ---
         solo_dir = root / "solo"

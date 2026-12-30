@@ -1031,11 +1031,38 @@ void OwnershipChecker::checkPlaceAssignStmt(AssignStmt* assign) {
                     if (state.backendBindingKey ==
                             active.carrierBindingKey &&
                         state.lexicalBorrow.has_value() &&
-                        std::find(exemptBorrowIds.begin(),
-                                  exemptBorrowIds.end(),
-                                  state.lexicalBorrow
-                                      ->borrowId) !=
-                            exemptBorrowIds.end()) {
+                        (std::find(exemptBorrowIds.begin(),
+                                   exemptBorrowIds.end(),
+                                   state.lexicalBorrow
+                                       ->borrowId) !=
+                             exemptBorrowIds.end() ||
+                         // A guard clone tagged with
+                         // an intermediate carrier in
+                         // the derivation chain (the
+                         // bound wrapper, then the
+                         // pick payload, then the
+                         // Span copy, integrasi63
+                         // residual): its lexical
+                         // token nests under an exempt
+                         // ancestor, so it is the
+                         // same borrow family.
+                         std::any_of(
+                             state.lexicalBorrow
+                                 ->reborrowAncestorIds
+                                 .begin(),
+                             state.lexicalBorrow
+                                 ->reborrowAncestorIds
+                                 .end(),
+                             [&](size_t ancestor) {
+                                 return std::find(
+                                            exemptBorrowIds
+                                                .begin(),
+                                            exemptBorrowIds
+                                                .end(),
+                                            ancestor) !=
+                                     exemptBorrowIds
+                                         .end();
+                             }))) {
                         sourceFamily = true;
                     }
                 }

@@ -565,9 +565,18 @@ fi
 [[ ! -e "$proj/target/debug" && ! -e "$proj/target/release" && ! -e "$proj/build" ]] || fail "clean default left in-scope artifacts"
 [[ -f "$proj/target/build/cache/c" && -f "$proj/keep.txt" && -f "$proj/main.cat" ]] || fail "clean default removed out-of-scope files"
 
+# clean --cache is the real build cache (integrasi63 stage 3):
+# legacy cache/, the object cache objects/, and the
+# fingerprint records fingerprints/ all go, with real counts;
+# target/build/ itself and out-of-scope files stay.
+mkdir -p "$proj/target/build/objects" "$proj/target/build/fingerprints"
+touch "$proj/target/build/objects/deadbeef.cat.o" "$proj/target/build/fingerprints/probe-debug.json"
 "$CLAW_EXE" clean --cache "$proj" >"$clean_out" 2>"$clean_err"
-grep -Fq "target/build/cache (2 entries)" "$clean_out" || fail "clean --cache message does not name the cache with its real count"
-[[ ! -e "$proj/target/build/cache" && -d "$proj/target/build" ]] || fail "clean --cache removed more or less than the cache"
+grep -Fq "target/build/cache (2 entries)" "$clean_out" || fail "clean --cache message does not name the legacy cache with its real count"
+grep -Fq "target/build/objects (2 entries)" "$clean_out" || fail "clean --cache message does not name the object cache with its real count"
+grep -Fq "target/build/fingerprints (2 entries)" "$clean_out" || fail "clean --cache message does not name the fingerprint records with its real count"
+grep -Fq "3 artifact paths, 6 entries removed" "$clean_out" || fail "clean --cache summary count is not exact"
+[[ ! -e "$proj/target/build/cache" && ! -e "$proj/target/build/objects" && ! -e "$proj/target/build/fingerprints" && -d "$proj/target/build" && -f "$proj/keep.txt" ]] || fail "clean --cache removed more or less than the real cache"
 
 mkdir -p "$proj/target/debug" "$proj/build"
 touch "$proj/target/debug/a" "$proj/build/d"

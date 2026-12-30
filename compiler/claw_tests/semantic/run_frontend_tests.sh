@@ -5947,7 +5947,13 @@ run_check_fail_once_cat0202 "i61 consume keeping after drop" \
   "$FIXTURE_DIR/revise_bad_i61_consume_keeping_after_drop.cat"
 run_check_fail_once_cat0202 "i61 helper loop conditional" \
   "$FIXTURE_DIR/revise_bad_i61_helper_loop_conditional.cat"
-run_check_fail_once_cat0202 "i61 helper scan param" \
+# Integrasi63 residual: the parameter scan above
+# is exact when the call site proves the scanned
+# place nonempty (here the owned literal), so
+# this fixture passes now; the empty and
+# unproven forms stay exactly one CAT0202 in
+# the i63 block below.
+run_check_pass "i61 helper scan param nonempty" \
   "$FIXTURE_DIR/revise_bad_i61_helper_scan_param.cat"
 run_check_fail_once_cat0202 "i61 helper method holder alias" \
   "$FIXTURE_DIR/revise_bad_i61_helper_method_holder_alias.cat"
@@ -6129,6 +6135,52 @@ run_check_fail_once_cat0202 "i62 method replace other" \
   "$FIXTURE_DIR/revise_bad_i62_method_replace_other.cat"
 run_check_fail_once_cat0202 "i62 extraction push other count" \
   "$FIXTURE_DIR/revise_bad_i62_extraction_push_other_count.cat"
+# Integrasi63 residual: a helper store in a scan
+# over a `ref Vec` parameter place is exact when
+# the call site proves the place nonempty, and a
+# bound `try_span` wrapper from an if-tail, a
+# local closure, or a forwarded wrapper assigned
+# through in a helper reports exactly one
+# CAT0202. An empty or unproven scan place, a
+# skip that may skip every element, a place
+# emptied or drained before the scan or by
+# another argument, a forwarded empty place, and
+# an other-element push breaking the count stay
+# exactly one CAT0202 each.
+run_check_pass "i63 residual legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i63_residual_native.cat"
+run_check_pass "i63 try span closure legal" \
+  "$FIXTURE_DIR/revise_i63_try_span_closure_legal.cat"
+run_check_fail_once_cat0202 "i63 scan param empty" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_empty.cat"
+run_check_fail_once_cat0202 "i63 scan param unknown" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_unknown.cat"
+run_check_fail_once_cat0202 "i63 scan param skip" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_skip.cat"
+run_check_fail_once_cat0202 "i63 scan param assign empty" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_assign_empty.cat"
+run_check_fail_once_cat0202 "i63 scan param drain before" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_drain_before.cat"
+run_check_fail_once_cat0202 "i63 scan param pop before" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_pop_before.cat"
+run_check_fail_once_cat0202 "i63 scan param drain arg" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_drain_arg.cat"
+run_check_fail_once_cat0202 "i63 scan param forward empty" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_forward_empty.cat"
+run_check_fail_once_cat0202 "i63 scan param cleared" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_cleared.cat"
+run_check_fail_once_cat0202 "i63 scan param other push" \
+  "$FIXTURE_DIR/revise_bad_i63_scan_param_other_push.cat"
+run_check_fail_once_cat0202 "i63 try span forward drop" \
+  "$FIXTURE_DIR/revise_bad_i63_try_span_forward_drop.cat"
+run_check_fail_once_cat0202 "i63 try span forward bound" \
+  "$FIXTURE_DIR/revise_bad_i63_try_span_forward_bound.cat"
+run_check_fail_once_cat0202 "i63 try span iftail" \
+  "$FIXTURE_DIR/revise_bad_i63_try_span_iftail.cat"
+run_check_fail_once_cat0202 "i63 try span closure block" \
+  "$FIXTURE_DIR/revise_bad_i63_try_span_closure_block.cat"
+run_check_fail_once_cat0202 "i63 try span closure expr" \
+  "$FIXTURE_DIR/revise_bad_i63_try_span_closure_expr.cat"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

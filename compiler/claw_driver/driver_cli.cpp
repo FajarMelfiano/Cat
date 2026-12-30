@@ -142,7 +142,9 @@ const std::vector<HelpCommand>& helpCommands() {
           "not live-proven yet."}},
         {"clean", "clean [--cache | --all] [path]",
          "Remove build artifacts",
-         {{"--cache", "Remove only target/build/cache/"},
+         {{"--cache", "Remove only the build cache under "
+          "target/build/ (objects/, fingerprints/, "
+          "legacy cache/); executables are kept"},
           {"--all", "Remove all of target/ plus legacy build/"},
           {"-h, --help", "Print this help"}},
          {"Without a flag, removes target/debug/, target/release/, and",

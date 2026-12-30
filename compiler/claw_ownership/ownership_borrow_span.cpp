@@ -717,6 +717,20 @@ bool OwnershipChecker::callReturnsProvenWritableSpan(
                  param.type ? param.type->viewKind
                             : std::string{}});
         }
+        for (const ClosureCapture& capture :
+             literal->captures) {
+            const auto found =
+                varStates.find(capture.name);
+            params.push_back(
+                {capture.name,
+                 capture.isMutable ||
+                         (found != varStates.end() &&
+                          found->second.type
+                                  ->viewKind ==
+                              "ref mut")
+                     ? std::string{"ref mut"}
+                     : std::string{}});
+        }
         std::set<std::string> visited;
         return spanReturnBodyProvenWritable(
             params, literal->bodyExpr.get(),
@@ -901,6 +915,33 @@ void OwnershipChecker::recordClosureWritableSpan(
                 {param.name,
                  param.type ? param.type->viewKind
                             : std::string{}});
+        }
+        // A capture of a `ref mut` place (`mk`
+        // capturing the `ref mut` owner and
+        // returning its `try_span` wrapper,
+        // integrasi63 residual) is the unique
+        // mutable source inside the body exactly
+        // as a `ref mut` parameter is: the
+        // capture guard token keeps every other
+        // view of the owner out while a wrapper
+        // from this closure lives, and a second
+        // call while the first wrapper lives
+        // conflicts with that guard. A capture
+        // of a shared or owned place proves
+        // nothing.
+        for (const ClosureCapture& capture :
+             literal->captures) {
+            const auto found =
+                varStates.find(capture.name);
+            params.push_back(
+                {capture.name,
+                 capture.isMutable ||
+                         (found != varStates.end() &&
+                          found->second.type
+                                  ->viewKind ==
+                              "ref mut")
+                     ? std::string{"ref mut"}
+                     : std::string{}});
         }
         std::set<std::string> visited;
         proven = spanReturnBodyProvenWritable(

@@ -473,6 +473,13 @@ check_ok "i61-block-view-legal" \
 # with no definite findings.
 check_ok "i62-other-store-legal" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_i62_other_store_legal_native.cat"
+# Integrasi63 residual: a scan-over-parameter
+# helper store proven nonempty at the call site
+# and bound `try_span` if-tail/closure wrappers
+# lower through the MIR gate with no definite
+# findings.
+check_ok "i63-residual" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i63_residual_native.cat"
 mutate_fixture="$SCRIPT_DIR/fixtures/mir-scan-projection-mutate.cat"
 if gate_output="$("$CLAW_EXE" check "$mutate_fixture" 2>&1)"; then
   echo "check scan-projection mutate unexpectedly passed" >&2

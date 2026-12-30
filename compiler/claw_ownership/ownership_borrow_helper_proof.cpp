@@ -462,6 +462,143 @@ bool exprMentionsName(const Expr* expr,
     return true;
 }
 
+// Whether evaluating this expression may run user
+// code. Conservative: anything unlisted may.
+bool exprMayRunCode(const Expr* expr) {
+    if (!expr) {
+        return false;
+    }
+    if (dynamic_cast<const CallExpr*>(expr) ||
+        dynamic_cast<const BinaryExpr*>(expr)) {
+        // A call, and an operator (a user `implements`
+        // operator runs a body; a builtin one is
+        // indistinguishable here without the checker).
+        return true;
+    }
+    if (const auto* member =
+            dynamic_cast<const MemberExpr*>(expr)) {
+        return exprMayRunCode(member->object.get());
+    }
+    if (const auto* index =
+            dynamic_cast<const IndexExpr*>(expr)) {
+        return exprMayRunCode(index->object.get()) ||
+            exprMayRunCode(index->index.get());
+    }
+    if (const auto* borrow =
+            dynamic_cast<const BorrowExpr*>(expr)) {
+        return exprMayRunCode(borrow->target.get());
+    }
+    if (const auto* unary =
+            dynamic_cast<const UnaryExpr*>(expr)) {
+        return exprMayRunCode(unary->operand.get());
+    }
+    if (const auto* tuple =
+            dynamic_cast<const TupleExpr*>(expr)) {
+        for (const auto& element : tuple->elements) {
+            if (exprMayRunCode(element.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* array =
+            dynamic_cast<const ArrayExpr*>(expr)) {
+        for (const auto& element : array->elements) {
+            if (exprMayRunCode(element.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* shape =
+            dynamic_cast<const ShapeInitExpr*>(expr)) {
+        for (const ShapeInitField& field : shape->fields) {
+            if (exprMayRunCode(field.value.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (dynamic_cast<const ClosureExpr*>(expr) ||
+        dynamic_cast<const IdentExpr*>(expr) ||
+        dynamic_cast<const BoolExpr*>(expr) ||
+        dynamic_cast<const IntExpr*>(expr) ||
+        dynamic_cast<const FloatExpr*>(expr) ||
+        dynamic_cast<const CharExpr*>(expr) ||
+        dynamic_cast<const StringExpr*>(expr)) {
+        // A closure literal captures places; its body
+        // runs only when called, which is a call node
+        // above.
+        return false;
+    }
+    if (const auto* fstring =
+            dynamic_cast<const FStringExpr*>(expr)) {
+        for (const auto& part : fstring->parts) {
+            if (part.expr &&
+                exprMayRunCode(part.expr.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (const auto* ifExpr =
+            dynamic_cast<const IfExpr*>(expr)) {
+        if (exprMayRunCode(ifExpr->condition.get())) {
+            return true;
+        }
+        for (const BlockStmt* branch :
+             {ifExpr->thenBlock.get(),
+              ifExpr->elseBlock.get()}) {
+            if (!branch) {
+                continue;
+            }
+            for (const auto& stmt : branch->statements) {
+                const auto* exprStmt =
+                    dynamic_cast<const ExprStmt*>(
+                        stmt.get());
+                const auto* ret =
+                    dynamic_cast<const ReturnStmt*>(
+                        stmt.get());
+                if ((!exprStmt && !ret) ||
+                    exprMayRunCode(
+                        exprStmt ? exprStmt->expr.get()
+                                 : ret->value.get())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    if (const auto* pick =
+            dynamic_cast<const PickExpr*>(expr)) {
+        if (exprMayRunCode(pick->value.get())) {
+            return true;
+        }
+        for (const PickBranch& branch : pick->branches) {
+            if (!branch.body) {
+                return true;
+            }
+            for (const auto& stmt :
+                 branch.body->statements) {
+                const auto* exprStmt =
+                    dynamic_cast<const ExprStmt*>(
+                        stmt.get());
+                const auto* ret =
+                    dynamic_cast<const ReturnStmt*>(
+                        stmt.get());
+                if ((!exprStmt && !ret) ||
+                    exprMayRunCode(
+                        exprStmt ? exprStmt->expr.get()
+                                 : ret->value.get())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
 // Place descent to a root ident: the root name and the
 // path inside it, or nullopt for a non-place.
 std::optional<std::pair<std::string,
@@ -657,9 +794,61 @@ bool harmlessHelperExpr(const Expr* expr,
 // mention (a pop, a reset, a hand-off, returning
 // the container itself) could drop the stored
 // element before the carrier's last use.
-bool targetOnlyHeaderRead(const Expr* expr,
-                          const std::string& targetName) {
+bool targetOnlyHeaderRead(
+    const Expr* expr, const std::string& targetName,
+    const std::vector<std::string>& targetPath) {
     if (!expr) {
+        return true;
+    }
+    // A place mention of the target root at a
+    // disjoint field path (`shelf.xs` beside the
+    // proven `shelf.bags`, integrasi63 residual)
+    // reaches neither the stored element nor its
+    // container; an overlapping place mention is
+    // the target itself. Index expressions inside
+    // the place are judged on their own.
+    if (const auto place = placeRootAndPath(expr);
+        place.has_value() &&
+        place->first == targetName &&
+        !dynamic_cast<const CallExpr*>(expr)) {
+        const size_t common =
+            std::min(place->second.size(),
+                     targetPath.size());
+        bool overlap = true;
+        for (size_t i = 0; i < common; ++i) {
+            if (place->second[i] != targetPath[i] &&
+                place->second[i] != "[]" &&
+                targetPath[i] != "[]") {
+                overlap = false;
+                break;
+            }
+        }
+        if (overlap) {
+            return false;
+        }
+        const Expr* node = expr;
+        while (node) {
+            if (const auto* member =
+                    dynamic_cast<const MemberExpr*>(
+                        node)) {
+                node = member->object.get();
+            } else if (const auto* index =
+                           dynamic_cast<const IndexExpr*>(
+                               node)) {
+                if (!targetOnlyHeaderRead(
+                        index->index.get(), targetName,
+                        targetPath)) {
+                    return false;
+                }
+                node = index->object.get();
+            } else if (const auto* borrow =
+                           dynamic_cast<const BorrowExpr*>(
+                               node)) {
+                node = borrow->target.get();
+            } else {
+                break;
+            }
+        }
         return true;
     }
     if (const auto* call =
@@ -677,20 +866,18 @@ bool targetOnlyHeaderRead(const Expr* expr,
                 place->first == targetName) {
                 for (const auto& arg : call->args) {
                     if (!targetOnlyHeaderRead(
-                            arg.get(), targetName)) {
+                            arg.get(), targetName, targetPath)) {
                         return false;
                     }
                 }
                 return true;
             }
         }
-        if (!targetOnlyHeaderRead(call->callee.get(),
-                                  targetName)) {
+        if (!targetOnlyHeaderRead(call->callee.get(), targetName, targetPath)) {
             return false;
         }
         for (const auto& arg : call->args) {
-            if (!targetOnlyHeaderRead(arg.get(),
-                                      targetName)) {
+            if (!targetOnlyHeaderRead(arg.get(), targetName, targetPath)) {
                 return false;
             }
         }
@@ -702,38 +889,30 @@ bool targetOnlyHeaderRead(const Expr* expr,
     }
     if (const auto* member =
             dynamic_cast<const MemberExpr*>(expr)) {
-        return targetOnlyHeaderRead(member->object.get(),
-                                    targetName);
+        return targetOnlyHeaderRead(member->object.get(), targetName, targetPath);
     }
     if (const auto* index =
             dynamic_cast<const IndexExpr*>(expr)) {
-        return targetOnlyHeaderRead(index->object.get(),
-                                    targetName) &&
-            targetOnlyHeaderRead(index->index.get(),
-                                 targetName);
+        return targetOnlyHeaderRead(index->object.get(), targetName, targetPath) &&
+            targetOnlyHeaderRead(index->index.get(), targetName, targetPath);
     }
     if (const auto* borrow =
             dynamic_cast<const BorrowExpr*>(expr)) {
-        return targetOnlyHeaderRead(borrow->target.get(),
-                                    targetName);
+        return targetOnlyHeaderRead(borrow->target.get(), targetName, targetPath);
     }
     if (const auto* unary =
             dynamic_cast<const UnaryExpr*>(expr)) {
-        return targetOnlyHeaderRead(unary->operand.get(),
-                                    targetName);
+        return targetOnlyHeaderRead(unary->operand.get(), targetName, targetPath);
     }
     if (const auto* binary =
             dynamic_cast<const BinaryExpr*>(expr)) {
-        return targetOnlyHeaderRead(binary->left.get(),
-                                    targetName) &&
-            targetOnlyHeaderRead(binary->right.get(),
-                                 targetName);
+        return targetOnlyHeaderRead(binary->left.get(), targetName, targetPath) &&
+            targetOnlyHeaderRead(binary->right.get(), targetName, targetPath);
     }
     if (const auto* tuple =
             dynamic_cast<const TupleExpr*>(expr)) {
         for (const auto& element : tuple->elements) {
-            if (!targetOnlyHeaderRead(element.get(),
-                                      targetName)) {
+            if (!targetOnlyHeaderRead(element.get(), targetName, targetPath)) {
                 return false;
             }
         }
@@ -742,8 +921,7 @@ bool targetOnlyHeaderRead(const Expr* expr,
     if (const auto* array =
             dynamic_cast<const ArrayExpr*>(expr)) {
         for (const auto& element : array->elements) {
-            if (!targetOnlyHeaderRead(element.get(),
-                                      targetName)) {
+            if (!targetOnlyHeaderRead(element.get(), targetName, targetPath)) {
                 return false;
             }
         }
@@ -752,8 +930,7 @@ bool targetOnlyHeaderRead(const Expr* expr,
     if (const auto* shape =
             dynamic_cast<const ShapeInitExpr*>(expr)) {
         for (const ShapeInitField& field : shape->fields) {
-            if (!targetOnlyHeaderRead(field.value.get(),
-                                      targetName)) {
+            if (!targetOnlyHeaderRead(field.value.get(), targetName, targetPath)) {
                 return false;
             }
         }
@@ -769,7 +946,7 @@ bool targetOnlyHeaderRead(const Expr* expr,
         // the body never mentions reaches nothing.
         if (closure->bodyExpr) {
             return targetOnlyHeaderRead(
-                closure->bodyExpr.get(), targetName);
+                closure->bodyExpr.get(), targetName, targetPath);
         }
         if (closure->bodyBlock) {
             for (const auto& stmt :
@@ -797,12 +974,11 @@ bool targetOnlyHeaderRead(const Expr* expr,
                                dynamic_cast<
                                    const AssignStmt*>(
                                    stmt.get())) {
-                    if (exprMentionsName(
+                    if (!targetOnlyHeaderRead(
                             assign->target.get(),
-                            targetName) ||
+                            targetName, targetPath) ||
                         !targetOnlyHeaderRead(
-                            assign->value.get(),
-                            targetName)) {
+                            assign->value.get(), targetName, targetPath)) {
                         return false;
                     }
                     continue;
@@ -810,8 +986,7 @@ bool targetOnlyHeaderRead(const Expr* expr,
                     return false;
                 }
                 if (stmtExpr &&
-                    !targetOnlyHeaderRead(stmtExpr,
-                                          targetName)) {
+                    !targetOnlyHeaderRead(stmtExpr, targetName, targetPath)) {
                     return false;
                 }
             }
@@ -829,8 +1004,7 @@ bool targetOnlyHeaderRead(const Expr* expr,
             dynamic_cast<const FStringExpr*>(expr)) {
         for (const auto& part : fstring->parts) {
             if (part.expr &&
-                !targetOnlyHeaderRead(part.expr.get(),
-                                      targetName)) {
+                !targetOnlyHeaderRead(part.expr.get(), targetName, targetPath)) {
                 return false;
             }
         }
@@ -871,12 +1045,11 @@ bool targetOnlyHeaderRead(const Expr* expr,
                                dynamic_cast<
                                    const AssignStmt*>(
                                    stmt.get())) {
-                    if (exprMentionsName(
+                    if (!targetOnlyHeaderRead(
                             assign->target.get(),
-                            targetName) ||
+                            targetName, targetPath) ||
                         !targetOnlyHeaderRead(
-                            assign->value.get(),
-                            targetName)) {
+                            assign->value.get(), targetName, targetPath)) {
                         return false;
                     }
                     continue;
@@ -884,8 +1057,7 @@ bool targetOnlyHeaderRead(const Expr* expr,
                     return false;
                 }
                 if (stmtExpr &&
-                    !targetOnlyHeaderRead(stmtExpr,
-                                          targetName)) {
+                    !targetOnlyHeaderRead(stmtExpr, targetName, targetPath)) {
                     return false;
                 }
             }
@@ -894,14 +1066,13 @@ bool targetOnlyHeaderRead(const Expr* expr,
     if (const auto* ifExpr =
             dynamic_cast<const IfExpr*>(expr)) {
         return targetOnlyHeaderRead(
-                   ifExpr->condition.get(), targetName) &&
+                   ifExpr->condition.get(), targetName, targetPath) &&
             blockHeaderOnly(ifExpr->thenBlock.get()) &&
             blockHeaderOnly(ifExpr->elseBlock.get());
     }
     if (const auto* pick =
             dynamic_cast<const PickExpr*>(expr)) {
-        if (!targetOnlyHeaderRead(pick->value.get(),
-                                  targetName)) {
+        if (!targetOnlyHeaderRead(pick->value.get(), targetName, targetPath)) {
             return false;
         }
         for (const PickBranch& branch : pick->branches) {
