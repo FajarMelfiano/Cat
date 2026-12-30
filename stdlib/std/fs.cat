@@ -1,0 +1,303 @@
+// std.fs -- file I/O written in Cat itself on the confined
+// foreign byte-buffer boundary (`raw Bytes` / `raw MutBytes`
+// from `as_bytes()` / `as_mut_bytes()`, plus `raw CStr` paths
+// from `as_c_str()`). Import it with
+// `import std.fs.{ File, IoError, remove_file }`; the compiler
+// resolves the `std` root to this file in the bundled stdlib
+// tree, in single-file mode and in a project alike. The public
+// names in this module are provisional until the author
+// ratifies the 0.4 stdlib surface; the semantics below are the
+// contract this slice is tested against.
+//
+// A `File` is an opaque move-only handle: the descriptor is a
+// private field, copying the handle is a use-of-moved error,
+// and `close(self)` consumes it, so double-close is
+// unspellable. There is no close-on-drop yet (no builtin
+// `Drop` contract), so forgetting `close` leaks the descriptor
+// until process exit; that boundary is recorded, not hidden.
+//
+// Errors discriminate through the must-use
+// `Result[T, IoError]` choice. There is no errno value yet:
+// every failing syscall reports its named failure here, and
+// distinguishing not-found from permission-denied (and
+// retrying an interrupted syscall) waits for the author's
+// errno decision. Nothing in this module launders a pointer
+// through `USize`: byte buffers cross only as the confined
+// pointer+length pair, so a count can never disagree with the
+// buffer it describes.
+//
+// Linux flag values (the only proven target is GNU/Linux
+// x86_64): O_RDONLY 0, O_WRONLY 1, O_CREAT 64, O_TRUNC 512,
+// O_APPEND 1024, mode 420 = 0644 before umask. `open` is
+// variadic in C and declared with a fixed third `mode`
+// argument, which is ABI-correct on x86_64 SysV.
+foreign c {
+    fn open(path: raw cstr, flags: int32, mode: int32) -> int32
+    fn read(fd: int32, buf: raw mutbytes) -> int64
+    fn write(fd: int32, buf: raw bytes) -> int64
+    fn lseek(fd: int32, offset: int64, whence: int32) -> int64
+    fn close(fd: int32) -> int32
+    fn unlink(path: raw cstr) -> int32
+}
+
+@derive(show)
+share choice IoError {
+    bad_path
+    open_failed
+    read_failed
+    write_failed
+    close_failed
+    remove_failed
+    invalid_utf8
+}
+
+share shape File {
+    fd: int32
+}
+
+implements File {
+    fn open_with(path: ref str, flags: int32) -> result[File, IoError] {
+        var fd: int32 = 0 - 1
+        pick path.as_c_str() {
+            Fail(_) { return Fail(bad_path) }
+            Ok(p) { raw { fd = open(p, flags, 420) } }
+        }
+        if fd < 0 { return Fail(open_failed) }
+        return Ok(File { fd: fd })
+    }
+
+    // Create or truncate `path` for writing.
+    share fn create(path: ref str) -> result[File, IoError] {
+        return File.open_with(path, 577)
+    }
+
+    // Open `path` for appending, creating it if missing.
+    share fn append(path: ref str) -> result[File, IoError] {
+        return File.open_with(path, 1089)
+    }
+
+    // Open an existing `path` for reading.
+    share fn open_read(path: ref str) -> result[File, IoError] {
+        return File.open_with(path, 0)
+    }
+
+    // Write every byte of `data`, resuming after a partial
+    // write until all bytes are out. Returns the byte count
+    // written, which is `data.len()` on success. An empty span
+    // writes nothing and succeeds without a syscall. A `Span`
+    // has no sub-span form (sub-views come from the owner), so
+    // the unwritten suffix after a partial write is copied
+    // once into an owned buffer and resumed from there with
+    // owner sub-spans; the common whole-write path copies
+    // nothing.
+    share fn write_bytes(self: ref, data: ref span[uint8]) -> result[usize, IoError] {
+        if data.is_empty() { return Ok(0) }
+        var n: int64 = 0 - 1
+        raw { n = write(self.fd, data.as_bytes()) }
+        if n <= 0 { return Fail(write_failed) }
+        if (n as usize) > data.len() { return Fail(write_failed) }
+        if (n as usize) == data.len() { return Ok(data.len()) }
+        var rest: vec[uint8] = vec[uint8].default()
+        var i: usize = n as usize
+        loop i < data.len() {
+            rest.push(data[i])
+            i += 1
+        }
+        var offset: usize = 0
+        loop offset < rest.len() {
+            val suffix = rest.span(offset, rest.len())
+            var m: int64 = 0 - 1
+            raw { m = write(self.fd, suffix.as_bytes()) }
+            if m <= 0 { return Fail(write_failed) }
+            if (m as usize) > suffix.len() { return Fail(write_failed) }
+            offset += m as usize
+        }
+        return Ok(data.len())
+    }
+
+    // Write the UTF-8 bytes of `text`, interior NUL included:
+    // the explicit length replaces the C string terminator
+    // rule, so no byte of the text is special.
+    share fn write_text(self: ref, text: ref str) -> result[usize, IoError] {
+        var n: int64 = 0 - 1
+        if text.is_empty() { return Ok(0) }
+        raw { n = write(self.fd, text.as_bytes()) }
+        if n <= 0 { return Fail(write_failed) }
+        if (n as usize) > text.len() { return Fail(write_failed) }
+        if (n as usize) == text.len() { return Ok(text.len()) }
+        // Partial write of text: resume over the unwritten
+        // byte-range sub-view, no copy. The sub-view may split
+        // a scalar, which is fine for bytes already validated
+        // as UTF-8 in the whole.
+        var offset: usize = n as usize
+        loop offset < text.len() {
+            val rest = text[(offset as int32)..(text.len() as int32)]
+            var m: int64 = 0 - 1
+            raw { m = write(self.fd, rest.as_bytes()) }
+            if m <= 0 { return Fail(write_failed) }
+            if (m as usize) > rest.len() { return Fail(write_failed) }
+            offset += m as usize
+        }
+        return Ok(text.len())
+    }
+
+    // One read syscall into the existing bytes of `buffer`
+    // (its length is the capacity offered; pre-size it with
+    // placeholder bytes). Returns how many bytes were read:
+    // 0 at end of file. Bytes past the returned count keep
+    // their previous values.
+    share fn read_chunk(self: ref, buffer: ref mut vec[uint8]) -> result[usize, IoError] {
+        var n: int64 = 0 - 1
+        raw { n = read(self.fd, buffer.as_mut_bytes()) }
+        if n < 0 { return Fail(read_failed) }
+        if (n as usize) > buffer.len() { return Fail(read_failed) }
+        return Ok(n as usize)
+    }
+
+    // Read to end of file into owned bytes, in 8192-byte
+    // chunks. Binary data is exact: NUL and 0xFF bytes are
+    // ordinary elements of the result.
+    share fn read_bytes(self: ref) -> result[vec[uint8], IoError] {
+        var out: vec[uint8] = vec[uint8].default()
+        var chunk: vec[uint8] = vec[uint8].default()
+        var i: usize = 0
+        loop i < 8192 {
+            chunk.push(0)
+            i += 1
+        }
+        var done = false
+        loop not done {
+            val got = self.read_chunk(ref mut chunk)
+            pick got {
+                Fail(e) { return Fail(e) }
+                Ok(n) {
+                    if n == 0 {
+                        done = true
+                    } else {
+                        var j: usize = 0
+                        loop j < n {
+                            out.push(chunk[j])
+                            j += 1
+                        }
+                    }
+                }
+            }
+        }
+        return Ok(out)
+    }
+
+    // Read to end of file as text. The bytes are validated as
+    // strict UTF-8 (overlong forms, surrogates, values above
+    // U+10FFFF and truncated sequences are `invalid_utf8`,
+    // never a `String` with a broken invariant) and decoded
+    // scalar by scalar, so a multibyte character split across
+    // the internal chunk boundary is exact.
+    share fn read_text(self: ref) -> result[string, IoError] {
+        val bytes = self.read_bytes()
+        pick bytes {
+            Fail(e) { return Fail(e) }
+            Ok(data) {
+                var out = "".to_string()
+                var code: uint32 = 0
+                var need: int32 = 0
+                var low: uint32 = 128
+                var high: uint32 = 191
+                var index: usize = 0
+                loop index < data.len() {
+                    val b: uint32 = data[index] as uint32
+                    index += 1
+                    if need > 0 {
+                        if b < low or b > high {
+                            return Fail(invalid_utf8)
+                        }
+                        code = (code << 6) | (b & 63)
+                        need -= 1
+                        low = 128
+                        high = 191
+                        if need == 0 {
+                            val scalar = char.from(code)
+                            pick scalar {
+                                Some(c) { out = f"{out}{c}" }
+                                None { return Fail(invalid_utf8) }
+                            }
+                        }
+                    } else if b < 128 {
+                        val scalar = char.from(b)
+                        pick scalar {
+                            Some(c) { out = f"{out}{c}" }
+                            None { return Fail(invalid_utf8) }
+                        }
+                    } else if b >= 194 and b <= 223 {
+                        code = b & 31
+                        need = 1
+                    } else if b == 224 {
+                        code = b & 15
+                        need = 2
+                        low = 160
+                    } else if b >= 225 and b <= 236 {
+                        code = b & 15
+                        need = 2
+                    } else if b == 237 {
+                        code = b & 15
+                        need = 2
+                        high = 159
+                    } else if b >= 238 and b <= 239 {
+                        code = b & 15
+                        need = 2
+                    } else if b == 240 {
+                        code = b & 7
+                        need = 3
+                        low = 144
+                    } else if b >= 241 and b <= 243 {
+                        code = b & 7
+                        need = 3
+                    } else if b == 244 {
+                        code = b & 7
+                        need = 3
+                        high = 143
+                    } else {
+                        return Fail(invalid_utf8)
+                    }
+                }
+                if need != 0 { return Fail(invalid_utf8) }
+                return Ok(out)
+            }
+        }
+    }
+
+    // Current file size in bytes, restoring the read/write
+    // position to the start. This is `lseek` size, the only
+    // metadata reachable today (`stat` needs a struct buffer
+    // form that is not decided yet).
+    share fn size(self: ref) -> result[int64, IoError] {
+        var end: int64 = 0 - 1
+        var back: int64 = 0 - 1
+        raw {
+            end = lseek(self.fd, 0, 2)
+            back = lseek(self.fd, 0, 0)
+        }
+        if end < 0 or back < 0 { return Fail(read_failed) }
+        return Ok(end)
+    }
+
+    // Close the file, consuming the handle. A failure is
+    // reported, but the handle is gone either way: retrying a
+    // close could close a reused descriptor.
+    share fn close(self) -> result[unit, IoError] {
+        var c: int32 = 0 - 1
+        raw { c = close(self.fd) }
+        if c != 0 { return Fail(close_failed) }
+        return Ok(())
+    }
+}
+
+// Remove the file at `path`.
+share fn remove_file(path: ref str) -> result[unit, IoError] {
+    var c: int32 = 0 - 1
+    pick path.as_c_str() {
+        Fail(_) { return Fail(bad_path) }
+        Ok(p) { raw { c = unlink(p) } }
+    }
+    if c != 0 { return Fail(remove_failed) }
+    return Ok(())
+}

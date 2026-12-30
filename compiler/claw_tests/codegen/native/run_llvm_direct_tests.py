@@ -436,6 +436,32 @@ ADMITTED = {
         "hello cat\nsecond line\nlen=22\nclose=ok\n"
         "nul=bad_text\nclose=ok\nopen_failed\nopen_failed\n"
         "remove=ok\nremove-again=remove_failed\n"),
+    # i66 confined byte buffers (2026-12-30): raw Bytes /
+    # raw MutBytes expand to the C pointer+length pair, so
+    # binary write/read (NUL/0xFF, empty, sub-span, Array,
+    # text bytes) is exact in debug and release and the
+    # length cannot be lied about.
+    "foreign-c-bytes-native": (
+        FIXTURES / "revise_foreign_c_bytes_native.cat",
+        "fd-ok=true\nwrite=512\ntail=2\nempty=0\ntext=3\n"
+        "fixed=4\nclose=0\nread=521\nsum=20043382\n"
+        "first=0 nul-at=254 last=7\neof=0 untouched=1\n"
+        "close=0\nremove=0\n"),
+    # std.fs (i66): the Cat-written File wrapper on the
+    # confined byte boundary; binary exact, interior-NUL
+    # text, append, chunked read, strict UTF-8 read_text,
+    # named failures, self-removing probe files.
+    "std-fs-fileio-native": (
+        FIXTURES / "revise_std_fs_fileio_native.cat",
+        "write=512\ntext=3\nempty-text=0\nclose=ok\n"
+        "append=4\nclose=ok\nsize=519\n"
+        "len=519 sum=19861158\nnul=0 last=108\nclose=ok\n"
+        "chunk=519\nchunk-first=1 chunk-nul=0\n"
+        "chunk-eof=0\nclose=ok\ninvalid_utf8\nclose=ok\n"
+        "text-write=11\nclose=ok\ncaf\u00e9 \U0001f600\n"
+        "text-len=11\nclose=ok\nremove-text=ok\n"
+        "open_failed\nopen_failed\nremove=ok\n"
+        "remove-again=remove_failed\n"),
     # F-string native lowering (PRD section 22 point 11): builtin
     # Show interpolation (every integer width incl. MIN/MAX, Bool,
     # Char UTF-8, Float32 %.9g / Float64 %.17g as print renders,

@@ -132,6 +132,7 @@ bool EscapeAnalysis::typeMayContainFn(const std::string& rawType,
     }
     static const std::set<std::string> kScalars = {
         "Bool", "Char", "String", "Str", "Unit", "CStr",
+        "Bytes", "MutBytes",
         "USize", "ISize"};
     if (kScalars.contains(tail)) {
         return false;

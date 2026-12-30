@@ -1,0 +1,154 @@
+// std.fs (i66): the Cat-written file wrapper on the confined
+// byte-buffer boundary. Binary write/read exact (every byte
+// value, NUL and 0xFF included), text with an interior NUL,
+// append, chunked read, UTF-8 text read, invalid UTF-8 as a
+// named failure, and the missing-file/remove failures. The
+// probe file removes itself.
+import std.fs.{ File, IoError, remove_file }
+
+fn report_count(label: ref str, result: result[usize, IoError]) {
+    print(label)
+    print("=")
+    pick result {
+        Ok(n) { println(n) }
+        Fail(e) { println(e.show()) }
+    }
+}
+
+fn report_unit(label: ref str, result: result[unit, IoError]) {
+    print(label)
+    print("=")
+    pick result {
+        Ok(_) { println("ok") }
+        Fail(e) { println(e.show()) }
+    }
+}
+
+fn checksum(data: ref span[uint8]) -> uint64 {
+    var total: uint64 = 0
+    var i: usize = 0
+    loop i < data.len() {
+        total = total + ((data[i] as uint64) * ((i as uint64) + 1))
+        i += 1
+    }
+    return total
+}
+
+fn main() {
+    val path = "i66-std-fs.bin"
+    var payload: vec[uint8] = vec[uint8].default()
+    var i: usize = 0
+    val modulus: usize = 256
+    loop i < 512 {
+        payload.push((i % modulus) as uint8)
+        i += 1
+    }
+    val whole = payload.span()
+    val created = File.create(path)
+    pick created {
+        Fail(e) { println(e.show()) }
+        Ok(f) {
+            report_count("write", f.write_bytes(whole))
+            report_count("text", f.write_text("a\0b"))
+            report_count("empty-text", f.write_text(""))
+            report_unit("close", f.close())
+        }
+    }
+    val appended = File.append(path)
+    pick appended {
+        Fail(e) { println(e.show()) }
+        Ok(f) {
+            report_count("append", f.write_text("tail"))
+            report_unit("close", f.close())
+        }
+    }
+    val opened = File.open_read(path)
+    pick opened {
+        Fail(e) { println(e.show()) }
+        Ok(f) {
+            val sized = f.size()
+            pick sized {
+                Ok(n) { println(f"size={n}") }
+                Fail(e) { println(e.show()) }
+            }
+            val data = f.read_bytes()
+            pick data {
+                Fail(e) { println(e.show()) }
+                Ok(bytes) {
+                    val view = bytes.span()
+                    println(f"len={bytes.len()} sum={checksum(view)}")
+                    println(f"nul={bytes[513]} last={bytes[518]}")
+                }
+            }
+            report_unit("close", f.close())
+        }
+    }
+    // Chunked read into a caller buffer, then EOF.
+    val chunked = File.open_read(path)
+    pick chunked {
+        Fail(e) { println(e.show()) }
+        Ok(f) {
+            var buffer: vec[uint8] = vec[uint8].default()
+            var j: usize = 0
+            loop j < 600 {
+                buffer.push(0)
+                j += 1
+            }
+            report_count("chunk", f.read_chunk(ref mut buffer))
+            println(f"chunk-first={buffer[1]} chunk-nul={buffer[513]}")
+            report_count("chunk-eof", f.read_chunk(ref mut buffer))
+            report_unit("close", f.close())
+        }
+    }
+    // The binary file is not valid UTF-8 text.
+    val as_text = File.open_read(path)
+    pick as_text {
+        Fail(e) { println(e.show()) }
+        Ok(f) {
+            val text = f.read_text()
+            pick text {
+                Ok(t) { println(f"text-len={t.len()}") }
+                Fail(e) { println(e.show()) }
+            }
+            report_unit("close", f.close())
+        }
+    }
+    // Multibyte text round-trips exact.
+    val text_path = "i66-std-fs.txt"
+    val text_created = File.create(text_path)
+    pick text_created {
+        Fail(e) { println(e.show()) }
+        Ok(f) {
+            report_count("text-write", f.write_text("café 😀\n"))
+            report_unit("close", f.close())
+        }
+    }
+    val text_opened = File.open_read(text_path)
+    pick text_opened {
+        Fail(e) { println(e.show()) }
+        Ok(f) {
+            val text = f.read_text()
+            pick text {
+                Ok(t) {
+                    print(t)
+                    println(f"text-len={t.len()}")
+                }
+                Fail(e) { println(e.show()) }
+            }
+            report_unit("close", f.close())
+        }
+    }
+    report_unit("remove-text", remove_file(text_path))
+    val missing = File.open_read("i66-std-fs-missing.bin")
+    pick missing {
+        Fail(e) { println(e.show()) }
+        Ok(f) { report_unit("close", f.close()) }
+    }
+    val bad_dir = File.create("/nonexistent-dir-xyz/probe.bin")
+    pick bad_dir {
+        Fail(e) { println(e.show()) }
+        Ok(f) { report_unit("close", f.close()) }
+    }
+    report_unit("remove", remove_file(path))
+    report_unit("remove-again", remove_file(path))
+}

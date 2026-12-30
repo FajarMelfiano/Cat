@@ -1,0 +1,10 @@
+// i66 confined byte-buffer confinement: a Span is read-only;
+// mutable bytes come from the owner. Unknown method with
+// the owner tutor.
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(1)
+    val view = data.span()
+    val b = view.as_mut_bytes()
+    println(1)
+}

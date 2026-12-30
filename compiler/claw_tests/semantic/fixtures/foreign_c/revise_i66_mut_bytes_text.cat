@@ -1,0 +1,8 @@
+// i66 confined byte-buffer confinement: text cannot lend
+// mutable bytes (UTF-8 invariant). Unknown method with
+// the invariant tutor.
+fn main() {
+    var text = "hi".to_string()
+    val b = text.as_mut_bytes()
+    println(1)
+}

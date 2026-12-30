@@ -1,0 +1,8 @@
+// i66 confined byte-buffer confinement: passing the borrow to
+// a Cat function is an escape, not a foreign sink. CAT0115.
+fn take(value: usize) -> usize { return value }
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(1)
+    println(take(data.as_bytes()))
+}

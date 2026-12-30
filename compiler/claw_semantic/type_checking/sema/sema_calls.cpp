@@ -634,10 +634,10 @@ bool SemanticAnalyzer::analyzeCallExpr(CallExpr* call, const ResolvedType* expec
         ResolvedType effectivePayloadType = makeUnknownType();
         if (!call->args.empty()) {
             payloadType = analyzeExpr(call->args.front().get(), expectedPayloadType);
-            if (containsCStrType(payloadType)) {
+            if (containsRawBorrowType(payloadType)) {
                 reportError(
                     call->args.front().get(),
-                    cStrConfinementMessage("be stored in an Anchor"),
+                    rawBorrowConfinementMessage("be stored in an Anchor"),
                     "CAT0115");
             }
             if (payloadType.isOpaqueExternal()) {

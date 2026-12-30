@@ -1,0 +1,9 @@
+// i66 confined byte-buffer confinement: only UInt8
+// storage has a proven byte layout to lend. Unknown method
+// with the byte-storage tutor.
+fn main() {
+    var data: vec[int32] = vec[int32].default()
+    data.push(1)
+    val b = data.as_bytes()
+    println(1)
+}

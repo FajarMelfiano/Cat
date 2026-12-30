@@ -431,11 +431,11 @@ void SemanticAnalyzer::resolveTopLevelTypes(const ModuleDecl* module) {
             }
             if (stat->init) {
                 const ResolvedType initType = analyzeExpr(stat->init.get(), sym ? &sym->type : nullptr);
-                if (containsCStrType(initType) ||
-                    (sym && containsCStrType(sym->type))) {
+                if (containsRawBorrowType(initType) ||
+                    (sym && containsRawBorrowType(sym->type))) {
                     reportError(
                         stat->init.get(),
-                        cStrConfinementMessage(
+                        rawBorrowConfinementMessage(
                             "be stored in a static"),
                         "CAT0115");
                 }
@@ -621,16 +621,19 @@ void SemanticAnalyzer::resolveTopLevelTypes(const ModuleDecl* module) {
             // inside `raw { }`, behind a safe wrapper. The supported
             // signature types are the boundary proven at admission:
             // scalars (Int32/Int64/UInt32/UInt64/USize/Float32/
-            // Float64) in both directions, Unit return, and -- since
-            // the ratified design decision of 2026-12-26 -- a `raw CStr` parameter,
-            // whose only values are the borrowed Ok payload of
-            // `text.as_c_str()`. A `raw CStr` return stays rejected
-            // by name (ownership/nullability of a returned C string
-            // are not decided), as do callbacks and variadics;
-            // anything else is rejected by name here instead of
-            // inventing an unproven C ABI (Bool, Char and small
-            // integers need extension attributes, aggregates have
-            // no proven C layout).
+            // Float64) in both directions, Unit return, and
+            // confined raw borrow parameters -- `raw CStr` from
+            // `text.as_c_str()` (ratified design decision,
+            // 2026-12-26) and `raw Bytes` / `raw MutBytes` from
+            // `as_bytes()` / `as_mut_bytes()`, one Cat argument
+            // expanding to the C pointer+length pair so the
+            // length cannot be lied about. A raw borrow return
+            // stays rejected by name (ownership/nullability of a
+            // returned C buffer are not decided), as do callbacks
+            // and variadics; anything else is rejected by name
+            // here instead of inventing an unproven C ABI (Bool,
+            // Char and small integers need extension attributes,
+            // aggregates have no proven C layout).
             const bool previousInForeignSignature = inForeignSignature;
             inForeignSignature = fn->isForeignC;
             static const std::unordered_set<std::string> foreignScalarTypes = {
@@ -642,11 +645,11 @@ void SemanticAnalyzer::resolveTopLevelTypes(const ModuleDecl* module) {
                 if (!fn->isForeignC || type.isUnknown()) {
                     return;
                 }
-                if (type.name == "CStr") {
+                if (isRawBorrowTypeName(type.name)) {
                     if (!isReturn && node && node->isRawForeign) {
-                        // The one proven C string direction: a
-                        // borrowed, NUL-terminated pointer produced
-                        // by `as_c_str()` and confined by sema to
+                        // The proven borrowed-buffer direction:
+                        // produced by `as_c_str()` / `as_bytes()` /
+                        // `as_mut_bytes()` and confined by sema to
                         // this argument position.
                         return;
                     }
@@ -654,26 +657,31 @@ void SemanticAnalyzer::resolveTopLevelTypes(const ModuleDecl* module) {
                         node ? node->span : fn->span,
                         isReturn
                             ? "Foreign function '" + fn->name +
-                                  "' return type `raw CStr` is rejected "
-                                  "by name: a C string returned from "
-                                  "foreign code has no decided "
-                                  "ownership, nullability or freeing "
-                                  "rule, so it cannot be stored or "
-                                  "read safely. Hint: return a scalar "
-                                  "(for example a length or status) "
-                                  "from the C function, and pass Cat "
-                                  "text in as a `raw CStr` parameter "
-                                  "borrowed with `as_c_str()`."
+                                  "' return type `raw " + type.name +
+                                  "` is rejected by name: a buffer "
+                                  "returned from foreign code has no "
+                                  "decided ownership, nullability or "
+                                  "freeing rule, so it cannot be "
+                                  "stored or read safely. Hint: "
+                                  "return a scalar (for example a "
+                                  "length or status) from the C "
+                                  "function, and pass Cat storage in "
+                                  "as a `raw " + type.name +
+                                  "` parameter borrowed with "
+                                  "`as_c_str()` / `as_bytes()` / "
+                                  "`as_mut_bytes()`."
                             : "Foreign function '" + fn->name +
-                                  "' parameter type `CStr` must be "
-                                  "spelled `raw CStr`: a C string "
-                                  "parameter is a borrowed raw pointer, "
-                                  "produced only by `text.as_c_str()` "
-                                  "at the call site. Hint: write `fn " +
-                                  fn->name +
-                                  "(text: raw CStr)` and pass the Ok "
-                                  "payload of `as_c_str()` inside "
-                                  "`raw { }`.",
+                                  "' parameter type `" + type.name +
+                                  "` must be spelled `raw " +
+                                  type.name +
+                                  "`: it is a borrowed raw buffer, "
+                                  "produced only by `as_c_str()` / "
+                                  "`as_bytes()` / `as_mut_bytes()` "
+                                  "at the call site. Hint: write "
+                                  "`fn " + fn->name + "(buf: raw " +
+                                  type.name +
+                                  ")` and pass the produced borrow "
+                                  "inside `raw { }`.",
                         "CAT0115");
                     return;
                 }
@@ -689,14 +697,21 @@ void SemanticAnalyzer::resolveTopLevelTypes(const ModuleDecl* module) {
                     "Foreign function '" + fn->name + "' " +
                         (isReturn ? std::string("return") : std::string("parameter")) +
                         " type '" + type.describeDiagnostic() +
-                        "' is not a supported `foreign c` type yet "
-                        "(supported: Int32, Int64, UInt32, UInt64, USize, "
+                        "' is not a supported `foreign c` type yet " +
+                        "(supported: Int32, Int64, UInt32, UInt64, USize, " +
                         "Float32, Float64" +
                         (isReturn ? ", or no return type for Unit; "
-                                    "`raw CStr` is a parameter-only "
-                                    "borrow and is rejected as a return"
-                                  : ", and a borrowed `raw CStr` from "
-                                    "`as_c_str()`") +
+                                    "`raw CStr` / `raw Bytes` / "
+                                    "`raw MutBytes` are "
+                                    "parameter-only borrows and are "
+                                    "rejected as returns"
+                                  : ", a borrowed `raw CStr` from "
+                                    "`as_c_str()`, and borrowed "
+                                    "`raw Bytes` / `raw MutBytes` "
+                                    "from `as_bytes()` / "
+                                    "`as_mut_bytes()` (pointer and "
+                                    "length travel together, so no "
+                                    "separate count parameter)") +
                         (type.name == "Fn" || type.describe().starts_with("fn(")
                              ? "). Hint: C callbacks are staged: the "
                                "trampoline, capture environment, "
@@ -1359,7 +1374,8 @@ bool SemanticAnalyzer::validateOwnedLayoutDependency(
     if (type.isUnknown() || type.isOpaqueExternal() || type.isPlain() || type.isView() || type.isGeneric) {
         return false;
     }
-    if (type.name == "Str" || type.name == "Span" || type.name == "CStr" ||
+    if (type.name == "Str" || type.name == "Span" ||
+        isRawBorrowTypeName(type.name) ||
         type.name == "OwnedCStr" || type.name == "Vec" || type.name == "Map" || type.name == "Set" ||
         type.name == "Queue" || type.name == "Arena" || type.name == "Id" ||
         type.name == "ArenaError" || type.name == "CStrError" || type.name == "Anchor" ||

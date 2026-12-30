@@ -1,0 +1,14 @@
+// i66 confined byte-buffer confinement: reading the
+// owner while a mutable borrow is live aliases it. CAT0202.
+foreign c {
+    fn read(fd: int32, buf: raw mutbytes) -> int64
+}
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(0)
+    val b = data.as_mut_bytes()
+    println(data.len())
+    var n: int64 = 0
+    raw { n = read(0, b) }
+    println(n)
+}

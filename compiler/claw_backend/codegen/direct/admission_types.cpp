@@ -916,6 +916,20 @@ std::optional<DirectTypeInfo> resolve_type(
             info.element_type = "UInt8";
             return scalar(DirectTypeKind::Ref, 8, 8);
         }
+        if (base == "Bytes" || base == "MutBytes") {
+            // Confined borrowed byte buffer (as_bytes /
+            // as_mut_bytes value / foreign parameter): the
+            // slice pair {ptr, len}, no drop, never freed by
+            // Cat. It expands to the two C arguments
+            // (pointer, length) at the foreign call, so the
+            // length is the owner's real length.
+            info.kind = DirectTypeKind::Span;
+            info.element_type = "UInt8";
+            info.size_bytes = 16;
+            info.align_bytes = 8;
+            info.owned_drop = false;
+            return finish(info);
+        }
         if (base == "String") {
             info.owned_drop = true;
             return scalar(DirectTypeKind::String, 24, 8);

@@ -449,7 +449,8 @@ bool SemanticAnalyzer::validateArenaPayloadType(const ResolvedType& type, const 
             return true;
         }
         if (base == "Float128" || base == "Str" || base == "Span" ||
-            base == "CStr" || base == "OwnedCStr" || isRawAddressTypeName(base)) {
+            isRawBorrowTypeName(base) || base == "OwnedCStr" ||
+            isRawAddressTypeName(base)) {
             return reject(current);
         }
         if ((base == "Array" || base == "Pool") && current.params.size() == 2) {

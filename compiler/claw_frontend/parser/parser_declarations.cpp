@@ -1093,19 +1093,28 @@ std::unique_ptr<TypeNode> Parser::parseType() {
     type->span = spanFromToken(startToken);
 
     if (match(TokenKind::KwRaw)) {
-        // `raw CStr` (PRD section 15 example): the only raw-prefixed
-        // type spelling. Sema confines it to `foreign c` signatures.
+        // `raw CStr` / `raw Bytes` / `raw MutBytes`: the only
+        // raw-prefixed type spellings, borrowed foreign buffers
+        // produced by `as_c_str()` / `as_bytes()` /
+        // `as_mut_bytes()`. Sema confines them to `foreign c`
+        // parameter positions.
         const Token rawToken = previous();
-        if (!check(TokenKind::Identifier) ||
-            canonicalBuiltinTypeName(peek().text) != std::optional<std::string>("CStr")) {
+        const std::optional<std::string> rawName =
+            check(TokenKind::Identifier)
+                ? canonicalBuiltinTypeName(peek().text)
+                : std::nullopt;
+        if (!rawName.has_value() ||
+            (*rawName != "CStr" && *rawName != "Bytes" &&
+             *rawName != "MutBytes")) {
             failAt(rawToken,
-                   "`raw` may only prefix `CStr` in a type, for example "
-                   "`fn strlen(s: raw CStr) -> USize` inside `foreign c`. "
-                   "Hint: borrowed values are written `ref T` / "
-                   "`ref mut T`.");
+                   "`raw` may only prefix `CStr`, `Bytes` or "
+                   "`MutBytes` in a type, for example "
+                   "`fn write(fd: Int32, buf: raw Bytes) -> Int64` "
+                   "inside `foreign c`. Hint: borrowed values are "
+                   "written `ref T` / `ref mut T`.");
         }
         advance();
-        type->name = "CStr";
+        type->name = *rawName;
         type->isRawForeign = true;
         return type;
     }

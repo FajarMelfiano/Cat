@@ -33,6 +33,14 @@ ResolvedType makeStrViewType() {
 // C string pointer into the receiver text (view kind `raw`, so
 // diagnostics spell it `raw CStr` while the IR spelling stays
 // `CStr`); the Fail payload is the builtin CStrError choice.
+ResolvedType makeRawBorrowType(const std::string& name) {
+    ResolvedType type;
+    type.name = name;
+    type.viewKind = "raw";
+    type.category = TypeCategory::View;
+    return type;
+}
+
 ResolvedType makeCStrResultType() {
     ResolvedType payload;
     payload.name = "CStr";
@@ -142,6 +150,21 @@ const std::vector<BuiltinMethodSpec>& builtinMethodSpecs() {
             entries.push_back(BuiltinMethodSpec{
                 receiverName, "as_c_str", "ref", {},
                 makeCStrResultType(), std::nullopt, true, false});
+        }
+
+        // `as_bytes` on text: the read-only confined
+        // `raw Bytes` borrow of the UTF-8 bytes (interior NUL
+        // included; the explicit length replaces the CStr
+        // terminator scan). There is no `as_mut_bytes` on text:
+        // foreign code writing through it could break the
+        // UTF-8 invariant every `Str`/`String` relies on.
+        // The Vec/Span/Array producers are element-shaped and
+        // live in lookupMethodSignature.
+        for (const std::string receiverName : {"Str", "String"}) {
+            entries.push_back(BuiltinMethodSpec{
+                receiverName, "as_bytes", "ref", {},
+                makeRawBorrowType("Bytes"), std::nullopt, true,
+                false});
         }
 
         addTextSearchMethods("Str");
@@ -382,6 +405,40 @@ std::string nearMissMethodHint(
                "element with `values.remove(ref old)` followed "
                "by `values.insert(new)`; `Map.get_mut(ref key)` "
                "exists because only the value is borrowed there.";
+    }
+    // Confined byte-buffer producers exist only on byte
+    // storage: `as_bytes()` on Vec[UInt8]/Span[UInt8]/
+    // Array[UInt8, N]/Str/String, `as_mut_bytes()` only on
+    // owned mutable Vec[UInt8]/Array[UInt8, N]. A Span is a
+    // read-only view and text carries a UTF-8 invariant, so
+    // neither can lend mutable bytes to foreign code.
+    if (methodName == "as_mut_bytes" &&
+        (receiverName == "Span" || receiverName == "Str" ||
+         receiverName == "String")) {
+        return " Hint: `" + receiverName +
+               "` cannot lend mutable bytes to foreign code: " +
+               std::string(receiverName == "Span"
+                               ? "a `Span` is a read-only borrowed "
+                                 "view; lend from the owning "
+                                 "`Vec[UInt8]` / `Array[UInt8, N]` "
+                                 "with `owner.as_mut_bytes()`"
+                               : "text is UTF-8 and foreign writes "
+                                 "could break that invariant; use "
+                                 "an owned `Vec[UInt8]` buffer with "
+                                 "`buffer.as_mut_bytes()`") +
+               ", or borrow read-only with `as_bytes()` where "
+               "that form exists.";
+    }
+    if ((methodName == "as_bytes" || methodName == "as_mut_bytes") &&
+        (receiverName == "Vec" || receiverName == "Span" ||
+         receiverName == "Array")) {
+        return " Hint: `" + methodName +
+               "` exists only on byte storage "
+               "(`Vec[UInt8]`, `Span[UInt8]`, "
+               "`Array[UInt8, N]`, and read-only on "
+               "`Str`/`String`): other element types have no "
+               "proven byte layout to lend to foreign code. "
+               "Convert the elements into a `Vec[UInt8]` first.";
     }
     if (receiverName == "Queue" && methodName == "get_mut") {
         return " Hint: a `Queue` has no `get_mut`: elements "

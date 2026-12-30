@@ -137,7 +137,8 @@ DirectTypeInfo require_admitted_type(
                   "here does not)"
                   ". Hint: change the nested Array element to a natively "
                   "resolved owned type, or use a shape with named fields";
-    } else if (mentionsAny({"Addr", "RawPtr", "RawMut", "Fn", "CStr", "OwnedCStr"})) {
+    } else if (mentionsAny({"Addr", "RawPtr", "RawMut", "Fn", "CStr", "Bytes",
+                         "MutBytes", "OwnedCStr"})) {
         detail += " (raw/foreign handle types are not supported yet; the PRD foreign declaration "
                   "is not implemented yet). Hint: keep the value in owned Cat types "
                   "(String, shape, Result) at this boundary for now";

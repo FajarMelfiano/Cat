@@ -1409,6 +1409,48 @@ void FunctionBuilder::build_builtin(const LirCallInst& call) {
         }
         return;
     }
+    if (method == "as_bytes" || method == "as_mut_bytes") {
+        if (!call.result.has_value()) {
+            return;
+        }
+        // Confined byte borrow: the slice pair {ptr, len} of
+        // the owner's storage, no allocation and no copy.
+        // Text/Vec/Span receivers already carry {ptr, len} as
+        // their first fields; an Array receiver lends its
+        // inline element address and static length. An empty
+        // buffer lends a valid one-byte dummy address instead
+        // of a null/dangling/one-past pointer, so the foreign
+        // (pointer, 0) pair is always well-defined; the dummy
+        // is writable for the mutable form and lives in the
+        // entry block for the whole frame, which covers the
+        // borrow's confined local lifetime.
+        const std::string receiver_stripped =
+            strip_direct_ref(normalize_direct_type(receiver.type));
+        const DirectTypeInfo receiver_info = type_info(receiver_stripped);
+        llvm::Value* pointer = nullptr;
+        llvm::Value* length = nullptr;
+        if (receiver_info.kind == DirectTypeKind::Array) {
+            pointer = materialize_address(receiver, receiver.type);
+            length = builder.getInt64(receiver_info.array_length);
+        } else {
+            pointer = extract(receiver_value, 0, "bytes.ptr");
+            length = extract(receiver_value, 1, "bytes.len");
+        }
+        llvm::Value* dummy = create_entry_alloca(
+            builder.getInt8Ty(), 1, temp_name("bytes.empty.dummy"));
+        builder.CreateStore(builder.getInt8(0), dummy);
+        llvm::Value* is_empty = builder.CreateICmpEQ(
+            length, builder.getInt64(0), temp_name("bytes.empty"));
+        pointer = builder.CreateSelect(
+            is_empty, dummy, pointer, temp_name("bytes.data"));
+        llvm::Value* base = builder.CreateInsertValue(
+            llvm::PoisonValue::get(module_builder.slice_type), pointer,
+            {0}, temp_name("bytes.base"));
+        values_by_identity[*call.result] = builder.CreateInsertValue(
+            base, length, {1}, sanitize_local_name(*call.result));
+        addresses_by_identity.erase(*call.result);
+        return;
+    }
     if (tag == "String.as_str") {
         if (!call.result.has_value()) {
             return;

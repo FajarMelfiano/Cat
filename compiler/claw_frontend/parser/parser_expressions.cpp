@@ -132,10 +132,15 @@ bool scanTypeTokens(const std::vector<Token>& tokens, size_t& index,
         return at < tokens.size() ? tokens[at].kind : TokenKind::Eof;
     };
     if (kindAt(index) == TokenKind::KwRaw) {
-        // `raw CStr`, the only raw-prefixed type spelling.
-        if (kindAt(index + 1) != TokenKind::Identifier ||
-            canonicalBuiltinTypeName(tokens[index + 1].text) !=
-                std::optional<std::string>("CStr")) {
+        // `raw CStr` / `raw Bytes` / `raw MutBytes`, the only
+        // raw-prefixed type spellings.
+        const std::optional<std::string> rawName =
+            kindAt(index + 1) == TokenKind::Identifier
+                ? canonicalBuiltinTypeName(tokens[index + 1].text)
+                : std::nullopt;
+        if (!rawName.has_value() ||
+            (*rawName != "CStr" && *rawName != "Bytes" &&
+             *rawName != "MutBytes")) {
             return false;
         }
         index += 2;

@@ -1,0 +1,15 @@
+// i66 confined byte-buffer confinement: mutating the owner
+// while the borrow is live could reallocate under it.
+// CAT0202.
+foreign c {
+    fn write(fd: int32, buf: raw bytes) -> int64
+}
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(1)
+    val b = data.as_bytes()
+    data.push(2)
+    var n: int64 = 0
+    raw { n = write(1, b) }
+    println(n)
+}

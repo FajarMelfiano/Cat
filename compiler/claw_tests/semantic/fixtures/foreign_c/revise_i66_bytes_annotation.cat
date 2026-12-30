@@ -1,0 +1,8 @@
+// i66 confined byte-buffer confinement: a raw Bytes
+// annotation outside a foreign signature cannot store the
+// borrow. CAT0115.
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    val b: raw bytes = data.as_bytes()
+    println(1)
+}

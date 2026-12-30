@@ -1251,6 +1251,7 @@ void validate_builtin_call(FunctionContext& context, const LirCallInst& call) {
     const bool is_known_receiver_method = tag == "Anchor.get" || tag == "String.as_str" ||
         tag == "String.clone" || tag == "Str.as_str" || tag == "Str.to_string" ||
         tag == "Str.as_c_str" || tag == "String.as_c_str" ||
+        method == "as_bytes" || method == "as_mut_bytes" ||
         tag == "Array.span" || tag == "Vec.span" ||
         tag == "Array.try_span" || tag == "Vec.try_span" ||
         is_sized_method ||
@@ -1259,6 +1260,8 @@ void validate_builtin_call(FunctionContext& context, const LirCallInst& call) {
         reject_admission(context.where() + ": builtin '" + tag +
             "' is not supported by the native backend yet (only Char.from, String.as_str, "
             "String.clone, Str.as_str, Str.to_string, Str.as_c_str, String.as_c_str, "
+            "Str.as_bytes, String.as_bytes, Vec.as_bytes, Vec.as_mut_bytes, "
+            "Span.as_bytes, Array.as_bytes, Array.as_mut_bytes, "
             "String.len, String.is_empty, String.capacity, "
             "Vec.literal, Vec.len, Vec.is_empty, Vec.capacity, Vec.span, Vec.try_span, "
             "Vec.push, Vec.try_push, Vec.pop, Array.len, Array.is_empty, "
@@ -1375,6 +1378,38 @@ void validate_builtin_call(FunctionContext& context, const LirCallInst& call) {
         }
         validate_value(context, receiver, receiver.type, "builtin receiver");
         require_result_type("USize");
+        return;
+    }
+    if (method == "as_bytes" || method == "as_mut_bytes") {
+        // Confined byte-buffer producers: read-only from text
+        // or byte storage, mutable only from owned Vec/Array
+        // byte storage. Sema already proved the element type;
+        // admission re-checks it as the second fence.
+        const bool mutable_borrow = method == "as_mut_bytes";
+        const bool text_receiver =
+            receiver_base == "Str" || receiver_base == "String";
+        const auto owner =
+            resolve_direct_type(context.program, receiver_stripped);
+        const bool byte_storage =
+            owner.has_value() && owner->element_type == "UInt8" &&
+            (owner->kind == DirectTypeKind::Vec ||
+             owner->kind == DirectTypeKind::Array ||
+             (owner->kind == DirectTypeKind::Span &&
+              !mutable_borrow));
+        if ((mutable_borrow && !byte_storage) ||
+            (!mutable_borrow && !text_receiver && !byte_storage)) {
+            reject_admission(context.where() + ": builtin '" + tag +
+                "' receiver type '" + receiver.type +
+                "' cannot lend " +
+                (mutable_borrow ? "mutable" : "read-only") +
+                " bytes (only Vec[UInt8]/Array[UInt8, N]" +
+                (mutable_borrow
+                     ? ""
+                     : ", Span[UInt8], Str and String") +
+                ").");
+        }
+        validate_value(context, receiver, receiver.type, tag + " receiver");
+        require_result_type(mutable_borrow ? "MutBytes" : "Bytes");
         return;
     }
     // Text conversion pair (ratified design decision, 2026-12-23): String.as_str

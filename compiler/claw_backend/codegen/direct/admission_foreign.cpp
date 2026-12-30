@@ -14,8 +14,10 @@ namespace {
 // The one external boundary proven today (PRD section 22.6): a
 // `foreign c` signature declared in code and called inside
 // `raw { }`, whose parameters and return are FFI-stable scalars,
-// plus a borrowed `raw CStr` parameter (ratified design decision, 2026-12-26) whose
-// only producer is `text.as_c_str()`. Untyped dependency calls
+// plus confined raw borrow parameters: `raw CStr` from
+// `text.as_c_str()` and `raw Bytes` / `raw MutBytes` from
+// `as_bytes()` / `as_mut_bytes()`, the latter expanding to
+// the C pointer+length pair. Untyped dependency calls
 // (opaque results; no signature exists for them anywhere) and
 // aggregates have no proven C ABI here and stay rejected by
 // name; a `raw CStr` return likewise.
@@ -100,16 +102,18 @@ void validate_external_call(FunctionContext& context, const LirCallInst& call) {
     }
 
     const std::string return_type = normalize_direct_type(call.type);
-    if (return_type == "CStr") {
+    if (return_type == "CStr" || return_type == "Bytes" ||
+        return_type == "MutBytes") {
         reject_admission(context.where() + ": `foreign c` call '" + call.callee +
-            "' return type 'raw CStr' is rejected by name (only "
-            "scalar parameters, a borrowed `raw CStr` parameter "
-            "from `as_c_str()`, and a scalar or Unit return cross "
-            "the proven boundary; a returned C string has no "
-            "decided ownership, nullability or freeing rule, so "
-            "it cannot be stored or read safely). Hint: return a "
-            "scalar (for example a length or status) from the C "
-            "function.");
+            "' return type 'raw " + return_type +
+            "' is rejected by name (only scalar parameters, "
+            "confined raw borrow parameters from `as_c_str()` / "
+            "`as_bytes()` / `as_mut_bytes()`, and a scalar or "
+            "Unit return cross the proven boundary; a returned "
+            "C buffer has no decided ownership, nullability or "
+            "freeing rule, so it cannot be stored or read "
+            "safely). Hint: return a scalar (for example a "
+            "length or status) from the C function.");
     }
     if (return_type != "Unit" && !is_safe_external_scalar(return_type)) {
         reject_admission(context.where() + ": external call '" + call.callee +
@@ -124,11 +128,16 @@ void validate_external_call(FunctionContext& context, const LirCallInst& call) {
     std::string signature = return_type + "(";
     for (std::size_t i = 0; i < call.args.size(); ++i) {
         const std::string arg_type = normalize_direct_type(call.args[i].type);
-        if (arg_type == "CStr") {
-            // The borrowed C string parameter: sema proves the
-            // value is the Ok payload of `as_c_str()` confined
+        if (arg_type == "CStr" || arg_type == "Bytes" ||
+            arg_type == "MutBytes") {
+            // A confined raw borrow parameter: sema proves the
+            // value is the Ok payload of `as_c_str()` or the
+            // `as_bytes()` / `as_mut_bytes()` borrow confined
             // to this argument; admission re-checks the type
             // and the raw region (above) as the second fence.
+            // Bytes/MutBytes expand to (pointer, length) in
+            // the C signature, recorded in the signature key
+            // below so conflicting declarations still clash.
             validate_value(context, call.args[i], arg_type,
                            "external call argument");
             if (i > 0) {

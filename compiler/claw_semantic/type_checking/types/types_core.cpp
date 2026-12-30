@@ -174,10 +174,13 @@ std::string describeImpl(
         type.viewKind == "ref" && type.viewScope.empty() &&
         type.scopeName.empty() &&
         (type.name == "Str" || type.name == "Span");
-    // `raw CStr` is the surface/diagnostic spelling; the IR
-    // spelling is plain `CStr` so backend type parsing sees one
-    // pointer type, exactly like `ref Str` folds to `Str`.
-    const bool rawCStrPrefix = type.name == "CStr" &&
+    // `raw CStr`/`raw Bytes`/`raw MutBytes` are the
+    // surface/diagnostic spellings; the IR spelling is the plain
+    // name so backend type parsing sees one type, exactly like
+    // `ref Str` folds to `Str`.
+    const bool rawCStrPrefix =
+        (type.name == "CStr" || type.name == "Bytes" ||
+         type.name == "MutBytes") &&
         type.viewKind == "raw" && !diagnostic;
     if (!type.viewKind.empty() && !redundantViewPrefix && !rawCStrPrefix) {
         out << surfaceViewPrefix(type.viewKind);

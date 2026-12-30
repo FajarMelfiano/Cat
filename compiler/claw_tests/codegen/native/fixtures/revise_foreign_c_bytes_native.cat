@@ -1,0 +1,116 @@
+// i66 confined byte-buffer foreign parameters: `raw Bytes`
+// (read-only) and `raw MutBytes` (mutable) are borrowed
+// pointer+length pairs produced only by `as_bytes()` /
+// `as_mut_bytes()` on byte storage, confined to a `foreign c`
+// argument inside `raw { }` exactly like the `raw CStr` borrow
+// from `as_c_str()`. One Cat argument expands to the two C
+// arguments (pointer, length), so the length travelling to C
+// is the owner's real length and cannot be lied about with a
+// separate count. Binary data (NUL and 0xFF included), an
+// empty buffer, a sub-span resume, an Array buffer and text
+// bytes all cross exact; the file removes itself.
+foreign c {
+    fn open(path: raw cstr, flags: int32, mode: int32) -> int32
+    fn read(fd: int32, buf: raw mutbytes) -> int64
+    fn write(fd: int32, buf: raw bytes) -> int64
+    fn close(fd: int32) -> int32
+    fn unlink(path: raw cstr) -> int32
+}
+
+fn checksum(data: ref span[uint8]) -> uint64 {
+    var total: uint64 = 0
+    var i: usize = 0
+    loop i < data.len() {
+        total = total + ((data[i] as uint64) * ((i as uint64) + 1))
+        i += 1
+    }
+    return total
+}
+
+fn main() {
+    val path = "i66-bytes-native.bin"
+    var fd: int32 = 0 - 1
+    pick path.as_c_str() {
+        Fail(_) { println("bad-path") }
+        Ok(p) { raw { fd = open(p, 577, 420) } }
+    }
+    println(f"fd-ok={fd >= 0}")
+
+    // Binary payload: every byte value 0..=255, twice.
+    var payload: vec[uint8] = vec[uint8].default()
+    var i: usize = 0
+    val modulus: usize = 256
+    loop i < 512 {
+        payload.push((i % modulus) as uint8)
+        i += 1
+    }
+    var written: int64 = 0 - 1
+    raw { written = write(fd, payload.as_bytes()) }
+    println(f"write={written}")
+
+    // Sub-span resume form: only bytes [510, 512) cross.
+    val tail = payload.span(510, 512)
+    var tail_written: int64 = 0 - 1
+    raw { tail_written = write(fd, tail.as_bytes()) }
+    println(f"tail={tail_written}")
+
+    // Empty buffers cross as (valid pointer, 0), never a null
+    // or dangling pointer with a forged length.
+    var empty: vec[uint8] = vec[uint8].default()
+    var empty_written: int64 = 0 - 1
+    raw { empty_written = write(fd, empty.as_bytes()) }
+    println(f"empty={empty_written}")
+
+    // Text bytes include an interior NUL: no CStr scan, the
+    // length is explicit.
+    val text = "a\0b"
+    var text_written: int64 = 0 - 1
+    raw { text_written = write(fd, text.as_bytes()) }
+    println(f"text={text_written}")
+
+    // Array storage crosses the same way.
+    var fixed: array[uint8, 4] = [9, 0, 255, 7]
+    var fixed_written: int64 = 0 - 1
+    raw { fixed_written = write(fd, fixed.as_bytes()) }
+    println(f"fixed={fixed_written}")
+
+    var closed: int32 = 0 - 1
+    raw { closed = close(fd) }
+    println(f"close={closed}")
+
+    var read_fd: int32 = 0 - 1
+    pick path.as_c_str() {
+        Fail(_) { println("bad-path") }
+        Ok(p) { raw { read_fd = open(p, 0, 420) } }
+    }
+    // Mutable destination: pre-sized owned bytes, filled by
+    // the foreign call, read back through ordinary indexing.
+    var buffer: vec[uint8] = vec[uint8].default()
+    var j: usize = 0
+    loop j < 521 {
+        buffer.push(0)
+        j += 1
+    }
+    var got: int64 = 0 - 1
+    raw { got = read(read_fd, buffer.as_mut_bytes()) }
+    println(f"read={got}")
+    val whole = buffer.span()
+    println(f"sum={checksum(whole)}")
+    println(f"first={buffer[0]} nul-at={buffer[512]} last={buffer[520]}")
+
+    // A second read at EOF is 0, into an Array destination.
+    var fixed_in: array[uint8, 4] = [1, 1, 1, 1]
+    var eof: int64 = 0 - 1
+    raw { eof = read(read_fd, fixed_in.as_mut_bytes()) }
+    println(f"eof={eof} untouched={fixed_in[0]}")
+
+    var read_closed: int32 = 0 - 1
+    raw { read_closed = close(read_fd) }
+    println(f"close={read_closed}")
+    var removed: int32 = 0 - 1
+    pick path.as_c_str() {
+        Fail(_) { println("bad-path") }
+        Ok(p) { raw { removed = unlink(p) } }
+    }
+    println(f"remove={removed}")
+}

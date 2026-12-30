@@ -19,10 +19,12 @@ TypeCatalog::TypeCatalog()
           "String", "Span", "OwnedCStr", "Vec", "Map", "Queue",
           "Set", "Arena", "Pool", "Anchor", "Addr",
           "RawPtr", "RawMut", "Fn", "Maybe", "Result"},
-      // `CStr` is a borrowed view like `Str`: the `raw CStr`
-      // payload of `as_c_str()` points into the source text and
-      // is never owned or freed by Cat.
-      builtinViewTypes{"Str", "CStr"} {
+      // `CStr`/`Bytes`/`MutBytes` are borrowed raw views like
+      // `Str`: the `raw CStr` payload of `as_c_str()` and the
+      // `raw Bytes`/`raw MutBytes` values of `as_bytes()` /
+      // `as_mut_bytes()` point into owner storage and are never
+      // owned or freed by Cat.
+      builtinViewTypes{"Str", "CStr", "Bytes", "MutBytes"} {
     for (const auto& name : builtinPlainTypes) {
         registerKnownTypeArity(name, 0);
     }

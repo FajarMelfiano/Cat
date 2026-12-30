@@ -492,13 +492,13 @@ void SemanticAnalyzer::analyzeStmt(Stmt* stmt) {
             }
         }
         const ResolvedType valueType = assign->value ? analyzeExpr(assign->value.get(), &expectedValueType) : makeUnknownType();
-        if (assign->value && containsCStrType(valueType) &&
+        if (assign->value && containsRawBorrowType(valueType) &&
             (assign->op != "=" ||
              dynamic_cast<MemberExpr*>(assign->target.get()) ||
              dynamic_cast<IndexExpr*>(assign->target.get()))) {
             reportError(
                 assign->value.get(),
-                cStrConfinementMessage(
+                rawBorrowConfinementMessage(
                     "be stored in a field or element"),
                 "CAT0115");
         }
@@ -1261,10 +1261,10 @@ void SemanticAnalyzer::analyzeStmt(Stmt* stmt) {
         const ResolvedType valueType = returnStmt->value
             ? analyzeExpr(returnStmt->value.get(), currentSignature ? &currentSignature->returnType : nullptr)
             : makePlainType("Unit");
-        if (returnStmt->value && containsCStrType(valueType)) {
+        if (returnStmt->value && containsRawBorrowType(valueType)) {
             reportError(
                 returnStmt->value.get(),
-                cStrConfinementMessage("be returned from a function"),
+                rawBorrowConfinementMessage("be returned from a function"),
                 "CAT0115");
         }
         if (valueType.name == "Fn" && valueType.isView()) {
@@ -1403,10 +1403,10 @@ void SemanticAnalyzer::analyzeStmt(Stmt* stmt) {
             if (rawDepth == 0 && isRawAddressType(exprType)) {
                 reportError(exprStmt, "Raw address values may only appear inside raw blocks.", "CAT0115");
             }
-            if (valueTail && containsCStrType(exprType)) {
+            if (valueTail && containsRawBorrowType(exprType)) {
                 reportError(
                     exprStmt->expr.get(),
-                    cStrConfinementMessage(
+                    rawBorrowConfinementMessage(
                         "be returned from a function"),
                     "CAT0115");
             }
@@ -1627,10 +1627,10 @@ void SemanticAnalyzer::analyzeStmt(Stmt* stmt) {
         if (iterableType.isOpaqueExternal()) {
             reportError(scan->iterable.get(), opaqueExternalValueUseMessage(iterableType, "scan iterable"), "CAT0115");
         }
-        if (containsCStrType(iterableType)) {
+        if (containsRawBorrowType(iterableType)) {
             reportError(
                 scan->iterable.get(),
-                cStrConfinementMessage("be scanned"),
+                rawBorrowConfinementMessage("be scanned"),
                 "CAT0115");
         }
         const bool supportedFixedArray = isSupportedFixedArrayType(iterableType);
