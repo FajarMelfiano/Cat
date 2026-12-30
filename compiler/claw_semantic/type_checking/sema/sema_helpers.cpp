@@ -879,6 +879,15 @@ std::string opaqueExternalRawRequirementMessage(const Expr* callee) {
 }
 
 std::string typedExternalRawRequirementMessage(const Expr* callee) {
+    if (describeCalleeExpr(callee) == "errno") {
+        return "Builtin `errno()` may only be called inside a "
+            "`raw { }` block, immediately after the failing foreign "
+            "call in the same block, before any other foreign call "
+            "can overwrite the code. Hint: capture it in the "
+            "wrapper, for example `raw { fd = open(p, flags, mode) "
+            "code = errno() }`, and report the code through the "
+            "wrapper's `Result`.";
+    }
     return "Foreign call '" + describeCalleeExpr(callee) +
         "' may only be called inside a `raw { }` block, wrapped by a "
         "safe Cat function. Hint: move the call into `raw { ... }` "

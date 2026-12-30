@@ -306,3 +306,190 @@ fn push_scalar(out: ref mut Vec[Char], code: UInt32) {
     }
 }
 
+
+// Strict UTF-8 decoding of owned/borrowed bytes into text:
+// overlong forms, surrogates, values above U+10FFFF and
+// truncated sequences are `None`, never a `String` with a
+// broken invariant. This is the one decoder the stdlib
+// shares (std.process arguments/environment, std.io stdin);
+// `std.fs` read_text predates it and keeps its own copy
+// until the author ratifies the 0.4 surface.
+share fn decode_utf8(data: ref Span[UInt8]) -> Maybe[String] {
+    var out = StringBuilder.new()
+    var code: UInt32 = 0
+    var need: Int32 = 0
+    var low: UInt32 = 128
+    var high: UInt32 = 191
+    var index: USize = 0
+    loop index < data.len() {
+        val b: UInt32 = data[index] as UInt32
+        index += 1
+        if need > 0 {
+            if b < low or b > high {
+                return None
+            }
+            code = (code << 6) | (b & 63)
+            need -= 1
+            low = 128
+            high = 191
+            if need == 0 {
+                val scalar = Char.from(code)
+                pick scalar {
+                    Some(c) { out.append_char(c) }
+                    None { return None }
+                }
+            }
+        } else if b < 128 {
+            val scalar = Char.from(b)
+            pick scalar {
+                Some(c) { out.append_char(c) }
+                None { return None }
+            }
+        } else if b >= 194 and b <= 223 {
+            code = b & 31
+            need = 1
+        } else if b == 224 {
+            code = b & 15
+            need = 2
+            low = 160
+        } else if b >= 225 and b <= 236 {
+            code = b & 15
+            need = 2
+        } else if b == 237 {
+            code = b & 15
+            need = 2
+            high = 159
+        } else if b >= 238 and b <= 239 {
+            code = b & 15
+            need = 2
+        } else if b == 240 {
+            code = b & 7
+            need = 3
+            low = 144
+        } else if b >= 241 and b <= 243 {
+            code = b & 7
+            need = 3
+        } else if b == 244 {
+            code = b & 7
+            need = 3
+            high = 143
+        } else {
+            return None
+        }
+    }
+    if need != 0 { return None }
+    return Some(out.finish())
+}
+
+// Lossy UTF-8 decoding: each invalid byte becomes one
+// U+FFFD replacement Char and decoding resynchronizes at
+// the next byte, the same policy `chars` documents, so no
+// input byte is silently dropped. Valid input decodes
+// exactly as `decode_utf8` does. The lossy form exists for
+// process arguments and environment values, which the
+// operating system hands over as bytes with no UTF-8
+// promise; prefer the strict form when invalid input must
+// be a named failure instead of replacement text.
+share fn decode_utf8_lossy(data: ref Span[UInt8]) -> String {
+    var out = StringBuilder.new()
+    var code: UInt32 = 0
+    var need: Int32 = 0
+    var pending: Int32 = 0
+    var low: UInt32 = 128
+    var high: UInt32 = 191
+    var index: USize = 0
+    loop index < data.len() {
+        val b: UInt32 = data[index] as UInt32
+        index += 1
+        if need > 0 and b >= low and b <= high {
+            code = (code << 6) | (b & 63)
+            need -= 1
+            pending += 1
+            low = 128
+            high = 191
+            if need == 0 {
+                append_scalar(ref mut out, code)
+                pending = 0
+            }
+        } else {
+            if need > 0 {
+                var replacements = pending
+                loop replacements > 0 {
+                    out.append_char('�')
+                    replacements -= 1
+                }
+                need = 0
+                pending = 0
+            }
+            if b < 128 {
+                append_scalar(ref mut out, b)
+            } else if b >= 194 and b <= 223 {
+                code = b & 31
+                need = 1
+                pending = 1
+                low = 128
+                high = 191
+            } else if b == 224 {
+                code = b & 15
+                need = 2
+                pending = 1
+                low = 160
+                high = 191
+            } else if b >= 225 and b <= 236 {
+                code = b & 15
+                need = 2
+                pending = 1
+                low = 128
+                high = 191
+            } else if b == 237 {
+                code = b & 15
+                need = 2
+                pending = 1
+                low = 128
+                high = 159
+            } else if b >= 238 and b <= 239 {
+                code = b & 15
+                need = 2
+                pending = 1
+                low = 128
+                high = 191
+            } else if b == 240 {
+                code = b & 7
+                need = 3
+                pending = 1
+                low = 144
+                high = 191
+            } else if b >= 241 and b <= 243 {
+                code = b & 7
+                need = 3
+                pending = 1
+                low = 128
+                high = 191
+            } else if b == 244 {
+                code = b & 7
+                need = 3
+                pending = 1
+                low = 128
+                high = 143
+            } else {
+                out.append_char('�')
+            }
+        }
+    }
+    if need > 0 {
+        var replacements = pending
+        loop replacements > 0 {
+            out.append_char('�')
+            replacements -= 1
+        }
+    }
+    return out.finish()
+}
+
+fn append_scalar(out: ref mut StringBuilder, code: UInt32) {
+    val scalar = Char.from(code)
+    pick scalar {
+        Some(c) { out.append_char(c) }
+        None { out.append_char('�') }
+    }
+}

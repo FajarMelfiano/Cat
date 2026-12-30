@@ -1319,11 +1319,12 @@ struct AnalysisResult {
     // the type is local; builtin and imported names are foreign.
     std::unordered_set<std::string> localTypeNames;
     std::unordered_set<std::string> localContractNames;
-    // Shapes declared `share shape` in this module: only their
-    // inherent `share fn` methods export (PRD section 1). A
-    // `share fn` anywhere else would silently export nothing, so
-    // sema rejects it by name instead.
-    std::unordered_set<std::string> localSharedShapeNames;
+    // Types declared `share shape` / `share choice` in this
+    // module: only their inherent `share fn` methods export
+    // (PRD section 1). A `share fn` anywhere else would
+    // silently export nothing, so sema rejects it by name
+    // instead.
+    std::unordered_set<std::string> localSharedTypeNames;
     // Resolved method signature per call callee expression, recorded
     // while the generic context that produced it is still active, so
     // MIR lowering and ownership see the same resolution afterwards.

@@ -38,6 +38,37 @@ void SemanticAnalyzer::registerPrelude() {
 
     registerBuiltin("print");
     registerBuiltin("println");
+
+    // Confined errno (i67): `errno()` reads the thread's OS
+    // error code as a plain Int32, only inside `raw { }`
+    // immediately after the failing foreign call. It is a
+    // builtin external contract with the linkage name `errno`
+    // so the ordinary fences apply unchanged -- outside `raw`
+    // is CAT0115, the name cannot be redeclared by a Cat or
+    // `foreign c` function (duplicate declaration), and it is
+    // only called, never a value. The errno pointer itself
+    // never reaches the surface: admission pins the exact
+    // `Int32()` signature and the backend lowers the call to
+    // a `__errno_location` load, so there is no raw pointer
+    // return and no USize laundering spelling.
+    {
+        FunctionSignature signature;
+        signature.returnType = makePlainType("Int32");
+        signature.isExternal = true;
+        signature.isBuiltin = true;
+        signature.externalInfo = ExternalCallableInfo{"", "c", "errno"};
+        analysisResult.functionsByName["errno"] = signature;
+
+        auto sym = std::make_shared<Symbol>();
+        sym->name = "errno";
+        sym->kind = SymbolKind::Function;
+        sym->isExternal = true;
+        sym->isBuiltin = true;
+        sym->type = makeUnknownType("errno");
+        if (!scopes.define("errno", sym)) {
+            reportError("Duplicate prelude name: errno", "CAT0105");
+        }
+    }
 }
 
 void SemanticAnalyzer::analyze(ModuleDecl* module) {

@@ -3360,6 +3360,22 @@
       }
     ]
   },
+  "G2-STDLIB-PROCESS-IO": {
+    "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
+    "fixtures": [
+      "compiler/claw_tests/codegen/native/fixtures/revise_std_process_io_native.cat"
+    ],
+    "assertions": [
+      {
+        "path": "compiler/claw_tests/codegen/native/run_llvm_direct_tests.py",
+        "text": "\"std-process-io-native\": ("
+      },
+      {
+        "path": "compiler/claw_tests/codegen/native/run_llvm_direct_tests.py",
+        "text": "std.process + std.io (i67) controlled scenarios"
+      }
+    ]
+  },
   "G2-STATIC-TAKE": {
     "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
     "fixtures": [

@@ -2,7 +2,8 @@
 // foreign byte-buffer boundary (`raw Bytes` / `raw MutBytes`
 // from `as_bytes()` / `as_mut_bytes()`, plus `raw CStr` paths
 // from `as_c_str()`). Import it with
-// `import std.fs.{ File, IoError, remove_file }`; the compiler
+// `import std.fs.{ File, IoError, IoErrorKind, remove_file }`;
+// the compiler
 // resolves the `std` root to this file in the bundled stdlib
 // tree, in single-file mode and in a project alike. The public
 // names in this module are provisional until the author
@@ -17,14 +18,26 @@
 // until process exit; that boundary is recorded, not hidden.
 //
 // Errors discriminate through the must-use
-// `Result[T, IoError]` choice. There is no errno value yet:
-// every failing syscall reports its named failure here, and
-// distinguishing not-found from permission-denied (and
-// retrying an interrupted syscall) waits for the author's
-// errno decision. Nothing in this module launders a pointer
-// through `USize`: byte buffers cross only as the confined
-// pointer+length pair, so a count can never disagree with the
-// buffer it describes.
+// `Result[T, IoError]` choice. Every syscall failure carries
+// the OS error code captured with the confined builtin
+// `errno()` immediately after the failing call, inside the
+// same `raw { }` block, before any other foreign call can
+// overwrite it; `code()` returns it and `category()`
+// discriminates not-found from permission-denied from
+// interrupted and the rest. An interrupted syscall (EINTR,
+// code 4) is retried by `open`/`read`/`write`/`lseek`/
+// `unlink` instead of surfacing as a failure; `close` is the
+// one exception -- on Linux the descriptor is already gone
+// when `close` reports EINTR, so retrying could close a
+// reused descriptor, and the failure is reported with its
+// code like any other. `bad_path` and `invalid_utf8` are not
+// syscall failures and carry no code (`code()` is `None`); a
+// zero-progress or impossible-count write/read reports code
+// 0, meaning the OS reported no error. Nothing in this
+// module launders a pointer through `USize`: byte buffers
+// cross only as the confined pointer+length pair, so a count
+// can never disagree with the buffer it describes, and the
+// errno pointer itself never reaches the surface.
 //
 // Linux flag values (the only proven target is GNU/Linux
 // x86_64): O_RDONLY 0, O_WRONLY 1, O_CREAT 64, O_TRUNC 512,
@@ -40,15 +53,67 @@ foreign c {
     fn unlink(path: raw cstr) -> int32
 }
 
+// The honest category of an `IoError`, from its OS code:
+// ENOENT (2) is `not_found`, EPERM (1) and EACCES (13) are
+// `permission_denied`, EINTR (4) is `interrupted`, EEXIST
+// (17) is `already_exists`, EINVAL (22) -- and the two
+// non-syscall failures `bad_path` / `invalid_utf8` -- are
+// `invalid_input`, and every other code is `other` with the
+// exact code still available from `code()`. Linux numbers,
+// like the flag values below: only GNU/Linux x86_64 is
+// proven, so the mapping is stated, not hidden.
+@derive(show)
+share choice IoErrorKind {
+    not_found
+    permission_denied
+    interrupted
+    already_exists
+    invalid_input
+    other
+}
+
 @derive(show)
 share choice IoError {
     bad_path
-    open_failed
-    read_failed
-    write_failed
-    close_failed
-    remove_failed
+    open_failed(int32)
+    read_failed(int32)
+    write_failed(int32)
+    close_failed(int32)
+    remove_failed(int32)
     invalid_utf8
+}
+
+implements IoError {
+    // The OS error code captured after the failing syscall,
+    // or `None` for `bad_path` / `invalid_utf8`, which no
+    // syscall produced. Code 0 means a write/read made zero
+    // progress or reported an impossible count and the OS
+    // reported no error.
+    share fn code(self: ref) -> maybe[int32] {
+        pick self {
+            bad_path { return None }
+            open_failed(c) { return Some(c) }
+            read_failed(c) { return Some(c) }
+            write_failed(c) { return Some(c) }
+            close_failed(c) { return Some(c) }
+            remove_failed(c) { return Some(c) }
+            invalid_utf8 { return None }
+        }
+    }
+
+    share fn category(self: ref) -> IoErrorKind {
+        pick self.code() {
+            None { return invalid_input }
+            Some(c) {
+                if c == 2 { return not_found }
+                if c == 1 or c == 13 { return permission_denied }
+                if c == 4 { return interrupted }
+                if c == 17 { return already_exists }
+                if c == 22 { return invalid_input }
+                return other
+            }
+        }
+    }
 }
 
 share shape File {
@@ -58,11 +123,21 @@ share shape File {
 implements File {
     fn open_with(path: ref str, flags: int32) -> result[File, IoError] {
         var fd: int32 = 0 - 1
+        var code: int32 = 0
         pick path.as_c_str() {
             Fail(_) { return Fail(bad_path) }
-            Ok(p) { raw { fd = open(p, flags, 420) } }
+            Ok(p) {
+                var done = false
+                loop not done {
+                    raw {
+                        fd = open(p, flags, 420)
+                        code = errno()
+                    }
+                    if fd >= 0 or code != 4 { done = true }
+                }
+            }
         }
-        if fd < 0 { return Fail(open_failed) }
+        if fd < 0 { return Fail(open_failed(code)) }
         return Ok(File { fd: fd })
     }
 
@@ -93,9 +168,18 @@ implements File {
     share fn write_bytes(self: ref, data: ref span[uint8]) -> result[usize, IoError] {
         if data.is_empty() { return Ok(0) }
         var n: int64 = 0 - 1
-        raw { n = write(self.fd, data.as_bytes()) }
-        if n <= 0 { return Fail(write_failed) }
-        if (n as usize) > data.len() { return Fail(write_failed) }
+        var code: int32 = 0
+        var done = false
+        loop not done {
+            raw {
+                n = write(self.fd, data.as_bytes())
+                code = errno()
+            }
+            if n >= 0 or code != 4 { done = true }
+        }
+        if n < 0 { return Fail(write_failed(code)) }
+        if n == 0 { return Fail(write_failed(0)) }
+        if (n as usize) > data.len() { return Fail(write_failed(0)) }
         if (n as usize) == data.len() { return Ok(data.len()) }
         var rest: vec[uint8] = vec[uint8].default()
         var i: usize = n as usize
@@ -107,9 +191,18 @@ implements File {
         loop offset < rest.len() {
             val suffix = rest.span(offset, rest.len())
             var m: int64 = 0 - 1
-            raw { m = write(self.fd, suffix.as_bytes()) }
-            if m <= 0 { return Fail(write_failed) }
-            if (m as usize) > suffix.len() { return Fail(write_failed) }
+            var resume_code: int32 = 0
+            var resume_done = false
+            loop not resume_done {
+                raw {
+                    m = write(self.fd, suffix.as_bytes())
+                    resume_code = errno()
+                }
+                if m >= 0 or resume_code != 4 { resume_done = true }
+            }
+            if m < 0 { return Fail(write_failed(resume_code)) }
+            if m == 0 { return Fail(write_failed(0)) }
+            if (m as usize) > suffix.len() { return Fail(write_failed(0)) }
             offset += m as usize
         }
         return Ok(data.len())
@@ -121,9 +214,18 @@ implements File {
     share fn write_text(self: ref, text: ref str) -> result[usize, IoError] {
         var n: int64 = 0 - 1
         if text.is_empty() { return Ok(0) }
-        raw { n = write(self.fd, text.as_bytes()) }
-        if n <= 0 { return Fail(write_failed) }
-        if (n as usize) > text.len() { return Fail(write_failed) }
+        var code: int32 = 0
+        var done = false
+        loop not done {
+            raw {
+                n = write(self.fd, text.as_bytes())
+                code = errno()
+            }
+            if n >= 0 or code != 4 { done = true }
+        }
+        if n < 0 { return Fail(write_failed(code)) }
+        if n == 0 { return Fail(write_failed(0)) }
+        if (n as usize) > text.len() { return Fail(write_failed(0)) }
         if (n as usize) == text.len() { return Ok(text.len()) }
         // Partial write of text: resume over the unwritten
         // byte-range sub-view, no copy. The sub-view may split
@@ -133,9 +235,18 @@ implements File {
         loop offset < text.len() {
             val rest = text[(offset as int32)..(text.len() as int32)]
             var m: int64 = 0 - 1
-            raw { m = write(self.fd, rest.as_bytes()) }
-            if m <= 0 { return Fail(write_failed) }
-            if (m as usize) > rest.len() { return Fail(write_failed) }
+            var resume_code: int32 = 0
+            var resume_done = false
+            loop not resume_done {
+                raw {
+                    m = write(self.fd, rest.as_bytes())
+                    resume_code = errno()
+                }
+                if m >= 0 or resume_code != 4 { resume_done = true }
+            }
+            if m < 0 { return Fail(write_failed(resume_code)) }
+            if m == 0 { return Fail(write_failed(0)) }
+            if (m as usize) > rest.len() { return Fail(write_failed(0)) }
             offset += m as usize
         }
         return Ok(text.len())
@@ -148,9 +259,17 @@ implements File {
     // their previous values.
     share fn read_chunk(self: ref, buffer: ref mut vec[uint8]) -> result[usize, IoError] {
         var n: int64 = 0 - 1
-        raw { n = read(self.fd, buffer.as_mut_bytes()) }
-        if n < 0 { return Fail(read_failed) }
-        if (n as usize) > buffer.len() { return Fail(read_failed) }
+        var code: int32 = 0
+        var done = false
+        loop not done {
+            raw {
+                n = read(self.fd, buffer.as_mut_bytes())
+                code = errno()
+            }
+            if n >= 0 or code != 4 { done = true }
+        }
+        if n < 0 { return Fail(read_failed(code)) }
+        if (n as usize) > buffer.len() { return Fail(read_failed(0)) }
         return Ok(n as usize)
     }
 
@@ -271,22 +390,45 @@ implements File {
     // form that is not decided yet).
     share fn size(self: ref) -> result[int64, IoError] {
         var end: int64 = 0 - 1
-        var back: int64 = 0 - 1
-        raw {
-            end = lseek(self.fd, 0, 2)
-            back = lseek(self.fd, 0, 0)
+        var code: int32 = 0
+        var done = false
+        loop not done {
+            raw {
+                end = lseek(self.fd, 0, 2)
+                code = errno()
+            }
+            if end >= 0 or code != 4 { done = true }
         }
-        if end < 0 or back < 0 { return Fail(read_failed) }
+        if end < 0 { return Fail(read_failed(code)) }
+        var back: int64 = 0 - 1
+        done = false
+        loop not done {
+            raw {
+                back = lseek(self.fd, 0, 0)
+                code = errno()
+            }
+            if back >= 0 or code != 4 { done = true }
+        }
+        if back < 0 { return Fail(read_failed(code)) }
         return Ok(end)
     }
 
     // Close the file, consuming the handle. A failure is
-    // reported, but the handle is gone either way: retrying a
-    // close could close a reused descriptor.
+    // reported with its code, but the handle is gone either
+    // way: `close` is never retried, not even on EINTR -- on
+    // Linux the descriptor is already released when `close`
+    // reports an interruption, so a retry could close a
+    // reused descriptor. The interrupted close surfaces as
+    // `close_failed(4)`, category `interrupted`, distinct
+    // from every other close failure.
     share fn close(self) -> result[unit, IoError] {
         var c: int32 = 0 - 1
-        raw { c = close(self.fd) }
-        if c != 0 { return Fail(close_failed) }
+        var code: int32 = 0
+        raw {
+            c = close(self.fd)
+            code = errno()
+        }
+        if c != 0 { return Fail(close_failed(code)) }
         return Ok(())
     }
 }
@@ -294,10 +436,20 @@ implements File {
 // Remove the file at `path`.
 share fn remove_file(path: ref str) -> result[unit, IoError] {
     var c: int32 = 0 - 1
+    var code: int32 = 0
     pick path.as_c_str() {
         Fail(_) { return Fail(bad_path) }
-        Ok(p) { raw { c = unlink(p) } }
+        Ok(p) {
+            var done = false
+            loop not done {
+                raw {
+                    c = unlink(p)
+                    code = errno()
+                }
+                if c == 0 or code != 4 { done = true }
+            }
+        }
     }
-    if c != 0 { return Fail(remove_failed) }
+    if c != 0 { return Fail(remove_failed(code)) }
     return Ok(())
 }

@@ -1,0 +1,21 @@
+// i67: a `share fn` inherent method of a `share choice`
+// exports with the choice, exactly like a share shape's
+// methods; a non-shared choice method stays module-local
+// (revise_bad_cross_module_private_choice_method).
+share choice Signal {
+    on(int32)
+    off
+}
+
+implements Signal {
+    share fn code(self: ref) -> int32 {
+        pick self {
+            on(c) { return c }
+            off { return 0 }
+        }
+    }
+}
+
+share fn make_signal() -> Signal {
+    return on(7)
+}

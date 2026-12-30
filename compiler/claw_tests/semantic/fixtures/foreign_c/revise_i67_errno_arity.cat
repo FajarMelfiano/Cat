@@ -1,0 +1,6 @@
+// i67: errno() takes no arguments.
+fn main() {
+    var code: int32 = 0
+    raw { code = errno(1) }
+    println(code)
+}

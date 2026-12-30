@@ -1222,13 +1222,30 @@ std::unique_ptr<llvm::Module> build_direct_module(
         // admitted functions only, no native entry wrapper.
         return std::move(module_builder.module);
     }
-    // Native entry wrapper.
-    auto* main_type = llvm::FunctionType::get(llvm::Type::getInt32Ty(context), {}, false);
+    // Native entry wrapper. The C argc/argv pair is captured
+    // into the runtime process boundary (i67) before any user
+    // code, so std.process can copy argument bytes out through
+    // scalar-length helpers; no pointer reaches Cat itself.
+    auto* main_type = llvm::FunctionType::get(
+        llvm::Type::getInt32Ty(context),
+        {llvm::Type::getInt32Ty(context),
+         llvm::PointerType::getUnqual(context)},
+        false);
     auto* main_function = llvm::Function::Create(
         main_type, llvm::GlobalValue::ExternalLinkage, "main", module_builder.module.get());
     auto* entry_block = llvm::BasicBlock::Create(context, "entry", main_function);
     llvm::IRBuilder<llvm::NoFolder> main_builder(context);
     main_builder.SetInsertPoint(entry_block);
+    auto* capture_type = llvm::FunctionType::get(
+        llvm::Type::getVoidTy(context),
+        {llvm::Type::getInt32Ty(context),
+         llvm::PointerType::getUnqual(context)},
+        false);
+    auto* capture = llvm::Function::Create(
+        capture_type, llvm::GlobalValue::ExternalLinkage,
+        "claw_process_capture", module_builder.module.get());
+    main_builder.CreateCall(
+        capture, {main_function->getArg(0), main_function->getArg(1)});
     // Stack-overflow guard first, before any user code: installs
     // the SIGSEGV handler on an alternate signal stack so stack
     // exhaustion ends in a named fatal, not a silent SIGSEGV.

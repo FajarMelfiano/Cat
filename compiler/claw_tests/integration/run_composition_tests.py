@@ -132,7 +132,7 @@ def main() -> int:
         if p.returncode or not exe.is_file() \
                 or ll.read_text(encoding="utf-8") != (ART / f"{name}.module.ll").read_text(encoding="utf-8"):
             fail(f"native build failed or touched the .ll for {name}", p)
-        if "define i32 @main()" not in ll.read_text(encoding="utf-8"):
+        if "define i32 @main(i32" not in ll.read_text(encoding="utf-8"):
             fail(f"native LLVM entry wrapper missing for {name}")
         execute(exe, expected)
         runs += 1

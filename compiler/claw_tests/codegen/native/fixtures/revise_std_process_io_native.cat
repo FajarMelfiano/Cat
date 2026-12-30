@@ -1,0 +1,111 @@
+// std.process + std.io (i67): program arguments, environment
+// lookup, stdin read, stdout/stderr write. The runner drives
+// this fixture with controlled argv/env/stdin (valid UTF-8,
+// text stdin, and invalid UTF-8 bytes) in debug, release and
+// the whole-program sanitizer merge; with no CAT_I67_MODE in
+// the environment it prints the idle lines the plain admitted
+// sweep pins, without touching stdin.
+import std.process.{ args, args_lossy, env_get, env_get_lossy, ProcessError }
+import std.io.{ stdin_read_bytes, stdin_read_text, stdout_write_bytes, stdout_write_text, stderr_write_text }
+import std.string.{ decode_utf8, decode_utf8_lossy }
+import std.fs.{ IoError }
+
+fn report_args(label: ref str, list: ref vec[string]) {
+    println(f"{label}-argc={list.len()}")
+    var i: usize = 1
+    loop i < list.len() {
+        println(f"{label}[{i}]={list[i]}")
+        i += 1
+    }
+}
+
+fn report_env(label: ref str, result: result[maybe[string], ProcessError]) {
+    print(label)
+    print("=")
+    pick result {
+        Fail(e) { println(e.show()) }
+        Ok(found) {
+            pick found {
+                Some(value) { println(f"some:{value}") }
+                None { println("none") }
+            }
+        }
+    }
+}
+
+fn report_count(label: ref str, result: result[usize, IoError]) {
+    print(label)
+    print("=")
+    pick result {
+        Ok(n) { println(n) }
+        Fail(e) { println(e.show()) }
+    }
+}
+
+fn main() {
+    val mode = env_get("CAT_I67_MODE")
+    var mode_text = "".to_string()
+    var active = false
+    pick mode {
+        Fail(e) { println(e.show()) }
+        Ok(found) {
+            pick found {
+                Some(value) {
+                    mode_text = value
+                    active = true
+                }
+                None { }
+            }
+        }
+    }
+    if not active {
+        val idle = args_lossy()
+        println(f"idle argc={idle.len()}")
+        report_env("env-mode", env_get("CAT_I67_MODE"))
+        return
+    }
+    val strict = args()
+    pick strict {
+        Fail(e) { println(f"args={e.show()}") }
+        Ok(list) { report_args("arg", ref list) }
+    }
+    val lossy = args_lossy()
+    report_args("lossy", ref lossy)
+    report_env("env-name", env_get("CAT_I67_NAME"))
+    report_env("env-name-lossy", env_get_lossy("CAT_I67_NAME"))
+    report_env("env-empty", env_get("CAT_I67_EMPTY"))
+    report_env("env-missing", env_get("CAT_I67_MISSING_XYZ"))
+    report_env("env-bad-eq", env_get("A=B"))
+    report_env("env-bad-empty", env_get(""))
+    report_count("stdout-text", stdout_write_text("out-text\n"))
+    var raw_out: vec[uint8] = vec[uint8].default()
+    raw_out.push(65)
+    raw_out.push(0)
+    raw_out.push(66)
+    raw_out.push(10)
+    val raw_view = raw_out.span()
+    report_count("stdout-bytes", stdout_write_bytes(raw_view))
+    report_count("stderr-text", stderr_write_text("err-line\n"))
+    if mode_text.as_str() == "text" {
+        val text = stdin_read_text()
+        pick text {
+            Fail(e) { println(f"stdin-text={e.show()}") }
+            Ok(value) { println(f"stdin-text={value}") }
+        }
+        return
+    }
+    val data = stdin_read_bytes()
+    pick data {
+        Fail(e) { println(f"stdin={e.show()}") }
+        Ok(bytes) {
+            println(f"stdin-len={bytes.len()}")
+            val view = bytes.span()
+            val decoded = decode_utf8(view)
+            pick decoded {
+                Some(value) { println(f"stdin-strict={value}") }
+                None { println("stdin-strict=invalid") }
+            }
+            println(f"stdin-lossy={decode_utf8_lossy(view)}")
+        }
+    }
+}

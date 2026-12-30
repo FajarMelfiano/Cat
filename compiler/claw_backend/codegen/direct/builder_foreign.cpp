@@ -20,6 +20,27 @@ namespace claw::codegen::direct {
 // already rejected untyped opaque dependency calls and every
 // other boundary type, including a raw borrow return.
 void FunctionBuilder::build_external_call(const LirCallInst& call) {
+    // Confined errno (i67): `errno()` lowers to a load through
+    // `__errno_location`, declared here in the backend only.
+    // Admission has pinned the exact `Int32()` signature and
+    // the raw region; the pointer is consumed by the load and
+    // never bound as a Cat value, so nothing can store, cast
+    // or launder it.
+    if (call.externalInfo->linkageName == "errno") {
+        llvm::Function* location = module_builder.runtime_function(
+            "__errno_location",
+            llvm::PointerType::getUnqual(module_builder.context), {});
+        llvm::Value* pointer = builder.CreateCall(
+            location, {}, temp_name("errno.location"));
+        llvm::Value* code = builder.CreateLoad(
+            llvm::Type::getInt32Ty(module_builder.context), pointer,
+            temp_name("errno.code"));
+        if (call.result.has_value()) {
+            values_by_identity[*call.result] = code;
+            addresses_by_identity.erase(*call.result);
+        }
+        return;
+    }
     const std::string return_type = normalize_direct_type(call.type);
     std::vector<llvm::Type*> param_types;
     std::vector<llvm::Value*> arguments;

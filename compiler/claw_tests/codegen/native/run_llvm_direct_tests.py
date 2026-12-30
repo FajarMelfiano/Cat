@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -460,8 +461,38 @@ ADMITTED = {
         "chunk-eof=0\nclose=ok\ninvalid_utf8\nclose=ok\n"
         "text-write=11\nclose=ok\ncaf\u00e9 \U0001f600\n"
         "text-len=11\nclose=ok\nremove-text=ok\n"
-        "open_failed\nopen_failed\nremove=ok\n"
-        "remove-again=remove_failed\n"),
+        "open_failed(2)\nopen_failed(2)\nremove=ok\n"
+        "remove-again=remove_failed(2)\n"),
+    # i67 confined errno: builtin errno() inside raw { } reads
+    # the OS code immediately after the failing foreign call
+    # (ENOENT=2), no pointer/USize on the surface.
+    "errno-native": (
+        FIXTURES / "revise_errno_native.cat",
+        "missing fd=-1 code=2\ncreated=true\nclose=0\n"
+        "remove=0\nremove-again=-1 code=2\n"),
+    # std.fs errno (i67): IoError carries the OS code and
+    # category() discriminates not-found/permission/interrupted/
+    # already-exists/invalid/other; bad_path has no code.
+    "std-fs-errno-native": (
+        FIXTURES / "revise_std_fs_errno_native.cat",
+        "missing=open_failed(2) code=2 category=not_found\n"
+        "close=ok\n"
+        "not-dir=open_failed(20) code=20 category=other\n"
+        "bad-path=bad_path code=none category=invalid_input\n"
+        "permission=open_failed(13) code=13 category=permission_denied\n"
+        "interrupted=read_failed(4) code=4 category=interrupted\n"
+        "exists=open_failed(17) code=17 category=already_exists\n"
+        "invalid=write_failed(22) code=22 category=invalid_input\n"
+        "remove=ok\n"
+        "remove-again=remove_failed(2) code=2 category=not_found\n"
+        "not_found\n"),
+    # std.process + std.io (i67): idle form here (no
+    # CAT_I67_MODE, stdin untouched); controlled argv/env/
+    # stdin scenarios, including invalid UTF-8 bytes and the
+    # sanitizer merge, run in the dedicated section in main().
+    "std-process-io-native": (
+        FIXTURES / "revise_std_process_io_native.cat",
+        "idle argc=1\nenv-mode=none\n"),
     # F-string native lowering (PRD section 22 point 11): builtin
     # Show interpolation (every integer width incl. MIN/MAX, Bool,
     # Char UTF-8, Float32 %.9g / Float64 %.17g as print renders,
@@ -3105,12 +3136,159 @@ def main() -> int:
                     f"{inspected.stdout}{inspected.stderr}")
                 text = inspected.stdout
                 assert "target datalayout" in text, f"{mode}/{name} IR has no DataLayout"
-                assert re.search(r"^define .*@main\(\)", text,
+                assert re.search(r"^define .*@main\(i32 ", text,
                                  re.MULTILINE), \
                     f"{mode}/{name} IR has no main wrapper"
                 candidate_run = execute(runner, candidate, f"{mode}/{name} default")
                 assert candidate_run == (0, expected, ""), (
                     f"{mode}/{name} default run mismatch: {candidate_run!r}")
+
+        # std.process + std.io (i67) controlled scenarios:
+        # exact argv/env/stdin/stdout/stderr bytes in debug and
+        # release, strict vs lossy UTF-8, then the same invalid
+        # scenario under the whole-program ASan/UBSan/LSan merge
+        # (the matrix sanitizer subset only sees the idle form).
+        process_io = FIXTURES / "revise_std_process_io_native.cat"
+        scenarios = {
+            "valid": (
+                ["h\u00e9llo".encode(), b"", b"--flag=x"],
+                {b"CAT_I67_MODE": b"bytes",
+                 b"CAT_I67_NAME": "w\u00f6rld".encode(),
+                 b"CAT_I67_EMPTY": b""},
+                "l\u00edne1\nline2".encode(),
+                ("arg-argc=4\narg[1]=h\u00e9llo\narg[2]=\n"
+                 "arg[3]=--flag=x\n"
+                 "lossy-argc=4\nlossy[1]=h\u00e9llo\nlossy[2]=\n"
+                 "lossy[3]=--flag=x\n"
+                 "env-name=some:w\u00f6rld\n"
+                 "env-name-lossy=some:w\u00f6rld\n"
+                 "env-empty=some:\nenv-missing=none\n"
+                 "env-bad-eq=bad_name\nenv-bad-empty=bad_name\n"
+                 "out-text\nstdout-text=9\n").encode()
+                + b"A\x00B\n"
+                + ("stdout-bytes=4\nstderr-text=9\nstdin-len=12\n"
+                   "stdin-strict=l\u00edne1\nline2\n"
+                   "stdin-lossy=l\u00edne1\nline2\n").encode(),
+                b"err-line\n"),
+            "text": (
+                [b"only"],
+                {b"CAT_I67_MODE": b"text", b"CAT_I67_NAME": b"x",
+                 b"CAT_I67_EMPTY": b""},
+                "h\u00e9llo\n".encode(),
+                ("arg-argc=2\narg[1]=only\n"
+                 "lossy-argc=2\nlossy[1]=only\n"
+                 "env-name=some:x\nenv-name-lossy=some:x\n"
+                 "env-empty=some:\nenv-missing=none\n"
+                 "env-bad-eq=bad_name\nenv-bad-empty=bad_name\n"
+                 "out-text\nstdout-text=9\n").encode()
+                + b"A\x00B\n"
+                + ("stdout-bytes=4\nstderr-text=9\n"
+                   "stdin-text=h\u00e9llo\n\n").encode(),
+                b"err-line\n"),
+            "invalid": (
+                [b"a\xffb", b"\xc3("],
+                {b"CAT_I67_MODE": b"bytes",
+                 b"CAT_I67_NAME": b"v\xfe",
+                 b"CAT_I67_EMPTY": b""},
+                b"s\xff\n",
+                ("args=invalid_utf8\n"
+                 "lossy-argc=3\nlossy[1]=a\ufffdb\n"
+                 "lossy[2]=\ufffd(\n"
+                 "env-name=invalid_utf8\n"
+                 "env-name-lossy=some:v\ufffd\n"
+                 "env-empty=some:\nenv-missing=none\n"
+                 "env-bad-eq=bad_name\nenv-bad-empty=bad_name\n"
+                 "out-text\nstdout-text=9\n").encode()
+                + b"A\x00B\n"
+                + ("stdout-bytes=4\nstderr-text=9\nstdin-len=3\n"
+                   "stdin-strict=invalid\n"
+                   "stdin-lossy=s\ufffd\n\n").encode(),
+                b"err-line\n"),
+        }
+        def run_scenario(exe, name, extra_env=None):
+            argv, env, stdin, want_out, want_err = scenarios[name]
+            full_env = {b"PATH": os.fsencode(os.environ.get("PATH", ""))}
+            full_env.update(env)
+            if extra_env:
+                full_env.update(extra_env)
+            proc = subprocess.run(
+                [os.fsencode(exe), *argv], input=stdin, env=full_env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                cwd=str(artifacts), timeout=60)
+            got = (proc.returncode, proc.stdout, proc.stderr)
+            want = (0, want_out, want_err)
+            assert got == want, (
+                f"std-process-io/{name} {exe} mismatch: {got!r} "
+                f"expected {want!r}")
+        for mode in ("debug", "release"):
+            exe = artifacts / f"default-{mode}-std-process-io-native.exe"
+            assert exe.is_file(), f"std-process-io {mode} binary missing"
+            for name in scenarios:
+                run_scenario(exe, name)
+        if sys.platform.startswith("linux"):
+            helper = claw.parent / "claw-runtime-ir"
+            assert helper.is_file(), (
+                f"claw-runtime-ir helper missing beside claw: {helper}")
+            # Probe clang candidates like the matrix gate: the
+            # first on PATH may lack a working sanitizer runtime
+            # (measured: /usr/local clang 23 without asan_static).
+            candidates = []
+            override = os.environ.get("CLAW_SANITIZER_CLANG")
+            names = [override] if override else \
+                ["clang"] + [f"clang-{n}" for n in range(23, 13, -1)]
+            for name in names:
+                found = shutil.which(name) if name else None
+                if found and found not in candidates:
+                    candidates.append(found)
+            clang = None
+            probe = artifacts / "std-process-io-sanitizer-probe.exe"
+            for candidate in candidates:
+                probe.unlink(missing_ok=True)
+                proc = subprocess.run(
+                    [candidate, "-fsanitize=address,undefined,leak",
+                     "-x", "ir", "-", "-o", str(probe)],
+                    input=("define i32 @main() {\n"
+                           "  %p = alloca i32\n"
+                           "  %q = getelementptr inbounds nuw i32, ptr %p, i32 0\n"
+                           "  store i32 0, ptr %q\n"
+                           "  ret i32 0\n}\n"),
+                    text=True, capture_output=True, timeout=60)
+                if proc.returncode == 0 and probe.is_file():
+                    run_proc = subprocess.run(
+                        [str(probe)], text=True, capture_output=True,
+                        timeout=60)
+                    if run_proc.returncode == 0 and not run_proc.stderr:
+                        clang = candidate
+                        break
+            assert clang, "working ASan clang is required for the std-process-io sanitizer run"
+            inspected = runner.run([claw, "llvm", process_io])
+            assert inspected.returncode == 0, (
+                f"std-process-io claw llvm failed: "
+                f"{inspected.stdout}{inspected.stderr}")
+            program_ir = artifacts / "std-process-io.ll"
+            program_ir.write_text(inspected.stdout, encoding="utf-8")
+            combined = artifacts / "std-process-io.san.ll"
+            combined.unlink(missing_ok=True)
+            proc = runner.run([helper, "--whole-program-sanitizer",
+                               program_ir, combined])
+            assert proc.returncode == 0 and combined.is_file(), (
+                f"std-process-io sanitizer IR failed: "
+                f"{proc.stdout}{proc.stderr}")
+            variant = artifacts / "std-process-io.san.exe"
+            variant.unlink(missing_ok=True)
+            proc = runner.run(
+                [clang, "-Wno-override-module", "-O0",
+                 "-fsanitize=address,undefined,leak",
+                 "-fno-omit-frame-pointer", "-g", combined, "-o", variant])
+            assert proc.returncode == 0 and variant.is_file(), (
+                f"std-process-io sanitizer relink failed: "
+                f"{proc.stdout}{proc.stderr}")
+            run_scenario(variant, "invalid", {
+                b"ASAN_OPTIONS": b"detect_leaks=1:halt_on_error=1",
+                b"UBSAN_OPTIONS": b"halt_on_error=1:print_stacktrace=1"})
+            run_scenario(variant, "valid", {
+                b"ASAN_OPTIONS": b"detect_leaks=1:halt_on_error=1",
+                b"UBSAN_OPTIONS": b"halt_on_error=1:print_stacktrace=1"})
 
         # Bounds defects: named fatal message and abort (SIGABRT),
         # exact stderr and empty stdout in debug and release.

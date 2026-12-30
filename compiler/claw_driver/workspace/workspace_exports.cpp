@@ -639,10 +639,11 @@ ProjectLoader::ExportSummary ProjectLoader::buildExportSummary(const LoadedUnit&
         }
     }
 
-    // Export the `share fn` methods of a shared shape's inherent
-    // implements blocks with the shape (PRD section 1: from another
-    // module construction is `Point.new(...)`, and the methods a
-    // shape offers its users are part of its shared surface).
+    // Export the `share fn` methods of a shared shape's or
+    // shared choice's inherent implements blocks with the type
+    // (PRD section 1: from another module construction is
+    // `Point.new(...)`, and the methods a type offers its users
+    // are part of its shared surface).
     // Non-shared methods stay module-local. Manual contract
     // implementations export as one unit with their shared
     // shape/choice and/or their shared contract, so an importer
@@ -661,15 +662,15 @@ ProjectLoader::ExportSummary ProjectLoader::buildExportSummary(const LoadedUnit&
         // Where this block attaches for export: the shared
         // shape/choice it implements, the shared contract it
         // implements, or both. An inherent block attaches only to
-        // its shared shape, and only its `share fn` methods travel.
+        // its shared shape/choice, and only its `share fn`
+        // methods travel.
         std::vector<std::string> attachItems;
         const auto targetIt = summary.sharedItems.find(impl->typeName);
         const bool targetIsSharedType =
             targetIt != summary.sharedItems.end() &&
             (targetIt->second.kind == SymbolKind::Shape ||
              targetIt->second.kind == SymbolKind::Choice);
-        if (targetIsSharedType &&
-            (isContractImpl || targetIt->second.kind == SymbolKind::Shape)) {
+        if (targetIsSharedType) {
             attachItems.push_back(impl->typeName);
         }
         if (isContractImpl) {

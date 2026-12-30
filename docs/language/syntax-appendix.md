@@ -1,6 +1,11 @@
 # Canonical Cat syntax appendix (2026-12-30)
 
-Basis: commit `6527721c` (integrasi64 head; the integrasi65 union
+Basis: commit `711fb858` (i66 head; the i67 union on it — the
+errno lane adds one group 9 N entry for the confined builtin
+`errno()`, 199 → 200 entries 130N/6C/62R/2?, and the
+process/io lane extends the bundled-stdlib entry to
+`std.process`/`std.io` with no new entry/status and no new
+syntax; before that the integrasi64 head and the integrasi65 union
 on it — the stdlib lane adds one group 1 N entry for bundled
 `std`/`core` import resolution to the Cat-written stdlib,
 198 → 199 entries 129N/6C/62R/2?, the residual lane widens the
@@ -117,11 +122,11 @@ modules, imported per name (no qualified types).
 | file = module; `fn main()`/`-> Int32` only in the workspace root `main.cat` | single entry, cannot be imported/called | N | SFI Declarations; FFI F-DECL-21 |
 | `share fn` / `share shape` / `share choice` | item export; non-share is private to the defining module | N | SFI; FFI F-DECL-11; STATUS Modules |
 | `share contract Name { ... }` export-import (alias = same identity) | the contract crosses as itself + its manual implementations | N | CL22 share-contract-view-literal (`revise_cross_module_contracts` native 42/2); SFI |
-| `share fn` inside an `implements` of a share shape | the method is exported together with its shape | N | FFI F-DECL-11; STATUS Modules |
+| `share fn` inside an `implements` of a share shape/choice | the method is exported together with its type | N | FFI F-DECL-11; STATUS Modules |
 | `import work.module.name`, `work.module.{ a, Shape }` | `work` = workspace root; shape/choice/contract must be capitalized | N | SFI; FFI F-DECL-15/16 |
 | `import src.math as alias` | module/item alias, must be unique | N | SFI; FFI F-DECL-14 |
 | `import super.{ sibling }` | import one level up, group braces required | N | SFI; FFI F-DECL-17 |
-| `import std.string.{ StringBuilder, append_show, chars }` | bundled Cat-written stdlib: `std`/`core` roots resolve to module files shipped beside the compiler (single-file and project alike, project `std/` never shadows, missing module/item diagnosed by name); `sys`/dependency roots stay opaque staged bindings; public stdlib names provisional pending author ratification | N | CL30 stdlib-string-builder (`revise_std_string_builder_native.cat` + `revise_std_string_workspace/` exact debug+release, `revise_bad_std_*` frontend) |
+| `import std.string.{ StringBuilder, append_show, chars }` | bundled Cat-written stdlib: `std`/`core` roots resolve to module files shipped beside the compiler (single-file and project alike, project `std/` never shadows, missing module/item diagnosed by name); `sys`/dependency roots stay opaque staged bindings; public stdlib names provisional pending author ratification | N | CL30 stdlib-string-builder (`revise_std_string_builder_native.cat` + `revise_std_string_workspace/` exact debug+release, `revise_bad_std_*` frontend); same resolution carries `std.fs` File (i66) and `std.process` args/env + `std.io` stdin/stdout/stderr (i67, `revise_std_process_io_native.cat` controlled argv/env/stdin exact debug+release+sanitizer), no new syntax |
 | cross-module shape/view literal | construction only in the defining module; outside via a `share fn` factory/`Type.new` | R | CL22 share-contract-view-literal; FFI F-DECL-06, F-EXPR-07 |
 | non-`share` field accessed cross-module (read/write/borrow) | field private to the defining module | R | STATUS Modules; FFI F-DECL-05 |
 | non-`share` `view shape` field read cross-module | view visibility exception: today reading a non-`share` field of a view from a cross-module factory passes `claw check` (workspace probe 2026-12-24, repeated 2026-12-25; by contrast a non-`share` field of an ordinary shape cross-module is rejected `CAT0110`), but its ratification has not been decided in a ratified design decision — status stays `?`, actual behavior recorded as-is | ? | STATUS Modules; CL22 share-contract residual |
@@ -368,6 +373,7 @@ in code, `claw.toml` only linking.
 | `raw { ... }` containing a scalar foreign call / contents passing ordinary admission | explicit unsafe block lowered native within that bound | N | FFI F-STMT-13; SFI raw row |
 | `Str.as_c_str()`/`String.as_c_str()` -> `Result[raw CStr, CStrError]`, `foreign c` parameter `raw CStr` | ratified design decision 2026-12-26: allocation/copy-free borrow, terminated with no interior NUL, must-use `pick`/`try`, `Fail(InteriorNul)`/`Fail(NotTerminated)`, O(n) scan, the payload only a foreign argument in `raw { }` while the owner is intact; `strlen`/`puts` exact debug+release | N | SPEC backend boundary; SFI foreign row; changelog `2026-12-26-foreign-c-as-c-str-link-libraries` |
 | `[link] libraries = [...]` in `claw.toml` | non-libc linking including libm, plain names validated against injection, duplicates dropped deterministically; `fabs`/`fabsf` exact debug+release; a signature entry in `claw.toml` is a generic unknown-key error tutoring `foreign c` in code | N | SPEC backend boundary; FFI F-DECL-19; changelog `2026-12-26-foreign-c-as-c-str-link-libraries` |
+| builtin `errno()` -> `Int32`, called in `raw { }` | confined OS error code captured immediately after the failing foreign call in the same raw block; outside raw, with arguments, as a value, redeclared (Cat or `foreign c`), or in a closure body rejected by name; the errno pointer never reaches the surface (no raw pointer return, no USize laundering); `std.fs` `IoError` carries the code + category, EINTR retried except `close` | N | changelog `2026-12-30-i67-errno-close-on-drop`; fixtures `revise_errno_native.cat`, `revise_std_fs_errno_native.cat`, EINTR fault injection |
 | `raw CStr` return, `fn(...)` callback, variadic, implicit text conversion, Bool/Char/small-integer/aggregate foreign ABI | rejected by name with a `CAT0115` tutor for the raw/foreign boundary; foreign result ownership/nullability, callbacks, variadics not yet decided | R | SPEC backend boundary; SFI foreign row; changelog `2026-12-26-foreign-c-as-c-str-link-libraries` |
 | `foreign` in a language other than c / body / `self` / `share` / annotation / empty block | rejected by the parser by name | R | FFI F-DECL-19 |
 | `raw CStr` annotation outside a foreign parameter, storing/returning/capturing an `as_c_str` payload, catalog `Addr`/`RawPtr`/`RawMut`/`OwnedCStr` | the payload is confined to a foreign argument in `raw`; store/return/closure/generic/annotation forms rejected by name `CAT0115`, other handles rejected by name | R | FFI F-TYPE-19 |
@@ -399,10 +405,14 @@ design decision 2026-12-23), forms outside the slice rejected by name.
 
 Count basis: this appendix's own table entries (one entry = one form
 boundary whose source names its status), counted mechanically from the
-Status column above on basis `6527721c` 2026-12-30 (integrasi64
-head plus the integrasi65 stdlib entry; the count below includes
-the integrasi64 residual lane's R→N raise) —
-199 entries 129N/6C/62R/2?; the integrasi65 stdlib lane added one
+Status column above on basis `711fb858` 2026-12-30 (i66 head
+plus the i67 union: the errno lane's new group 9 N entry and
+the process/io extension of the stdlib entry with no new
+entry/status; the count below includes the integrasi64 residual
+lane's R→N raise) —
+200 entries 130N/6C/62R/2?; the i67 errno lane added one
+group 9 N entry (confined builtin `errno()`); the
+integrasi65 stdlib lane added one
 group 1 N entry (bundled `std`/`core` import resolution); the
 integrasi65 residual lane widened the nested field assignment entry
 to nested tuple projections with no new entry/status; the
@@ -432,11 +442,11 @@ and widened the already-N carrier/generic entries' coverage (owned-
 pointee `ref T` capture, view-shape guard, exact generic carrier
 return) with no other new entry; the chain of count changes from
 earlier bases is in the Status delta section. This is not the 110-row
-FFI count nor the 112-form SFI seed, and not the G2 ledger (510 IDs:
-102 `[diterima compiler]` / 284 `[diputuskan]` / 124 `[diusulkan]`,
+FFI count nor the 112-form SFI seed, and not the G2 ledger (511 IDs:
+103 `[diterima compiler]` / 284 `[diputuskan]` / 124 `[diusulkan]`,
 recomputed mechanically from the ledger table rows' Label column on
-basis `6527721c` 2026-12-30, matching the ledger summary; integrasi65
-added `G2-STDLIB-STRING`) — entry granularity here is chosen per status
+basis `711fb858` 2026-12-30, matching the ledger summary; integrasi65
+added `G2-STDLIB-STRING`, i67 added `G2-STDLIB-PROCESS-IO`) — entry granularity here is chosen per status
 boundary, so its percentages must not be read as language-completeness
 percentages.
 
@@ -450,9 +460,9 @@ percentages.
 | 6 Ownership/borrow/move | 8 | 1 | 6 | 0 | 15 |
 | 7 Collections | 16 | 0 | 5 | 0 | 21 |
 | 8 Closures/f-strings | 14 | 0 | 3 | 0 | 17 |
-| 9 Foreign/raw | 4 | 0 | 5 | 0 | 9 |
+| 9 Foreign/raw | 5 | 0 | 5 | 0 | 10 |
 | 10 Annotations/derive | 7 | 2 | 3 | 0 | 12 |
-| **Total** | **129** | **6** | **62** | **2** | **199** |
+| **Total** | **130** | **6** | **62** | **2** | **200** |
 
 Honest count note: R is large because the appendix deliberately
 carries named rejections as first-class entries (frontend-first: a

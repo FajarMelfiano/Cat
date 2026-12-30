@@ -75,8 +75,12 @@ def no_core() -> None:
 
 
 def run(argv: list[str], cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
+    # stdin is DEVNULL: a fixture that reads stdin (std.io)
+    # must see end of input, never inherit the terminal and
+    # block until the timeout.
     return subprocess.run(
         argv, cwd=str(cwd), shell=False, timeout=timeout, text=True,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=no_core)
 
 

@@ -1,0 +1,70 @@
+// std.io errno/EINTR contract (i67 union), executed under
+// the LD_PRELOAD interposer in fault_injection/
+// eintr_syscalls.c by run_eintr_fault_tests.py: the first
+// stdin read and the first marker stdout write fail with
+// EINTR and std.io retries them, so the output is the plain
+// success output. The closed-descriptor tail pins the code
+// capture itself: reading a closed stdin reports
+// read_failed(9) (EBADF) and writing a closed stdout
+// reports write_failed(9) on stderr, both category other.
+// Without the interposer this is an ordinary stdin read and
+// stdout write followed by the same closed-descriptor tail.
+import std.io.{ stdin_read_bytes, stdout_write_text, stderr_write_text }
+import std.fs.{ IoError }
+
+foreign c {
+    fn close(fd: int32) -> int32
+}
+
+fn report_error(label: ref str, error: ref IoError) {
+    println(f"{label}={error.show()} category={error.category().show()}")
+}
+
+fn main() {
+    val marker = stdout_write_text("i67-eintr-io\n")
+    pick marker {
+        Ok(_) { }
+        Fail(e) { report_error("marker", ref e) }
+    }
+    val data = stdin_read_bytes()
+    pick data {
+        Ok(bytes) { println(f"stdin-len={bytes.len()}") }
+        Fail(e) { report_error("stdin", ref e) }
+    }
+    var closed: int32 = 0
+    raw { closed = close(0) }
+    if closed != 0 { println("close-stdin=failed") }
+    val again = stdin_read_bytes()
+    pick again {
+        Ok(bytes) { println(f"stdin-closed=len={bytes.len()}") }
+        Fail(e) { report_error("stdin-closed", ref e) }
+    }
+    raw { closed = close(1) }
+    if closed != 0 {
+        val note = "close-stdout=failed\n"
+        val sent = stderr_write_text(note.as_str())
+        pick sent {
+            Ok(_) { }
+            Fail(_) { }
+        }
+    }
+    val gone = stdout_write_text("gone\n")
+    pick gone {
+        Ok(n) {
+            val note = f"stdout-closed=ok={n}\n"
+            val sent = stderr_write_text(note.as_str())
+            pick sent {
+                Ok(_) { }
+                Fail(_) { }
+            }
+        }
+        Fail(e) {
+            val note = f"stdout-closed={e.show()} category={e.category().show()}\n"
+            val sent = stderr_write_text(note.as_str())
+            pick sent {
+                Ok(_) { }
+                Fail(_) { }
+            }
+        }
+    }
+}

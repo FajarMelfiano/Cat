@@ -1,0 +1,76 @@
+// std.fs errno (i67): every syscall failure carries the OS
+// error code captured immediately after the failing call, and
+// `category()` discriminates not-found / permission-denied /
+// interrupted / already-exists / invalid-input / other without
+// collapsing them into one named failure. `bad_path` and
+// `invalid_utf8` are not syscall failures: their `code()` is
+// None. The permission/interrupted/already-exists/invalid
+// categories are pinned by constructing the error with the
+// Linux code (this gate may run as root, where a chmod-000
+// file still opens); not-found and other (ENOTDIR) come from
+// real syscalls. Exact debug and release; probe files remove
+// themselves.
+import std.fs.{ File, IoError, IoErrorKind, remove_file }
+
+fn report(label: ref str, error: ref IoError) {
+    print(label)
+    print("=")
+    print(error.show())
+    print(" code=")
+    pick error.code() {
+        Some(c) { print(c) }
+        None { print("none") }
+    }
+    print(" category=")
+    println(error.category().show())
+}
+
+fn main() {
+    val missing = File.open_read("i67-std-fs-missing.bin")
+    pick missing {
+        Fail(e) { report("missing", ref e) }
+        Ok(_) { println("missing=opened") }
+    }
+    val created = File.create("i67-std-fs.bin")
+    pick created {
+        Fail(e) { report("create", ref e) }
+        Ok(f) {
+            val closed = f.close()
+            pick closed {
+                Ok(_) { println("close=ok") }
+                Fail(e) { report("close", ref e) }
+            }
+        }
+    }
+    // A path through a regular file: ENOTDIR (20), category other.
+    val not_dir = File.open_read("i67-std-fs.bin/child")
+    pick not_dir {
+        Fail(e) { report("not-dir", ref e) }
+        Ok(_) { println("not-dir=opened") }
+    }
+    val bad = File.create("a\0b")
+    pick bad {
+        Fail(e) { report("bad-path", ref e) }
+        Ok(_) { println("bad-path=opened") }
+    }
+    val permission: IoError = open_failed(13)
+    report("permission", ref permission)
+    val interrupted: IoError = read_failed(4)
+    report("interrupted", ref interrupted)
+    val exists: IoError = open_failed(17)
+    report("exists", ref exists)
+    val invalid: IoError = write_failed(22)
+    report("invalid", ref invalid)
+    val removed = remove_file("i67-std-fs.bin")
+    pick removed {
+        Ok(_) { println("remove=ok") }
+        Fail(e) { report("remove", ref e) }
+    }
+    val removed_again = remove_file("i67-std-fs.bin")
+    pick removed_again {
+        Ok(_) { println("remove-again=ok") }
+        Fail(e) { report("remove-again", ref e) }
+    }
+    val kind: IoErrorKind = not_found
+    println(kind.show())
+}

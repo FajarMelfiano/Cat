@@ -1,0 +1,56 @@
+// i67 confined errno: the builtin `errno()` reads the thread's
+// errno value as a plain Int32, only inside `raw { }` and
+// immediately after the failing foreign call in the same raw
+// block. No pointer crosses the surface: there is no
+// `__errno_location` declaration (foreign names start with a
+// lowercase letter), no `raw` pointer return, and no USize
+// laundering. Exact debug and release; the probe file removes
+// itself.
+foreign c {
+    fn open(path: raw cstr, flags: int32, mode: int32) -> int32
+    fn close(fd: int32) -> int32
+    fn unlink(path: raw cstr) -> int32
+}
+
+fn main() {
+    var fd: int32 = 0 - 1
+    var code: int32 = 0
+    pick "i67-errno-missing.bin".as_c_str() {
+        Fail(_) { println("bad-path") }
+        Ok(p) {
+            raw {
+                fd = open(p, 0, 420)
+                code = errno()
+            }
+        }
+    }
+    println(f"missing fd={fd} code={code}")
+    pick "i67-errno.bin".as_c_str() {
+        Fail(_) { println("bad-path") }
+        Ok(p) {
+            raw { fd = open(p, 577, 420) }
+        }
+    }
+    println(f"created={fd >= 0}")
+    var closed: int32 = 0 - 1
+    raw { closed = close(fd) }
+    println(f"close={closed}")
+    var removed: int32 = 0 - 1
+    pick "i67-errno.bin".as_c_str() {
+        Fail(_) { println("bad-path") }
+        Ok(p) {
+            raw { removed = unlink(p) }
+        }
+    }
+    println(f"remove={removed}")
+    pick "i67-errno.bin".as_c_str() {
+        Fail(_) { println("bad-path") }
+        Ok(p) {
+            raw {
+                removed = unlink(p)
+                code = errno()
+            }
+        }
+    }
+    println(f"remove-again={removed} code={code}")
+}
