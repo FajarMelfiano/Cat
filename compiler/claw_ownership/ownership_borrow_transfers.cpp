@@ -1045,7 +1045,8 @@ void OwnershipChecker::markStoredSiblingTransfer(
             siblingStoreGuardExemptions.insert(
                 {member->object.get(), guardId});
         }
-        if (!earlierGuards.empty()) {
+        if (!earlierGuards.empty() &&
+            !boundResultOldHarmlessCalls.count(call)) {
             pendingBoundStoreTransfers.push_back(
                 {call, earlierGuards, boundTargetName});
         }
@@ -1096,7 +1097,7 @@ void OwnershipChecker::markStoredSiblingTransfer(
             }
         }
         recordNoGuardStoreExemptions(call, arg,
-                                     rootIdent);
+                                     rootIdent, false);
         return;
     }
     // The stored value is the guarded sibling itself
@@ -1128,7 +1129,9 @@ void OwnershipChecker::markStoredSiblingTransfer(
         retargetSiblingGuards(
             element, rootIdent, boundResult, call,
             nullptr,
-            boundResult && keepingResult
+            boundResult && keepingResult &&
+                    !boundResultOldHarmlessCalls.count(
+                        call)
                 ? boundTargetName
                 : std::string{});
     }
@@ -1136,7 +1139,14 @@ void OwnershipChecker::markStoredSiblingTransfer(
     // has no live guard to retarget; the proven
     // keeping store still decides its provenance
     // alias exactly (integrasi59 residual).
-    recordNoGuardStoreExemptions(call, arg, rootIdent);
+    recordNoGuardStoreExemptions(
+        call, arg, rootIdent,
+        !boundResult ||
+            (keepingResult &&
+             boundTargetName != "_") ||
+            ((methodSignature->name == "insert" ||
+              methodSignature->name == "replace") &&
+             !keepingResult));
     if (boundResult &&
         methodSignature->name == "try_push" &&
         keepingResult && boundTargetName == "_") {

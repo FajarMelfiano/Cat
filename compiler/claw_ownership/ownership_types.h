@@ -1225,6 +1225,22 @@ struct TrackedVar {
     // only: absence proves nothing. Branch joins
     // intersect, exactly as knownHarmlessPlaces.
     SharedHarmlessPlaces provenAtMostOnePlaces;
+    // This collection binding's exact element count
+    // is proven (a literal/default of known length,
+    // then only counted stores/extractions and
+    // length-preserving operations): a keeping
+    // extraction that brings it to zero empties the
+    // container, so its stored-element guard
+    // transfers to the keeping place alone and the
+    // empty container may drop or reassign while the
+    // carrier lives (integrasi61 residual); a bound
+    // insert into a proven-empty container hands
+    // back `None`, so no guard clones onto its
+    // result. Any uncounted mutation, hand-off, or
+    // branch join with a different count clears it.
+    // Root place only: a field container's count is
+    // not tracked here.
+    std::optional<size_t> provenExactElementCount;
 };
 
 struct ScopeBinding {

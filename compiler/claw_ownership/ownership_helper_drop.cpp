@@ -179,9 +179,36 @@ void OwnershipChecker::checkHelperDropMutation(
                     // those forms passed check on the
                     // integrasi59 basis, as did
                     // forwarding a bound wrapper to a
-                    // dropping helper).
+                    // dropping helper). A
+                    // `try_span(...)` wrapper picked
+                    // for its view, a closure whose
+                    // block body returns the view
+                    // (a `return` tail, a local
+                    // binding handed back, a branch
+                    // return), and an alias copy of
+                    // such a closure are the same
+                    // view again (integrasi61 audit:
+                    // each passed check, mir-check,
+                    // and native build on the
+                    // integrasi60 basis while the
+                    // carrier read after the drop).
                     std::function<bool(const Expr*)>
                         derivedView;
+                    std::function<bool(
+                        const ClosureExpr*)>
+                        closureReturnsDerived;
+                    std::function<bool(
+                        const BlockStmt*)>
+                        blockReturnsDerived;
+                    const auto isViewValue =
+                        [this](const Expr* expr) {
+                            const ResolvedType type =
+                                typeOfExpr(expr);
+                            return type.isView() ||
+                                   !type.viewKind
+                                        .empty() ||
+                                   type.name == "Span";
+                        };
                     const std::function<bool(
                         const BlockStmt*)>
                         tailDerived =
@@ -302,7 +329,9 @@ void OwnershipChecker::checkHelperDropMutation(
                                     member->member !=
                                         "try_get_mut" &&
                                     member->member !=
-                                        "span") {
+                                        "span" &&
+                                    member->member !=
+                                        "try_span") {
                                     return false;
                                 }
                                 const auto root =
@@ -336,30 +365,310 @@ void OwnershipChecker::checkHelperDropMutation(
                                         const ClosureExpr*>(
                                         call->callee
                                             .get())) {
-                                return (closure
-                                            ->bodyExpr &&
-                                        derivedView(
-                                            closure
-                                                ->bodyExpr
-                                                .get())) ||
-                                       tailDerived(
-                                           closure
-                                               ->bodyBlock
-                                               .get());
+                                return closureReturnsDerived(
+                                    closure);
                             }
                             return false;
                         }
                         return false;
                     };
-                    const auto isViewValue =
-                        [this](const Expr* expr) {
+                    // Does a closure hand a derived
+                    // view back out? An expression
+                    // body is judged directly; a
+                    // block body may bind the view
+                    // locally and `return` it, tail
+                    // it, or return it from a
+                    // branch, so the block walk
+                    // tracks its own derived
+                    // bindings (removed again on
+                    // exit) and judges every return
+                    // and the block tail. A nested
+                    // closure's returns are its own:
+                    // only a call of a remembered
+                    // view closure counts.
+                    blockReturnsDerived =
+                        [&](const BlockStmt* block)
+                            -> bool {
+                        if (!block) {
+                            return false;
+                        }
+                        std::vector<std::string>
+                            localAliases;
+                        std::vector<std::string>
+                            localWrappers;
+                        std::vector<std::string>
+                            localClosures;
+                        const auto noteLocal =
+                            [&](const std::string& name,
+                                const Expr* value) {
+                            if (!value || name.empty() ||
+                                name == "_") {
+                                return;
+                            }
+                            if (const auto* closure =
+                                    dynamic_cast<
+                                        const ClosureExpr*>(
+                                        value)) {
+                                if (closureReturnsDerived(
+                                        closure) &&
+                                    closureViewFns
+                                        .insert(name)
+                                        .second) {
+                                    localClosures
+                                        .push_back(name);
+                                }
+                                return;
+                            }
+                            if (const auto* ident =
+                                    dynamic_cast<
+                                        const IdentExpr*>(
+                                        value)) {
+                                if (closureViewFns.count(
+                                        ident->name) &&
+                                    closureViewFns
+                                        .insert(name)
+                                        .second) {
+                                    localClosures
+                                        .push_back(name);
+                                    return;
+                                }
+                            }
+                            if (!derivedView(value)) {
+                                return;
+                            }
                             const ResolvedType type =
-                                typeOfExpr(expr);
-                            return type.isView() ||
-                                   !type.viewKind
-                                        .empty() ||
-                                   type.name == "Span";
+                                typeOfExpr(value);
+                            if (type.name == "Maybe" ||
+                                type.name ==
+                                    "Result") {
+                                if (wrappers
+                                        .insert(name)
+                                        .second) {
+                                    localWrappers
+                                        .push_back(name);
+                                }
+                            } else if (
+                                isViewValue(value)) {
+                                if (aliases.insert(name)
+                                        .second) {
+                                    localAliases
+                                        .push_back(name);
+                                }
+                            }
                         };
+                        bool returns = false;
+                        for (size_t i = 0;
+                             i <
+                                 block->statements
+                                     .size() &&
+                             !returns;
+                             ++i) {
+                            const Stmt* stmt =
+                                block->statements[i]
+                                    .get();
+                            const bool last =
+                                i + 1 ==
+                                block->statements
+                                    .size();
+                            if (const auto* bind =
+                                    dynamic_cast<
+                                        const BindingStmt*>(
+                                        stmt)) {
+                                noteLocal(
+                                    bind->name,
+                                    bind->value.get());
+                            } else if (
+                                const auto* assign =
+                                    dynamic_cast<
+                                        const AssignStmt*>(
+                                        stmt)) {
+                                if (const auto* target =
+                                        dynamic_cast<
+                                            const IdentExpr*>(
+                                            assign->target
+                                                .get())) {
+                                    noteLocal(
+                                        target->name,
+                                        assign->value
+                                            .get());
+                                }
+                            } else if (
+                                const auto* ret =
+                                    dynamic_cast<
+                                        const ReturnStmt*>(
+                                        stmt)) {
+                                returns = derivedView(
+                                    ret->value.get());
+                            } else if (
+                                const auto* exprStmt =
+                                    dynamic_cast<
+                                        const ExprStmt*>(
+                                        stmt)) {
+                                returns = last &&
+                                    derivedView(
+                                        exprStmt->expr
+                                            .get());
+                            } else if (
+                                const auto* inner =
+                                    dynamic_cast<
+                                        const BlockStmt*>(
+                                        stmt)) {
+                                returns =
+                                    blockReturnsDerived(
+                                        inner);
+                            } else if (
+                                const auto* ifStmt =
+                                    dynamic_cast<
+                                        const IfStmt*>(
+                                        stmt)) {
+                                returns =
+                                    blockReturnsDerived(
+                                        ifStmt->thenBlock
+                                            .get()) ||
+                                    blockReturnsDerived(
+                                        ifStmt->elseBlock
+                                            .get());
+                            } else if (
+                                const auto* loop =
+                                    dynamic_cast<
+                                        const LoopStmt*>(
+                                        stmt)) {
+                                returns =
+                                    blockReturnsDerived(
+                                        loop->body.get());
+                            } else if (
+                                const auto* scan =
+                                    dynamic_cast<
+                                        const ScanStmt*>(
+                                        stmt)) {
+                                const bool itemAlias =
+                                    derivedView(
+                                        scan->iterable
+                                            .get()) &&
+                                    aliases
+                                        .insert(
+                                            scan->itemName)
+                                        .second;
+                                returns =
+                                    blockReturnsDerived(
+                                        scan->body.get());
+                                if (itemAlias) {
+                                    aliases.erase(
+                                        scan->itemName);
+                                }
+                            } else if (
+                                const auto* scope =
+                                    dynamic_cast<
+                                        const ScopeStmt*>(
+                                        stmt)) {
+                                returns =
+                                    blockReturnsDerived(
+                                        scope->body
+                                            .get());
+                            } else if (
+                                const auto* pick =
+                                    dynamic_cast<
+                                        const PickStmt*>(
+                                        stmt)) {
+                                const bool slotPayload =
+                                    derivedView(
+                                        pick->value
+                                            .get());
+                                for (const auto&
+                                         branch :
+                                     pick->branches) {
+                                    std::vector<
+                                        std::string>
+                                        inserted;
+                                    if (slotPayload) {
+                                        for (const auto&
+                                                 name :
+                                             branch
+                                                 .bindings) {
+                                            if (aliases
+                                                    .insert(
+                                                        name)
+                                                    .second) {
+                                                inserted
+                                                    .push_back(
+                                                        name);
+                                            }
+                                        }
+                                    }
+                                    returns =
+                                        blockReturnsDerived(
+                                            branch.body
+                                                .get());
+                                    for (const auto&
+                                             name :
+                                         inserted) {
+                                        aliases.erase(
+                                            name);
+                                    }
+                                    if (returns) {
+                                        break;
+                                    }
+                                }
+                            } else if (
+                                const auto* tryStmt =
+                                    dynamic_cast<
+                                        const TryStmt*>(
+                                        stmt)) {
+                                if (derivedView(
+                                        tryStmt->expr
+                                            .get()) &&
+                                    !tryStmt->name
+                                         .empty() &&
+                                    aliases
+                                        .insert(
+                                            tryStmt->name)
+                                        .second) {
+                                    localAliases
+                                        .push_back(
+                                            tryStmt->name);
+                                }
+                                returns =
+                                    blockReturnsDerived(
+                                        tryStmt->failBlock
+                                            .get());
+                            } else if (
+                                const auto* raw =
+                                    dynamic_cast<
+                                        const RawStmt*>(
+                                        stmt)) {
+                                returns =
+                                    blockReturnsDerived(
+                                        raw->body.get());
+                            }
+                        }
+                        for (const auto& name :
+                             localAliases) {
+                            aliases.erase(name);
+                        }
+                        for (const auto& name :
+                             localWrappers) {
+                            wrappers.erase(name);
+                        }
+                        for (const auto& name :
+                             localClosures) {
+                            closureViewFns.erase(name);
+                        }
+                        return returns;
+                    };
+                    closureReturnsDerived =
+                        [&](const ClosureExpr* closure)
+                            -> bool {
+                        if (!closure) {
+                            return false;
+                        }
+                        return (closure->bodyExpr &&
+                                derivedView(
+                                    closure->bodyExpr
+                                        .get())) ||
+                               blockReturnsDerived(
+                                   closure->bodyBlock
+                                       .get());
+                    };
                     // Record a binding (or rebind)
                     // whose value is a derived view:
                     // a `Maybe` / `Result` wrapper
@@ -380,17 +689,26 @@ void OwnershipChecker::checkHelperDropMutation(
                                 dynamic_cast<
                                     const ClosureExpr*>(
                                     value)) {
-                            if ((closure->bodyExpr &&
-                                 derivedView(
-                                     closure->bodyExpr
-                                         .get())) ||
-                                tailDerived(
-                                    closure->bodyBlock
-                                        .get())) {
+                            if (closureReturnsDerived(
+                                    closure)) {
                                 closureViewFns.insert(
                                     name);
                             }
                             return;
+                        }
+                        // An alias copy of a view
+                        // closure hands the same view
+                        // back when called.
+                        if (const auto* ident =
+                                dynamic_cast<
+                                    const IdentExpr*>(
+                                    value)) {
+                            if (closureViewFns.count(
+                                    ident->name)) {
+                                closureViewFns.insert(
+                                    name);
+                                return;
+                            }
                         }
                         if (!derivedView(value)) {
                             return;

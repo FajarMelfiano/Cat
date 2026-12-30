@@ -102,6 +102,30 @@ run_check_fail_once_cat0202() {
   fi
 }
 
+# Exactly one error[CAT0201] and no other error:
+# a temporary owned-payload pick scrutinee reports
+# the tutor diagnostic alone.
+run_check_fail_once_cat0201() {
+  count_case
+  local label="$1"
+  local path="$2"
+  echo "[check/fail-once] $label"
+  local output
+  if output="$("$CLAW_EXE" check "$path" 2>&1)"; then
+    echo "expected $label to fail, but it passed" >&2
+    exit 1
+  fi
+  local errors
+  errors="$(printf '%s\n' "$output" | grep -c '^error\[' || true)"
+  local cat0201
+  cat0201="$(printf '%s\n' "$output" | grep -c '^error\[CAT0201\]' || true)"
+  if [[ "$errors" != "1" || "$cat0201" != "1" ]]; then
+    echo "$label reported $errors errors ($cat0201 CAT0201), expected exactly one CAT0201" >&2
+    echo "$output" >&2
+    exit 1
+  fi
+}
+
 run_validate_fail() {
   count_case
   local label="$1"
@@ -5893,6 +5917,60 @@ run_check_fail_once_cat0202 "i60 helper insert second discard" \
   "$FIXTURE_DIR/revise_bad_i60_helper_insert_second_discard.cat"
 run_check_fail_once_cat0202 "i60 consume try push maker helper arg" \
   "$FIXTURE_DIR/revise_bad_i60_consume_try_push_maker_helper_arg.cat"
+# Integrasi61 residual: dropping or reassigning a
+# container after a bound extraction that provably
+# emptied it (direct, helper, Map/Queue, branch
+# tail, into a holder), a helper store inside an
+# exactly-once loop/scan (including returning a
+# try_push result), a local closure-variable or
+# user-method compute call beside the store, a
+# move-capture maker literal stored directly or by
+# a proven helper (try_push/insert result kept),
+# and assigning over a bound insert/replace result
+# whose old element is proven harmless are exact
+# in the legal fixture. A container still holding
+# the guarded element, consuming the keeping place,
+# a conditional loop or parameter scan, a method
+# or closure parameter reaching the container, a
+# conditional or discarded maker literal, dropping
+# the maker container before a derived carrier,
+# assigning over a try_push or guarded old result,
+# an inner-scope extraction pick, and a discarded
+# try_push in a scan stay exactly one CAT0202
+# each; a temporary pick scrutinee reports exactly
+# one CAT0201 tutor diagnostic.
+run_check_pass "i61 residual legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i61_residual_native.cat"
+run_check_fail_once_cat0202 "i61 container still guarded" \
+  "$FIXTURE_DIR/revise_bad_i61_container_still_guarded.cat"
+run_check_fail_once_cat0202 "i61 consume keeping after drop" \
+  "$FIXTURE_DIR/revise_bad_i61_consume_keeping_after_drop.cat"
+run_check_fail_once_cat0202 "i61 helper loop conditional" \
+  "$FIXTURE_DIR/revise_bad_i61_helper_loop_conditional.cat"
+run_check_fail_once_cat0202 "i61 helper scan param" \
+  "$FIXTURE_DIR/revise_bad_i61_helper_scan_param.cat"
+run_check_fail_once_cat0202 "i61 helper method holder alias" \
+  "$FIXTURE_DIR/revise_bad_i61_helper_method_holder_alias.cat"
+run_check_fail_once_cat0202 "i61 helper closure param" \
+  "$FIXTURE_DIR/revise_bad_i61_helper_closure_param.cat"
+run_check_fail_once_cat0202 "i61 maker literal conditional" \
+  "$FIXTURE_DIR/revise_bad_i61_maker_literal_conditional.cat"
+run_check_fail_once_cat0202 "i61 maker literal try discard" \
+  "$FIXTURE_DIR/revise_bad_i61_maker_literal_try_discard.cat"
+run_check_fail_once_cat0202 "i61 maker literal drop container" \
+  "$FIXTURE_DIR/revise_bad_i61_maker_literal_drop_container.cat"
+run_check_fail_once_cat0202 "i61 assign over try result" \
+  "$FIXTURE_DIR/revise_bad_i61_assign_over_try_result.cat"
+run_check_fail_once_cat0202 "i61 assign over old guarded" \
+  "$FIXTURE_DIR/revise_bad_i61_assign_over_old_guarded.cat"
+run_check_fail_once_cat0202 "i61 inner scope extraction pick" \
+  "$FIXTURE_DIR/revise_bad_i61_inner_scope_extraction_pick.cat"
+run_check_fail_once_cat0202 "i61 discard try scan" \
+  "$FIXTURE_DIR/revise_bad_i61_discard_try_scan.cat"
+run_check_fail_once_cat0201 "i61 pick scrutinee pop" \
+  "$FIXTURE_DIR/revise_bad_i61_pick_scrutinee_pop.cat"
+run_check_fail_once_cat0201 "i61 pick wildcard try scan" \
+  "$FIXTURE_DIR/revise_bad_i61_pick_wildcard_try_scan.cat"
 # Integrasi60 audit: a helper view that arrives
 # wrapped or computed (an `if` / `pick`
 # expression span, a bound `get_mut` /
@@ -5942,6 +6020,42 @@ run_check_fail "i60 wrapper forward" \
 run_check_fail "i60 bound wrapper forward" \
   "$FIXTURE_DIR/revise_bad_i60_bound_wrapper_forward.cat" \
   "error[CAT0202]"
+# Integrasi61 audit: a helper view returned by a
+# closure block body (a `return` tail, a local
+# binding handed back, a branch return, plain,
+# generic, parameterized, immediate, and
+# branch-defined forms), handed back by an alias
+# copy of a view closure, or picked from a
+# `try_span` wrapper and rebound assigns over
+# the guarded element exactly as the direct
+# derived view does: exactly one CAT0202 each.
+# Reading with the carrier live and assigning
+# after its last call stay exact in the legal
+# fixture.
+run_check_pass "i61 block view legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i61_block_view_legal_native.cat"
+run_check_fail_once_cat0202 "i61 closure block return span" \
+  "$FIXTURE_DIR/revise_bad_i61_closure_block_return_span.cat"
+run_check_fail_once_cat0202 "i61 closure block bind return span" \
+  "$FIXTURE_DIR/revise_bad_i61_closure_block_bind_return_span.cat"
+run_check_fail_once_cat0202 "i61 closure branch return span" \
+  "$FIXTURE_DIR/revise_bad_i61_closure_branch_return_span.cat"
+run_check_fail_once_cat0202 "i61 closure block return generic" \
+  "$FIXTURE_DIR/revise_bad_i61_closure_block_return_generic.cat"
+run_check_fail_once_cat0202 "i61 closure alias span" \
+  "$FIXTURE_DIR/revise_bad_i61_closure_alias_span.cat"
+run_check_fail_once_cat0202 "i61 closure param block return" \
+  "$FIXTURE_DIR/revise_bad_i61_closure_param_block_return.cat"
+run_check_fail_once_cat0202 "i61 closure immediate block return" \
+  "$FIXTURE_DIR/revise_bad_i61_closure_immediate_block_return.cat"
+run_check_fail_once_cat0202 "i61 branch closure block return" \
+  "$FIXTURE_DIR/revise_bad_i61_branch_closure_block_return.cat"
+run_check_fail_once_cat0202 "i61 try span pick rebind" \
+  "$FIXTURE_DIR/revise_bad_i61_try_span_pick_rebind.cat"
+run_check_fail_once_cat0202 "i61 try span generic pick" \
+  "$FIXTURE_DIR/revise_bad_i61_try_span_generic_pick.cat"
+run_check_fail_once_cat0202 "i61 closure ret try span" \
+  "$FIXTURE_DIR/revise_bad_i61_closure_ret_try_span.cat"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"
@@ -5954,9 +6068,8 @@ run_check_fail "alias span two views" \
 run_check_fail "insert consume old" \
   "$FIXTURE_DIR/revise_bad_insert_consume_old.cat" \
   "error[CAT0202]"
-run_check_fail "insert unbound sibling" \
-  "$FIXTURE_DIR/revise_bad_insert_unbound_sibling.cat" \
-  "error[CAT0202]"
+run_check_fail_once_cat0201 "insert unbound sibling" \
+  "$FIXTURE_DIR/revise_bad_insert_unbound_sibling.cat"
 run_check_fail "replace param pop" \
   "$FIXTURE_DIR/revise_bad_replace_param_pop.cat" \
   "error[CAT0202]"

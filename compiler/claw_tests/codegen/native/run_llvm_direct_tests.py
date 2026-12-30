@@ -2171,6 +2171,75 @@ ADMITTED = {
         + "true\n" * 3
         + "0\n1\n"
         + "true\n" * 2),
+    # Integrasi61 residual legal pairs: an emptied
+    # container dropped or reassigned after a bound
+    # extraction, an exactly-once loop/scan helper
+    # store (including returning try_push), a local
+    # closure-variable or user-method compute beside
+    # the store, a move-capture maker literal stored
+    # directly or by a proven helper, and assigning
+    # over a proven-harmless bound insert/replace
+    # result; exact both modes, 61 stdout lines.
+    "i61-residual-native": (
+        FIXTURES /
+        "revise_i61_residual_native.cat",
+        "true\n"
+        + "1\n"
+        + "true\n"
+        + "1\n"
+        + "true\n"
+        + "0\n"
+        + "1\n"
+        + "true\n"
+        + "1\n"
+        + "true\n"
+        + "1\n"
+        + "true\n"
+        + "1\n"
+        + "true\n"
+        + "1\n"
+        + "true\n"
+        + "1\n" * 2
+        + "true\n"
+        + "1\n"
+        + "0\n"
+        + "true\n"
+        + "1\n"
+        + "true\n"
+        + "0\n"
+        + "1\n"
+        + "true\n"
+        + "0\n"
+        + "7\n"
+        + "true\n"
+        + "7\n" * 2
+        + "true\n"
+        + "1\n"
+        + "true\n"
+        + "3\n"
+        + "true\n"
+        + "0\n"
+        + "true\n"
+        + "0\n"
+        + "true\n"
+        + "1\n"
+        + "true\n" * 2
+        + "1\n"
+        + "true\n" * 2
+        + "false\n"
+        + "1\n"
+        + "true\n"
+        + "false\n"
+        + "1\n"
+        + "true\n"
+        + "1\n"
+        + "0\n"
+        + "true\n"
+        + "1\n"
+        + "0\n"
+        + "true\n"
+        + "1\n"
+        + "0\n"),
     # Integrasi60 audit legal pairs: wrapped or
     # computed helper views (if/pick span, bound
     # get_mut/try_get_mut wrapper, closure-returned
@@ -2184,6 +2253,17 @@ ADMITTED = {
         "1\n1\n1\n1\n1\n1\n1\n"
         "true\ntrue\ntrue\n0\n"
         "true\ntrue\ntrue\n1\n1\n0\n"),
+    # Integrasi61 audit legal pairs: closure
+    # block-body-returned, closure-alias, and
+    # picked try_span helper views read with the
+    # carrier live and assign over the guarded
+    # element after its last call; exact both
+    # modes, 11 stdout lines.
+    "i61-block-view-legal-native": (
+        FIXTURES /
+        "revise_i61_block_view_legal_native.cat",
+        "1\n1\n1\ntrue\ntrue\n0\n"
+        "true\ntrue\n1\ntrue\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

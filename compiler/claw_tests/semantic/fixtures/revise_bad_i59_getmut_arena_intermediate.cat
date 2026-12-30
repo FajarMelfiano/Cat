@@ -3,6 +3,9 @@
 // bound-result store's handed-back element was
 // allocated into, through a helper `get_mut`
 // cell, drops it before the carrier's last call.
+// Repurposed in integrasi61: the replaced old
+// element is the guarded one (the harmless-old
+// form is exact since integrasi61).
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -19,10 +22,10 @@ fn main() -> Int32 {
     var text = "abcd".to_string()
     val m = move || make_show(ref text)
     val f = m()
-    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags: Vec[Bag] = vec[Bag { fs: vec[m] }]
     var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
     var arena: Arena[Bag] = Arena[Bag].new()
-    val id = arena.alloc(bags2.replace(0, bags.replace(0, Bag { fs: vec[m] })))
+    val id = arena.alloc(bags2.replace(0, bags.replace(0, Bag { fs: vec[move || || false] })))
     overwrite(ref mut arena, id, Bag { fs: vec[move || || true] })
     println(f())
     return 0

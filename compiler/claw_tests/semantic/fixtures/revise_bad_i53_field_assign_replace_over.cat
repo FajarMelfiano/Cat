@@ -1,4 +1,8 @@
-// Integrasi53 residual: exactly one CAT0202.
+// Integrasi53 residual, repurposed in integrasi61:
+// the replaced old element is the guarded one, so
+// assigning over it before the carrier's last call
+// is exactly one CAT0202. (The harmless-old form
+// is exact since integrasi61.)
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -7,9 +11,9 @@ fn consume(b: Bag) -> Int32 { println(b.fs[0]()()) return 0 }
 shape Holder { old: Bag }
 fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     val (m, f) = p
-    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags: Vec[Bag] = vec[Bag { fs: vec[m] }]
     var holder = Holder { old: Bag { fs: vec[move || || true] } }
-    holder.old = bags.replace(0, Bag { fs: vec[m] })
+    holder.old = bags.replace(0, Bag { fs: vec[move || || false] })
     holder.old = Bag { fs: vec[move || || true] }
     println(f())
     return 0

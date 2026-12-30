@@ -251,7 +251,18 @@ bool OwnershipChecker::collectGuardedElements(
             if (const auto* closure =
                     dynamic_cast<const ClosureExpr*>(
                         node)) {
-                if (!closure->captures.empty()) {
+                // A move-capture maker literal leaf
+                // (`makers.push(move || make_show(
+                // ref text))`, integrasi61 residual)
+                // moves its captures into the
+                // container with its environment,
+                // exactly as the bound maker does; the
+                // keeping-store exemption records its
+                // capture owners. A borrow-capture
+                // literal never stores (CAT0114), so
+                // it stays outside the grammar.
+                if (!closure->captures.empty() &&
+                    !closure->isMove) {
                     valueShapeOk = false;
                 }
                 return;
@@ -1109,7 +1120,8 @@ OwnershipChecker::markHelperSiblingTransfer(
             }
         }
         if (proof->handBackOld && keepingResult &&
-            !earlierGuards.empty()) {
+            !earlierGuards.empty() &&
+            !boundResultOldHarmlessCalls.count(call)) {
             pendingBoundStoreTransfers.push_back(
                 {call, earlierGuards, keepingPlace});
         }
@@ -1128,7 +1140,9 @@ OwnershipChecker::markHelperSiblingTransfer(
                 element, &rootIdent,
                 handBack && keepingResult, call,
                 inputs[proof->targetParam],
-                handBack && keepingResult
+                handBack && keepingResult &&
+                        !boundResultOldHarmlessCalls
+                             .count(call)
                     ? keepingPlace
                     : std::string{});
         }
@@ -1137,8 +1151,10 @@ OwnershipChecker::markHelperSiblingTransfer(
         // proven helper store still decides its
         // provenance alias exactly (integrasi59
         // residual).
-        recordNoGuardStoreExemptions(call, arg,
-                                     &rootIdent);
+        recordNoGuardStoreExemptions(
+            call, arg, &rootIdent,
+            !proof->handBackIncoming ||
+                keepingResult);
         if (proof->handBackIncoming &&
             !keepingResult) {
             // A discarded or consumed try_push result
@@ -1313,7 +1329,56 @@ void OwnershipChecker::markExtractionTransfer(
         }
     }
     pendingBoundStoreTransfers.push_back(
-        {call, guards, keepingPlace});
+        {call, guards, keepingPlace, rootName});
+    if (emptyingExtractionCalls.count(call) &&
+        keepingPlace != rootName) {
+        // The exact-count proof shows this extraction
+        // emptied the container (integrasi61
+        // residual): the guarded element now lives
+        // only in the keeping place, so the guard
+        // transfers there alone and the empty
+        // container may drop or reassign while the
+        // carrier lives. Without the count proof the
+        // container keeps its guard above, because
+        // the extraction may have taken another
+        // element. A keeping place inside the same
+        // root keeps the root guard: dropping the
+        // root would drop the kept element too.
+        std::vector<std::string> names{rootName};
+        IdentExpr rootIdent;
+        rootIdent.name = rootName;
+        for (const auto& [key, name, placePath] :
+             successorUltimatePlaces(&rootIdent)) {
+            (void)key;
+            (void)placePath;
+            if (std::find(names.begin(), names.end(),
+                          name) == names.end()) {
+                names.push_back(name);
+            }
+        }
+        if (std::find(names.begin(), names.end(),
+                      keepingPlace) == names.end()) {
+            std::set<std::string> carrierKeys;
+            for (const BorrowToken& guard : guards) {
+                carrierKeys.insert(
+                    guard.carrierBindingKey);
+            }
+            for (const std::string& name : names) {
+                const auto it = varStates.find(name);
+                if (it == varStates.end()) {
+                    continue;
+                }
+                it->second.activeBorrows.eraseIf(
+                    [&](const BorrowToken& active) {
+                        return active
+                                   .storedElementGuard &&
+                            carrierKeys.count(
+                                active
+                                    .carrierBindingKey);
+                    });
+            }
+        }
+    }
 }
 
 void OwnershipChecker::applyBoundStoreTransfers(
@@ -1333,6 +1398,20 @@ void OwnershipChecker::applyBoundStoreTransfers(
     const auto targetIt = varStates.find(targetName);
     std::vector<BoundStoreTransfer> remaining;
     for (auto& transfer : pendingBoundStoreTransfers) {
+        if (targetName == "_") {
+            // A discard binding drops the handed-back
+            // element at the end of the statement: the
+            // move/receiver conflict already decides
+            // it exactly once, and cloning the guard
+            // onto `_` reported the same drop again at
+            // the enclosing scan/loop scope exit
+            // (integrasi61 residual).
+            if (std::find(calls.begin(), calls.end(),
+                          transfer.call) !=
+                calls.end()) {
+                continue;
+            }
+        }
         if (std::find(calls.begin(), calls.end(),
                       transfer.call) == calls.end() ||
             targetIt == varStates.end()) {
@@ -1448,6 +1527,33 @@ void OwnershipChecker::applyBoundStoreTransfers(
                 if (rootIdent->name != targetName) {
                     applyTo(rootIdent->name);
                 }
+            }
+        }
+        if (!transfer.containerRoot.empty() &&
+            transfer.containerRoot != targetName &&
+            emptyingExtractionCalls.count(
+                transfer.call)) {
+            // An emptying extraction through a branch
+            // tail leaves the result's provenance
+            // borrow rooted at the container; the
+            // element now lives only in the keeping
+            // place, so that borrow ends here and the
+            // empty container may drop or reassign
+            // (integrasi61 residual).
+            const std::string targetKey =
+                targetIt->second.backendBindingKey;
+            for (auto& [name, state] : varStates) {
+                (void)name;
+                state.activeBorrows.eraseIf(
+                    [&](const BorrowToken& active) {
+                        return !active
+                                    .storedElementGuard &&
+                            active.rootName ==
+                                transfer
+                                    .containerRoot &&
+                            active.carrierBindingKey ==
+                                targetKey;
+                    });
             }
         }
     }

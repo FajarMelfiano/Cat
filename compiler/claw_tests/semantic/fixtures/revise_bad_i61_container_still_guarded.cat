@@ -1,0 +1,26 @@
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag { fs: Vec[fn() -> fn() -> Bool] }
+shape Holder { bags: Vec[Bag] }
+implements Holder {
+    fn clear_bags(self: ref mut) -> Int32 { self.bags = vec[] return self.bags.len() as Int32 }
+}
+fn stash_maker_cond(x: fn() -> fn() -> Bool, kept: ref mut Vec[fn() -> fn() -> Bool], c: Bool) { if c { kept.push(x) } }
+fn stash_loop_cond(bag: Bag, kept: ref mut Vec[Bag], c: Bool) { loop { if c { stop } kept.push(bag) stop } }
+fn stash_scan_param(bag: Bag, kept: ref mut Vec[Bag], xs: Vec[Int32]) { scan n over xs { kept.push(bag) println(n) stop } }
+fn stash_method_holder(bag: Bag, kept: ref mut Vec[Bag], h: ref mut Holder) -> Int32 { kept.push(bag) return h.clear_bags() }
+fn stash_closure_param(bag: Bag, kept: ref mut Vec[Bag], g: fn() -> Int32) -> Int32 { kept.push(bag) return g() }
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[]
+    bags.push(Bag { fs: vec[m] })
+    bags.push(Bag { fs: vec[] })
+    val gone = bags.pop()
+    bags = vec[]
+    println(f())
+    pick gone { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+}

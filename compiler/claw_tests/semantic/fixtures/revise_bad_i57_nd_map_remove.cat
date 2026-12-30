@@ -1,4 +1,7 @@
 // Integrasi57 audit: exactly one CAT0202.
+// Repurposed in integrasi61: the replaced old
+// element is the guarded one (the harmless-old
+// form is exact since integrasi61).
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -17,11 +20,11 @@ fn drop_bag(bag: Bag) {
 }
 fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     val (m, f) = p
-    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }, Bag { fs: vec[move || || true] }]
+    var bags: Vec[Bag] = vec[Bag { fs: vec[m] }, Bag { fs: vec[move || || true] }]
     var olds: Vec[Bag] = vec[]
     var table: Map[Int32, Bag] = Map[Int32, Bag].default()
     val seed: Maybe[Bag] = table.insert(1, Bag { fs: vec[move || || true] })
-    val old: Maybe[Bag] = table.insert(1, bags.replace(0, Bag { fs: vec[m] }))
+    val old: Maybe[Bag] = table.insert(1, bags.replace(0, Bag { fs: vec[move || || false] }))
     val key = 1
     val _ = table.remove(ref key)
     println(f())

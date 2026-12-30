@@ -1,6 +1,9 @@
 // Integrasi59 audit: exactly one CAT0202.
 // Forwarding the `get_mut` slot to a helper that
 // assigns through it drops the element.
+// Repurposed in integrasi61: the replaced old
+// element is the guarded one (the harmless-old
+// form is exact since integrasi61).
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -23,10 +26,10 @@ fn main() -> Int32 {
     var text = "abcd".to_string()
     val m = move || make_show(ref text)
     val f = m()
-    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags: Vec[Bag] = vec[Bag { fs: vec[m] }]
     var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
     var table: Map[Int32, Bag] = map { 1: Bag { fs: vec[move || || true] } }
-    val old = table.insert(1, bags.replace(0, Bag { fs: vec[m] }))
+    val old = table.insert(1, bags.replace(0, Bag { fs: vec[move || || false] }))
     overwrite_g(ref mut table, Bag { fs: vec[move || || true] })
     println(f())
     pick old {

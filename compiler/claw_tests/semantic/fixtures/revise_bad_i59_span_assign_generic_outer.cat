@@ -3,6 +3,9 @@
 // view of the intermediate container drops its
 // element before the carrier's last call, exactly
 // as the direct span assign does.
+// Repurposed in integrasi61: the replaced old
+// element is the guarded one (the harmless-old
+// form is exact since integrasi61).
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -19,9 +22,9 @@ fn main() -> Int32 {
     var text = "abcd".to_string()
     val m = move || make_show(ref text)
     val f = m()
-    var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+    var bags: Vec[Bag] = vec[Bag { fs: vec[m] }]
     var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
-    val old = bags2.replace(0, bags.replace(0, Bag { fs: vec[m] }))
+    val old = bags2.replace(0, bags.replace(0, Bag { fs: vec[move || || false] }))
     overwrite_g(ref mut bags2, Bag { fs: vec[move || || true] })
     println(f())
     println(old.fs[0]()())

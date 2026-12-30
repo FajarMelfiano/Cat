@@ -1,4 +1,7 @@
 // Integrasi56 audit: exactly one CAT0202.
+// Repurposed in integrasi61: the replaced old
+// element is the guarded one (the harmless-old
+// form is exact since integrasi61).
 fn make_show(text: ref String) -> fn() -> Bool {
     return move || text.as_str() == "abcd"
 }
@@ -11,11 +14,11 @@ fn stash_old(bag: Bag, olds: ref mut Vec[Bag]) {
 fn run(p: (fn() -> fn() -> Bool, fn() -> Bool)) -> Int32 {
     val (m, f) = p
     var bags: Vec[Bag] = vec[
-        Bag { fs: vec[move || || false] },
+        Bag { fs: vec[m] },
         Bag { fs: vec[move || || true] }]
     if true {
         var olds: Vec[Bag] = vec[]
-        stash_old(bags.replace(0, Bag { fs: vec[m] }), ref mut olds)
+        stash_old(bags.replace(0, Bag { fs: vec[move || || false] }), ref mut olds)
         println(olds[0].fs[0]()())
     }
     println(f())

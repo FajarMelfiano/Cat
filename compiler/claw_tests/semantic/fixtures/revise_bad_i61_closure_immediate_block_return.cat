@@ -1,0 +1,30 @@
+// Integrasi61 audit: exactly one CAT0202.
+// A span view returned by an immediately called closure's block
+// body assigns over the intermediate element through a helper.
+// Passed `check` on the integrasi60 basis.
+// Repurposed in the integrasi61 union: the
+// replaced old element is the guarded one (the
+// harmless-old form is exact since the
+// integrasi61 residual harmless bound result).
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+fn overwrite(kept: ref mut Vec[Bag], value: Bag) {
+    var v = (|| -> { return kept.span() })()
+    v[0] = value
+}
+fn main() -> Int32 {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[m] }]
+    var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
+    val old = bags2.replace(0, bags.replace(0, Bag { fs: vec[move || || false] }))
+    overwrite(ref mut bags2, Bag { fs: vec[move || || true] })
+    println(f())
+    println(old.fs[0]()())
+    return 0
+}

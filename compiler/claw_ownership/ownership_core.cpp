@@ -78,7 +78,10 @@ void OwnershipChecker::check(ModuleDecl* module, const SemanticAnalyzer& semanti
     reportedEscapeOwnerIdentities.clear();
     reportedDeferredEscapeKeys.clear();
     reportedDeferredCarrierKeys.clear();
+    reportedScopeGuardCarrierKeys.clear();
     returnBoundStoreCalls.clear();
+    emptyingExtractionCalls.clear();
+    boundResultOldHarmlessCalls.clear();
     deferCarrierScopeEscape = false;
     claimSummaryByKey.clear();
     claimSummaryUnknownKeys.clear();

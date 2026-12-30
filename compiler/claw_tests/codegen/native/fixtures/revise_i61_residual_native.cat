@@ -1,0 +1,365 @@
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape Counter {
+    n: Int32
+}
+
+implements Counter {
+    fn bump(self: ref mut) -> Int32 {
+        self.n = self.n + 1
+        return self.n
+    }
+
+    fn get(self: ref) -> Int32 {
+        return self.n
+    }
+}
+
+shape Holder {
+    bags: Vec[Bag]
+}
+
+implements Holder {
+    fn clear_bags(self: ref mut) -> Int32 {
+        self.bags = vec[]
+        return self.bags.len() as Int32
+    }
+}
+
+fn stash_maker(x: fn() -> fn() -> Bool, kept: ref mut Vec[fn() -> fn() -> Bool]) {
+    kept.push(x)
+}
+
+fn stash_loop(bag: Bag, kept: ref mut Vec[Bag]) {
+    loop {
+        kept.push(bag)
+        stop
+    }
+}
+
+fn stash_scan(bag: Bag, kept: ref mut Vec[Bag]) {
+    scan n over vec[1] {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_range(bag: Bag, kept: ref mut Vec[Bag]) {
+    scan n over 0..1 {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_loop_try(bag: Bag, kept: ref mut Vec[Bag]) -> Maybe[Bag] {
+    loop {
+        return kept.try_push(bag)
+    }
+}
+
+fn stash_scan_try(bag: Bag, kept: ref mut Vec[Bag]) -> Maybe[Bag] {
+    scan n over vec[1] {
+        println(n)
+        return kept.try_push(bag)
+    }
+    return None
+}
+
+fn stash_closure_after(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    val g = || 7
+    kept.push(bag)
+    return g()
+}
+
+fn stash_closure_before(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    val g = || 7
+    println(g())
+    kept.push(bag)
+    return g()
+}
+
+fn stash_method_local(bag: Bag, kept: ref mut Vec[Bag]) -> Int32 {
+    var c = Counter { n: 0 }
+    kept.push(bag)
+    return c.bump()
+}
+
+fn stash_method_param(bag: Bag, kept: ref mut Vec[Bag], c: ref Counter) -> Int32 {
+    kept.push(bag)
+    return c.get()
+}
+
+fn stash_method_holder(bag: Bag, kept: ref mut Vec[Bag], h: ref mut Holder) -> Int32 {
+    kept.push(bag)
+    return h.clear_bags()
+}
+
+fn take_pop(kept: ref mut Vec[Bag]) -> Maybe[Bag] {
+    return kept.pop()
+}
+
+fn insert_bag(bag: Bag, table: ref mut Map[Int32, Bag]) -> Maybe[Bag] {
+    return table.insert(1, bag)
+}
+
+fn main() {
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        bags.push(Bag { fs: vec[m] })
+        val gone = bags.pop()
+        bags = vec[]
+        println(f())
+        pick gone { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var gone: Maybe[Bag] = None
+        if true {
+            var bags: Vec[Bag] = vec[]
+            bags.push(Bag { fs: vec[m] })
+            gone = bags.pop()
+        }
+        println(f())
+        pick gone { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+        val key = 1
+        val old = table.insert(1, Bag { fs: vec[m] })
+        val gone = table.remove(ref key)
+        table = Map[Int32, Bag].default()
+        println(f())
+        pick old { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+        pick gone { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var queue: Queue[Bag] = Queue[Bag].default()
+        queue.push(Bag { fs: vec[m] })
+        val gone = queue.pop()
+        queue = Queue[Bag].default()
+        println(f())
+        pick gone { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var gone: Maybe[Bag] = None
+        if true {
+            var bags: Vec[Bag] = vec[]
+            bags.push(Bag { fs: vec[m] })
+            gone = take_pop(ref mut bags)
+        }
+        println(f())
+        pick gone { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var holder: Vec[Maybe[Bag]] = vec[]
+        if true {
+            var bags: Vec[Bag] = vec[]
+            bags.push(Bag { fs: vec[m] })
+            holder.push(bags.pop())
+        }
+        println(f())
+        println(holder.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        bags.push(Bag { fs: vec[m] })
+        val flag = bags.len() == 1
+        val gone = if flag { bags.pop() } else { bags.pop() }
+        bags = vec[]
+        println(f())
+        pick gone { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_loop(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_scan(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_scan_range(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val r = stash_loop_try(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        pick r { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val r = stash_scan_try(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        pick r { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        println(stash_closure_after(Bag { fs: vec[m] }, ref mut bags))
+        println(f())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        println(stash_closure_before(Bag { fs: vec[m] }, ref mut bags))
+        println(f())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        println(stash_method_local(Bag { fs: vec[m] }, ref mut bags))
+        println(f())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val counter = Counter { n: 3 }
+        println(stash_method_param(Bag { fs: vec[m] }, ref mut bags, ref counter))
+        println(f())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        var holder = Holder { bags: vec[Bag { fs: vec[] }] }
+        println(stash_method_holder(Bag { fs: vec[m] }, ref mut bags, ref mut holder))
+        println(f())
+        println(holder.bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var text2 = "abcd".to_string()
+        var makers: Vec[fn() -> fn() -> Bool] = vec[]
+        stash_maker(move || make_show(ref text2), ref mut makers)
+        println(f())
+        println(makers.len())
+        println(makers[0]()())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var text2 = "abcd".to_string()
+        var makers: Vec[fn() -> fn() -> Bool] = vec[]
+        makers.push(move || make_show(ref text2))
+        println(f())
+        println(makers.len())
+        println(makers[0]()())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var text2 = "abcd".to_string()
+        var makers: Vec[fn() -> fn() -> Bool] = vec[]
+        val r = makers.try_push(move || make_show(ref text2))
+        println(f())
+        pick r { Some(g) { println(g()()) } None { println(false) } }
+        println(makers.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var text2 = "abcd".to_string()
+        var table: Map[Int32, fn() -> fn() -> Bool] = Map[Int32, fn() -> fn() -> Bool].default()
+        val r = table.insert(1, move || make_show(ref text2))
+        println(f())
+        pick r { Some(g) { println(g()()) } None { println(false) } }
+        println(table.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+        var old = table.insert(1, Bag { fs: vec[m] })
+        old = None
+        println(f())
+        println(table.len())
+        pick old { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[Bag { fs: vec[] }]
+        var old = bags.replace(0, Bag { fs: vec[m] })
+        old = Bag { fs: vec[] }
+        println(f())
+        println(bags.len())
+        println(old.fs.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+        var old = insert_bag(Bag { fs: vec[m] }, ref mut table)
+        old = None
+        println(f())
+        println(table.len())
+        pick old { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+}

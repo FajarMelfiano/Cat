@@ -18,7 +18,8 @@ using namespace ownership_detail;
 
 void OwnershipChecker::recordNoGuardStoreExemptions(
     const Expr* call, Expr* arg,
-    const IdentExpr* containerRoot) {
+    const IdentExpr* containerRoot,
+    bool literalKeeping) {
     if (!call || !arg || !containerRoot) {
         return;
     }
@@ -58,6 +59,49 @@ void OwnershipChecker::recordNoGuardStoreExemptions(
                      elementIt->second.bindingIdentity,
                      containerIt->second
                          .bindingIdentity});
+                return;
+            }
+            if (auto* closure =
+                    dynamic_cast<ClosureExpr*>(node)) {
+                // A maker literal handed straight to a
+                // proven keeping store (`stash_maker(
+                // move || make_show(ref text), ref mut
+                // makers)`, `makers.push(move ||
+                // ...)`, integrasi61 residual): its
+                // move captures travel into the
+                // container with the environment, so
+                // the provenance pair check's self-alias
+                // (the capture owner as both source and
+                // changed place) is decided exactly as
+                // the bound maker's keeping store is.
+                // A discard/consuming try_push result
+                // is not keeping: the literal may hand
+                // back and drop, so no exemption is
+                // recorded and the alias conflicts
+                // exactly once. A borrow-capture
+                // literal never stores (CAT0114).
+                if (!literalKeeping ||
+                    !closure->isMove) {
+                    return;
+                }
+                for (const ClosureCapture& capture :
+                     closure->captures) {
+                    const auto captureIt =
+                        varStates.find(capture.name);
+                    if (captureIt == varStates.end() ||
+                        captureIt->second
+                            .bindingIdentity.empty() ||
+                        capture.name ==
+                            containerRoot->name) {
+                        continue;
+                    }
+                    storedSiblingExemptions.insert(
+                        {call,
+                         captureIt->second
+                             .bindingIdentity,
+                         containerIt->second
+                             .bindingIdentity});
+                }
                 return;
             }
             if (auto* array =
@@ -999,7 +1043,8 @@ bool aggregateMovesValueOnce(const Expr* expr,
 // to either place).
 bool OwnershipChecker::harmlessHelperSideExpr(
     const Expr* expr, const std::string& valueName,
-    const std::string& boundResultName) const {
+    const std::string& boundResultName,
+    const std::set<std::string>* sideClosures) const {
     if (!expr) {
         return false;
     }
@@ -1031,7 +1076,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
         }
         return harmlessHelperSideExpr(
             member->object.get(), valueName,
-            boundResultName);
+            boundResultName, sideClosures);
     }
     if (const auto* index =
             dynamic_cast<const IndexExpr*>(expr)) {
@@ -1042,32 +1087,32 @@ bool OwnershipChecker::harmlessHelperSideExpr(
         }
         return harmlessHelperSideExpr(
                    index->object.get(), valueName,
-                   boundResultName) &&
+                   boundResultName, sideClosures) &&
             harmlessHelperSideExpr(index->index.get(),
                                    valueName,
-                                   boundResultName);
+                                   boundResultName, sideClosures);
     }
     if (const auto* unary =
             dynamic_cast<const UnaryExpr*>(expr)) {
         return harmlessHelperSideExpr(
             unary->operand.get(), valueName,
-            boundResultName);
+            boundResultName, sideClosures);
     }
     if (const auto* binary =
             dynamic_cast<const BinaryExpr*>(expr)) {
         return harmlessHelperSideExpr(
                    binary->left.get(), valueName,
-                   boundResultName) &&
+                   boundResultName, sideClosures) &&
             harmlessHelperSideExpr(binary->right.get(),
                                    valueName,
-                                   boundResultName);
+                                   boundResultName, sideClosures);
     }
     if (const auto* tuple =
             dynamic_cast<const TupleExpr*>(expr)) {
         for (const auto& element : tuple->elements) {
             if (!harmlessHelperSideExpr(
                     element.get(), valueName,
-                    boundResultName)) {
+                    boundResultName, sideClosures)) {
                 return false;
             }
         }
@@ -1078,7 +1123,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
         for (const auto& element : array->elements) {
             if (!harmlessHelperSideExpr(
                     element.get(), valueName,
-                    boundResultName)) {
+                    boundResultName, sideClosures)) {
                 return false;
             }
         }
@@ -1089,7 +1134,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
         for (const ShapeInitField& field : shape->fields) {
             if (!harmlessHelperSideExpr(
                     field.value.get(), valueName,
-                    boundResultName)) {
+                    boundResultName, sideClosures)) {
                 return false;
             }
         }
@@ -1097,7 +1142,17 @@ bool OwnershipChecker::harmlessHelperSideExpr(
     }
     if (const auto* closure =
             dynamic_cast<const ClosureExpr*>(expr)) {
-        return closure->captures.empty();
+        // A closure literal beside the store captures
+        // neither the value nor the bound result; a
+        // capture of the proven target is decided by
+        // the target scan over the side expressions.
+        for (const ClosureCapture& capture :
+             closure->captures) {
+            if (forbidden(capture.name)) {
+                return false;
+            }
+        }
+        return true;
     }
     if (const auto* fstring =
             dynamic_cast<const FStringExpr*>(expr)) {
@@ -1108,7 +1163,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
             if (part.expr &&
                 !harmlessHelperSideExpr(
                     part.expr.get(), valueName,
-                    boundResultName)) {
+                    boundResultName, sideClosures)) {
                 return false;
             }
         }
@@ -1131,7 +1186,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
                     if (!harmlessHelperSideExpr(
                             exprStmt->expr.get(),
                             valueName,
-                            boundResultName)) {
+                            boundResultName, sideClosures)) {
                         return false;
                     }
                 } else if (const auto* bind =
@@ -1142,7 +1197,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
                         forbidden(bind->name) ||
                         !harmlessHelperSideExpr(
                             bind->value.get(), valueName,
-                            boundResultName)) {
+                            boundResultName, sideClosures)) {
                         return false;
                     }
                 } else if (const auto* assign =
@@ -1156,7 +1211,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
                         !harmlessHelperSideExpr(
                             assign->value.get(),
                             valueName,
-                            boundResultName)) {
+                            boundResultName, sideClosures)) {
                         return false;
                     }
                 } else if (const auto* ret =
@@ -1180,7 +1235,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
             dynamic_cast<const IfExpr*>(expr)) {
         return harmlessHelperSideExpr(
                    ifExpr->condition.get(), valueName,
-                   boundResultName) &&
+                   boundResultName, sideClosures) &&
             sideBlock(ifExpr->thenBlock.get()) &&
             sideBlock(ifExpr->elseBlock.get());
     }
@@ -1188,7 +1243,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
             dynamic_cast<const PickExpr*>(expr)) {
         if (!harmlessHelperSideExpr(pick->value.get(),
                                     valueName,
-                                    boundResultName) ||
+                                    boundResultName, sideClosures) ||
             pick->branches.empty()) {
             return false;
         }
@@ -1226,7 +1281,7 @@ bool OwnershipChecker::harmlessHelperSideExpr(
                         "ref mut" ||
                     !harmlessHelperSideExpr(
                         arg.get(), valueName,
-                        boundResultName)) {
+                        boundResultName, sideClosures)) {
                     return false;
                 }
             }
@@ -1284,6 +1339,53 @@ bool OwnershipChecker::harmlessHelperSideExpr(
         if (calleeIdent && !forbidden(calleeIdent->name) &&
             resolveCallSignature(call->callee.get())) {
             return argsSide();
+        }
+        // A local closure variable the proof walk
+        // registered as side (`val g = || 7` beside
+        // the store, `return g()`, integrasi61
+        // residual): its captures are body locals
+        // beside the store, never a parameter place,
+        // the value, or the bound result, and its
+        // body is a side expression, so calling it
+        // reaches neither the value nor the target.
+        // A closure parameter is never registered:
+        // the caller's closure could capture the
+        // container itself.
+        if (calleeIdent && sideClosures &&
+            sideClosures->count(calleeIdent->name)) {
+            return argsSide();
+        }
+        // A user method compute call beside the store
+        // (`var c = Counter { n: 0 }; kept.push(bag);
+        // return c.bump()`, integrasi61 residual):
+        // the receiver is a side place and the
+        // arguments are side with no borrow, so the
+        // callee's only inputs are its own receiver
+        // and arguments, exactly as a plain `fn`
+        // compute call's are. A receiver naming the
+        // proven target is decided by the target
+        // scan over the side expressions (a header
+        // read only); a builtin method keeps its
+        // own arms above.
+        if (member) {
+            const auto methodSig =
+                resolveMethodSignature(
+                    call->callee.get());
+            if (methodSig.has_value() &&
+                !methodSig->isBuiltin) {
+                const auto place = placeRootAndPath(
+                    member->object.get());
+                if (place.has_value() &&
+                    forbidden(place->first)) {
+                    return false;
+                }
+                return harmlessHelperSideExpr(
+                           member->object.get(),
+                           valueName,
+                           boundResultName,
+                           sideClosures) &&
+                    argsSide();
+            }
         }
         return false;
     }
