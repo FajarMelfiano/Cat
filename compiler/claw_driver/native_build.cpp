@@ -345,6 +345,286 @@ void publishArtifact(
     staging.release();
 }
 
+// Stage-4 object-cache index maintenance (integrasi64):
+// prove up to kObjectCacheIndexMaxEntries object versions
+// in objects/index.json, most recent first, and evict
+// proven entry files nothing references any more. Runs
+// only inside the project flock (populate / proven-hit
+// touch during a structured build), so concurrent Claw
+// builds of this project cannot interleave index or
+// eviction; the publish and unlink steps are still
+// identity-checked inside the pinned objects/ folder, so
+// a non-Claw swap is refused or left alone, never
+// followed. The index is advisory like the cache itself:
+// every failure here is a silent bypass (a user-file or
+// symlinked index is left byte-identical and simply not
+// maintained or trusted), never a failed build. Recency
+// is index order only -- mtimes are never read.
+bool isObjectCacheEntryName(const std::string& name,
+                            std::string& fingerprint) {
+    constexpr std::string_view suffix = ".cat.o";
+    if (name.size() != 64 + suffix.size() ||
+        !name.ends_with(suffix)) {
+        return false;
+    }
+    for (size_t i = 0; i < 64; ++i) {
+        const char c = name[i];
+        if (!((c >= '0' && c <= '9') ||
+              (c >= 'a' && c <= 'f'))) {
+            return false;
+        }
+    }
+    fingerprint = name.substr(0, 64);
+    return true;
+}
+
+void maintainObjectCacheIndex(
+    const Fd& objectsDir,
+    const claw::driver::fingerprint_detail::ComputedFingerprint&
+        computed,
+    const std::string& currentHash) {
+    using namespace claw::driver::fs_detail;
+    namespace fp = claw::driver::fingerprint_detail;
+    const std::string indexName =
+        computed.objectCacheIndexPath.filename().string();
+    // Judge the existing index inside the pinned folder:
+    // absent, or exactly this regular prior-index file
+    // (a truncated/corrupt one keeps the prefix and is
+    // repaired from empty), may be replaced; anything
+    // else -- user file, symlink, non-regular -- bypasses
+    // index maintenance and eviction byte-identical.
+    bool expectedPresent = false;
+    FileIdentity expectedIdentity;
+    std::string existingContent;
+    std::vector<fp::ObjectCacheIndexEntry> oldEntries;
+    {
+        struct stat st {};
+        int err = 0;
+        if (statAtNoFollow(objectsDir.get(), indexName.c_str(),
+                           st, err)) {
+            if (!S_ISREG(st.st_mode)) {
+                return;
+            }
+            Fd file = openFileAtNoFollow(objectsDir.get(),
+                                         indexName.c_str(), err);
+            struct stat fileStat {};
+            if (!file ||
+                ::fstat(file.get(), &fileStat) != 0 ||
+                !S_ISREG(fileStat.st_mode) ||
+                fileStat.st_dev != st.st_dev ||
+                fileStat.st_ino != st.st_ino ||
+                fileStat.st_size < 0 ||
+                static_cast<std::uint64_t>(fileStat.st_size) >
+                    (1u << 20)) {
+                return;
+            }
+            std::array<char, 8192> buffer{};
+            for (;;) {
+                const ssize_t got =
+                    ::read(file.get(), buffer.data(),
+                           buffer.size());
+                if (got < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    return;
+                }
+                if (got == 0) {
+                    break;
+                }
+                existingContent.append(
+                    buffer.data(), static_cast<size_t>(got));
+                if (existingContent.size() > (1u << 20)) {
+                    return;
+                }
+            }
+            if (!fp::looksLikePriorObjectCacheIndex(
+                    existingContent)) {
+                return; // user file: bypass intact
+            }
+            expectedPresent = true;
+            expectedIdentity = identityOfStat(st);
+            if (const auto parsed =
+                    fp::parseObjectCacheIndex(existingContent);
+                parsed.has_value()) {
+                oldEntries = *parsed;
+            }
+        } else if (err != ENOENT) {
+            return;
+        }
+    }
+    std::vector<fp::ObjectCacheIndexEntry> entries;
+    entries.push_back(fp::ObjectCacheIndexEntry{
+        computed.objectFingerprint, currentHash});
+    for (const fp::ObjectCacheIndexEntry& old : oldEntries) {
+        if (old.objectFingerprint != computed.objectFingerprint &&
+            entries.size() < fp::kObjectCacheIndexMaxEntries) {
+            entries.push_back(old);
+        }
+    }
+    const std::string rendered = fp::renderObjectCacheIndex(entries);
+    if (!expectedPresent || rendered != existingContent) {
+        UniqueStagingFile staging = UniqueStagingFile::create(
+            objectsDir, computed.objectCacheIndexPath.parent_path(),
+            indexName);
+        int writeErr = 0;
+        if (!writeAll(staging.fd(), rendered, writeErr) ||
+            ::fchmod(staging.fd(), 0644) != 0) {
+            return;
+        }
+        const auto validate =
+            [&expectedPresent, &expectedIdentity](
+                int parentFd, const char* entryName,
+                FileIdentity& validated, int& err) -> int {
+            struct stat st {};
+            if (!statAtNoFollow(parentFd, entryName, st, err)) {
+                err = 0;
+                return 0; // vanished/appeared: refuse
+            }
+            if (!S_ISREG(st.st_mode) || !expectedPresent ||
+                identityOfStat(st) != expectedIdentity) {
+                err = 0;
+                return 0;
+            }
+            Fd file =
+                openFileAtNoFollow(parentFd, entryName, err);
+            if (!file) {
+                return err == ELOOP ? 0 : -1;
+            }
+            std::string head(64, '\0');
+            const ssize_t got =
+                ::read(file.get(), head.data(), head.size());
+            if (got < 0) {
+                err = errno;
+                return -1;
+            }
+            head.resize(static_cast<size_t>(got));
+            validated = identityOfStat(st);
+            err = 0;
+            return fp::looksLikePriorObjectCacheIndex(head) ? 1
+                                                            : 0;
+        };
+        int err = 0;
+        bool refused = false;
+        if (!publishStagingAt(staging.parentFd(),
+                              staging.name().c_str(),
+                              indexName.c_str(),
+                              staging.identity(), validate, err,
+                              refused)) {
+            return; // bypass: no index, no eviction
+        }
+        staging.release();
+    }
+    // Eviction: a proven prior-artifact entry file that
+    // neither the new index nor any fingerprint record
+    // references can never be reused again (nothing proves
+    // its hash), so it is deleted identity-checked inside
+    // the pinned folder. User files, symlinks, non-entry
+    // names, and record-referenced entries are never
+    // touched; a swap between judging and unlinking keeps
+    // the swapped file (unlinkIfSameInodeAt), with the
+    // adjacent check/unlink window the documented
+    // residual, as in clean/publish.
+    std::vector<std::string> protectedFingerprints;
+    for (const fp::ObjectCacheIndexEntry& entry : entries) {
+        protectedFingerprints.push_back(entry.objectFingerprint);
+    }
+    for (const std::string& referenced :
+         fp::recordReferencedObjectFingerprints(computed)) {
+        protectedFingerprints.push_back(referenced);
+    }
+    std::vector<std::string> names;
+    {
+        int err = 0;
+        Fd dup = dupFd(objectsDir.get(), err);
+        if (!dup) {
+            return;
+        }
+        DIR* stream = ::fdopendir(dup.release());
+        if (stream == nullptr) {
+            return;
+        }
+        errno = 0;
+        while (const dirent* entry = ::readdir(stream)) {
+            const std::string name = entry->d_name;
+            if (name != "." && name != "..") {
+                names.push_back(name);
+            }
+        }
+        const int readErr = errno;
+        ::closedir(stream);
+        if (readErr != 0) {
+            return;
+        }
+    }
+    for (const std::string& name : names) {
+        std::string fingerprint;
+        if (!isObjectCacheEntryName(name, fingerprint)) {
+            continue;
+        }
+        bool isProtected = false;
+        for (const std::string& kept : protectedFingerprints) {
+            isProtected = isProtected || kept == fingerprint;
+        }
+        if (isProtected) {
+            continue;
+        }
+        struct stat st {};
+        int err = 0;
+        if (!statAtNoFollow(objectsDir.get(), name.c_str(), st,
+                            err) ||
+            !S_ISREG(st.st_mode)) {
+            continue; // symlink/non-regular: never deleted
+        }
+        Fd file =
+            openFileAtNoFollow(objectsDir.get(), name.c_str(), err);
+        struct stat fileStat {};
+        if (!file || ::fstat(file.get(), &fileStat) != 0 ||
+            fileStat.st_dev != st.st_dev ||
+            fileStat.st_ino != st.st_ino ||
+            !looksLikePriorArtifactFd(
+                file.get(),
+                static_cast<std::uint64_t>(fileStat.st_size),
+                true)) {
+            continue; // user file or swap: left intact
+        }
+        int ignored = 0;
+        unlinkIfSameInodeAt(objectsDir.get(), name.c_str(),
+                            file.get(), ignored);
+    }
+}
+
+// Refresh index recency after a proven object-cache hit
+// (and migrate a record-only proof into the index). The
+// chain is opened, never created: a hit proved objects/
+// existed, and if it vanished since, there is nothing to
+// maintain. Advisory: failure never fails the build.
+void touchObjectCacheIndex(
+    const claw::driver::fingerprint_detail::ComputedFingerprint&
+        computed,
+    const std::filesystem::path& packageRoot,
+    const std::string& currentHash) {
+    using namespace claw::driver::fs_detail;
+    try {
+        if (currentHash.empty()) {
+            return;
+        }
+        Fd current = pinDirectory(packageRoot);
+        for (const char* component :
+             {"target", "build", "objects"}) {
+            int err = 0;
+            Fd next = openDirAt(current.get(), component, err);
+            if (!next) {
+                return;
+            }
+            current = std::move(next);
+        }
+        maintainObjectCacheIndex(current, computed, currentHash);
+    } catch (...) {
+        return;
+    }
+}
+
 // Stage-3 object-cache populate (integrasi63): copy the
 // object this build just produced (held by fd) to
 // target/build/objects/<object-fingerprint>.cat.o, creating
@@ -362,6 +642,11 @@ void publishArtifact(
 // bypassed. An entry already holding the exact bytes is
 // left untouched, mtime included. The objects/ folder is
 // created only by a build that writes the entry into it.
+// Stage 4: an exact or newly published entry also
+// maintains the bounded multi-version index and eviction
+// (maintainObjectCacheIndex); a bypassed entry maintains
+// nothing, so the index never claims bytes that are not
+// the proven entry.
 void populateObjectCache(
     const claw::driver::fingerprint_detail::ComputedFingerprint&
         computed,
@@ -415,7 +700,11 @@ void populateObjectCache(
                     computed.objectCachePath);
             if (existingHash.has_value() &&
                 *existingHash == sourceHash) {
-                return; // already exact: leave untouched
+                // Already exact: entry untouched, index
+                // recency/proof still maintained.
+                maintainObjectCacheIndex(current, computed,
+                                         sourceHash);
+                return;
             }
             destination.expectedPresent = true;
             destination.expectedDevice =
@@ -453,6 +742,7 @@ void populateObjectCache(
             }
         }
         publishArtifact(staging, destination, false, {});
+        maintainObjectCacheIndex(current, computed, sourceHash);
     } catch (...) {
         // Advisory cache: populate failure never fails the
         // build that already produced its artifacts.
@@ -729,6 +1019,109 @@ void publishStagingFile(const std::filesystem::path& staging,
 #endif
 }
 
+// Stage-4 index maintenance, non-POSIX form: path-based
+// and conservative like the populate below -- the index
+// is created or replaced only when absent or a proven
+// prior index, a user-file/symlinked index is bypassed
+// byte-identical, and no eviction deletion happens here
+// (the identity-checked unlink is POSIX-only; on this
+// path `clean --cache` stays the bound). Windows has no
+// native backend today and this form is not live-proven
+// there. Advisory: every failure is a bypass.
+void maintainObjectCacheIndex(
+    const claw::driver::fingerprint_detail::ComputedFingerprint&
+        computed,
+    const std::string& currentHash) {
+    namespace fp = claw::driver::fingerprint_detail;
+    try {
+        const auto objectsDir =
+            computed.objectCacheIndexPath.parent_path();
+        std::error_code error;
+        const auto dirStatus =
+            std::filesystem::symlink_status(objectsDir, error);
+        if (error ||
+            dirStatus.type() !=
+                std::filesystem::file_type::directory) {
+            return;
+        }
+        std::string existingContent;
+        std::vector<fp::ObjectCacheIndexEntry> oldEntries;
+        const auto status = std::filesystem::symlink_status(
+            computed.objectCacheIndexPath, error);
+        if (!error &&
+            status.type() !=
+                std::filesystem::file_type::not_found) {
+            if (status.type() !=
+                std::filesystem::file_type::regular) {
+                return; // symlink/non-regular: bypass intact
+            }
+            std::ifstream in(computed.objectCacheIndexPath,
+                             std::ios::binary);
+            if (!in) {
+                return;
+            }
+            existingContent.assign(
+                (std::istreambuf_iterator<char>(in)),
+                std::istreambuf_iterator<char>());
+            if (in.bad() ||
+                existingContent.size() > (1u << 20) ||
+                !fp::looksLikePriorObjectCacheIndex(
+                    existingContent)) {
+                return; // user file: bypass intact
+            }
+            if (const auto parsed =
+                    fp::parseObjectCacheIndex(existingContent);
+                parsed.has_value()) {
+                oldEntries = *parsed;
+            }
+        }
+        std::vector<fp::ObjectCacheIndexEntry> entries;
+        entries.push_back(fp::ObjectCacheIndexEntry{
+            computed.objectFingerprint, currentHash});
+        for (const fp::ObjectCacheIndexEntry& old : oldEntries) {
+            if (old.objectFingerprint !=
+                    computed.objectFingerprint &&
+                entries.size() <
+                    fp::kObjectCacheIndexMaxEntries) {
+                entries.push_back(old);
+            }
+        }
+        const std::string rendered =
+            fp::renderObjectCacheIndex(entries);
+        if (rendered == existingContent) {
+            return;
+        }
+        UniqueStagingFile staging = UniqueStagingFile::create(
+            objectsDir,
+            computed.objectCacheIndexPath.filename().string(),
+            "");
+        {
+            std::ofstream out(staging.path(),
+                              std::ios::binary | std::ios::trunc);
+            out << rendered;
+            out.close();
+            if (!out) {
+                return;
+            }
+        }
+        publishStagingFile(staging.path(),
+                           computed.objectCacheIndexPath, false);
+        staging.release();
+    } catch (...) {
+        return;
+    }
+}
+
+void touchObjectCacheIndex(
+    const claw::driver::fingerprint_detail::ComputedFingerprint&
+        computed,
+    const std::filesystem::path& /*packageRoot*/,
+    const std::string& currentHash) {
+    if (!currentHash.empty()) {
+        maintainObjectCacheIndex(computed, currentHash);
+    }
+}
+
 // Stage-3 object-cache populate, non-POSIX form: path-based
 // and conservative -- an existing entry is never replaced
 // here (the prior-artifact fd proof is POSIX-only), so a
@@ -770,7 +1163,17 @@ void populateObjectCache(
         if (!error &&
             existing.type() !=
                 std::filesystem::file_type::not_found) {
-            return; // never replace an existing entry here
+            // Never replace an existing entry here; an
+            // entry already holding the exact bytes still
+            // maintains the stage-4 index proof.
+            const auto existingHash =
+                claw::driver::fingerprint_detail::hashRegularFile(
+                    computed.objectCachePath);
+            if (existingHash.has_value() &&
+                *existingHash == sourceHash) {
+                maintainObjectCacheIndex(computed, sourceHash);
+            }
+            return;
         }
         std::filesystem::create_directories(objectsDir, error);
         if (error) {
@@ -803,6 +1206,7 @@ void populateObjectCache(
         publishStagingFile(staging.path(),
                            computed.objectCachePath, false);
         staging.release();
+        maintainObjectCacheIndex(computed, sourceHash);
     } catch (...) {
         return;
     }
@@ -1485,6 +1889,18 @@ NativeBuildResult buildNativeExecutable(
                 " No .ll file was written; inspect the IR with `claw llvm" +
                 (release ? " --release " : " ") + input +
                 " > output.ll`.");
+        }
+        if (objectCacheHit && computedFingerprint.has_value() &&
+            cachedObject.has_value()) {
+            // Stage 4: refresh index recency for the proven
+            // hit (migrating a record-only proof into the
+            // index) and evict past the cap, inside the
+            // project flock. Advisory: never fails the
+            // build that just linked.
+            touchObjectCacheIndex(
+                *computedFingerprint, project.packageRoot,
+                claw::driver::fingerprint_detail::sha256Hex(
+                    *cachedObject));
         }
         return NativeBuildResult{absoluteOutput,
                                  auxiliaryGuard.buildInfo,

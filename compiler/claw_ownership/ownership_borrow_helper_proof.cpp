@@ -1553,6 +1553,25 @@ bool OwnershipChecker::harmlessHelperSideExpr(
             }
             return argsSide();
         }
+        if (member && member->member == "span" &&
+            call->args.empty()) {
+            // A full-span view of a side place
+            // (`scan n over xs.span()`, integrasi64
+            // residual): it borrows the receiver
+            // header and elements read-only for
+            // the scan, drops nothing, and runs
+            // no user code. A span of the value
+            // or the bound result is not side.
+            const auto place =
+                placeRootAndPath(member->object.get());
+            if (!place.has_value() ||
+                forbidden(place->first)) {
+                return false;
+            }
+            return harmlessHelperSideExpr(
+                member->object.get(), valueName,
+                boundResultName, sideClosures);
+        }
         if (member && member->member == "to_string" &&
             call->args.empty() &&
             dynamic_cast<const StringExpr*>(

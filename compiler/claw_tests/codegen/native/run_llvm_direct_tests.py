@@ -2314,6 +2314,22 @@ ADMITTED = {
         + "7\ntrue\n1\n"
         + "7\ntrue\ntrue\nfalse\n"
         + "1\ntrue\n"),
+    # Integrasi64 residual legal: side scans
+    # beside an unconditional helper store, a
+    # push before the scan, branch counts, a
+    # `span()` scan, local parameter aliases,
+    # and nested shape field assignment; exact
+    # both modes, 38 stdout lines.
+    "i64-residual-native": (
+        FIXTURES /
+        "revise_i64_residual_native.cat",
+        "true\n1\n" * 2
+        + "7\n8\ntrue\n1\n"
+        + "true\n1\n"
+        + "1\ntrue\n1\n1\n"
+        + "1\ntrue\n1\n"
+        + "7\ntrue\n1\n" * 5
+        + "15\nz\n3\n4\n7\n1\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

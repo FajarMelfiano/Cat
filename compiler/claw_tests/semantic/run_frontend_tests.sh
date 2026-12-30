@@ -2090,9 +2090,8 @@ run_check_fail "try owned payload from borrowed Result is rejected" \
   "Cannot \`try\` an owned payload out of a borrowed"
 run_check_pass "Unit tuple element is a stored value" \
   "$FIXTURE_DIR/scalar_final/revise_unit_tuple_element.cat"
-run_check_fail "nested field assignment is rejected honestly" \
-  "$FIXTURE_DIR/revise_bad_nested_field_assignment.cat" \
-  "Nested field assignment is not supported yet"
+run_check_pass "nested field assignment stores through the place" \
+  "$FIXTURE_DIR/revise_nested_field_assignment.cat"
 run_check_fail "rebinding a ref mut view is rejected" \
   "$FIXTURE_DIR/revise_bad_ref_mut_rebind.cat" \
   "Cannot rebind \`ref mut\` view binding"
@@ -6181,6 +6180,36 @@ run_check_fail_once_cat0202 "i63 try span closure block" \
   "$FIXTURE_DIR/revise_bad_i63_try_span_closure_block.cat"
 run_check_fail_once_cat0202 "i63 try span closure expr" \
   "$FIXTURE_DIR/revise_bad_i63_try_span_closure_expr.cat"
+# Integrasi64 residual: a side scan beside an
+# unconditional helper store, a push before the
+# scan, disagreeing branch counts, a scan over
+# `xs.span()` or a local alias of a parameter
+# place at a nonempty call site, and nested
+# shape field assignment are exact; the empty,
+# cleared, popped, capture-beside-store, and
+# store-only-in-scan neighbours stay exactly
+# one CAT0202, and a skip after the store
+# reports the body CAT0201 alone.
+run_check_pass "i64 residual legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i64_residual_native.cat"
+run_check_fail_once_cat0202 "i64 scan span empty" \
+  "$FIXTURE_DIR/revise_bad_i64_scan_span_empty.cat"
+run_check_fail_once_cat0202 "i64 alias move empty" \
+  "$FIXTURE_DIR/revise_bad_i64_alias_move_empty.cat"
+run_check_fail_once_cat0202 "i64 alias chain empty" \
+  "$FIXTURE_DIR/revise_bad_i64_alias_chain_empty.cat"
+run_check_fail_once_cat0202 "i64 alias span empty" \
+  "$FIXTURE_DIR/revise_bad_i64_alias_span_empty.cat"
+run_check_fail_once_cat0202 "i64 alias cleared" \
+  "$FIXTURE_DIR/revise_bad_i64_alias_cleared.cat"
+run_check_fail_once_cat0202 "i64 push pop before" \
+  "$FIXTURE_DIR/revise_bad_i64_push_pop_before.cat"
+run_check_fail_once_cat0202 "i64 capture beside store" \
+  "$FIXTURE_DIR/revise_bad_i64_capture_beside_store.cat"
+run_check_fail_once_cat0202 "i64 side scan store only" \
+  "$FIXTURE_DIR/revise_bad_i64_side_scan_store_only.cat"
+run_check_fail_once_cat0201 "i64 skip after store" \
+  "$FIXTURE_DIR/revise_bad_i64_skip_after_store.cat"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

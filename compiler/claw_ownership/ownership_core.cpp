@@ -65,6 +65,7 @@ void OwnershipChecker::check(ModuleDecl* module, const SemanticAnalyzer& semanti
     semantic = &semanticAnalyzer;
     moduleName = module ? module->name : std::string{};
     diagnostics.clear();
+    diagnosedHelperCallLines.clear();
     varStates.clear();
     pathReachable = true;
     scopeStack.clear();
@@ -123,6 +124,27 @@ void OwnershipChecker::check(ModuleDecl* module, const SemanticAnalyzer& semanti
 
     for (auto& decl : module->declarations) {
         checkDecl(decl.get());
+    }
+
+    // Keep the helper-body diagnostic alone
+    // where the guarded call-site conflict on
+    // the same line only restates it
+    // (integrasi64 residual; see
+    // diagnosedHelperCallLines).
+    if (!diagnosedHelperCallLines.empty()) {
+        std::vector<Diagnostic> kept;
+        for (const Diagnostic& diagnostic :
+             diagnostics) {
+            const bool restated =
+                diagnosedHelperCallLines.count(
+                    diagnostic.span.line) &&
+                diagnostic.message.rfind(
+                    "Cannot change `", 0) == 0;
+            if (!restated) {
+                kept.push_back(diagnostic);
+            }
+        }
+        diagnostics = std::move(kept);
     }
 
     if (!diagnostics.empty()) {

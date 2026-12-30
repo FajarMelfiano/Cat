@@ -2,7 +2,8 @@
 
 // Build fingerprint + no-op cache record for structured
 // (`claw.toml`) projects, integrasi62 target stages 1-2,
-// plus the integrasi63 stage-3 whole-program object cache.
+// the integrasi63 stage-3 whole-program object cache, and
+// the integrasi64 stage-4 bounded multi-version index.
 //
 // The fingerprint is a SHA-256 over the *contents* (never
 // mtimes) of every input that can change the output: each
@@ -51,6 +52,30 @@
 // and repairs or bypasses the cache entry. The cache is
 // advisory: failing to populate it never fails a build.
 //
+// Stage 4 bounds and generalizes that cache without
+// claiming per-module incremental compilation (the backend
+// emits one whole-program module; splitting it per module
+// would change monomorphization, dead-code, and whole-
+// program optimization semantics, so it is not staged
+// here). `target/build/objects/index.json` proves up to
+// 16 object versions by exact SHA-256, most recent first:
+// reverting to an earlier source (A -> B -> A) reuses A's
+// indexed object link-only even though the per-profile
+// record names only B. Recency is index order, refreshed
+// on populate and on a proven hit -- never mtime, which
+// proves nothing. Entries past the cap, and proven prior-
+// artifact entries no index entry or fingerprint record
+// references, are evicted by the build that populates or
+// reuses the cache (inside the project flock); an entry a
+// record still references survives even past the cap, and
+// a user file, symlink, or non-entry file in `objects/`
+// is never deleted or replaced. A user-file or symlinked
+// index is bypassed byte-identical: the record proof
+// still works, the index is simply not maintained or
+// trusted until it is removed. An index and entry forged
+// consistently together are trusted, the same accidental-
+// clobber boundary as the record itself, not a signature.
+//
 // Standalone single-file builds write no fingerprint, keep
 // no object cache, and keep their previous behaviour
 // exactly.
@@ -83,6 +108,7 @@ struct ComputedFingerprint {
     std::string objectFingerprint; // 64 lowercase hex
     std::filesystem::path recordPath;
     std::filesystem::path objectCachePath; // objects/<objfp>.cat.o
+    std::filesystem::path objectCacheIndexPath; // objects/index.json
     std::filesystem::path outputPath; // absolute, as named
     std::filesystem::path objectPath; // outputPath + ".cat.o"
     std::vector<FingerprintInput> inputs; // sorted by path
@@ -109,16 +135,31 @@ std::optional<ComputedFingerprint> computeFingerprint(
 bool isCacheHit(const ComputedFingerprint& computed,
                 bool explicitOutput);
 
-// Stage 3: the proven cached object bytes, when the prior
-// record for this package/profile carries this build's
-// object fingerprint and the file at the object-cache path
+// One proven object-cache version in the stage-4 index:
+// the object fingerprint naming the entry file and the
+// exact SHA-256 its bytes must still hash to.
+struct ObjectCacheIndexEntry {
+    std::string objectFingerprint; // 64 lowercase hex
+    std::string objectSha256;      // 64 lowercase hex
+};
+
+// Hard cap on indexed object versions (stage 4). Entries
+// past it are evicted oldest-first; a record-referenced
+// entry file survives past the cap (see header comment).
+inline constexpr size_t kObjectCacheIndexMaxEntries = 16;
+
+// Stage 3+4: the proven cached object bytes, when the prior
+// record for this package/profile, or the stage-4 index,
+// carries this build's object fingerprint and the file at
+// the object-cache path
 // is a regular non-symlink file under real (non-symlink)
 // target/build/objects folders whose SHA-256 still equals
 // the record's `object_sha256`. The returned bytes are the
 // exact bytes that were hashed, so a swap between lookup
 // and use cannot substitute a different object. Anything
-// else -- no record, an old record without the field, a
-// corrupt/tampered/symlinked cache entry -- is std::nullopt
+// else -- no record or index proof, an old record without
+// the field, a corrupt/tampered/symlinked cache entry or
+// index -- is std::nullopt
 // and the caller redoes codegen. Purely read-only; never
 // throws on a corrupt record or cache entry. Objects over
 // the read bound are treated as unproven (full codegen).
@@ -146,6 +187,32 @@ std::string renderFingerprintRecord(
 // file. This is an accidental-clobber guard, not a
 // signature (same boundary as build-info).
 bool looksLikePriorFingerprintRecord(const std::string& content);
+
+// Stage-4 index proof/render/parse. The prefix proof is
+// the same accidental-clobber guard as the record's: a
+// truncated or field-corrupted index keeps the prefix and
+// stays replaceable; anything else is a user file and is
+// bypassed. Parsing is strict (generator, hex-64 fields,
+// no duplicate fingerprints, at most the cap); any
+// deviation is std::nullopt, i.e. unproven, never partial
+// trust. Rendering is the exact bytes this module emits,
+// most recent entry first.
+bool looksLikePriorObjectCacheIndex(const std::string& content);
+std::optional<std::vector<ObjectCacheIndexEntry>>
+parseObjectCacheIndex(const std::string& content);
+std::string renderObjectCacheIndex(
+    const std::vector<ObjectCacheIndexEntry>& entries);
+
+// Object fingerprints any fingerprint record under this
+// project's target/build/fingerprints/ still references
+// (every package/profile record there, parsed strictly,
+// regular non-symlink files under real folders only).
+// Eviction must never delete those entry files: their
+// record proof is what a later link-only build reuses.
+// Read-only and best-effort: an unreadable or corrupt
+// record simply protects nothing.
+std::vector<std::string> recordReferencedObjectFingerprints(
+    const ComputedFingerprint& computed);
 
 std::string sha256Hex(std::string_view data);
 

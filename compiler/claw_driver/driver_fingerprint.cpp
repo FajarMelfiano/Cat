@@ -923,6 +923,135 @@ bool looksLikePriorFingerprintRecord(const std::string& content) {
         "{\"generator\":\"claw-fingerprint-v1\"");
 }
 
+bool looksLikePriorObjectCacheIndex(const std::string& content) {
+    return content.starts_with(
+        "{\"generator\":\"claw-object-cache-index-v1\"");
+}
+
+namespace {
+
+bool isHex64(const std::string& text) {
+    if (text.size() != 64) {
+        return false;
+    }
+    for (const char c : text) {
+        if (!((c >= '0' && c <= '9') ||
+              (c >= 'a' && c <= 'f'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+std::optional<std::vector<ObjectCacheIndexEntry>>
+parseObjectCacheIndex(const std::string& content) {
+    if (!looksLikePriorObjectCacheIndex(content)) {
+        return std::nullopt;
+    }
+    const auto index = JsonParser(content).parse();
+    if (!index.has_value()) {
+        return std::nullopt;
+    }
+    const auto generator = index->stringField("generator");
+    if (!generator.has_value() ||
+        *generator != "claw-object-cache-index-v1") {
+        return std::nullopt;
+    }
+    const JsonValue* entries = index->field("entries");
+    if (entries == nullptr ||
+        entries->type != JsonValue::Type::Array ||
+        entries->items.size() > kObjectCacheIndexMaxEntries) {
+        return std::nullopt;
+    }
+    std::vector<ObjectCacheIndexEntry> parsed;
+    for (const JsonValue& item : entries->items) {
+        const auto fingerprint =
+            item.stringField("object_fingerprint");
+        const auto sha = item.stringField("object_sha256");
+        if (!fingerprint.has_value() || !isHex64(*fingerprint) ||
+            !sha.has_value() || !isHex64(*sha)) {
+            return std::nullopt;
+        }
+        for (const ObjectCacheIndexEntry& seen : parsed) {
+            if (seen.objectFingerprint == *fingerprint) {
+                return std::nullopt; // duplicate: unproven
+            }
+        }
+        parsed.push_back(
+            ObjectCacheIndexEntry{*fingerprint, *sha});
+    }
+    return parsed;
+}
+
+std::string renderObjectCacheIndex(
+    const std::vector<ObjectCacheIndexEntry>& entries) {
+    std::string out =
+        "{\"generator\":\"claw-object-cache-index-v1\","
+        "\"entries\":[";
+    bool first = true;
+    for (const ObjectCacheIndexEntry& entry : entries) {
+        if (!first) {
+            out += ",";
+        }
+        first = false;
+        out += "{\"object_fingerprint\":" +
+               jsonString(entry.objectFingerprint) +
+               ",\"object_sha256\":" +
+               jsonString(entry.objectSha256) + "}";
+    }
+    out += "]}\n";
+    return out;
+}
+
+std::vector<std::string> recordReferencedObjectFingerprints(
+    const ComputedFingerprint& computed) {
+    std::vector<std::string> referenced;
+    const auto dir = computed.recordPath.parent_path();
+    if (!isDirectoryNoFollow(dir) ||
+        !isDirectoryNoFollow(dir.parent_path()) ||
+        !isDirectoryNoFollow(dir.parent_path().parent_path())) {
+        return referenced;
+    }
+    std::error_code error;
+    for (const auto& entry :
+         std::filesystem::directory_iterator(dir, error)) {
+        if (error) {
+            break;
+        }
+        const std::string name =
+            entry.path().filename().string();
+        if (!name.ends_with(".json")) {
+            continue;
+        }
+        const auto content =
+            readRegularFileBounded(entry.path(), 16u << 20);
+        if (!content.has_value() ||
+            !looksLikePriorFingerprintRecord(*content)) {
+            continue;
+        }
+        const auto record = JsonParser(*content).parse();
+        if (!record.has_value()) {
+            continue;
+        }
+        const auto fingerprint =
+            record->stringField("object_fingerprint");
+        if (!fingerprint.has_value() ||
+            !isHex64(*fingerprint)) {
+            continue;
+        }
+        bool seen = false;
+        for (const std::string& kept : referenced) {
+            seen = seen || kept == *fingerprint;
+        }
+        if (!seen) {
+            referenced.push_back(*fingerprint);
+        }
+    }
+    return referenced;
+}
+
 std::filesystem::path fingerprintRecordPath(
     const claw::workspace::LoadedProject& project, bool release) {
     return project.packageRoot / "target" / "build" /
@@ -1039,6 +1168,9 @@ std::optional<ComputedFingerprint> computeFingerprint(
             project.packageRoot / "target" / "build" /
             "objects" /
             (computed.objectFingerprint + ".cat.o");
+        computed.objectCacheIndexPath =
+            project.packageRoot / "target" / "build" /
+            "objects" / "index.json";
     }
 
     Sha256 hash;
@@ -1169,39 +1301,65 @@ std::optional<std::string> provenCachedObject(
             objectsDir.parent_path().parent_path())) {
         return std::nullopt;
     }
-    const auto content = readRecordContent(computed);
-    if (!content.has_value() ||
-        !looksLikePriorFingerprintRecord(*content)) {
-        return std::nullopt;
+    // Claimed hashes for this build's object fingerprint,
+    // from either proof: the per-profile record (stage 3)
+    // or the multi-version index (stage 4, what makes an
+    // A -> B -> A revert link-only). Neither is trusted
+    // beyond the exact hash check on the bytes below.
+    std::vector<std::string> claimedHashes;
+    if (const auto content = readRecordContent(computed);
+        content.has_value() &&
+        looksLikePriorFingerprintRecord(*content)) {
+        if (const auto record = JsonParser(*content).parse();
+            record.has_value()) {
+            const auto recordedFingerprint =
+                record->stringField("object_fingerprint");
+            const auto recordedHash =
+                record->stringField("object_sha256");
+            if (recordedFingerprint.has_value() &&
+                *recordedFingerprint ==
+                    computed.objectFingerprint &&
+                recordedHash.has_value() &&
+                isHex64(*recordedHash)) {
+                claimedHashes.push_back(*recordedHash);
+            }
+        }
     }
-    const auto record = JsonParser(*content).parse();
-    if (!record.has_value()) {
-        return std::nullopt;
+    if (const auto content = readRegularFileBounded(
+            computed.objectCacheIndexPath, 1u << 20);
+        content.has_value()) {
+        if (const auto entries = parseObjectCacheIndex(*content);
+            entries.has_value()) {
+            for (const ObjectCacheIndexEntry& entry : *entries) {
+                if (entry.objectFingerprint ==
+                    computed.objectFingerprint) {
+                    claimedHashes.push_back(entry.objectSha256);
+                }
+            }
+        }
     }
-    const auto recordedObjectFingerprint =
-        record->stringField("object_fingerprint");
-    const auto recordedObjectHash =
-        record->stringField("object_sha256");
-    if (!recordedObjectFingerprint.has_value() ||
-        *recordedObjectFingerprint != computed.objectFingerprint ||
-        !recordedObjectHash.has_value() ||
-        recordedObjectHash->size() != 64) {
+    if (claimedHashes.empty()) {
         return std::nullopt;
     }
     // Hash the exact bytes that will be reused: a cache
-    // entry swapped, truncated, or tampered after the
-    // recorded build hashes differently and is unproven.
+    // entry swapped, truncated, or tampered after it was
+    // recorded/indexed hashes differently and is unproven.
     // The bound only guards memory; an object past it
     // simply redoes codegen (documented residual).
     constexpr std::uint64_t kObjectReadBound =
         std::uint64_t{512} << 20;
     auto bytes = readRegularFileBounded(computed.objectCachePath,
                                         kObjectReadBound);
-    if (!bytes.has_value() ||
-        sha256Hex(*bytes) != *recordedObjectHash) {
+    if (!bytes.has_value()) {
         return std::nullopt;
     }
-    return bytes;
+    const std::string actual = sha256Hex(*bytes);
+    for (const std::string& claimed : claimedHashes) {
+        if (actual == claimed) {
+            return bytes;
+        }
+    }
+    return std::nullopt;
 }
 
 std::string renderFingerprintRecord(

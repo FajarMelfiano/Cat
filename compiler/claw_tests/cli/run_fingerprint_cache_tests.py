@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Black-box tests for the target/ fingerprint + no-op cache
-(integrasi62 stages 1-2) and the whole-program object
-cache (integrasi63 stage 3).
+(integrasi62 stages 1-2), the whole-program object
+cache (integrasi63 stage 3), and its bounded multi-version
+index + eviction (integrasi64 stage 4).
 
 A structured build writes exactly the directories it fills
 (no display folders), records a content fingerprint at
@@ -22,8 +23,15 @@ the proven cached object and runs only the link, a
 corrupt/symlinked/user-file cache entry is repaired or
 bypassed intact, default clean keeps the cache, and
 `clean --cache` removes objects+fingerprints+legacy cache
-while keeping the executable. No per-module incremental
-claim. Standalone single-file builds write no fingerprint
+while keeping the executable. Stage 4 indexes up to 16
+proven object versions at target/build/objects/index.json
+(most recent first): reverting to an earlier source reuses
+its indexed object link-only, entries past the cap and
+unreferenced proven orphans are evicted, an entry a
+fingerprint record still references survives eviction, and
+a user-file/symlink index or cache entry is bypassed
+byte-identical. No per-module incremental claim.
+Standalone single-file builds write no fingerprint
 and keep no cache.
 """
 from __future__ import annotations
@@ -692,6 +700,248 @@ def main() -> int:
             raise AssertionError("release cache entry wrong")
         assert_run_exact(release_exe, HELLO_OUT)
         assert_no_empty_dirs(cacheproj)
+
+        # --- Stage 4: bounded multi-version index + eviction ---
+        # The index at objects/index.json proves up to 16
+        # object versions by exact hash, most recent first,
+        # so A -> B -> A reuses A's cached object link-only
+        # (proven by the forged-consistent marker, as in
+        # stage 3: the record alone names only B at revert
+        # time, so only the index can prove A). Past the
+        # cap the oldest indexed entries are evicted, an
+        # unreferenced proven orphan is evicted, a
+        # record-referenced entry survives, and user files
+        # / symlinks planted in objects/ are never deleted.
+        def variant(text: str) -> str:
+            return ("fn main() -> Int32 {\n"
+                    f'    println("{text}")\n'
+                    "    return 0\n"
+                    "}\n")
+
+        def index_entries(project: Path) -> list:
+            index = (project / "target" / "build" / "objects"
+                     / "index.json")
+            data = json.loads(index.read_text(encoding="utf-8"))
+            if data["generator"] != "claw-object-cache-index-v1":
+                raise AssertionError("index generator marker wrong")
+            return data["entries"]
+
+        stage4 = make_project(root, "stage4", variant("A"))
+        s4exe = stage4 / "target" / "debug" / "stage4"
+        s4obj = Path(str(s4exe) + ".cat.o")
+        s4objects = stage4 / "target" / "build" / "objects"
+        s4index = s4objects / "index.json"
+        build(stage4)
+        assert_run_exact(s4exe, "A\n")
+        s4rec = read_record(stage4, "stage4", "debug")
+        entry_a = s4objects / (s4rec["object_fingerprint"]
+                               + ".cat.o")
+        entries = index_entries(stage4)
+        if len(entries) != 1 or \
+                entries[0]["object_fingerprint"] != \
+                s4rec["object_fingerprint"] or \
+                entries[0]["object_sha256"] != sha256(entry_a):
+            raise AssertionError("index does not prove first entry")
+        assert_no_empty_dirs(stage4)
+        # Forge A consistently in entry + index + record,
+        # build B, revert to A: marker reuse proves the
+        # index (not the B record) proved A link-only.
+        with entry_a.open("ab") as handle:
+            handle.write(b"stage4-index-marker")
+        forged_index = json.loads(s4index.read_text(
+            encoding="utf-8"))
+        forged_index["entries"][0]["object_sha256"] = \
+            sha256(entry_a)
+        s4index.write_text(
+            json.dumps(forged_index, separators=(",", ":"))
+            + "\n", encoding="utf-8")
+        forged_record = read_record(stage4, "stage4", "debug")
+        forged_record["object_sha256"] = sha256(entry_a)
+        record_path(stage4, "stage4", "debug").write_text(
+            json.dumps(forged_record, separators=(",", ":"))
+            + "\n", encoding="utf-8")
+        (stage4 / "main.cat").write_text(variant("B"),
+                                         encoding="utf-8")
+        build(stage4)
+        assert_run_exact(s4exe, "B\n")
+        entries = index_entries(stage4)
+        if len(entries) != 2 or \
+                entries[1]["object_fingerprint"] != \
+                s4rec["object_fingerprint"]:
+            raise AssertionError("index lost the A version")
+        (stage4 / "main.cat").write_text(variant("A"),
+                                         encoding="utf-8")
+        build(stage4)
+        if not s4obj.read_bytes().endswith(
+                b"stage4-index-marker"):
+            raise AssertionError(
+                "revert to A did not reuse indexed object")
+        assert_run_exact(s4exe, "A\n")
+        if index_entries(stage4)[0]["object_fingerprint"] != \
+                s4rec["object_fingerprint"]:
+            raise AssertionError(
+                "index hit did not refresh recency")
+        # Corrupt the indexed proof for A (entry bytes no
+        # longer hash to the index): B, then revert A must
+        # redo codegen clean and repair entry + index.
+        with entry_a.open("ab") as handle:
+            handle.write(b"corrupt")
+        (stage4 / "main.cat").write_text(variant("B"),
+                                         encoding="utf-8")
+        build(stage4)
+        (stage4 / "main.cat").write_text(variant("A"),
+                                         encoding="utf-8")
+        build(stage4)
+        if s4obj.read_bytes().endswith(b"corrupt") or \
+                sha256(entry_a) != sha256(s4obj) or \
+                index_entries(stage4)[0]["object_sha256"] != \
+                sha256(entry_a):
+            raise AssertionError(
+                "corrupt indexed entry not rebuilt/repaired")
+        assert_run_exact(s4exe, "A\n")
+        # User file at the index path: bypassed intact, the
+        # build still succeeds from codegen/record proof.
+        saved_index = root / "saved-index.json"
+        s4index.rename(saved_index)
+        s4index.write_text("my index notes\n", encoding="utf-8")
+        (stage4 / "main.cat").write_text(variant("C"),
+                                         encoding="utf-8")
+        result = run_claw("build", stage4)
+        if result.returncode != 0 or \
+                s4index.read_text(encoding="utf-8") != \
+                "my index notes\n":
+            fail("user-file index must bypass intact", result)
+        assert_run_exact(s4exe, "C\n")
+        # Symlink index: bypassed, sentinel and link intact.
+        s4index.unlink()
+        s4index.symlink_to(sentinel)
+        (stage4 / "main.cat").write_text(variant("D"),
+                                         encoding="utf-8")
+        result = run_claw("build", stage4)
+        if result.returncode != 0 or \
+                sentinel.read_text(encoding="utf-8") != \
+                "sentinel\n" or not s4index.is_symlink():
+            fail("symlink index must bypass intact", result)
+        assert_run_exact(s4exe, "D\n")
+        s4index.unlink()
+        saved_index.rename(s4index)
+        build(stage4)
+        # Eviction: plant a user file and a symlink with
+        # cache-entry names plus a non-entry file (all must
+        # survive), and a proven-artifact orphan copy (must
+        # be evicted as unreferenced). Then build past the
+        # 16-entry cap: indexed entries and proven entry
+        # files stay bounded, the current entry survives,
+        # and the oldest variant is gone.
+        planted_user = s4objects / ("f" * 64 + ".cat.o")
+        planted_user.write_text("my object notes\n",
+                                encoding="utf-8")
+        planted_link = s4objects / ("e" * 64 + ".cat.o")
+        planted_link.symlink_to(sentinel)
+        planted_other = s4objects / "keep.txt"
+        planted_other.write_text("keep\n", encoding="utf-8")
+        orphan = s4objects / ("d" * 64 + ".cat.o")
+        orphan.write_bytes(entry_a.read_bytes())
+        # A release entry a record references must survive
+        # debug eviction pressure and stay link-only
+        # reusable through its record proof.
+        build(stage4, release=True)
+        s4release = stage4 / "target" / "release" / "stage4"
+        release_rec = read_record(stage4, "stage4", "release")
+        release_entry = s4objects / (
+            release_rec["object_fingerprint"] + ".cat.o")
+        if not release_entry.is_file():
+            raise AssertionError("stage4 release entry missing")
+        with release_entry.open("ab") as handle:
+            handle.write(b"stage4-release-marker")
+        forged_release = read_record(stage4, "stage4",
+                                     "release")
+        forged_release["object_sha256"] = sha256(release_entry)
+        record_path(stage4, "stage4", "release").write_text(
+            json.dumps(forged_release, separators=(",", ":"))
+            + "\n", encoding="utf-8")
+        first_variant_entry = None
+        for i in range(20):
+            (stage4 / "main.cat").write_text(
+                variant(f"V{i}"), encoding="utf-8")
+            build(stage4)
+            if i == 0:
+                first_variant_entry = s4objects / (
+                    read_record(stage4, "stage4", "debug")
+                    ["object_fingerprint"] + ".cat.o")
+        assert_run_exact(s4exe, "V19\n")
+        entries = index_entries(stage4)
+        if len(entries) > 16:
+            raise AssertionError(
+                f"index past cap: {len(entries)} entries")
+        current_rec = read_record(stage4, "stage4", "debug")
+        current_entry = s4objects / (
+            current_rec["object_fingerprint"] + ".cat.o")
+        if not current_entry.is_file() or \
+                entries[0]["object_fingerprint"] != \
+                current_rec["object_fingerprint"]:
+            raise AssertionError("current entry evicted")
+        if first_variant_entry is None or \
+                first_variant_entry.exists():
+            raise AssertionError("oldest variant not evicted")
+        if orphan.exists():
+            raise AssertionError(
+                "unreferenced proven orphan not evicted")
+        if planted_user.read_text(encoding="utf-8") != \
+                "my object notes\n" or \
+                not planted_link.is_symlink() or \
+                sentinel.read_text(encoding="utf-8") != \
+                "sentinel\n" or \
+                planted_other.read_text(encoding="utf-8") != \
+                "keep\n":
+            raise AssertionError(
+                "eviction deleted a planted user file/link")
+        proven_files = [
+            p for p in s4objects.glob("*.cat.o")
+            if p not in (planted_user, planted_link)]
+        # 16 indexed at most, plus the record-referenced
+        # release entry when it fell out of the index.
+        if len(proven_files) > 17:
+            raise AssertionError(
+                f"object cache unbounded: "
+                f"{len(proven_files)} proven entries")
+        if not release_entry.is_file():
+            raise AssertionError(
+                "record-referenced release entry evicted")
+        (stage4 / "main.cat").write_text(variant("D"),
+                                         encoding="utf-8")
+        s4release.unlink()
+        build(stage4, release=True)
+        if not Path(str(s4release) + ".cat.o").read_bytes(
+                ).endswith(b"stage4-release-marker"):
+            raise AssertionError(
+                "release entry not reused after eviction "
+                "pressure")
+        assert_run_exact(s4release, "D\n")
+        # Concurrent builds under the index: serialized by
+        # the project flock, both succeed, index stays
+        # valid, no staging litter.
+        (stage4 / "main.cat").write_text(variant("race"),
+                                         encoding="utf-8")
+        procs = [subprocess.Popen(
+            [str(CLAW), "build", str(stage4)], text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for _ in range(2)]
+        results = [p.communicate(timeout=120) for p in procs]
+        if [p.returncode for p in procs] != [0, 0]:
+            raise AssertionError(
+                f"concurrent stage4 builds failed: {results}")
+        index_entries(stage4)
+        litter = [str(p.relative_to(stage4))
+                  for p in (stage4 / "target").rglob("*")
+                  if ".claw-staging" in p.name]
+        if litter:
+            raise AssertionError(
+                f"concurrent stage4 builds left litter: "
+                f"{litter}")
+        build(stage4)
+        assert_run_exact(s4exe, "race\n")
+        assert_no_empty_dirs(stage4)
 
         # --- Standalone single file: unchanged, no fingerprint ---
         solo_dir = root / "solo"
