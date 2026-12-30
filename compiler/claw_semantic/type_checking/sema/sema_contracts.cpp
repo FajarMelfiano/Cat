@@ -99,7 +99,7 @@ std::string hashEqualTutorHint(const ResolvedType& type,
     static const std::unordered_set<std::string> builtinComposite = {
         "Vec", "Set", "Map", "Queue", "Array", "Tuple", "Maybe",
         "Result", "Range", "Arena", "Pool", "Id", "Anchor", "Span",
-        "OwnedCStr", "ForeignFn"};
+        "OwnedCStr", "CStr", "Bytes", "MutBytes", "ForeignFn"};
     if (builtinComposite.contains(type.name)) {
         return " Hint: builtin `" + type.describeDiagnostic() +
                "` has no `Hash`/`Equal` of its own. Use an integer, "

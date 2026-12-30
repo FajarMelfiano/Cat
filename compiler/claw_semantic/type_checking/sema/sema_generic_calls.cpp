@@ -185,13 +185,13 @@ bool SemanticAnalyzer::analyzeGenericCall(
             reportError(call->args[i].get(),
                         opaqueExternalValueUseMessage(argType, "call argument"), "CAT0115");
         }
-        if (containsCStrType(argType)) {
+        if (containsRawBorrowType(argType)) {
             // A generic parameter is still Cat storage: a
-            // `raw CStr` borrow cannot cross into generic code,
+            // confined raw borrow cannot cross into generic code,
             // where it could be stored or returned untracked.
             reportError(
                 call->args[i].get(),
-                cStrConfinementMessage(
+                rawBorrowConfinementMessage(
                     "be passed through a generic type parameter"),
                 "CAT0115");
         }
@@ -271,13 +271,13 @@ bool SemanticAnalyzer::analyzeGenericCall(
             reportError(call->args[i].get(),
                         opaqueExternalValueUseMessage(argType, "call argument"), "CAT0115");
         }
-        if (containsCStrType(argType)) {
+        if (containsRawBorrowType(argType)) {
             // A generic parameter is still Cat storage: a
-            // `raw CStr` borrow cannot cross into generic code,
+            // confined raw borrow cannot cross into generic code,
             // where it could be stored or returned untracked.
             reportError(
                 call->args[i].get(),
-                cStrConfinementMessage(
+                rawBorrowConfinementMessage(
                     "be passed through a generic type parameter"),
                 "CAT0115");
         }

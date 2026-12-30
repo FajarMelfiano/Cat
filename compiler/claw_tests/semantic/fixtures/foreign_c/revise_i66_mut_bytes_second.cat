@@ -1,0 +1,16 @@
+// i66 confined byte-buffer confinement: a second mutable
+// borrow while the first is live aliases the buffer.
+// CAT0202.
+foreign c {
+    fn read(fd: int32, buf: raw mutbytes) -> int64
+}
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(0)
+    val a = data.as_mut_bytes()
+    val b = data.as_mut_bytes()
+    var n: int64 = 0
+    raw { n = read(0, a) }
+    raw { n = read(0, b) }
+    println(n)
+}

@@ -121,18 +121,23 @@ void SemanticAnalyzer::analyzeResolvedCall(
                 reportError(call->args[i].get(), opaqueExternalValueUseMessage(argType, "call argument"), "CAT0115");
                 continue;
             }
-            // The one legal sink for a `raw CStr` borrow: the
-            // matching `foreign c` parameter inside `raw { }`.
-            // Every other call argument -- Cat functions, builtin
-            // storing methods, print -- is a store or an escape.
-            const bool foreignCStrArg =
+            // The one legal sink for a confined raw borrow
+            // (`raw CStr` / `raw Bytes` / `raw MutBytes`): the
+            // exactly matching `foreign c` parameter inside
+            // `raw { }`. A mutable borrow does not downgrade to
+            // the read-only form and a read-only borrow never
+            // upgrades: produce the form the signature declares
+            // (`as_bytes()` vs `as_mut_bytes()`). Every other
+            // call argument -- Cat functions, builtin storing
+            // methods, print -- is a store or an escape.
+            const bool foreignRawArg =
                 signature->externalInfo.has_value() && rawDepth > 0 &&
-                paramType && paramType->name == "CStr" &&
-                argType.name == "CStr";
-            if (containsCStrType(argType) && !foreignCStrArg) {
+                paramType && isRawBorrowTypeName(paramType->name) &&
+                isRawBorrowTypeName(argType.name);
+            if (containsRawBorrowType(argType) && !foreignRawArg) {
                 reportError(
                     call->args[i].get(),
-                    cStrConfinementMessage(
+                    rawBorrowConfinementMessage(
                         "be passed to a Cat function, builtin or "
                         "storing call"),
                     "CAT0115");
@@ -342,23 +347,49 @@ void SemanticAnalyzer::analyzeResolvedCall(
                                    "borrow is `ref mut`."
                                  : "."),
                         "CAT0101");
-                } else if (instantiatedParam.name == "CStr") {
-                    // Cat text never converts implicitly: the one
-                    // producer is `text.as_c_str()`, whose must-use
-                    // Result must be discriminated first, so the
-                    // argument is its Ok payload (ratified design decision,
-                    // 2026-12-26).
+                } else if (isRawBorrowTypeName(instantiatedParam.name)) {
+                    // Cat values never convert implicitly to a
+                    // confined raw borrow: the producers are
+                    // `text.as_c_str()` (must-use Result, pass
+                    // the Ok payload), `bytes.as_bytes()` and
+                    // `bytes.as_mut_bytes()` on byte storage.
+                    const std::string producer =
+                        instantiatedParam.name == "CStr"
+                            ? "call `text.as_c_str()` and pass its Ok "
+                              "payload, for example `pick "
+                              "text.as_c_str() { Ok(c) { raw { "
+                              "strlen(c) } } Fail(error) { ... } }`"
+                            : instantiatedParam.name == "Bytes"
+                            ? "call `data.as_bytes()` on a "
+                              "`Vec[UInt8]`, `Span[UInt8]`, "
+                              "`Array[UInt8, N]`, `Str` or `String` "
+                              "at the call site, for example "
+                              "`raw { write(fd, data.as_bytes()) }`; "
+                              "the length travels with the pointer, "
+                              "so no separate count is passed"
+                            : "call `buffer.as_mut_bytes()` on a "
+                              "mutable `Vec[UInt8]` or "
+                              "`Array[UInt8, N]` at the call site, "
+                              "for example `raw { read(fd, "
+                              "buffer.as_mut_bytes()) }`; a "
+                              "read-only borrow or text can never "
+                              "become mutable";
                     reportError(
                         call->args[i].get(),
-                        "Call argument type mismatch: expected `raw CStr`, got " +
+                        "Call argument type mismatch: expected `raw " +
+                            instantiatedParam.name + "`, got " +
                             argType.describeDiagnosticWithOrigin() +
-                            ". Hint: Cat text does not convert to `raw CStr` "
-                            "implicitly; call `text.as_c_str()` and pass "
-                            "its Ok payload, for example `pick "
-                            "text.as_c_str() { Ok(c) { raw { strlen(c) } } "
-                            "Fail(error) { ... } }`, or `val c = try "
-                            "text.as_c_str()` in a function returning "
-                            "`Result[T, CStrError]`.", "CAT0101");
+                            ". Hint: " +
+                            (instantiatedParam.name == "CStr"
+                                 ? std::string("Cat text does not "
+                                               "convert to `raw "
+                                               "CStr` implicitly; ")
+                                 : "Cat values do not convert to "
+                                   "`raw " +
+                                       instantiatedParam.name +
+                                       "` implicitly; ") +
+                            producer + ".",
+                        "CAT0101");
                 } else {
                     reportError(
                         call->args[i].get(),

@@ -64,8 +64,11 @@ bool isKnownBuiltinMethod(std::string_view name) {
         "saturating_neg",
         "replace",
         // as_c_str reports interior NUL / unterminated views
-        // through its Result; it cannot defect.
+        // through its Result; it cannot defect. The confined
+        // byte producers only form the {ptr, len} pair.
         "as_c_str",
+        "as_bytes",
+        "as_mut_bytes",
         // Set/Map/Queue minimal surface + key contracts
         // (2026-12-24): none of these carries a bounds defect;
         // absence is reported through Bool/Maybe results.

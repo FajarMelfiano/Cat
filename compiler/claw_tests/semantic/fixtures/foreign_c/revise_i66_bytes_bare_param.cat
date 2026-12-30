@@ -1,0 +1,6 @@
+// i66 confined byte-buffer confinement: the bare spelling
+// without `raw` must be tutored to `raw Bytes`. CAT0115.
+foreign c {
+    fn write(fd: int32, buf: bytes) -> int64
+}
+fn main() { println(1) }

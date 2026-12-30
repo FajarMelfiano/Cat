@@ -10,18 +10,33 @@ namespace claw::codegen::direct {
 // `foreign c` call (PRD section 22.6): a signature declared in
 // code, called inside `raw { }`. Declare
 // <return> @<linkageName>(<params>) with no extension attributes,
-// pass scalars by value and a borrowed `raw CStr` as the pointer
-// into the source text, bind the result when present; the symbol
-// resolves against the default libc plus `[link] libraries` on
-// the LLD link line. Admission has already rejected untyped
-// opaque dependency calls and every other boundary type,
-// including a `raw CStr` return.
+// pass scalars by value, a borrowed `raw CStr` as the pointer
+// into the source text, and a confined `raw Bytes` /
+// `raw MutBytes` as the two C arguments (pointer, length)
+// extracted from the slice pair -- the length is the owner's
+// real length, never a caller-supplied count. Bind the result
+// when present; the symbol resolves against the default libc
+// plus `[link] libraries` on the LLD link line. Admission has
+// already rejected untyped opaque dependency calls and every
+// other boundary type, including a raw borrow return.
 void FunctionBuilder::build_external_call(const LirCallInst& call) {
     const std::string return_type = normalize_direct_type(call.type);
     std::vector<llvm::Type*> param_types;
     std::vector<llvm::Value*> arguments;
     for (const LirValue& arg : call.args) {
         const std::string arg_type = normalize_direct_type(arg.type);
+        if (arg_type == "Bytes" || arg_type == "MutBytes") {
+            llvm::Value* slice = materialize_for(arg, arg_type);
+            param_types.push_back(
+                llvm::PointerType::getUnqual(module_builder.context));
+            arguments.push_back(builder.CreateExtractValue(
+                slice, {0}, temp_name("foreign.bytes.ptr")));
+            param_types.push_back(
+                llvm::Type::getInt64Ty(module_builder.context));
+            arguments.push_back(builder.CreateExtractValue(
+                slice, {1}, temp_name("foreign.bytes.len")));
+            continue;
+        }
         param_types.push_back(module_builder.llvm_type(arg_type));
         arguments.push_back(materialize_for(arg, arg_type));
     }

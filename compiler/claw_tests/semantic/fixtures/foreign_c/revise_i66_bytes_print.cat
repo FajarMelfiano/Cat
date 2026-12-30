@@ -1,0 +1,7 @@
+// i66 confined byte-buffer confinement: printing the borrow
+// reads the pointer as a safe value. CAT0115.
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(1)
+    println(data.as_bytes())
+}

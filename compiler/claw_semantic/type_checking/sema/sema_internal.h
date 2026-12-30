@@ -57,8 +57,9 @@ bool isBorrowedStrMaybeType(const ResolvedType& type);
 bool isBorrowedSpanMaybeType(const ResolvedType& type);
 bool isBorrowedArenaResultType(const ResolvedType& type);
 bool hasBorrowedStorageType(const ResolvedType& type);
-bool containsCStrType(const ResolvedType& type);
-std::string cStrConfinementMessage(const std::string& action);
+bool isRawBorrowTypeName(const std::string& name);
+bool containsRawBorrowType(const ResolvedType& type);
+std::string rawBorrowConfinementMessage(const std::string& action);
 std::string stringOwnershipHint(const ResolvedType& expected, const ResolvedType& actual);
 // Tutor tail for a type mismatch, in the " Hint: ..." form the
 // diagnostic formatter splits into an `= help:` line. The

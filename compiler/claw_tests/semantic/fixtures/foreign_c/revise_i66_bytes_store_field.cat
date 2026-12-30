@@ -1,0 +1,16 @@
+// i66 confined byte-buffer confinement: storing the borrow
+// in a shape field would let it outlive the owner. CAT0115.
+shape Holder {
+    data: vec[uint8]
+}
+foreign c {
+    fn write(fd: int32, buf: raw bytes) -> int64
+}
+fn main() {
+    var holder = Holder { data: vec[uint8].default() }
+    holder.data.push(1)
+    val b = holder.data.as_bytes()
+    var sink: vec[uint8] = vec[uint8].default()
+    sink.push(b)
+    println(1)
+}

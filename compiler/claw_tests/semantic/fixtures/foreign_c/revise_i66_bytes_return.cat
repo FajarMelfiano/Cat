@@ -1,0 +1,6 @@
+// i66 confined byte-buffer confinement: a raw Bytes return has no
+// decided ownership/nullability/freeing rule. CAT0115.
+foreign c {
+    fn fill(buf: raw mutbytes) -> raw bytes
+}
+fn main() { println(1) }

@@ -915,7 +915,14 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
     const std::vector<size_t> sourceAncestorIds = token->reborrowAncestorIds;
     const std::string sourceCarrierKey = token->carrierBindingKey;
 
-    token->viewKind = viewType.isView() ? viewType.viewKind
+    // A confined raw borrow guards its owner by its own
+    // mutability: `raw MutBytes` is the exclusive borrow,
+    // `raw Bytes` / `raw CStr` the shared one. The surface
+    // view kind is `raw` for all three, so the token kind is
+    // derived from the type name here.
+    token->viewKind = viewType.name == "MutBytes" ? "ref mut"
+        : viewType.viewKind == "raw" ? "ref"
+        : viewType.isView() ? viewType.viewKind
         : (isBorrowedArenaResultType(viewType) ||
            isBorrowedStrMaybeType(viewType))
             // The carrier kind is its payload kind:

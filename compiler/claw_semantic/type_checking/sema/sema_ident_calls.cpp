@@ -87,10 +87,10 @@ std::optional<bool> SemanticAnalyzer::analyzeIdentCall(
                             ? &variantInfo->payloadTypes[i]
                             : nullptr;
                         const ResolvedType argType = analyzeExpr(call->args[i].get(), payloadType);
-                        if (containsCStrType(argType)) {
+                        if (containsRawBorrowType(argType)) {
                             reportError(
                                 call->args[i].get(),
-                                cStrConfinementMessage(
+                                rawBorrowConfinementMessage(
                                     "be stored in a choice payload"),
                                 "CAT0115");
                         }
@@ -373,10 +373,10 @@ std::optional<bool> SemanticAnalyzer::analyzeIdentCall(
                 analysisResult.exprTypes[call] = type;
                 return true;
             }
-            if (containsCStrType(receiverType)) {
+            if (containsRawBorrowType(receiverType)) {
                 reportError(
                     member->object.get(),
-                    cStrConfinementMessage("be used as a method receiver"),
+                    rawBorrowConfinementMessage("be used as a method receiver"),
                     "CAT0115");
                 skipCalleeAnalysis = true;
             } else if (receiverType.isOpaqueExternal()) {

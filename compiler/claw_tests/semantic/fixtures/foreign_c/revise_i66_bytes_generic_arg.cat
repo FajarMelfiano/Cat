@@ -1,0 +1,8 @@
+// i66 confined byte-buffer confinement: the borrow cannot
+// cross into generic code. CAT0115.
+fn id[T](value: T) -> T { return value }
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(1)
+    println(id(data.as_bytes()))
+}

@@ -1,0 +1,13 @@
+// i66 confined byte-buffer confinement: a read-only borrow
+// never upgrades to the mutable foreign form. CAT0101 with
+// the as_mut_bytes tutor.
+foreign c {
+    fn read(fd: int32, buf: raw mutbytes) -> int64
+}
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(0)
+    var n: int64 = 0
+    raw { n = read(0, data.as_bytes()) }
+    println(n)
+}

@@ -1,0 +1,9 @@
+// i66 confined byte-buffer confinement: comparing the borrow
+// reads the pointer as a safe value. CAT0115.
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(1)
+    val a = data.as_bytes()
+    val b = data.as_bytes()
+    println(a == b)
+}

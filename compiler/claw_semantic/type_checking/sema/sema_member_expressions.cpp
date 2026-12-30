@@ -497,7 +497,7 @@ ResolvedType SemanticAnalyzer::analyzeExpr(
         // recorded here, once their arguments are analyzed.
         recordCallStoreEffects(call);
     }
-    // `raw CStr` confinement for the consuming expression
+    // Confined raw-borrow confinement for the consuming expression
     // forms: operators, indexing, member access, borrowing,
     // tuple/collection literals and shape fields all store or
     // read the borrow outside its one legal sink (a `foreign c`
@@ -543,9 +543,9 @@ ResolvedType SemanticAnalyzer::analyzeExpr(
             for (const Expr* child : consumed) {
                 const auto childIt = analysisResult.exprTypes.find(child);
                 if (childIt != analysisResult.exprTypes.end() &&
-                    containsCStrType(childIt->second)) {
+                    containsRawBorrowType(childIt->second)) {
                     reportError(
-                        child, cStrConfinementMessage(action),
+                        child, rawBorrowConfinementMessage(action),
                         "CAT0115");
                 }
             }

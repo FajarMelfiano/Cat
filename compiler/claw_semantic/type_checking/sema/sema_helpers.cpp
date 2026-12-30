@@ -98,34 +98,44 @@ bool isBorrowedArenaResultType(const ResolvedType& type) {
           type.params[1].viewKind.empty()));
 }
 
-// A type that carries a `raw CStr` borrow anywhere inside it:
-// the payload itself, or the as_c_str Result carrier. Such a
-// value is confined to a `foreign c` argument inside `raw { }`;
-// it cannot be stored, returned, captured or passed to Cat code.
-bool containsCStrType(const ResolvedType& type) {
-    if (type.name == "CStr") {
+// A type that carries a confined raw borrow anywhere inside
+// it: `raw CStr` (the as_c_str Ok payload or its Result
+// carrier), `raw Bytes` or `raw MutBytes` (the as_bytes /
+// as_mut_bytes values). Such a value exists only as a
+// `foreign c` argument inside `raw { }` while its owner stays
+// in scope; it cannot be stored, returned, captured, cast or
+// passed to Cat code, so the pointer can never be laundered
+// into a safe value (for example through `USize`).
+bool isRawBorrowTypeName(const std::string& name) {
+    return name == "CStr" || name == "Bytes" || name == "MutBytes";
+}
+
+bool containsRawBorrowType(const ResolvedType& type) {
+    if (isRawBorrowTypeName(type.name)) {
         return true;
     }
     if (type.name == "Fn") {
         return false; // a signature, not stored storage
     }
     for (const ResolvedType& param : type.params) {
-        if (containsCStrType(param)) {
+        if (containsRawBorrowType(param)) {
             return true;
         }
     }
     return false;
 }
 
-std::string cStrConfinementMessage(const std::string& action) {
-    return "A `raw CStr` borrow cannot " + action +
-        ": it points into the source text and exists only as the "
-        "Ok payload of `text.as_c_str()`, passed directly to a "
-        "`foreign c` parameter inside `raw { }` while the owner "
-        "stays unmutated in scope. Hint: `pick` or `try` the "
-        "`as_c_str()` result at the foreign call site and pass "
-        "the payload there; keep the text itself as `Str` / "
-        "`String` everywhere else.";
+std::string rawBorrowConfinementMessage(const std::string& action) {
+    return "A confined raw borrow (`raw CStr`, `raw Bytes` or "
+        "`raw MutBytes`) cannot " + action +
+        ": it points into its owner's storage and exists only "
+        "as the payload of `text.as_c_str()` or the value of "
+        "`bytes.as_bytes()` / `bytes.as_mut_bytes()`, passed "
+        "directly to a matching `foreign c` parameter inside "
+        "`raw { }` while the owner stays in scope. Hint: "
+        "produce the borrow at the foreign call site and pass "
+        "it there; keep the owner itself (`Str` / `String` / "
+        "`Vec[UInt8]` / `Span[UInt8]`) everywhere else.";
 }
 
 bool hasBorrowedStorageType(const ResolvedType& type) {
@@ -322,7 +332,8 @@ bool isRuntimePrintableType(const ResolvedType& type) {
     // Span/Vec/Map/Set/Queue are aggregates, not text: printing one
     // would dump raw element bytes on the legacy buffer path and be
     // rejected by the direct admission, so reject it here instead.
-    if (type.name == "CStr" || type.name == "OwnedCStr" ||
+    if (type.name == "CStr" || type.name == "Bytes" ||
+        type.name == "MutBytes" || type.name == "OwnedCStr" ||
         type.name == "Addr" || type.name == "RawPtr" || type.name == "RawMut" ||
         type.name == "Fn" || type.name == "Anchor") {
         return true;
@@ -822,7 +833,8 @@ bool isAnchorPayloadTypeAllowed(const ResolvedType& type) {
     }
 
     const std::string base = canonicalTypeName(type.name);
-    if (base == "Span" || base == "CStr" || isRawAddressTypeName(base)) {
+    if (base == "Span" || isRawBorrowTypeName(base) ||
+        isRawAddressTypeName(base)) {
         return false;
     }
     if (base == "Fn") {

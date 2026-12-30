@@ -1,0 +1,6 @@
+// i66 confined byte-buffer confinement: returning the
+// borrow from a Cat function escapes the owner. CAT0115.
+fn lend(data: ref vec[uint8]) -> usize {
+    return data.as_bytes()
+}
+fn main() { println(1) }

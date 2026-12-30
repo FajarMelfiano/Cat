@@ -1656,8 +1656,10 @@ OwnershipChecker::acquireCarrierCandidateTokens(
         }
         const std::string sourceKind = candidate.viewKind;
         const size_t sourceBorrowId = candidate.borrowId;
-        candidate.viewKind = carrierType.isView()
-            ? carrierType.viewKind
+        candidate.viewKind = carrierType.name == "MutBytes"
+            ? "ref mut"
+            : carrierType.viewKind == "raw" ? "ref"
+            : carrierType.isView() ? carrierType.viewKind
             : isBorrowedArenaResultType(carrierType)
                 ? carrierType.params.front().viewKind
                 : "ref";

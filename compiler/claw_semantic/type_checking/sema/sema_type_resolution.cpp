@@ -35,46 +35,56 @@ ResolvedType SemanticAnalyzer::resolveTypeNode(
         return type;
     }
     if (node && !node->isRawForeign && !inForeignSignature &&
-        (node->name == "CStr" || node->name == "OwnedCStr")) {
-        // `CStr` is not a storable Cat type: the only spelling is
-        // `raw CStr` as a `foreign c` parameter, and the only way
-        // to produce a value is the borrowed Ok payload of
-        // `text.as_c_str()` (ratified design decision, 2026-12-26), which sema
-        // confines to foreign call arguments. `OwnedCStr` stays
-        // unratified. Reject by name instead of letting either
-        // resolve as an ordinary Cat type.
+        (isRawBorrowTypeName(node->name) ||
+         node->name == "OwnedCStr")) {
+        // `CStr`/`Bytes`/`MutBytes` are not storable Cat types:
+        // the only spellings are `raw CStr` / `raw Bytes` /
+        // `raw MutBytes` as a `foreign c` parameter, and the
+        // only values are the borrowed Ok payload of
+        // `text.as_c_str()` and the `as_bytes()` /
+        // `as_mut_bytes()` borrows, which sema confines to
+        // foreign call arguments. `OwnedCStr` stays unratified.
+        // Reject by name instead of letting any of them resolve
+        // as an ordinary Cat type.
         reportError(
             node->span,
-            node->name == "CStr"
-                ? "`CStr` is not a Cat type you can write: the only "
-                  "C string spelling is `raw CStr` as a `foreign c` "
-                  "parameter, and a value comes only from "
-                  "`text.as_c_str()`, whose Ok payload is a borrow "
-                  "confined to that foreign call. Hint: keep Cat "
-                  "text as `Str` / `String`, and `pick` or `try` "
-                  "the `as_c_str()` result at the call site."
-                : "`OwnedCStr` is not a Cat type yet: owning a C "
+            node->name == "OwnedCStr"
+                ? "`OwnedCStr` is not a Cat type yet: owning a C "
                   "string (nullability, who frees it) is staged "
                   "pending a design decision. Hint: keep Cat text "
                   "as `Str` / `String` and borrow it across the "
-                  "`foreign c` boundary with `as_c_str()`.",
+                  "`foreign c` boundary with `as_c_str()`."
+                : "`" + node->name +
+                      "` is not a Cat type you can write: the only "
+                      "spelling is `raw " + node->name +
+                      "` as a `foreign c` parameter, and a value "
+                      "comes only from `text.as_c_str()` or "
+                      "`bytes.as_bytes()` / `bytes.as_mut_bytes()`, "
+                      "a borrow confined to that foreign call. "
+                      "Hint: keep the owner as `Str` / `String` / "
+                      "`Vec[UInt8]` / `Span[UInt8]` everywhere else.",
             "CAT0115");
     }
     if (node && node->isRawForeign && !inForeignSignature) {
         reportError(
             node->span,
-            "`raw CStr` may only appear in a `foreign c` signature. "
-            "Hint: declare the C function inside `foreign c { ... }` "
-            "and call it from a safe wrapper inside `raw { }`; a "
-            "borrowed C string value comes from `text.as_c_str()` "
-            "and cannot be annotated, stored or returned.",
+            "`raw " + node->name +
+                "` may only appear in a `foreign c` signature. "
+                "Hint: declare the C function inside "
+                "`foreign c { ... }` and call it from a safe "
+                "wrapper inside `raw { }`; a borrowed raw value "
+                "comes from `text.as_c_str()` or "
+                "`bytes.as_bytes()` / `bytes.as_mut_bytes()` and "
+                "cannot be annotated, stored or returned.",
             "CAT0115");
     }
     ResolvedType type = typeCatalog.resolveType(node, localTypeParams, &diagnostics, target);
-    if (node && node->isRawForeign && type.name == "CStr") {
+    if (node && node->isRawForeign &&
+        isRawBorrowTypeName(type.name)) {
         // The `raw` view kind is what diagnostics spell and what
-        // the as_c_str Ok payload carries, so a foreign parameter
-        // and the payload are the same type.
+        // the as_c_str Ok payload / as_bytes value carries, so a
+        // foreign parameter and the produced borrow are the
+        // same type.
         type.viewKind = "raw";
         type.category = TypeCategory::View;
     }
@@ -401,6 +411,46 @@ std::optional<MethodSignature> SemanticAnalyzer::lookupMethodSignature(
         }
         // len/is_empty and the staged capacity family fall
         // through to the builtin method table below.
+    }
+
+    // Confined byte-buffer producers: `as_bytes()` lends the
+    // owner's bytes read-only as `raw Bytes`, `as_mut_bytes()`
+    // lends owned mutable byte storage as `raw MutBytes`.
+    // Only `UInt8` elements have a proven byte layout; a Span
+    // is already a read-only borrow, so it has no mutable
+    // form (lend from the owner instead). The result is a
+    // borrow bound to the receiver (viewReturnFromReceiver):
+    // while it is live the owner cannot mutate, move or drop,
+    // and the exclusive `ref mut` receiver of `as_mut_bytes`
+    // rejects a second mutable borrow or any read of the
+    // owner. Sema confines the value to a matching foreign
+    // argument inside `raw { }`.
+    if ((methodName == "as_bytes" || methodName == "as_mut_bytes") &&
+        !receiverType.params.empty() &&
+        receiverType.params.front().name == "UInt8" &&
+        receiverType.params.front().viewKind.empty() &&
+        receiverType.params.front().params.empty() &&
+        ((receiverType.name == "Vec" &&
+          receiverType.params.size() == 1) ||
+         (receiverType.name == "Array" &&
+          receiverType.params.size() == 2) ||
+         (receiverType.name == "Span" &&
+          receiverType.params.size() == 1 &&
+          methodName == "as_bytes"))) {
+        const bool mutableBorrow = methodName == "as_mut_bytes";
+        MethodSignature signature;
+        signature.name = methodName;
+        signature.receiverType =
+            asViewType(receiverType, mutableBorrow ? "ref mut" : "ref");
+        ResolvedType borrowType;
+        borrowType.name = mutableBorrow ? "MutBytes" : "Bytes";
+        borrowType.viewKind = "raw";
+        borrowType.category = TypeCategory::View;
+        signature.function.returnType = std::move(borrowType);
+        signature.function.isExternal = true;
+        signature.viewReturnFromReceiver = true;
+        signature.isBuiltin = true;
+        return signature;
     }
 
     // Span[T] construction (ratified design decision, 2026-12-19, PRD section 22

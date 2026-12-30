@@ -1,0 +1,13 @@
+// i66 confined byte-buffer confinement: a mutable
+// borrow does not downgrade to the read-only form; produce
+// as_bytes() instead. CAT0101.
+foreign c {
+    fn write(fd: int32, buf: raw bytes) -> int64
+}
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(1)
+    var n: int64 = 0
+    raw { n = write(1, data.as_mut_bytes()) }
+    println(n)
+}

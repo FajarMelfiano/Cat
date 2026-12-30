@@ -410,7 +410,8 @@ private:
         if (type.name == "OwnedCStr" || type.name == "Arena" || type.name == "Anchor") {
             return pointerLayout(type.describe(), target, false, TypeLayoutKind::OpaqueHandle, AbiPassKind::Direct, "claw-handle");
         }
-        if (type.name == "Str" || type.name == "Span") {
+        if (type.name == "Str" || type.name == "Span" ||
+            type.name == "Bytes" || type.name == "MutBytes") {
             TypeLayoutInfo layout;
             layout.typeName = type.describe();
             layout.repr = "claw-slice";

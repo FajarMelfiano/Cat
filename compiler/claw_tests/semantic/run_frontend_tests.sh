@@ -1278,6 +1278,37 @@ run_check_fail "foreign_c/i65_fileio_vec_buffer" "$foreign_c_dir/revise_i65_file
 run_check_fail "foreign_c/i65_fileio_span_buffer" "$foreign_c_dir/revise_i65_fileio_span_buffer.cat" "parameter type 'Span[UInt8]' is not a supported"
 run_check_fail "foreign_c/i65_fileio_drop_contract" "$foreign_c_dir/revise_i65_fileio_drop_contract.cat" "Unknown contract 'Drop'"
 run_check_fail "foreign_c/i65_fileio_main_args" "$foreign_c_dir/revise_i65_fileio_main_args.cat" "must take no parameters and return Unit or Int32"
+# i66 confined byte buffers (2026-12-30): `raw Bytes` /
+# `raw MutBytes` from as_bytes()/as_mut_bytes() are confined
+# to a matching foreign argument inside raw { } exactly like
+# the raw CStr borrow; every store/return/cast/capture/print
+# escape and every owner conflict is rejected by name. The
+# positive path is the native foreign-c-bytes-native and
+# std-fs-fileio-native cases.
+run_check_fail "foreign_c/i66_bytes_return" "$foreign_c_dir/revise_i66_bytes_return.cat" "return type \`raw Bytes\` is rejected by name"
+run_check_fail "foreign_c/i66_bytes_mut_return" "$foreign_c_dir/revise_i66_bytes_mut_return.cat" "return type \`raw MutBytes\` is rejected by name"
+run_check_fail "foreign_c/i66_bytes_bare_param" "$foreign_c_dir/revise_i66_bytes_bare_param.cat" "must be spelled \`raw Bytes\`"
+run_check_fail "foreign_c/i66_bytes_annotation" "$foreign_c_dir/revise_i66_bytes_annotation.cat" "may only appear in a \`foreign c\` signature"
+run_check_fail "foreign_c/i66_bytes_store_field" "$foreign_c_dir/revise_i66_bytes_store_field.cat" "confined raw borrow"
+run_check_fail "foreign_c/i66_bytes_return_value" "$foreign_c_dir/revise_i66_bytes_return_value.cat" "confined raw borrow"
+run_check_fail "foreign_c/i66_bytes_cast_usize" "$foreign_c_dir/revise_i66_bytes_cast_usize.cat" "confined raw borrow"
+run_check_fail "foreign_c/i66_bytes_cat_arg" "$foreign_c_dir/revise_i66_bytes_cat_arg.cat" "confined raw borrow"
+run_check_fail "foreign_c/i66_bytes_generic_arg" "$foreign_c_dir/revise_i66_bytes_generic_arg.cat" "confined raw borrow"
+run_check_fail "foreign_c/i66_bytes_closure_capture" "$foreign_c_dir/revise_i66_bytes_closure_capture.cat" "confined raw borrow"
+run_check_fail "foreign_c/i66_bytes_print" "$foreign_c_dir/revise_i66_bytes_print.cat" "confined raw borrow"
+run_check_fail "foreign_c/i66_bytes_fstring" "$foreign_c_dir/revise_i66_bytes_fstring.cat" "confined raw borrow"
+run_check_fail "foreign_c/i66_bytes_mut_mismatch" "$foreign_c_dir/revise_i66_bytes_mut_mismatch.cat" "expected \`raw MutBytes\`"
+run_check_fail "foreign_c/i66_bytes_readonly_mismatch" "$foreign_c_dir/revise_i66_bytes_readonly_mismatch.cat" "expected \`raw Bytes\`"
+run_check_fail "foreign_c/i66_bytes_owner_mutate" "$foreign_c_dir/revise_i66_bytes_owner_mutate.cat" "still borrowed"
+run_check_fail "foreign_c/i66_bytes_owner_move" "$foreign_c_dir/revise_i66_bytes_owner_move.cat" "borrow"
+run_check_fail "foreign_c/i66_mut_bytes_second" "$foreign_c_dir/revise_i66_mut_bytes_second.cat" "borrow"
+run_check_fail "foreign_c/i66_mut_bytes_owner_read" "$foreign_c_dir/revise_i66_mut_bytes_owner_read.cat" "borrow"
+run_check_fail "foreign_c/i66_bytes_wrong_element" "$foreign_c_dir/revise_i66_bytes_wrong_element.cat" "only on byte storage"
+run_check_fail "foreign_c/i66_mut_bytes_span" "$foreign_c_dir/revise_i66_mut_bytes_span.cat" "cannot lend mutable bytes"
+run_check_fail "foreign_c/i66_mut_bytes_text" "$foreign_c_dir/revise_i66_mut_bytes_text.cat" "cannot lend mutable bytes"
+run_check_fail "foreign_c/i66_bytes_outside_raw" "$foreign_c_dir/revise_i66_bytes_outside_raw.cat" "raw"
+run_check_fail "foreign_c/i66_bytes_compare" "$foreign_c_dir/revise_i66_bytes_compare.cat" "confined raw borrow"
+run_check_fail "foreign_c/i66_bytes_index" "$foreign_c_dir/revise_i66_bytes_index.cat" "confined raw borrow"
 run_check_pass "pool/basic" "$arena_final_dir/revise_pool_basic.cat"
 run_check_pass "pool/field_param" "$arena_final_dir/revise_pool_field_param.cat"
 run_check_fail "pool/zero_capacity" "$arena_final_dir/revise_bad_pool_zero_capacity.cat" "Pool capacity must be a positive integer literal"
@@ -1652,7 +1683,10 @@ link core.io
 fn main() {}
 EOF
 run_check_fail "legacy link import" "$TEMP_DIR/legacy_link.cat" "error["
-for legacy_type in Text Rune Byte Bytes Bits8 Bits16 Bits32 Bits64 Bits128 ISize; do
+# `Bytes` left this legacy list in i66: it is now the confined
+# `raw Bytes` foreign borrow spelling, rejected bare by name
+# (foreign_c/i66_bytes_bare_param), not an unknown type.
+for legacy_type in Text Rune Byte Bits8 Bits16 Bits32 Bits64 Bits128 ISize; do
   legacy_type_file="$TEMP_DIR/legacy_type_${legacy_type}.cat"
   cat > "$legacy_type_file" <<EOF
 fn accepts(value: ${legacy_type}) {}

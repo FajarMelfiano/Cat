@@ -1,0 +1,6 @@
+// i66 confined byte-buffer confinement: a raw MutBytes return
+// is rejected by name. CAT0115.
+foreign c {
+    fn alloc_buf(size: usize) -> raw mutbytes
+}
+fn main() { println(1) }

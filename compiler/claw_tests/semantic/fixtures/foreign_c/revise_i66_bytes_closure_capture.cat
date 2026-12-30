@@ -1,0 +1,9 @@
+// i66 confined byte-buffer confinement: capturing the
+// borrow in a closure would let it outlive the call. CAT0115.
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(1)
+    val b = data.as_bytes()
+    val f = move || b
+    println(1)
+}

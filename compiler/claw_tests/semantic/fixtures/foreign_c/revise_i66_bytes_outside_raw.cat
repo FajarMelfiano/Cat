@@ -1,0 +1,12 @@
+// i66 confined byte-buffer confinement: a foreign call
+// with a byte borrow outside raw { } is rejected like every
+// foreign call.
+foreign c {
+    fn write(fd: int32, buf: raw bytes) -> int64
+}
+fn main() {
+    var data: vec[uint8] = vec[uint8].default()
+    data.push(1)
+    val n = write(1, data.as_bytes())
+    println(n)
+}
