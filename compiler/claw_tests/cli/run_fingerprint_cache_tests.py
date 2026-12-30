@@ -106,8 +106,13 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def stamp(path: Path) -> tuple[int, str]:
-    return (path.stat().st_mtime_ns, sha256(path))
+def stamp(path: Path) -> tuple[int, int, str]:
+    # Inode included: a rewrite published by rename is a new
+    # inode even when the filesystem timestamp granularity
+    # makes the mtime indistinguishable, and a cache hit
+    # must keep the exact same file.
+    info = path.stat()
+    return (info.st_mtime_ns, info.st_ino, sha256(path))
 
 
 def record_path(project: Path, name: str, profile: str) -> Path:
@@ -217,8 +222,21 @@ def main() -> int:
             toml.replace('version = "0.1.0"', 'version = "0.1.1"'),
             encoding="utf-8")
         before = stamp(exe)
+        before_fingerprint = read_record(
+            project, "hello", "debug")["fingerprint"]
         build(project)
-        if stamp(exe)[0] == before[0]:
+        # Exact invalidation proof, not mtime alone: the
+        # record must carry a new fingerprint over the new
+        # claw.toml bytes, and the executable must be the
+        # newly published file (new inode from the staging
+        # rename), whatever the timestamp granularity.
+        record = read_record(project, "hello", "debug")
+        inputs = {entry["path"]: entry["sha256"]
+                  for entry in record["inputs"]}
+        if record["fingerprint"] == before_fingerprint or \
+                inputs.get("claw.toml") != \
+                sha256(project / "claw.toml") or \
+                stamp(exe)[1] == before[1]:
             raise AssertionError("claw.toml change was a cache hit")
         (project / "claw.toml").write_text(
             toml + '\n[link]\nlibraries = ["m"]\n', encoding="utf-8")
@@ -290,7 +308,7 @@ def main() -> int:
                        encoding="utf-8")
         before = stamp(exe)
         build(project)
-        if stamp(exe)[0] == before[0] or \
+        if stamp(exe)[1] == before[1] or \
                 read_record(project, "hello", "debug")[
                     "compiler_version"] == "9.9.9":
             raise AssertionError("compiler-version mismatch was a hit")
