@@ -1,12 +1,14 @@
 #pragma once
 
 #include "claw_driver/driver_artifact.h"
+#include "claw_driver/driver_fingerprint.h"
 #include "claw_ir/mir/mir.h"
 #include "claw_driver/workspace/workspace.h"
 
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,6 +62,18 @@ struct NativeBuildResult {
     // those files (or their judged absence) at publish.
     std::vector<claw::driver::artifact_detail::BuildInfoIdentity>
         buildInfoIdentities;
+    // Fingerprint record identity judged the same way, and
+    // the computed fingerprint to record after the build
+    // (structured projects only; nullopt for standalone).
+    claw::driver::artifact_detail::BuildInfoIdentity
+        fingerprintIdentity;
+    std::optional<claw::driver::fingerprint_detail::
+                      ComputedFingerprint>
+        fingerprint;
+    // True when the fingerprint + artifact hashes proved
+    // the existing executable current and backend+link
+    // were skipped; the binary was not rewritten.
+    bool cacheHit = false;
 };
 
 NativeBuildResult buildNativeExecutable(
@@ -72,17 +86,19 @@ NativeBuildResult buildNativeExecutable(
     const std::function<void(NativeBuildStage)>& onStage);
 
 // Structured-build auxiliary output beside the executable
-// (deps/, examples/, build-info/, symbols/) and under
-// target/build/: implicit paths, guarded like the .cat.o --
-// a symlink, non-folder, or user file there is refused, never
-// followed or truncated. Called after a successful build;
+// (build-info/) and under target/build/fingerprints/ (the
+// fingerprint record): only directories this build fills
+// are created. Implicit paths, guarded like the .cat.o --
+// a symlink, non-folder, or user file there is refused,
+// never followed or truncated. Called after a successful
+// build (including a cache hit, whose record and build-info
+// are re-published only when their bytes would change);
 // buildNativeExecutable already guarded them before writing
 // any artifact, and this re-judges at write time.
 void writeStructuredAuxiliary(
     const claw::workspace::LoadedProject& project,
     const std::filesystem::path& builtPath, NativeBuildProfile profile,
     const std::string& projectName,
-    const std::vector<claw::driver::artifact_detail::BuildInfoIdentity>&
-        buildInfoIdentities);
+    const NativeBuildResult& buildResult);
 
 } // namespace claw::driver

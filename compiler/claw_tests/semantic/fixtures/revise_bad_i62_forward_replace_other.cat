@@ -1,0 +1,26 @@
+// Integrasi62 audit: exactly one CAT0202.
+// Forwarding the other-element bound store through another helper hands the guarded value back out the same way.
+// Passed `check` and `mir-check` on the
+// integrasi61 basis.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag { fs: Vec[fn() -> fn() -> Bool] }
+fn inner(bag: Bag, kept: ref mut Vec[Bag], holder: ref mut Bag) -> Bag {
+    holder = kept.replace(0, bag)
+    return kept.replace(0, Bag { fs: vec[] })
+}
+fn stash(bag: Bag, kept: ref mut Vec[Bag], holder: ref mut Bag) -> Bag {
+    return inner(bag, kept, holder)
+}
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[] }]
+    var holder = Bag { fs: vec[] }
+    var old = stash(Bag { fs: vec[m] }, ref mut bags, ref mut holder)
+    old = Bag { fs: vec[] }
+    println(f())
+    println(holder.fs.len())
+}

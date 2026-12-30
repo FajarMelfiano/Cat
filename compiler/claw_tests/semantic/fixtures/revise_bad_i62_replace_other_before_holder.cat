@@ -1,0 +1,23 @@
+// Integrasi62 audit: exactly one CAT0202.
+// A bound `replace` of another element before the value store keeps the guarded old element in a parameter place; assigning over that place drops it.
+// Passed `check` and `mir-check` on the
+// integrasi61 basis.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag { fs: Vec[fn() -> fn() -> Bool] }
+fn stash(bag: Bag, kept: ref mut Vec[Bag], holder: ref mut Bag) -> Bag {
+    holder = kept.replace(0, Bag { fs: vec[] })
+    return kept.replace(0, bag)
+}
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[m] }]
+    var holder = Bag { fs: vec[] }
+    var old = stash(Bag { fs: vec[] }, ref mut bags, ref mut holder)
+    holder = Bag { fs: vec[] }
+    println(f())
+    println(old.fs.len())
+}

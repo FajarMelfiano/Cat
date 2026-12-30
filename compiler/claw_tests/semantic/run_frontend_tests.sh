@@ -5971,6 +5971,44 @@ run_check_fail_once_cat0201 "i61 pick scrutinee pop" \
   "$FIXTURE_DIR/revise_bad_i61_pick_scrutinee_pop.cat"
 run_check_fail_once_cat0201 "i61 pick wildcard try scan" \
   "$FIXTURE_DIR/revise_bad_i61_pick_wildcard_try_scan.cat"
+# Integrasi62 residual: a field container's exact
+# count (emptying extraction then reassign/scope
+# drop, disjoint field assign, harmless bound
+# insert/replace in a field), a helper store in a
+# loop/scan with a skip before the store, a scan
+# over an Array parameter or a counted local/field
+# place, a closure capturing a parameter beside
+# the store, and a shadowing disjoint view in a
+# helper are exact in the legal fixture. A field
+# container still holding the guarded element,
+# consuming the keeping place, dropping a root
+# whose other field still guards, a second field
+# insert's guarded old element, a scan skip on the
+# last element, a scan over a Vec parameter, a
+# closure calling a captured fn parameter, a bound
+# try_span view assigned through in a helper, and
+# a shadowing derived view stay exactly one
+# CAT0202 each.
+run_check_pass "i62 residual legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i62_residual_native.cat"
+run_check_fail_once_cat0202 "i62 field still guarded" \
+  "$FIXTURE_DIR/revise_bad_i62_field_still_guarded.cat"
+run_check_fail_once_cat0202 "i62 field consume keeping" \
+  "$FIXTURE_DIR/revise_bad_i62_field_consume_keeping.cat"
+run_check_fail_once_cat0202 "i62 field other guarded drop" \
+  "$FIXTURE_DIR/revise_bad_i62_field_other_guarded_drop.cat"
+run_check_fail_once_cat0202 "i62 field insert second" \
+  "$FIXTURE_DIR/revise_bad_i62_field_insert_second.cat"
+run_check_fail_once_cat0202 "i62 scan skip last" \
+  "$FIXTURE_DIR/revise_bad_i62_scan_skip_last.cat"
+run_check_fail_once_cat0202 "i62 scan param vec" \
+  "$FIXTURE_DIR/revise_bad_i62_scan_param_vec.cat"
+run_check_fail_once_cat0202 "i62 closure capture fn param" \
+  "$FIXTURE_DIR/revise_bad_i62_closure_capture_fn_param.cat"
+run_check_fail_once_cat0202 "i62 try span bound" \
+  "$FIXTURE_DIR/revise_bad_i62_try_span_bound.cat"
+run_check_fail_once_cat0202 "i62 shadow derived" \
+  "$FIXTURE_DIR/revise_bad_i62_shadow_derived.cat"
 # Integrasi60 audit: a helper view that arrives
 # wrapped or computed (an `if` / `pick`
 # expression span, a bound `get_mut` /
@@ -6056,6 +6094,41 @@ run_check_fail_once_cat0202 "i61 try span generic pick" \
   "$FIXTURE_DIR/revise_bad_i61_try_span_generic_pick.cat"
 run_check_fail_once_cat0202 "i61 closure ret try span" \
   "$FIXTURE_DIR/revise_bad_i61_closure_ret_try_span.cat"
+# Integrasi62 audit: a helper that also stores
+# another element beside the guarded value: a
+# bound insert/replace of the other element
+# hands back an old element that may be the
+# guarded one (already stored, or the value
+# just stored and replaced back out), and a
+# growth store of it breaks the exact count.
+# Assigning over that old element, or dropping
+# the container after a pop the count claimed
+# emptied it, is exactly one CAT0202 each;
+# keeping it intact with the carrier live and
+# assigning after its last call stay exact in
+# the legal fixture.
+run_check_pass "i62 other store legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i62_other_store_legal_native.cat"
+run_check_fail_once_cat0202 "i62 replace other after" \
+  "$FIXTURE_DIR/revise_bad_i62_replace_other_after.cat"
+run_check_fail_once_cat0202 "i62 insert other same key" \
+  "$FIXTURE_DIR/revise_bad_i62_insert_other_same_key.cat"
+run_check_fail_once_cat0202 "i62 replace other before holder" \
+  "$FIXTURE_DIR/revise_bad_i62_replace_other_before_holder.cat"
+run_check_fail_once_cat0202 "i62 insert other before holder" \
+  "$FIXTURE_DIR/revise_bad_i62_insert_other_before_holder.cat"
+run_check_fail_once_cat0202 "i62 push other after count" \
+  "$FIXTURE_DIR/revise_bad_i62_push_other_after_count.cat"
+run_check_fail_once_cat0202 "i62 forward replace other" \
+  "$FIXTURE_DIR/revise_bad_i62_forward_replace_other.cat"
+run_check_fail_once_cat0202 "i62 loop replace other" \
+  "$FIXTURE_DIR/revise_bad_i62_loop_replace_other.cat"
+run_check_fail_once_cat0202 "i62 scan replace other" \
+  "$FIXTURE_DIR/revise_bad_i62_scan_replace_other.cat"
+run_check_fail_once_cat0202 "i62 method replace other" \
+  "$FIXTURE_DIR/revise_bad_i62_method_replace_other.cat"
+run_check_fail_once_cat0202 "i62 extraction push other count" \
+  "$FIXTURE_DIR/revise_bad_i62_extraction_push_other_count.cat"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

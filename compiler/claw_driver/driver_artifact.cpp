@@ -1,5 +1,7 @@
 #include "claw_driver/driver_artifact.h"
 
+#include "claw_driver/driver_fingerprint.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -979,38 +981,90 @@ void guardAuxiliaryFile(const std::filesystem::path& path) {
     }
 }
 
+// Only directories this build actually fills are listed
+// (integrasi62: no display folders). build-info/ receives
+// its three files beside the executable;
+// target/build/fingerprints/ receives the fingerprint
+// record. The former deps/examples/symbols and
+// target/build/{cache,intermediate,objects,diagnostics,
+// incremental} folders were created empty and are no
+// longer created or guarded; pre-existing ones are left
+// exactly as they are (`claw clean` scopes still remove
+// them). A future stage may add a directory here only
+// together with the files it writes into it.
 std::vector<std::filesystem::path> auxiliaryDirectories(
     const claw::workspace::LoadedProject& project,
     const std::filesystem::path& outputParent, bool release) {
-    std::vector<std::filesystem::path> dirs = {
-        outputParent / "deps",
-        outputParent / "examples",
+    (void)release;
+    return {
         outputParent / "build-info",
+        project.packageRoot / "target",
+        project.packageRoot / "target" / "build",
+        project.packageRoot / "target" / "build" / "fingerprints",
     };
-    if (!release) {
-        dirs.push_back(outputParent / "symbols");
-    }
-    for (const char* sub :
-         {"target", "target/build", "target/build/cache",
-          "target/build/cache/source", "target/build/cache/dependency",
-          "target/build/cache/metadata", "target/build/intermediate",
-          "target/build/intermediate/ast",
-          "target/build/intermediate/hir",
-          "target/build/intermediate/mir",
-          "target/build/intermediate/lir", "target/build/objects",
-          "target/build/diagnostics", "target/build/fingerprints",
-          "target/build/incremental"}) {
-        dirs.push_back(project.packageRoot / sub);
-    }
-    return dirs;
 }
 
-std::vector<BuildInfoIdentity> guardStructuredAuxiliary(
+namespace {
+
+// The fingerprint record is an implicit path like
+// build-info: a symlink, non-regular file, or a regular
+// file that is not a prior fingerprint record (exact
+// generator prefix; a truncated/corrupted record keeps it
+// and is replaced after the rebuild it forces) is refused
+// byte-identical, never followed or truncated.
+void guardFingerprintFile(const std::filesystem::path& path) {
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(path, error);
+    if (error || status.type() == std::filesystem::file_type::not_found) {
+        return;
+    }
+    bool prior = false;
+    if (status.type() == std::filesystem::file_type::regular) {
+        std::ifstream in(path, std::ios::binary);
+        std::string head(64, '\0');
+        if (in) {
+            in.read(head.data(),
+                    static_cast<std::streamsize>(head.size()));
+            head.resize(static_cast<size_t>(in.gcount()));
+            prior = claw::driver::fingerprint_detail::
+                looksLikePriorFingerprintRecord(head);
+        }
+    }
+    if (!prior) {
+        refuseDestination(
+            "refusing to overwrite '" + path.string() +
+            "': it is an implicit build fingerprint path (you "
+            "did not name it) and the existing file is not a "
+            "prior Claw fingerprint record. Move or remove "
+            "that file, or choose a different output path.");
+    }
+}
+
+BuildInfoIdentity identityOf(const std::filesystem::path& path,
+                             const std::string& name) {
+    BuildInfoIdentity identity;
+    identity.name = name;
+#if defined(__unix__) || defined(__APPLE__)
+    struct stat st {};
+    if (::lstat(path.c_str(), &st) == 0) {
+        identity.present = true;
+        identity.device =
+            static_cast<unsigned long long>(st.st_dev);
+        identity.inode =
+            static_cast<unsigned long long>(st.st_ino);
+    }
+#endif
+    return identity;
+}
+
+} // namespace
+
+StructuredAuxiliaryGuard guardStructuredAuxiliary(
     const claw::workspace::LoadedProject& project,
     const std::filesystem::path& outputParent, bool release) {
-    std::vector<BuildInfoIdentity> identities;
+    StructuredAuxiliaryGuard guard;
     if (!project.structuredPackage) {
-        return identities;
+        return guard;
     }
     for (const auto& dir :
          auxiliaryDirectories(project, outputParent, release)) {
@@ -1020,21 +1074,14 @@ std::vector<BuildInfoIdentity> guardStructuredAuxiliary(
     for (const char* name :
          {"build.json", "compiler-version", "dependency-info"}) {
         guardAuxiliaryFile(infoDir / name);
-        BuildInfoIdentity identity;
-        identity.name = name;
-#if defined(__unix__) || defined(__APPLE__)
-        struct stat st {};
-        if (::lstat((infoDir / name).c_str(), &st) == 0) {
-            identity.present = true;
-            identity.device =
-                static_cast<unsigned long long>(st.st_dev);
-            identity.inode =
-                static_cast<unsigned long long>(st.st_ino);
-        }
-#endif
-        identities.push_back(identity);
+        guard.buildInfo.push_back(identityOf(infoDir / name, name));
     }
-    return identities;
+    const auto recordPath = claw::driver::fingerprint_detail::
+        fingerprintRecordPath(project, release);
+    guardFingerprintFile(recordPath);
+    guard.fingerprint =
+        identityOf(recordPath, recordPath.filename().string());
+    return guard;
 }
 
 // The default output's parent components below the package

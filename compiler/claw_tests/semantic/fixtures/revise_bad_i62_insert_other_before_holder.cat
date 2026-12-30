@@ -1,0 +1,25 @@
+// Integrasi62 audit: exactly one CAT0202.
+// A bound `insert` of another element before the value store keeps the guarded old element in a parameter place; assigning over that place drops it.
+// Passed `check` and `mir-check` on the
+// integrasi61 basis.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag { fs: Vec[fn() -> fn() -> Bool] }
+fn stash(bag: Bag, table: ref mut Map[Int32, Bag], holder: ref mut Maybe[Bag]) -> Maybe[Bag] {
+    holder = table.insert(1, Bag { fs: vec[] })
+    return table.insert(2, bag)
+}
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    val first = table.insert(1, Bag { fs: vec[m] })
+    var holder: Maybe[Bag] = None
+    var old = stash(Bag { fs: vec[] }, ref mut table, ref mut holder)
+    holder = None
+    println(f())
+    pick first { Some(b) { println(b.fs.len()) } None { println(0) } }
+    pick old { Some(b) { println(b.fs.len()) } None { println(0) } }
+}

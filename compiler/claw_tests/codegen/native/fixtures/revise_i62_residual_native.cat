@@ -1,0 +1,289 @@
+// Integrasi62 residual legal: a field container's
+// exact count (emptying extraction then reassign or
+// scope drop, disjoint field assign, harmless bound
+// insert/replace in a field), a helper store inside
+// a loop/scan with a skip before the store, a scan
+// over an Array parameter or a counted local place,
+// a closure capturing a parameter beside the store,
+// and a shadowing disjoint view in a helper are
+// exact; exact debug and release.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape Shelf {
+    bags: Vec[Bag]
+    other: Vec[Bag]
+}
+
+shape TableShelf {
+    table: Map[Int32, Bag]
+}
+
+shape Counter {
+    n: Int32
+}
+
+implements Counter {
+    fn get(self: ref) -> Int32 {
+        return self.n
+    }
+}
+
+fn take_pop(kept: ref mut Vec[Bag]) -> Maybe[Bag] {
+    return kept.pop()
+}
+
+fn stash_loop_skip(bag: Bag, kept: ref mut Vec[Bag], flag: Bool) {
+    var once = flag
+    loop {
+        if once {
+            once = false
+            skip
+        }
+        kept.push(bag)
+        stop
+    }
+}
+
+fn stash_loop_fall(bag: Bag, kept: ref mut Vec[Bag], flag: Bool) {
+    var once = flag
+    loop {
+        if once {
+            once = false
+        } else {
+            kept.push(bag)
+            stop
+        }
+    }
+}
+
+fn stash_scan_skip(bag: Bag, kept: ref mut Vec[Bag]) {
+    scan n over vec[1, 2] {
+        if n == 1 {
+            skip
+        }
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_index_skip(bag: Bag, kept: ref mut Vec[Bag], xs: Array[Int32, 2]) {
+    scan n, i over xs {
+        if i == 0 {
+            skip
+        }
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_array(bag: Bag, kept: ref mut Vec[Bag], xs: Array[Int32, 2]) {
+    scan n over xs {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_local(bag: Bag, kept: ref mut Vec[Bag]) {
+    var xs: Vec[Int32] = vec[1]
+    xs.push(2)
+    scan n over xs {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_field(bag: Bag, kept: ref mut Vec[Bag]) {
+    var shelf = Shelf { bags: vec[Bag { fs: vec[] }], other: vec[] }
+    shelf.bags.push(Bag { fs: vec[] })
+    scan bag2 over shelf.bags {
+        kept.push(bag)
+        println(bag2.fs.len())
+        stop
+    }
+}
+
+fn stash_closure_param(bag: Bag, kept: ref mut Vec[Bag], c: ref Counter) -> Int32 {
+    val g = || c.get()
+    println(g())
+    kept.push(bag)
+    return g()
+}
+
+fn overwrite_disjoint(kept: ref mut Vec[Bag], other: ref mut Vec[Bag], value: Bag) {
+    if true {
+        var v = kept.span()
+        println(v.len())
+        val mk = || -> {
+            val v = other.span()
+            return v
+        }
+        var w = mk()
+        w[0] = value
+    }
+    if true {
+        var u = kept.span()
+        println(u.len())
+    }
+    if true {
+        var u = other.span()
+        u[0] = Bag { fs: vec[] }
+    }
+    if true {
+        var x = kept.span()
+        println(x.len())
+        x = other.span()
+        x[0] = Bag { fs: vec[] }
+    }
+}
+
+fn main() {
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var shelf = Shelf { bags: vec[], other: vec[Bag { fs: vec[] }] }
+        shelf.bags.push(Bag { fs: vec[m] })
+        shelf.other = vec[]
+        val gone = shelf.bags.pop()
+        shelf.bags = vec[]
+        println(f())
+        pick gone { Some(bag) { println(bag.fs.len() + shelf.other.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var gone: Maybe[Bag] = None
+        if true {
+            var shelf = Shelf { bags: vec[Bag { fs: vec[m] }], other: vec[] }
+            gone = shelf.bags.pop()
+        }
+        println(f())
+        pick gone { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var shelf = Shelf { bags: vec[], other: vec[] }
+        shelf.bags.push(Bag { fs: vec[m] })
+        val gone = take_pop(ref mut shelf.bags)
+        shelf.bags = vec[]
+        println(f())
+        pick gone { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var shelf = TableShelf { table: Map[Int32, Bag].default() }
+        var old = shelf.table.insert(1, Bag { fs: vec[m] })
+        old = None
+        println(f())
+        pick old { Some(bag) { println(bag.fs.len()) } None { println(shelf.table.len()) } }
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var shelf = Shelf { bags: vec[Bag { fs: vec[] }], other: vec[] }
+        var old = shelf.bags.replace(0, Bag { fs: vec[m] })
+        old = Bag { fs: vec[] }
+        println(f())
+        println(shelf.bags.len())
+        println(old.fs.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_loop_skip(Bag { fs: vec[m] }, ref mut bags, true)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_loop_fall(Bag { fs: vec[m] }, ref mut bags, true)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_scan_skip(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_scan_index_skip(Bag { fs: vec[m] }, ref mut bags, [7, 8])
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_scan_array(Bag { fs: vec[m] }, ref mut bags, [7, 8])
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_scan_local(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_scan_field(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val counter = Counter { n: 3 }
+        println(stash_closure_param(Bag { fs: vec[m] }, ref mut bags, ref counter))
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[Bag { fs: vec[m] }]
+        var plain: Vec[Bag] = vec[Bag { fs: vec[] }]
+        overwrite_disjoint(ref mut bags, ref mut plain, Bag { fs: vec[] })
+        println(f())
+        println(plain.len())
+    }
+}

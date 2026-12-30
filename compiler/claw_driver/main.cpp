@@ -863,7 +863,7 @@ int runClawMain(int argc, char** argv) {
                 const auto& builtPath = buildResult.outputPath;
                 claw::driver::writeStructuredAuxiliary(
                     project, builtPath, buildProfile, projectName,
-                    buildResult.buildInfoIdentities);
+                    buildResult);
                 // Linking and the auxiliary publish -- the last
                 // counted step -- have both returned successfully,
                 // so count that step and close the progress line

@@ -839,6 +839,15 @@ struct OwnershipResult {
     // the keeping place, exactly as a bound-result
     // store's receiver.
     std::unordered_set<const Expr*> keepingExtractionCalls;
+    // Helper inputs whose body provably drops no
+    // element derived from that `ref mut` place (a
+    // disjoint shadow/rebind assign, a header read;
+    // integrasi62 residual): the MIR gate treats
+    // that argument borrow as destroying nothing,
+    // exactly as a growth store's receiver.
+    std::unordered_map<const Expr*,
+                       std::vector<size_t>>
+        provenHelperNoDropInputs;
 };
 
 
@@ -1114,6 +1123,71 @@ public:
     }
 };
 
+// Exact element counts by place inside a binding,
+// shared copy-on-write like SharedHarmlessPlaces:
+// a path of field names and element steps (`bags`,
+// `shelf.bags`, `[]` every element, `[0]` that
+// element) maps to its proven count; absence is
+// unknown for that place, so an empty map is the
+// unknown proof and branch joins intersect equal
+// entries (integrasi62 residual: a field container's
+// count is tracked exactly as a root binding's).
+class SharedExactCounts {
+    std::shared_ptr<const std::map<
+        std::vector<std::string>, size_t>>
+        counts_;
+
+public:
+    SharedExactCounts() = default;
+    SharedExactCounts(
+        std::map<std::vector<std::string>, size_t>
+            counts)
+        : counts_(std::make_shared<const std::map<
+                      std::vector<std::string>,
+                      size_t>>(std::move(counts))) {}
+    SharedExactCounts& operator=(
+        std::map<std::vector<std::string>, size_t>
+            counts) {
+        *this = SharedExactCounts(std::move(counts));
+        return *this;
+    }
+    bool empty() const {
+        return !counts_ || counts_->empty();
+    }
+    const std::map<std::vector<std::string>, size_t>&
+    operator*() const {
+        static const std::map<
+            std::vector<std::string>, size_t>
+            emptyMap;
+        return counts_ ? *counts_ : emptyMap;
+    }
+    const std::map<std::vector<std::string>, size_t>*
+    operator->() const {
+        return &**this;
+    }
+    std::map<std::vector<std::string>, size_t>& mut() {
+        if (!counts_ || counts_.use_count() > 1) {
+            counts_ = std::make_shared<const std::map<
+                std::vector<std::string>, size_t>>(
+                counts_ ? *counts_
+                        : std::map<std::vector<
+                              std::string>,
+                              size_t>{});
+        }
+        return const_cast<std::map<
+            std::vector<std::string>, size_t>&>(
+            *counts_);
+    }
+    bool operator==(
+        const SharedExactCounts& other) const {
+        return **this == *other;
+    }
+    bool operator!=(
+        const SharedExactCounts& other) const {
+        return !(*this == other);
+    }
+};
+
 struct TrackedVar {
     SharedResolvedType type;
     bool isMutableStorage = false;
@@ -1225,8 +1299,8 @@ struct TrackedVar {
     // only: absence proves nothing. Branch joins
     // intersect, exactly as knownHarmlessPlaces.
     SharedHarmlessPlaces provenAtMostOnePlaces;
-    // This collection binding's exact element count
-    // is proven (a literal/default of known length,
+    // Exact element counts of collection places
+    // inside this binding are proven (a literal/default of known length,
     // then only counted stores/extractions and
     // length-preserving operations): a keeping
     // extraction that brings it to zero empties the
@@ -1238,9 +1312,13 @@ struct TrackedVar {
     // back `None`, so no guard clones onto its
     // result. Any uncounted mutation, hand-off, or
     // branch join with a different count clears it.
-    // Root place only: a field container's count is
-    // not tracked here.
-    std::optional<size_t> provenExactElementCount;
+    // Counts are tracked per place inside the
+    // binding (the empty path is the binding itself,
+    // `bags` a field container, `shelf.bags` a nested
+    // one), so an emptying extraction from a field
+    // container transfers its guard exactly as a
+    // root container's does (integrasi62 residual).
+    SharedExactCounts provenExactElementCounts;
 };
 
 struct ScopeBinding {

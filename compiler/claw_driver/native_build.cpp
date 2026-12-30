@@ -681,6 +681,78 @@ NativeBuildResult buildNativeExecutable(
     auto nativeInputPath = absoluteOutput;
     nativeInputPath += ".cat.o";
     const auto outputDir = absoluteOutput.parent_path();
+    const bool releaseProfile =
+        profile == claw::driver::NativeBuildProfile::Release;
+    // Fingerprint/cache (integrasi62): structured projects
+    // only. Computing it reads inputs only and creates
+    // nothing, so a rejection later still leaves no trace.
+    // A proven hit (fingerprint matches the record and the
+    // executable + .cat.o hashes match it) skips lowering,
+    // admission, backend and link entirely -- the frontend
+    // already ran in the driver, so warnings and diagnostics
+    // are exactly a full build's -- and the binary is not
+    // rewritten. Any doubt is a miss and the full build
+    // below runs with its existing guards unchanged.
+    const auto computedFingerprint =
+        claw::driver::fingerprint_detail::computeFingerprint(
+            project, releaseProfile, absoluteOutput);
+#if defined(CLAW_ENABLE_LLVM_OBJECT)
+    if (computedFingerprint.has_value() &&
+        claw::driver::fingerprint_detail::isCacheHit(
+            *computedFingerprint, explicitOutput)) {
+        // The hit still passes every implicit-path guard a
+        // rebuild would (a build-info user file planted
+        // after the recorded build refuses here, exactly as
+        // it would at auxiliary publish), it just writes no
+        // artifact.
+        std::vector<ProtectedPath> protectedPaths;
+        for (const auto& unit : project.units) {
+            protectedPaths.push_back({unit.path, "the input source"});
+        }
+        if (!project.inputPath.empty()) {
+            protectedPaths.push_back(
+                {project.inputPath, "the build input"});
+        }
+        if (project.configPath.has_value()) {
+            protectedPaths.push_back(
+                {*project.configPath, "the project manifest"});
+        }
+        const Destination outputDestination =
+            resolveOutputDestination(absoluteOutput, explicitOutput,
+                                     protectedPaths);
+        Destination objectDestination;
+        objectDestination.display = nativeInputPath;
+        objectDestination.publish = nativeInputPath;
+        objectDestination.role = "object artifact";
+        objectDestination.implicit = true;
+        objectDestination.relocatableObject = true;
+        guardDestination(objectDestination, protectedPaths);
+        if (sameFilePath(outputDestination.publish,
+                         objectDestination.publish)) {
+            throw std::runtime_error(
+                "output path '" + absoluteOutput.string() +
+                "' resolves to the same file as its implicit "
+                "object artifact '" +
+                nativeInputPath.string() +
+                "'; refusing to overwrite it. Choose a "
+                "different output path.");
+        }
+        guardImplicitOutputParent(project, explicitOutput,
+                                  releaseProfile);
+        const auto auxiliaryGuard =
+            guardStructuredAuxiliary(project, outputDir,
+                                     releaseProfile);
+        if (onStage) {
+            onStage(claw::driver::NativeBuildStage::Lowering);
+            onStage(claw::driver::NativeBuildStage::Emitting);
+            onStage(claw::driver::NativeBuildStage::Linking);
+        }
+        return NativeBuildResult{absoluteOutput,
+                                 auxiliaryGuard.buildInfo,
+                                 auxiliaryGuard.fingerprint,
+                                 computedFingerprint, true};
+    }
+#endif
     if (onStage) {
         onStage(claw::driver::NativeBuildStage::Lowering);
     }
@@ -758,7 +830,7 @@ NativeBuildResult buildNativeExecutable(
                 "output path.");
         }
         guardImplicitOutputParent(project, explicitOutput, release);
-        const auto buildInfoIdentities =
+        const auto auxiliaryGuard =
             guardStructuredAuxiliary(project, outputDir, release);
 #if defined(CLAW_DRIVER_FS_POSIX)
         // Protected source/input/manifest identities are
@@ -1011,7 +1083,9 @@ NativeBuildResult buildNativeExecutable(
                 " > output.ll`.");
         }
         return NativeBuildResult{absoluteOutput,
-                                 buildInfoIdentities};
+                                 auxiliaryGuard.buildInfo,
+                                 auxiliaryGuard.fingerprint,
+                                 computedFingerprint, false};
     }
 #endif
     (void)absoluteOutput;
@@ -1021,24 +1095,30 @@ NativeBuildResult buildNativeExecutable(
         "frontend-only build; no fallback was attempted.");
 }
 
-// Structured-build auxiliary output (deps/, examples/,
-// build-info/, symbols/, target/build/...): implicit paths
-// the user never named, guarded before the build in
-// buildNativeExecutable and re-judged here at write time.
-// Folders are created only when absent and never followed
-// through a symlink; build-info files are published from
-// O_EXCL staging inside the pinned build-info folder with
-// the same validate-and-exchange publish as artifacts, so a
-// user file or symlink swapped in after preflight is refused
+// Structured-build auxiliary output (build-info/ beside the
+// executable, the fingerprint record under
+// target/build/fingerprints/): only directories this build
+// fills are created -- no display folders (integrasi62).
+// Implicit paths the user never named, guarded before the
+// build in buildNativeExecutable and re-judged here at
+// write time. Folders are created only when absent and
+// never followed through a symlink; build-info and the
+// fingerprint record are published from O_EXCL staging
+// inside their pinned folders with the same
+// validate-and-exchange publish as artifacts, so a user
+// file or symlink swapped in after preflight is refused
 // with its sentinel byte-identical instead of truncated.
+// A file whose bytes would not change (the cache-hit case)
+// is not republished at all.
 void writeStructuredAuxiliary(
     const claw::workspace::LoadedProject& project,
     const std::filesystem::path& builtPath, NativeBuildProfile profile,
     const std::string& projectName,
-    const std::vector<BuildInfoIdentity>& buildInfoIdentities) {
+    const NativeBuildResult& buildResult) {
     if (!project.structuredPackage) {
         return;
     }
+    const auto& buildInfoIdentities = buildResult.buildInfoIdentities;
     const bool release = profile == NativeBuildProfile::Release;
     const auto outputParent = builtPath.parent_path();
 #if defined(CLAW_DRIVER_FS_POSIX)
@@ -1052,6 +1132,7 @@ void writeStructuredAuxiliary(
     // path that would follow the swapped link) outside the
     // project (integration batch 32).
     Fd infoDirFd;
+    Fd fingerprintDirFd;
     {
         const auto ensureUnder = [](const Fd& parent,
                                     const std::string& component,
@@ -1076,37 +1157,18 @@ void writeStructuredAuxiliary(
             guardAuxiliaryDirectory(dir);
         }
         Fd outputParentFd = pinDirectory(outputParent);
-        std::vector<std::string> beside = {"deps", "examples",
-                                           "build-info"};
-        if (!release) {
-            beside.push_back("symbols");
-        }
-        for (const std::string& component : beside) {
-            Fd next = ensureUnder(outputParentFd, component,
-                                  outputParent / component);
-            if (component == "build-info") {
-                infoDirFd = std::move(next);
-            }
-        }
-        Fd rootFd = pinDirectory(project.packageRoot);
-        for (const char* sub :
-             {"target", "target/build", "target/build/cache",
-              "target/build/cache/source",
-              "target/build/cache/dependency",
-              "target/build/cache/metadata",
-              "target/build/intermediate",
-              "target/build/intermediate/ast",
-              "target/build/intermediate/hir",
-              "target/build/intermediate/mir",
-              "target/build/intermediate/lir", "target/build/objects",
-              "target/build/diagnostics",
-              "target/build/fingerprints",
-              "target/build/incremental"}) {
+        infoDirFd = ensureUnder(outputParentFd, "build-info",
+                                outputParent / "build-info");
+        // The fingerprint chain is created only when this
+        // build will write a record into it; a build with
+        // no computed fingerprint creates no empty folder.
+        if (buildResult.fingerprint.has_value()) {
+            Fd rootFd = pinDirectory(project.packageRoot);
             Fd current;
             {
                 int err = 0;
-                current = claw::driver::fs_detail::dupFd(rootFd.get(),
-                                                         err);
+                current = claw::driver::fs_detail::dupFd(
+                    rootFd.get(), err);
                 if (!current) {
                     throw std::runtime_error(
                         "Unable to pin project folder '" +
@@ -1114,10 +1176,12 @@ void writeStructuredAuxiliary(
                 }
             }
             std::filesystem::path display = project.packageRoot;
-            for (const auto& part : std::filesystem::path(sub)) {
-                display /= part;
-                current = ensureUnder(current, part.string(), display);
+            for (const char* component :
+                 {"target", "build", "fingerprints"}) {
+                display /= component;
+                current = ensureUnder(current, component, display);
             }
+            fingerprintDirFd = std::move(current);
         }
     }
 #else
@@ -1125,6 +1189,10 @@ void writeStructuredAuxiliary(
     for (const auto& dir :
          auxiliaryDirectories(project, outputParent, release)) {
         guardAuxiliaryDirectory(dir);
+        if (!buildResult.fingerprint.has_value() &&
+            dir.filename() != "build-info") {
+            continue; // no record this build: no empty folders
+        }
         std::error_code error;
         std::filesystem::create_directories(dir, error);
         if (error) {
@@ -1182,21 +1250,59 @@ void writeStructuredAuxiliary(
         {"dependency-info", "# claw-artifact-v1\n" + dependencyInfo},
     };
 #if defined(CLAW_DRIVER_FS_POSIX)
-    for (const auto& [name, content] : files) {
-        UniqueStagingFile staging =
-            UniqueStagingFile::create(infoDirFd, infoDir, name);
-        {
-            int err = 0;
-            // Write through the held staging fd, never by
-            // name: a staging entry swapped for a regular
-            // sentinel must not be overwritten in place.
-            if (!claw::driver::fs_detail::writeAll(staging.fd(),
-                                                   content, err)) {
-                throw std::runtime_error(
-                    "Unable to write build-info file '" +
-                    (infoDir / name).string() + "'.");
+    // True when `name` inside the pinned folder is exactly
+    // the judged file and already holds `content`: publish
+    // would change nothing (the cache-hit case), so the
+    // file is left untouched, mtime included.
+    const auto alreadyCurrent =
+        [](const Fd& dirFd, const std::string& name,
+           const BuildInfoIdentity& expected,
+           const std::string& content) {
+            using namespace claw::driver::fs_detail;
+            if (!expected.present) {
+                return false;
             }
-        }
+            int err = 0;
+            Fd file = openFileAtNoFollow(dirFd.get(), name.c_str(),
+                                         err);
+            if (!file) {
+                return false;
+            }
+            struct stat st {};
+            if (::fstat(file.get(), &st) != 0 ||
+                !S_ISREG(st.st_mode) ||
+                static_cast<unsigned long long>(st.st_dev) !=
+                    expected.device ||
+                static_cast<unsigned long long>(st.st_ino) !=
+                    expected.inode ||
+                st.st_size < 0 ||
+                static_cast<std::uint64_t>(st.st_size) !=
+                    content.size()) {
+                return false;
+            }
+            std::string old;
+            old.reserve(content.size());
+            char buffer[4096];
+            for (;;) {
+                const ssize_t got =
+                    ::read(file.get(), buffer, sizeof(buffer));
+                if (got < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    return false;
+                }
+                if (got == 0) {
+                    break;
+                }
+                old.append(buffer, static_cast<size_t>(got));
+                if (old.size() > content.size()) {
+                    return false;
+                }
+            }
+            return old == content;
+        };
+    for (const auto& [name, content] : files) {
         // Exactly the build-info file judged before the
         // build (or its judged absence) may be replaced; a
         // marked copy swapped in during the build is a
@@ -1221,6 +1327,23 @@ void writeStructuredAuxiliary(
                     static_cast<unsigned long long>(current.device);
                 expected.inode =
                     static_cast<unsigned long long>(current.inode);
+            }
+        }
+        if (alreadyCurrent(infoDirFd, name, expected, content)) {
+            continue;
+        }
+        UniqueStagingFile staging =
+            UniqueStagingFile::create(infoDirFd, infoDir, name);
+        {
+            int err = 0;
+            // Write through the held staging fd, never by
+            // name: a staging entry swapped for a regular
+            // sentinel must not be overwritten in place.
+            if (!claw::driver::fs_detail::writeAll(staging.fd(),
+                                                   content, err)) {
+                throw std::runtime_error(
+                    "Unable to write build-info file '" +
+                    (infoDir / name).string() + "'.");
             }
         }
         const auto validate = [&name, &expected, &infoDir](
@@ -1302,6 +1425,103 @@ void writeStructuredAuxiliary(
         }
         staging.release();
     }
+    // The fingerprint record, published last: it certifies
+    // the executable + object hashes of this finished
+    // build, so it must never describe artifacts a later
+    // step could still replace. Same staging + validate-
+    // and-exchange publish as build-info; the validator
+    // requires exactly the record file judged before the
+    // build (or its judged absence) and the prior-record
+    // proof, so a swapped-in user file or symlink is
+    // refused intact. Identical bytes are not republished.
+    if (buildResult.fingerprint.has_value()) {
+        const auto& computed = *buildResult.fingerprint;
+        const std::string recordName =
+            computed.recordPath.filename().string();
+        const std::string recordContent =
+            claw::driver::fingerprint_detail::
+                renderFingerprintRecord(computed);
+        const BuildInfoIdentity& expected =
+            buildResult.fingerprintIdentity;
+        if (!alreadyCurrent(fingerprintDirFd, recordName, expected,
+                            recordContent)) {
+            UniqueStagingFile staging = UniqueStagingFile::create(
+                fingerprintDirFd, computed.recordPath.parent_path(),
+                recordName);
+            {
+                int err = 0;
+                if (!claw::driver::fs_detail::writeAll(
+                        staging.fd(), recordContent, err)) {
+                    throw std::runtime_error(
+                        "Unable to write build fingerprint record '" +
+                        computed.recordPath.string() + "'.");
+                }
+            }
+            const auto validate =
+                [&expected](
+                    int parentFd, const char* entryName,
+                    claw::driver::fs_detail::FileIdentity& validated,
+                    int& err) -> int {
+                using namespace claw::driver::fs_detail;
+                struct stat st {};
+                if (!statAtNoFollow(parentFd, entryName, st, err)) {
+                    if (err == ENOENT) {
+                        err = 0;
+                        return 0;
+                    }
+                    return -1;
+                }
+                if (!S_ISREG(st.st_mode) || !expected.present ||
+                    static_cast<unsigned long long>(st.st_dev) !=
+                        expected.device ||
+                    static_cast<unsigned long long>(st.st_ino) !=
+                        expected.inode) {
+                    err = 0;
+                    return 0;
+                }
+                validated = identityOfStat(st);
+                Fd file = openFileAtNoFollow(parentFd, entryName, err);
+                if (!file) {
+                    return err == ELOOP ? 0 : -1;
+                }
+                std::string head(64, '\0');
+                const ssize_t got =
+                    ::read(file.get(), head.data(), head.size());
+                if (got < 0) {
+                    err = errno;
+                    return -1;
+                }
+                head.resize(static_cast<size_t>(got));
+                err = 0;
+                return claw::driver::fingerprint_detail::
+                           looksLikePriorFingerprintRecord(head)
+                           ? 1
+                           : 0;
+            };
+            int err = 0;
+            bool refused = false;
+            if (!claw::driver::fs_detail::publishStagingAt(
+                    staging.parentFd(), staging.name().c_str(),
+                    recordName.c_str(), staging.identity(), validate,
+                    err, refused)) {
+                if (refused) {
+                    throw std::runtime_error(
+                        "refusing to overwrite '" +
+                        computed.recordPath.string() +
+                        "': it is an implicit build fingerprint "
+                        "path and the existing file is not a prior "
+                        "Claw fingerprint record. The executable "
+                        "was built; move or remove that file and "
+                        "build again.");
+                }
+                throw std::runtime_error(
+                    "Unable to publish build fingerprint record '" +
+                    computed.recordPath.string() + "' (" +
+                    std::strerror(err) + ").");
+            }
+            staging.release();
+        }
+    }
 #else
     for (const auto& [name, content] : files) {
         guardAuxiliaryFile(infoDir / name);
@@ -1312,6 +1532,63 @@ void writeStructuredAuxiliary(
         if (!out) {
             throw std::runtime_error("Unable to write build-info file '" +
                                      (infoDir / name).string() + "'.");
+        }
+    }
+    // Non-POSIX fingerprint publish: path-based staging +
+    // rename with the same prior-record proof judged first.
+    // Windows has no native backend today; this form is not
+    // live-proven there (same boundary as build-info above).
+    if (buildResult.fingerprint.has_value()) {
+        const auto& computed = *buildResult.fingerprint;
+        const std::string recordContent =
+            claw::driver::fingerprint_detail::
+                renderFingerprintRecord(computed);
+        std::error_code statusError;
+        const auto status = std::filesystem::symlink_status(
+            computed.recordPath, statusError);
+        bool identical = false;
+        if (!statusError &&
+            status.type() != std::filesystem::file_type::not_found) {
+            std::string head;
+            if (status.type() ==
+                std::filesystem::file_type::regular) {
+                std::ifstream in(computed.recordPath,
+                                 std::ios::binary);
+                head.assign((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+                identical = head == recordContent;
+            }
+            if (!identical &&
+                !claw::driver::fingerprint_detail::
+                     looksLikePriorFingerprintRecord(head)) {
+                throw std::runtime_error(
+                    "refusing to overwrite '" +
+                    computed.recordPath.string() +
+                    "': it is an implicit build fingerprint path "
+                    "and the existing file is not a prior Claw "
+                    "fingerprint record. The executable was "
+                    "built; move or remove that file and build "
+                    "again.");
+            }
+        }
+        if (!identical) {
+            UniqueStagingFile staging = UniqueStagingFile::create(
+                computed.recordPath.parent_path(),
+                computed.recordPath.filename().string(), "");
+            {
+                std::ofstream out(staging.path(),
+                                  std::ios::binary | std::ios::trunc);
+                out << recordContent;
+                out.close();
+                if (!out) {
+                    throw std::runtime_error(
+                        "Unable to write build fingerprint record '" +
+                        computed.recordPath.string() + "'.");
+                }
+            }
+            publishStagingFile(staging.path(), computed.recordPath,
+                               false);
+            staging.release();
         }
     }
 #endif

@@ -2240,6 +2240,25 @@ ADMITTED = {
         + "true\n"
         + "1\n"
         + "0\n"),
+    # Integrasi62 residual legal pairs: field
+    # exact counts, loop/scan skip helper stores,
+    # Array parameter and counted-place scans, a
+    # closure capturing a parameter beside the
+    # store, and a shadowing disjoint helper view;
+    # exact both modes, 39 stdout lines.
+    "i62-residual-native": (
+        FIXTURES /
+        "revise_i62_residual_native.cat",
+        "true\n1\n" * 4
+        + "true\n1\n0\n"
+        + "true\n1\n" * 2
+        + "2\ntrue\n1\n"
+        + "8\ntrue\n1\n"
+        + "7\ntrue\n1\n"
+        + "1\ntrue\n1\n"
+        + "0\ntrue\n1\n"
+        + "3\n3\ntrue\n1\n"
+        + "1\n1\n1\ntrue\n1\n"),
     # Integrasi60 audit legal pairs: wrapped or
     # computed helper views (if/pick span, bound
     # get_mut/try_get_mut wrapper, closure-returned
@@ -2264,6 +2283,19 @@ ADMITTED = {
         "revise_i61_block_view_legal_native.cat",
         "1\n1\n1\ntrue\ntrue\n0\n"
         "true\ntrue\n1\ntrue\n0\n"),
+    # Integrasi62 audit legal pairs: a helper
+    # storing another element beside the guarded
+    # value keeps its handed-back old element
+    # intact with the carrier live and assigns
+    # over it after its last call; a local-container
+    # bound store and a try_push of another element
+    # hand back no guarded element; exact both
+    # modes, 18 stdout lines.
+    "i62-other-store-legal-native": (
+        FIXTURES /
+        "revise_i62_other_store_legal_native.cat",
+        "true\n1\n0\n0\ntrue\n2\ntrue\n0\n0\n"
+        "true\n1\n0\ntrue\n0\n0\ntrue\n0\n0\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

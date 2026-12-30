@@ -17,4 +17,5 @@ set(CLAW_DRIVER_SOURCES
     compiler/claw_driver/driver_run.cpp
     compiler/claw_driver/native_build.cpp
     compiler/claw_driver/driver_artifact.cpp
+    compiler/claw_driver/driver_fingerprint.cpp
 )

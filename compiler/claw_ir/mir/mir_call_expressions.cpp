@@ -688,6 +688,7 @@ MirValue lowerCallExpr(
     // MirCallInst::provenHelperStores).
     std::vector<MirCallInst::ProvenHelperStore>
         provenHelperStores;
+    std::vector<size_t> provenHelperNoDropInputs;
     bool keepingExtraction = false;
     if (context.ownership) {
         if (const auto it = context.ownership
@@ -705,6 +706,14 @@ MirValue lowerCallExpr(
                      proven.extraction});
             }
         }
+        if (const auto it = context.ownership
+                                ->provenHelperNoDropInputs
+                                .find(call);
+            it != context.ownership
+                      ->provenHelperNoDropInputs
+                      .end()) {
+            provenHelperNoDropInputs = it->second;
+        }
         keepingExtraction = context.ownership
                                 ->keepingExtractionCalls
                                 .count(call) != 0;
@@ -721,6 +730,8 @@ MirValue lowerCallExpr(
         inst.borrowReceiverPaths = borrowReceiverPaths;
         inst.storeEffects = callStoreEffects;
         inst.provenHelperStores = provenHelperStores;
+        inst.provenHelperNoDropInputs =
+            provenHelperNoDropInputs;
         inst.keepingExtraction = keepingExtraction;
         appendInst(context, blockIndex, std::move(inst));
         appendPostCallDrops();
@@ -751,6 +762,8 @@ MirValue lowerCallExpr(
     inst.borrowReceiverPaths = borrowReceiverPaths;
     inst.storeEffects = callStoreEffects;
     inst.provenHelperStores = provenHelperStores;
+        inst.provenHelperNoDropInputs =
+            provenHelperNoDropInputs;
     inst.keepingExtraction = keepingExtraction;
     // Borrow provenance stamps the source indices cannot
     // express: a closure result may borrow a capture

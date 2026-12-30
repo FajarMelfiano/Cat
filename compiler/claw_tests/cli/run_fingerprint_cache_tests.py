@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""Black-box tests for the target/ fingerprint + no-op cache
+(integrasi62 stages 1-2).
+
+A structured build writes exactly the directories it fills
+(no display folders), records a content fingerprint at
+target/build/fingerprints/<package>-<profile>.json, and a
+later build with identical inputs and intact artifacts is
+a cache hit: backend+link are skipped and the executable,
+object, record and build-info are not rewritten (mtime and
+hash pinned), with the same `Completed` wording. Every
+invalidation -- source/toml/link/profile change, added or
+removed module, deleted/tampered/symlinked artifact,
+corrupt record -- is a miss that rebuilds, and implicit
+paths planted with user files or symlinks refuse with the
+sentinel byte-identical, exactly as before the cache.
+Standalone single-file builds write no fingerprint.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+
+
+def compiler() -> Path:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--compiler", default=os.environ.get("CLAW_EXE"))
+    parser.add_argument("--artifacts", default=None)
+    args = parser.parse_args()
+    candidates = [Path(args.compiler)] if args.compiler else [
+        ROOT / "build" / "claw",
+        ROOT / "build-product" / "claw",
+    ]
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate.resolve()
+    raise AssertionError("missing compiler executable; set CLAW_EXE")
+
+
+CLAW = compiler()
+HELLO = (
+    "fn add(left: Int32, right: Int32) -> Int32 {\n"
+    "    left + right\n"
+    "}\n"
+    "fn main() -> Int32 {\n"
+    '    println("Hello, Cat!")\n'
+    "    println(add(20, 22))\n"
+    "    return 0\n"
+    "}\n"
+)
+HELLO_OUT = "Hello, Cat!\n42\n"
+
+
+def fail(message: str, result: subprocess.CompletedProcess[str] | None = None) -> None:
+    if result is not None:
+        message += f"\nstdout={result.stdout!r}\nstderr={result.stderr!r}"
+    raise AssertionError(message)
+
+
+def run_claw(*args: str | Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(CLAW)] + [str(a) for a in args],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        check=False, timeout=120)
+
+
+def build(project: Path, release: bool = False,
+          output: Path | None = None) -> subprocess.CompletedProcess[str]:
+    args: list[str | Path] = ["build"]
+    if release:
+        args.append("--release")
+    args.append(project)
+    if output is not None:
+        args.append(output)
+    result = run_claw(*args)
+    if result.returncode != 0:
+        fail(f"build failed for {project} release={release}", result)
+    if "Completed `" not in result.stderr:
+        fail("build summary lost the Completed wording", result)
+    return result
+
+
+def make_project(root: Path, name: str, main: str = HELLO,
+                 extra_toml: str = "") -> Path:
+    project = root / name
+    project.mkdir(parents=True)
+    (project / "claw.toml").write_text(
+        f'[project]\nname = "{name}"\nversion = "0.1.0"\n'
+        'edition = "2025"\nentry = "main.cat"\n\n'
+        f"[dependencies]\n{extra_toml}", encoding="utf-8")
+    (project / "main.cat").write_text(main, encoding="utf-8")
+    return project
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def stamp(path: Path) -> tuple[int, str]:
+    return (path.stat().st_mtime_ns, sha256(path))
+
+
+def record_path(project: Path, name: str, profile: str) -> Path:
+    return (project / "target" / "build" / "fingerprints"
+            / f"{name}-{profile}.json")
+
+
+def read_record(project: Path, name: str, profile: str) -> dict:
+    return json.loads(record_path(project, name, profile)
+                      .read_text(encoding="utf-8"))
+
+
+def assert_no_empty_dirs(project: Path) -> None:
+    target = project / "target"
+    empty = [str(p.relative_to(project)) for p in target.rglob("*")
+             if p.is_dir() and not any(p.iterdir())]
+    if empty:
+        raise AssertionError(f"empty display directories remain: {empty}")
+    for display in ("target/build/cache", "target/build/intermediate",
+                    "target/build/objects", "target/build/diagnostics",
+                    "target/build/incremental", "target/debug/deps",
+                    "target/debug/examples", "target/debug/symbols",
+                    "target/release/deps", "target/release/examples",
+                    "target/release/symbols"):
+        if (project / display).exists():
+            raise AssertionError(f"display directory created: {display}")
+
+
+def assert_run_exact(exe: Path, expected: str) -> None:
+    result = subprocess.run([str(exe)], text=True,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=30)
+    if result.returncode != 0 or result.stdout != expected:
+        fail(f"run of {exe} not exact", result)
+
+
+def assert_hit(project: Path, exe: Path, name: str, profile: str,
+               release: bool = False,
+               output: Path | None = None) -> None:
+    watched = [exe, Path(str(exe) + ".cat.o"),
+               record_path(project, name, profile)]
+    info = exe.parent / "build-info"
+    if info.is_dir():
+        watched += sorted(info.iterdir())
+    before = {p: stamp(p) for p in watched}
+    build(project, release=release, output=output)
+    after = {p: stamp(p) for p in watched}
+    if before != after:
+        changed = [str(p) for p in watched if before[p] != after[p]]
+        raise AssertionError(f"cache hit rewrote artifacts: {changed}")
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="claw-fingerprint-") as tmp:
+        root = Path(tmp)
+
+        # --- Stage 1: fresh build, filled dirs only, record ---
+        project = make_project(root, "hello")
+        build(project)
+        exe = project / "target" / "debug" / "hello"
+        assert_run_exact(exe, HELLO_OUT)
+        assert_no_empty_dirs(project)
+        record = read_record(project, "hello", "debug")
+        if record["generator"] != "claw-fingerprint-v1":
+            raise AssertionError("record generator marker wrong")
+        if record["package"] != "hello" or record["profile"] != "debug":
+            raise AssertionError("record package/profile wrong")
+        if len(record["fingerprint"]) != 64:
+            raise AssertionError("fingerprint is not a SHA-256 hex")
+        if record["output_sha256"] != sha256(exe):
+            raise AssertionError("record output hash != hashlib(exe)")
+        if record["object_sha256"] != sha256(Path(str(exe) + ".cat.o")):
+            raise AssertionError("record object hash != hashlib(.cat.o)")
+        inputs = {entry["path"]: entry["sha256"]
+                  for entry in record["inputs"]}
+        if inputs.get("main.cat") != sha256(project / "main.cat"):
+            raise AssertionError("input hash for main.cat wrong")
+        if inputs.get("claw.toml") != sha256(project / "claw.toml"):
+            raise AssertionError("input hash for claw.toml wrong")
+        if not record["compiler_version"] or not record["target_triple"]:
+            raise AssertionError("record lacks compiler version/triple")
+
+        # --- Stage 2: no-op hit, touch does not invalidate ---
+        assert_hit(project, exe, "hello", "debug")
+        os.utime(project / "main.cat",
+                 (time.time() + 10, time.time() + 10))
+        assert_hit(project, exe, "hello", "debug")
+
+        # --- Source content change invalidates ---
+        first_fingerprint = record["fingerprint"]
+        (project / "main.cat").write_text(
+            HELLO.replace("Hello, Cat!", "Hello, cache!"),
+            encoding="utf-8")
+        build(project)
+        assert_run_exact(exe, "Hello, cache!\n42\n")
+        if read_record(project, "hello", "debug")["fingerprint"] \
+                == first_fingerprint:
+            raise AssertionError("source change kept the fingerprint")
+        assert_hit(project, exe, "hello", "debug")
+        (project / "main.cat").write_text(HELLO, encoding="utf-8")
+        build(project)
+        assert_run_exact(exe, HELLO_OUT)
+
+        # --- claw.toml change invalidates (version, then link) ---
+        toml = (project / "claw.toml").read_text(encoding="utf-8")
+        (project / "claw.toml").write_text(
+            toml.replace('version = "0.1.0"', 'version = "0.1.1"'),
+            encoding="utf-8")
+        before = stamp(exe)
+        build(project)
+        if stamp(exe)[0] == before[0]:
+            raise AssertionError("claw.toml change was a cache hit")
+        (project / "claw.toml").write_text(
+            toml + '\n[link]\nlibraries = ["m"]\n', encoding="utf-8")
+        linked = read_record(project, "hello", "debug")
+        build(project)
+        record = read_record(project, "hello", "debug")
+        if record["link_libraries"] != ["m"] or \
+                record["fingerprint"] == linked["fingerprint"]:
+            raise AssertionError("[link] change did not invalidate")
+        assert_run_exact(exe, HELLO_OUT)
+        (project / "claw.toml").write_text(toml, encoding="utf-8")
+        build(project)
+        assert_hit(project, exe, "hello", "debug")
+
+        # --- Profile separation: release record + hit ---
+        build(project, release=True)
+        release_exe = project / "target" / "release" / "hello"
+        assert_run_exact(release_exe, HELLO_OUT)
+        assert_no_empty_dirs(project)
+        if read_record(project, "hello", "release")["fingerprint"] \
+                == read_record(project, "hello", "debug")["fingerprint"]:
+            raise AssertionError("debug/release share a fingerprint")
+        assert_hit(project, release_exe, "hello", "release",
+                   release=True)
+        assert_hit(project, exe, "hello", "debug")
+
+        # --- Deleted / tampered artifacts rebuild ---
+        good_hash = sha256(exe)
+        exe.unlink()
+        build(project)
+        if sha256(exe) != good_hash:
+            raise AssertionError("deleted output not restored identical")
+        with exe.open("ab") as handle:
+            handle.write(b"tamper")
+        build(project)
+        if sha256(exe) != good_hash:
+            raise AssertionError("tampered output not rebuilt")
+        obj = Path(str(exe) + ".cat.o")
+        good_obj = sha256(obj)
+        with obj.open("ab") as handle:
+            handle.write(b"tamper")
+        build(project)
+        if sha256(obj) != good_obj or sha256(exe) != good_hash:
+            raise AssertionError("tampered object not rebuilt")
+        obj.unlink()
+        build(project)
+        if sha256(obj) != good_obj:
+            raise AssertionError("deleted object not restored")
+        assert_hit(project, exe, "hello", "debug")
+
+        # --- Corrupt record rebuilds; user file / symlink refuse ---
+        rec = record_path(project, "hello", "debug")
+        original_record = rec.read_bytes()
+        rec.write_bytes(original_record[:40])  # truncated, prefix kept
+        build(project)
+        if json.loads(rec.read_text(encoding="utf-8"))["fingerprint"] \
+                != json.loads(original_record)["fingerprint"]:
+            raise AssertionError("truncated record not restored")
+        flipped = bytearray(rec.read_bytes())
+        at = flipped.index(b'"fingerprint":"') + len(b'"fingerprint":"')
+        flipped[at] = ord("0") if flipped[at] != ord("0") else ord("1")
+        rec.write_bytes(bytes(flipped))
+        build(project)
+        assert_hit(project, exe, "hello", "debug")
+        # Recorded compiler identity mismatch is a miss.
+        edited = read_record(project, "hello", "debug")
+        edited["compiler_version"] = "9.9.9"
+        rec.write_text(json.dumps(edited, separators=(",", ":")),
+                       encoding="utf-8")
+        before = stamp(exe)
+        build(project)
+        if stamp(exe)[0] == before[0] or \
+                read_record(project, "hello", "debug")[
+                    "compiler_version"] == "9.9.9":
+            raise AssertionError("compiler-version mismatch was a hit")
+        rec.write_text("my own notes\n", encoding="utf-8")
+        refused = run_claw("build", project)
+        if refused.returncode == 0 or \
+                "implicit build fingerprint path" not in refused.stderr:
+            fail("user file at fingerprint path must refuse", refused)
+        if rec.read_text(encoding="utf-8") != "my own notes\n":
+            raise AssertionError("fingerprint refusal modified sentinel")
+        rec.unlink()
+        sentinel = root / "sentinel.txt"
+        sentinel.write_text("sentinel\n", encoding="utf-8")
+        rec.symlink_to(sentinel)
+        refused = run_claw("build", project)
+        if refused.returncode == 0 or \
+                sentinel.read_text(encoding="utf-8") != "sentinel\n" \
+                or not rec.is_symlink():
+            fail("symlink at fingerprint path must refuse intact",
+                 refused)
+        rec.unlink()
+        build(project)
+        assert_hit(project, exe, "hello", "debug")
+
+        # --- Symlinked implicit output refuses, sentinel intact ---
+        exe.unlink()
+        exe.symlink_to(sentinel)
+        refused = run_claw("build", project)
+        if refused.returncode == 0 or \
+                sentinel.read_text(encoding="utf-8") != "sentinel\n" \
+                or not exe.is_symlink():
+            fail("symlinked default output must refuse intact", refused)
+        exe.unlink()
+        build(project)
+        assert_run_exact(exe, HELLO_OUT)
+
+        # --- Symlinked fingerprints directory refuses ---
+        fingerprints = project / "target" / "build" / "fingerprints"
+        saved = root / "saved-fingerprints"
+        fingerprints.rename(saved)
+        elsewhere = root / "elsewhere"
+        elsewhere.mkdir()
+        fingerprints.symlink_to(elsewhere, target_is_directory=True)
+        refused = run_claw("build", project)
+        if refused.returncode == 0 or any(elsewhere.iterdir()):
+            fail("symlinked fingerprints dir must refuse", refused)
+        fingerprints.unlink()
+        saved.rename(fingerprints)
+        assert_hit(project, exe, "hello", "debug")
+
+        # --- Module added / removed invalidates ---
+        multi = make_project(
+            root, "multi",
+            "import src.lib.{ add }\n"
+            "fn main() -> Int32 {\n"
+            "    println(add(20, 22))\n"
+            "    return 0\n"
+            "}\n")
+        (multi / "src").mkdir()
+        (multi / "src" / "lib.cat").write_text(
+            "share fn add(a: Int32, b: Int32) -> Int32 {\n"
+            "    return a + b\n"
+            "}\n", encoding="utf-8")
+        build(multi)
+        multi_exe = multi / "target" / "debug" / "multi"
+        assert_run_exact(multi_exe, "42\n")
+        assert_hit(multi, multi_exe, "multi", "debug")
+        (multi / "src" / "extra.cat").write_text(
+            "share fn twice(a: Int32) -> Int32 {\n"
+            "    return a + a\n"
+            "}\n", encoding="utf-8")
+        (multi / "main.cat").write_text(
+            "import src.lib.{ add }\n"
+            "import src.extra.{ twice }\n"
+            "fn main() -> Int32 {\n"
+            "    println(twice(add(20, 22)))\n"
+            "    return 0\n"
+            "}\n", encoding="utf-8")
+        build(multi)
+        assert_run_exact(multi_exe, "84\n")
+        paths = [e["path"] for e in
+                 read_record(multi, "multi", "debug")["inputs"]]
+        if "src/extra.cat" not in paths:
+            raise AssertionError("added module missing from inputs")
+        (multi / "main.cat").write_text(
+            "import src.lib.{ add }\n"
+            "fn main() -> Int32 {\n"
+            "    println(add(20, 22))\n"
+            "    return 0\n"
+            "}\n", encoding="utf-8")
+        (multi / "src" / "extra.cat").unlink()
+        build(multi)
+        assert_run_exact(multi_exe, "42\n")
+        assert_hit(multi, multi_exe, "multi", "debug")
+
+        # --- Explicit output: recorded, hit, default rebuilds ---
+        explicit = root / "explicit-hello"
+        build(project, output=explicit)
+        assert_run_exact(explicit, HELLO_OUT)
+        if read_record(project, "hello", "debug")["output_path"] \
+                != str(explicit):
+            raise AssertionError("explicit output not recorded")
+        assert_hit(project, explicit, "hello", "debug",
+                   output=explicit)
+        build(project)  # default path differs: miss, record moves
+        assert_hit(project, exe, "hello", "debug")
+
+        # --- clean then build (default scope and --all) ---
+        cleaned = run_claw("clean", project)
+        if cleaned.returncode != 0 or exe.exists():
+            fail("claw clean must remove target/debug", cleaned)
+        build(project)
+        assert_run_exact(exe, HELLO_OUT)
+        cleaned = run_claw("clean", "--all", project)
+        if cleaned.returncode != 0 or (project / "target").exists():
+            fail("claw clean --all must remove target/", cleaned)
+        build(project)
+        assert_no_empty_dirs(project)
+        assert_hit(project, exe, "hello", "debug")
+
+        # --- Concurrent builds: no corruption, named outcome ---
+        (project / "main.cat").write_text(
+            HELLO.replace("Hello, Cat!", "Hello, race!"),
+            encoding="utf-8")
+        procs = [subprocess.Popen(
+            [str(CLAW), "build", str(project)], text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for _ in range(2)]
+        results = [p.communicate(timeout=120) for p in procs]
+        codes = [p.returncode for p in procs]
+        if 0 not in codes:
+            raise AssertionError(
+                f"both concurrent builds failed: {results}")
+        for code, (_, stderr) in zip(codes, results):
+            if code != 0 and "refusing" not in stderr \
+                    and "Unable" not in stderr:
+                raise AssertionError(
+                    f"concurrent loser unnamed: {stderr!r}")
+        build(project)
+        assert_run_exact(exe, "Hello, race!\n42\n")
+        assert_hit(project, exe, "hello", "debug")
+        (project / "main.cat").write_text(HELLO, encoding="utf-8")
+        build(project)
+
+        # --- Debug warnings repeat on a hit; release gate holds ---
+        warny = make_project(
+            root, "warny",
+            "fn unused() -> Int32 { return 9 }\n"
+            "fn main() -> Int32 {\n"
+            '    println("warny")\n'
+            "    return 0\n"
+            "}\n")
+        first = build(warny)
+        second = build(warny)
+        for result in (first, second):
+            if "warning[CAT0301]" not in result.stderr:
+                fail("dead-code warning lost on cache hit", result)
+        refused = run_claw("build", "--release", warny)
+        if refused.returncode == 0:
+            fail("release dead code must stay an error", refused)
+
+        # --- Collections example exact, debug + release + hit ---
+        collections = make_project(
+            root, "collections",
+            (ROOT / "src" / "examples" / "collections" / "main.cat")
+            .read_text(encoding="utf-8"))
+        expected = ("0\ntrue\n5\n15\n5\nstored\n99\n3\n60\n"
+                    "out of range\na\nz\nbb\n2\n101\n200\n101\n"
+                    "full\n0\nstale\n")
+        build(collections)
+        coll_exe = collections / "target" / "debug" / "collections"
+        assert_run_exact(coll_exe, expected)
+        assert_hit(collections, coll_exe, "collections", "debug")
+        build(collections, release=True)
+        assert_run_exact(
+            collections / "target" / "release" / "collections",
+            expected)
+        assert_no_empty_dirs(collections)
+
+        # --- Standalone single file: unchanged, no fingerprint ---
+        solo_dir = root / "solo"
+        solo_dir.mkdir()
+        solo = solo_dir / "solo.cat"
+        solo.write_text(HELLO, encoding="utf-8")
+        result = run_claw("build", solo)
+        if result.returncode != 0:
+            fail("standalone build failed", result)
+        solo_exe = solo_dir / "build" / "solo"
+        assert_run_exact(solo_exe, HELLO_OUT)
+        result = run_claw("build", solo)
+        if result.returncode != 0:
+            fail("standalone rebuild failed", result)
+        if (solo_dir / "target").exists() or \
+                list(solo_dir.rglob("*.json")):
+            raise AssertionError("standalone wrote fingerprint/target")
+
+    print("fingerprint-cache: all cases passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

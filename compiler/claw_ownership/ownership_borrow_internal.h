@@ -6,6 +6,8 @@
 // dipakai lintas modul borrow.
 #include "claw_ownership/ownership_internal.h"
 
+#include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -73,6 +75,44 @@ bool targetOnlyHeaderRead(const Expr* expr,
 // `Some(m)`, proven-distinct Map/Set literal keys).
 bool aggregateMovesValueOnce(const Expr* expr,
                              const std::string& valueName);
+
+// Helper-store proof local exact counts
+// (ownership_borrow_helper_counts.cpp), read by
+// the store proof walk: counts keyed by root name
+// plus place path, proven from literals and
+// counted operations in the helper body alone.
+using HelperCountMap =
+    std::map<std::vector<std::string>, size_t>;
+void helperEraseCountsAtUnder(
+    HelperCountMap& counts,
+    const std::vector<std::string>& key);
+HelperCountMap helperLocalCountsOf(
+    const Expr* expr,
+    const HelperCountMap& stateCounts,
+    const std::function<ResolvedType(const Expr*)>&
+        typeOf);
+void helperApplyCountEffect(
+    HelperCountMap& counts,
+    const std::vector<std::string>& key,
+    const std::string& effect);
+void helperEraseSideEffects(
+    const Expr* expr, HelperCountMap& counts,
+    const std::map<std::string,
+                   std::set<std::string>>&
+        sideClosureCaptures,
+    const std::function<const FunctionSignature*(
+        const Expr*)>& resolveCall,
+    const std::function<std::optional<
+        MethodSignature>(const Expr*)>&
+        resolveMethod);
+std::optional<long long> helperEvalLiteralInt(
+    const Expr* expr,
+    const std::map<std::string, long long>&
+        literalBindings);
+std::optional<bool> helperEvalLiteralCondition(
+    const Expr* expr,
+    const std::map<std::string, long long>&
+        literalBindings);
 
 } // namespace ownership_detail
 

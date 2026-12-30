@@ -323,7 +323,9 @@ private:
         Expr* arg, const IdentExpr* targetRoot,
         bool boundResult, const Expr* storeCall,
         const void* exemptNode = nullptr,
-        const std::string& boundTargetName = "");
+        const std::string& boundTargetName = "",
+        const std::vector<std::string>& targetPath =
+            {});
     // Assign store of a guarded sibling into a place
     // whose old element is known harmless
     // (`makers[0] = m`, `bag.f = m`, `v[0] = m` through
@@ -395,6 +397,14 @@ private:
         // holds it, so no caller result context
         // decides it and the guard clones there.
         std::optional<size_t> paramPlaceParam;
+        // Another element is also stored into a
+        // parameter place beside the value store
+        // (integrasi62 audit): the target's exact
+        // count effect is then not the value
+        // store's own, and a bound old element the
+        // helper hands back is not proven harmless
+        // by a proven-empty target.
+        bool countUnproven = false;
     };
     std::optional<HelperStoreProof> proveHelperStore(
         FnDecl* fn, size_t valueIndex) const;
@@ -488,10 +498,19 @@ private:
     // residual: a second keeping insert after a
     // helper insert conflicted with the adopted
     // token where the direct form is exact).
+    // Collect the stored-element guards on `rootName`
+    // (and its ultimate roots) whose guarded place
+    // overlaps `placePath` inside the root (empty =
+    // the whole root): a guard on a disjoint field
+    // container is neither cloned nor exempted by an
+    // extraction or store at this place
+    // (integrasi62 residual).
     void collectStoredGuardExemptions(
         const std::string& rootName,
         std::vector<BorrowToken>& cloneGuards,
-        std::vector<size_t>& exemptIds);
+        std::vector<size_t>& exemptIds,
+        const std::vector<std::string>& placePath =
+            {});
     // Known-harmless places of a literal value (see
     // TrackedVar::knownHarmlessPlaces), or nullopt
     // when the value's elements are not all known.
@@ -1195,6 +1214,11 @@ private:
     // nullopt when it is not proven.
     std::optional<size_t> provenExactCountOf(
         const Expr* expr) const;
+    // Exact element counts of every proven place
+    // inside `expr`'s value (empty path = the value
+    // itself, a field name = that field container).
+    std::map<std::vector<std::string>, size_t>
+    provenExactCountsOf(const Expr* expr) const;
     void checkClaimEffects(
         CallExpr* call, const FunctionSignature* signature,
         const std::optional<MethodSignature>& methodSignature);

@@ -450,11 +450,14 @@ bool OwnershipChecker::checkIdentAssignStmt(AssignStmt* assign) {
                         state.provenAtMostOnePlaces
                             ->count(std::vector<
                                     std::string>{}) != 0;
-                    state.provenExactElementCount =
+                    state.provenExactElementCounts =
                         assign->value
-                            ? provenExactCountOf(
+                            ? provenExactCountsOf(
                                   assign->value.get())
-                            : std::nullopt;
+                            : std::map<
+                                  std::vector<
+                                      std::string>,
+                                  size_t>{};
                     state.provenIndependentTuple =
                         provenIndependentTuple;
                     state.provenWritableSpan =

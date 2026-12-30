@@ -179,6 +179,11 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/compiler/claw_tests/codegen/native/run_llvm_direct_lld_tests.py"
         --compiler "$<TARGET_FILE:claw>"
         --artifacts "${CMAKE_CURRENT_BINARY_DIR}/native-direct-lld-integration-artifacts")
+    add_test(NAME fingerprint-cache COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/compiler/claw_tests/cli/run_fingerprint_cache_tests.py"
+        --compiler "$<TARGET_FILE:claw>"
+        --artifacts "${CMAKE_CURRENT_BINARY_DIR}/fingerprint-cache-artifacts")
+    set_tests_properties(fingerprint-cache PROPERTIES TIMEOUT 300)
     add_test(NAME public-examples-default COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/compiler/claw_tests/docs/run_example_tests.py"
         --compiler "$<TARGET_FILE:claw>")
