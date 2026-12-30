@@ -233,9 +233,15 @@ def check_ir_wiring(claw, work):
             not in result.stdout:
         fail("program IR does not declare and call the stack-guard "
              "install from the entry wrapper")
-    main_body = result.stdout.split("define i32 @main()", 1)[1]
-    if main_body.index(install) > main_body.index("call"):
-        fail("stack-guard install is not the first call in main")
+    # Entry wrapper (i67): argc/argv capture first, then the
+    # stack-guard install, both before any user code call.
+    main_body = result.stdout.split("define i32 @main(i32", 1)[1]
+    capture = "call void @claw_process_capture("
+    if capture not in main_body:
+        fail("entry wrapper does not capture argc/argv")
+    if main_body.index(capture) > main_body.index(install):
+        fail("argc/argv capture is not before the stack-guard install")
+
 
 
 def relink_cases(claw, work):

@@ -1,0 +1,215 @@
+// std.process -- program arguments and environment lookup,
+// written in Cat itself. Import it with
+// `import std.process.{ args, args_lossy, env_get,
+// env_get_lossy, ProcessError }`; the compiler resolves the
+// `std` root to this file in the bundled stdlib tree, in
+// single-file mode and in a project alike. The public names
+// in this module are provisional until the author ratifies
+// the 0.4 stdlib surface; the semantics below are the
+// contract this slice is tested against.
+//
+// The operating system hands arguments and environment
+// values over as bytes with no UTF-8 promise, so every text
+// form here comes in a strict and a lossy spelling and the
+// caller picks: strict reports `invalid_utf8` and never
+// builds a `String` with a broken invariant; lossy replaces
+// each invalid byte with one U+FFFD and drops nothing (the
+// `std.string` decode policy). There is no silent third
+// behavior.
+//
+// Nothing here launders a pointer. A foreign `raw CStr`
+// return is rejected by the compiler, so `getenv` and the
+// argv array cannot cross into Cat; instead the runtime
+// captures argc/argv in the entry wrapper and these helpers
+// copy bytes out into Cat-owned buffers through the confined
+// `raw MutBytes` pair, returning only a scalar length. The
+// length that crosses is the value's real length, and a
+// value that grows between the sizing call and the copy
+// call is re-fetched, never truncated. The helpers carry a
+// `cat_` prefix because `claw`-prefixed linkage names are
+// reserved by admission for compiler runtime internals; the
+// capture entry point itself is never declared in Cat.
+foreign c {
+    fn cat_process_arg_count() -> int64
+    fn cat_process_arg_copy(index: int64, buf: raw mutbytes) -> int64
+    fn cat_process_env_copy(name: raw cstr, buf: raw mutbytes) -> int64
+}
+
+import std.string.{ decode_utf8, decode_utf8_lossy }
+
+@derive(show)
+share choice ProcessError {
+    bad_name
+    invalid_utf8
+    unavailable
+}
+
+// Copy argument `index` out as owned bytes; `None` when the
+// runtime has no such argument.
+fn fetch_arg(index: int64) -> maybe[vec[uint8]] {
+    var buffer: vec[uint8] = vec[uint8].default()
+    var done = false
+    loop not done {
+        var n: int64 = 0 - 1
+        raw { n = cat_process_arg_copy(index, buffer.as_mut_bytes()) }
+        if n < 0 { return None }
+        if (n as usize) == buffer.len() {
+            done = true
+        } else if (n as usize) > buffer.len() {
+            loop buffer.len() < (n as usize) {
+                buffer.push(0)
+            }
+        } else {
+            loop buffer.len() > (n as usize) {
+                val dropped = buffer.pop()
+                pick dropped {
+                    Some(_) { }
+                    None { }
+                }
+            }
+            done = true
+        }
+    }
+    return Some(buffer)
+}
+
+// Copy the environment value for `name` out as owned bytes;
+// `None` when the name is absent. The caller validates the
+// name first; an interior NUL still fails `as_c_str` here
+// and is reported the same as absence by this helper, so
+// public entry points check it before calling.
+fn fetch_env(name: ref str) -> maybe[vec[uint8]] {
+    var buffer: vec[uint8] = vec[uint8].default()
+    var done = false
+    loop not done {
+        var n: int64 = 0 - 1
+        pick name.as_c_str() {
+            Fail(_) { return None }
+            Ok(p) { raw { n = cat_process_env_copy(p, buffer.as_mut_bytes()) } }
+        }
+        if n < 0 { return None }
+        if (n as usize) == buffer.len() {
+            done = true
+        } else if (n as usize) > buffer.len() {
+            loop buffer.len() < (n as usize) {
+                buffer.push(0)
+            }
+        } else {
+            loop buffer.len() > (n as usize) {
+                val dropped = buffer.pop()
+                pick dropped {
+                    Some(_) { }
+                    None { }
+                }
+            }
+            done = true
+        }
+    }
+    return Some(buffer)
+}
+
+fn arg_count() -> int64 {
+    var n: int64 = 0 - 1
+    raw { n = cat_process_arg_count() }
+    return n
+}
+
+// Every program argument including argv[0] (the program
+// name as the operating system received it), decoded as
+// strict UTF-8. One invalid argument fails the whole call
+// with `invalid_utf8`; use `args_lossy` when replacement
+// text is the wanted behavior. `unavailable` means the
+// entry wrapper captured no arguments, which a normally
+// started program never sees.
+share fn args() -> result[vec[string], ProcessError] {
+    val count = arg_count()
+    if count < 0 { return Fail(unavailable) }
+    var out: vec[string] = vec[string].default()
+    var i: int64 = 0
+    loop i < count {
+        val bytes = fetch_arg(i)
+        pick bytes {
+            None { return Fail(unavailable) }
+            Some(data) {
+                val view = data.span()
+                val decoded = decode_utf8(view)
+                pick decoded {
+                    Some(text) { out.push(text) }
+                    None { return Fail(invalid_utf8) }
+                }
+            }
+        }
+        i += 1
+    }
+    return Ok(out)
+}
+
+// Every program argument including argv[0], decoded lossily:
+// each invalid byte becomes one U+FFFD. When no arguments
+// were captured the result is empty; this form has no
+// failure channel, so prefer `args` when `unavailable`
+// must be distinguished from a genuinely empty argv.
+share fn args_lossy() -> vec[string] {
+    val count = arg_count()
+    var out: vec[string] = vec[string].default()
+    if count < 0 { return out }
+    var i: int64 = 0
+    loop i < count {
+        val bytes = fetch_arg(i)
+        pick bytes {
+            None { out.push("".to_string()) }
+            Some(data) {
+                val view = data.span()
+                out.push(decode_utf8_lossy(view))
+            }
+        }
+        i += 1
+    }
+    return out
+}
+
+fn check_name(name: ref str) -> bool {
+    if name.is_empty() { return false }
+    scan byte over name {
+        if byte == 61 or byte == 0 { return false }
+    }
+    return true
+}
+
+// The environment value for `name` as strict UTF-8 text:
+// `Ok(None)` when the name is not set, `Ok(Some(value))`
+// when it is (an empty value is `Some("")`, distinct from
+// absent), `invalid_utf8` when the bytes are not UTF-8,
+// and `bad_name` for an empty name or one containing `=`
+// or NUL, which can never name a variable.
+share fn env_get(name: ref str) -> result[maybe[string], ProcessError] {
+    if not check_name(name) { return Fail(bad_name) }
+    val bytes = fetch_env(name)
+    pick bytes {
+        None { return Ok(None) }
+        Some(data) {
+            val view = data.span()
+            val decoded = decode_utf8(view)
+            pick decoded {
+                Some(text) { return Ok(Some(text)) }
+                None { return Fail(invalid_utf8) }
+            }
+        }
+    }
+}
+
+// The environment value for `name`, decoded lossily (each
+// invalid byte becomes one U+FFFD). Absence and `bad_name`
+// behave exactly as in `env_get`; only the UTF-8 failure
+// becomes replacement text.
+share fn env_get_lossy(name: ref str) -> result[maybe[string], ProcessError] {
+    if not check_name(name) { return Fail(bad_name) }
+    val bytes = fetch_env(name)
+    pick bytes {
+        None { return Ok(None) }
+        Some(data) {
+            val view = data.span()
+            return Ok(Some(decode_utf8_lossy(view)))
+        }
+    }
+}

@@ -14,6 +14,46 @@
 // succeeds, matching the honest label that clean/init there
 // keep the path-based implementation and are not live-proven.
 #include "claw_driver/driver_fs.h"
+#include "claw_driver/project_lock_name.h"
+
+#include <iostream>
+#include <string>
+
+// Windows project-lock mutex naming (platform-expansion.md
+// gate 5): pure rules, proven here on every host; the
+// CreateMutexW call site itself awaits a real Windows runner.
+namespace {
+int lockNameFailures = 0;
+void expectLockName(bool condition, const char* what) {
+    if (!condition) {
+        std::cerr << "FAIL: " << what << "\n";
+        ++lockNameFailures;
+    }
+}
+int runLockNameTests() {
+    using claw::driver::lock_detail::projectLockMutexName;
+    const std::wstring base = projectLockMutexName(L"C:\\Users\\Dev\\CatProj");
+    expectLockName(base.rfind(L"Local\\claw-build-", 0) == 0,
+                   "mutex name carries the Local\\claw-build- prefix");
+    expectLockName(base.size() == 17 + 16,
+                   "mutex name ends in 16 hex digits");
+    expectLockName(
+        projectLockMutexName(L"c:/users/dev/catproj") == base,
+        "case and separator variants name the same mutex");
+    expectLockName(
+        projectLockMutexName(L"C:\\Users\\Dev\\CatProj\\") == base,
+        "trailing separator names the same mutex");
+    expectLockName(
+        projectLockMutexName(L"C:\\Users\\Dev\\OtherProj") != base,
+        "a different project names a different mutex");
+    expectLockName(projectLockMutexName(L"D:\\Users\\Dev\\CatProj") != base,
+                   "a different drive names a different mutex");
+    if (lockNameFailures == 0) {
+        std::cout << "project-lock naming tests: passed\n";
+    }
+    return lockNameFailures;
+}
+} // namespace
 
 #if defined(CLAW_DRIVER_FS_POSIX)
 
@@ -633,7 +673,7 @@ int main() {
         return 1;
     }
     std::cout << "driver-fs tests: all symlink-swap probes passed\n";
-    return 0;
+    return runLockNameTests() == 0 ? 0 : 1;
 }
 
 #else
@@ -643,7 +683,7 @@ int main() {
 int main() {
     std::cout << "driver-fs tests: skipped (non-POSIX; clean/init keep "
                  "the path-based implementation there)\n";
-    return 0;
+    return runLockNameTests() == 0 ? 0 : 1;
 }
 
 #endif

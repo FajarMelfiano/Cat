@@ -2172,13 +2172,15 @@ def run_cli_surface_tests(root: Path) -> None:
             fail("claw llvm must print direct-builder IR", inspected)
         # Debug IR declares the runtime; release IR is the merged
         # whole program: runtime definitions internalized in, no
+        # (entry wrapper is main(i32 argc, ptr argv) since i67
+        # process capture; the regex pins that signature)
         # claw.runtime declarations left to link against.
         if "declare" not in inspected.stdout \
                 or "@claw.runtime." not in inspected.stdout:
             fail("debug claw llvm must declare the runtime it links",
                  inspected)
         if (inspected_release.returncode != 0
-                or not re.search(r"^define .*@main\(\)",
+                or not re.search(r"^define .*@main\(i32",
                                  inspected_release.stdout, re.MULTILINE)
                 or "target datalayout" not in inspected_release.stdout):
             fail("claw llvm --release must print whole-program IR",

@@ -1,0 +1,5 @@
+// i67: errno() is confined to raw { } like a foreign call.
+fn main() {
+    val code = errno()
+    println(code)
+}

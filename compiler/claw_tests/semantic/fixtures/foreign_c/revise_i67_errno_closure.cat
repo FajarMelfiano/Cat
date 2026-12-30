@@ -1,0 +1,10 @@
+// i67: a closure body is not a raw region, even when the
+// closure is created inside one.
+fn main() {
+    var code: int32 = 0
+    raw {
+        val read_errno = || errno()
+        code = read_errno()
+    }
+    println(code)
+}

@@ -1,0 +1,7 @@
+// i67: errno is a builtin name; a user fn cannot shadow it.
+fn errno() -> int32 {
+    return 0
+}
+fn main() {
+    println(errno())
+}

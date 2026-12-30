@@ -267,7 +267,7 @@ void SemanticAnalyzer::declareTopLevel(const ModuleDecl* module) {
             // exemption from literal locality).
             analysisResult.localTypeNames.insert(shape->name);
             if (shape->isShared) {
-                analysisResult.localSharedShapeNames.insert(shape->name);
+                analysisResult.localSharedTypeNames.insert(shape->name);
             }
         } else if (auto* choice = dynamic_cast<ChoiceDecl*>(decl.get())) {
             if (isReservedBuiltinTypeDecl(typeCatalog, choice->name, choice)) {
@@ -276,6 +276,9 @@ void SemanticAnalyzer::declareTopLevel(const ModuleDecl* module) {
             typeCatalog.registerChoiceName(choice->name, choice->typeParams.size());
             if (!isBuiltinChoiceTemplateDecl(*choice)) {
                 analysisResult.localTypeNames.insert(choice->name);
+                if (choice->isShared) {
+                    analysisResult.localSharedTypeNames.insert(choice->name);
+                }
                 typeCatalog.registerNominalIdentity(
                     choice->name, nominalTypeIdentity(module->name, choice->name));
             }
@@ -911,10 +914,11 @@ void SemanticAnalyzer::resolveTopLevelTypes(const ModuleDecl* module) {
             const bool previousSelfTypeAllowed = selfTypeAllowed;
             selfTypeAllowed = true;
             for (const auto& method : impl->methods) {
-                // `share fn` exports a method with its shape
+                // `share fn` exports a method with its type
                 // (PRD section 1), so it only has an effect on an
-                // inherent block of a `share shape` declared in
-                // this module. A contract implementation exports
+                // inherent block of a `share shape`/`share
+                // choice` declared in this module. A contract
+                // implementation exports
                 // as one unit with its `share shape`/`share
                 // contract`; marking one method `share` would be
                 // a second way to say it, so it is rejected by
@@ -929,18 +933,18 @@ void SemanticAnalyzer::resolveTopLevelTypes(const ModuleDecl* module) {
                         "would have no effect. Hint: remove `share`; "
                         "share the shape and the contract instead.", "CAT0110");
                 } else if (method->isShared &&
-                           !analysisResult.localSharedShapeNames.contains(
+                           !analysisResult.localSharedTypeNames.contains(
                                impl->typeName)) {
                     reportError(
                         method.get(),
-                        "`share fn` exports a method with its shape, "
+                        "`share fn` exports a method with its type, "
                         "but '" + impl->typeName +
-                            "' is not a `share shape` declared in this "
-                            "module, so `share` would have no effect. "
-                            "Hint: declare `share shape " +
-                            impl->typeName +
-                            "` in its defining module, or remove "
-                            "`share` from the method.", "CAT0110");
+                            "' is not a `share shape` or `share "
+                            "choice` declared in this module, so "
+                            "`share` would have no effect. Hint: "
+                            "declare it `share` in its defining "
+                            "module, or remove `share` from the "
+                            "method.", "CAT0110");
                 }
                 FunctionSignature signature;
                 signature.typeParams = implTypeParams;

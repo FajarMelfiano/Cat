@@ -1,0 +1,11 @@
+// i67: errno cannot be redeclared as a foreign function; the
+// builtin is the one confined spelling, so no signature can
+// launder the errno pointer through USize.
+foreign c {
+    fn errno() -> usize
+}
+fn main() {
+    var code: usize = 0
+    raw { code = errno() }
+    println(code)
+}

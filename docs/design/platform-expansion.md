@@ -21,9 +21,12 @@ with the Linux gate unchanged.
   conversion (`/c/...` to `C:/...`) exists in the driver.
 - Non-POSIX filesystem fallbacks exist (path-based staging,
   `MoveFileExW` publish) and are explicitly marked not live-proven.
-  The project build lock is POSIX `flock` only; on non-POSIX it is
-  a no-op, so concurrent-build exclusion is not yet a Windows
-  guarantee.
+  The project build lock is POSIX `flock` on the package root;
+  on Windows it is a named mutex derived from the canonical
+  package-root path (`project_lock_name.h`, naming unit-tested
+  on Linux), but the `CreateMutexW` call site is not
+  live-proven, so concurrent-build exclusion is not yet a
+  Windows guarantee.
 - CI already contains parked Windows jobs, all `if: false`:
   `windows-ucrt64` in `ci.yml` (MSYS2 UCRT64, frontend-only
   `CLAW_WITHOUT_LLVM=ON`, full `run_all_tests.sh`),
@@ -65,6 +68,9 @@ with the Linux gate unchanged.
    uses the weaker path-based forms. Fingerprint/object-cache
    semantics therefore need a Windows-specific proof pass
    (locking, rename-over-open-file, case-insensitive paths).
+   The named-mutex project lock (above) is the first piece of
+   that pass; it still needs a real Windows runner to prove
+   exclusion, abandoned-mutex takeover, and wait reporting.
 
 ## Cross-probe measured from Linux (2026-12-30)
 

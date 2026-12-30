@@ -1,0 +1,5 @@
+// i67: errno is only called, never a value.
+fn main() {
+    val read_errno = errno
+    println(read_errno)
+}

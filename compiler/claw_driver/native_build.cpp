@@ -2,6 +2,7 @@
 
 #include "claw_driver/driver_artifact.h"
 #include "claw_driver/driver_fs.h"
+#include "claw_driver/project_lock_name.h"
 
 #include "claw_backend/codegen/llvm.h"
 #include "claw_frontend/ast/ast.h"
@@ -1257,7 +1258,9 @@ ProjectBuildLock& ProjectBuildLock::operator=(
     if (this != &other) {
         release();
         fd_ = other.fd_;
+        handle_ = other.handle_;
         other.fd_ = -1;
+        other.handle_ = nullptr;
     }
     return *this;
 }
@@ -1271,6 +1274,13 @@ void ProjectBuildLock::release() noexcept {
         ::close(fd_);
 #endif
         fd_ = -1;
+    }
+    if (handle_ != nullptr) {
+#if defined(_WIN32)
+        ::ReleaseMutex(static_cast<HANDLE>(handle_));
+        ::CloseHandle(static_cast<HANDLE>(handle_));
+#endif
+        handle_ = nullptr;
     }
 }
 
@@ -1313,6 +1323,51 @@ ProjectBuildLock acquireProjectBuildLock(
         }
     }
     return ProjectBuildLock(root.release());
+#elif defined(_WIN32)
+    if (!project.structuredPackage) {
+        return ProjectBuildLock{};
+    }
+    // Named-mutex form of the same lock (project_lock_name.h):
+    // canonicalize first so two spellings of one project folder
+    // name the same mutex. Not live-proven: no Windows runner
+    // has exercised this yet (platform-expansion.md gate 5).
+    std::error_code error;
+    const auto canonical =
+        std::filesystem::canonical(project.packageRoot, error);
+    if (error) {
+        throw std::runtime_error(
+            "Unable to open project folder '" +
+            project.packageRoot.string() + "' (" + error.message() +
+            ").");
+    }
+    const std::wstring name =
+        lock_detail::projectLockMutexName(canonical.wstring());
+    HANDLE mutex = ::CreateMutexW(nullptr, FALSE, name.c_str());
+    if (mutex == nullptr) {
+        throw std::runtime_error(
+            "Unable to lock the project folder '" +
+            project.packageRoot.string() + "' (Windows error " +
+            std::to_string(::GetLastError()) + ").");
+    }
+    DWORD wait = ::WaitForSingleObject(mutex, 0);
+    if (wait == WAIT_TIMEOUT) {
+        if (onWait) {
+            onWait();
+        }
+        wait = ::WaitForSingleObject(mutex, INFINITE);
+    }
+    // WAIT_ABANDONED means the previous holder died holding the
+    // lock; ownership passes to us, exactly as flock release on
+    // holder death does on POSIX.
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        const DWORD code = ::GetLastError();
+        ::CloseHandle(mutex);
+        throw std::runtime_error(
+            "Unable to lock the project folder '" +
+            project.packageRoot.string() + "' (Windows error " +
+            std::to_string(code) + ").");
+    }
+    return ProjectBuildLock(static_cast<void*>(mutex));
 #else
     (void)project;
     (void)onWait;

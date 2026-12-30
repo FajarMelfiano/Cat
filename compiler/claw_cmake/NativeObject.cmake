@@ -112,6 +112,7 @@ add_library(claw_native_object STATIC
     compiler/claw_native/src/runtime_smq.cpp
     compiler/claw_native/src/runtime_string.cpp
     compiler/claw_native/src/runtime_stack_guard.cpp
+    compiler/claw_native/src/runtime_process.cpp
     compiler/claw_backend/linker/crt_discovery.cpp
     compiler/claw_backend/linker/elf_linker.cpp)
 target_include_directories(claw_native_object PRIVATE src)
@@ -243,6 +244,17 @@ if(BUILD_TESTING)
         --compiler "$<TARGET_FILE:claw>"
         --artifacts "${CMAKE_CURRENT_BINARY_DIR}/native-alloc-fault-artifacts"
         ${claw_alloc_fault_cc_args})
+    # std.fs/std.io EINTR retry contract (i67): LD_PRELOAD
+    # interposer fails the first open/read/write/lseek/unlink/
+    # close and std.io stdin/stdout with EINTR; all are
+    # retried except close, which reports close_failed(4).
+    # Debug+release exact.
+    add_test(NAME native-eintr-fault COMMAND "${Python3_EXECUTABLE}"
+        "${PROJECT_SOURCE_DIR}/compiler/claw_tests/codegen/native/run_eintr_fault_tests.py"
+        --compiler "$<TARGET_FILE:claw>"
+        --artifacts "${CMAKE_CURRENT_BINARY_DIR}/native-eintr-fault-artifacts"
+        ${claw_alloc_fault_cc_args})
+    set_tests_properties(native-eintr-fault PROPERTIES TIMEOUT 240)
     # Set/Map dense berlubang model fuzz (i48): seeded mixed
     # insert/remove/get/get_mut vs a naive insertion-order
     # model, exact in debug+release.

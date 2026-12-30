@@ -103,11 +103,14 @@ struct NativeBuildResult {
 // and released before the built program runs. It is
 // advisory: a non-Claw process swapping artifacts
 // mid-build is still refused by the publish validators
-// exactly as before. Standalone single-file builds and
-// non-POSIX builds take no lock (Windows has no native
-// backend today); two different projects writing one
-// explicit output path are not serialized either and keep
-// the named publish refusal.
+// exactly as before. On Windows the same lock is a named
+// mutex derived from the canonical package-root path
+// (project_lock_name.h): no lock file, kernel-released on
+// holder death, but not live-proven until a real Windows
+// runner exercises it. Standalone single-file builds take
+// no lock; two different projects writing one explicit
+// output path are not serialized either and keep the named
+// publish refusal.
 class ProjectBuildLock {
 public:
     ProjectBuildLock() = default;
@@ -115,8 +118,9 @@ public:
     ProjectBuildLock(const ProjectBuildLock&) = delete;
     ProjectBuildLock& operator=(const ProjectBuildLock&) = delete;
     ProjectBuildLock(ProjectBuildLock&& other) noexcept
-        : fd_(other.fd_) {
+        : fd_(other.fd_), handle_(other.handle_) {
         other.fd_ = -1;
+        other.handle_ = nullptr;
     }
     ProjectBuildLock& operator=(ProjectBuildLock&& other) noexcept;
     // Release early (before running the built program);
@@ -128,7 +132,9 @@ private:
         const claw::workspace::LoadedProject& project,
         const std::function<void()>& onWait);
     explicit ProjectBuildLock(int fd) : fd_(fd) {}
-    int fd_ = -1;
+    explicit ProjectBuildLock(void* handle) : handle_(handle) {}
+    int fd_ = -1;           // POSIX flock descriptor
+    void* handle_ = nullptr; // Windows mutex HANDLE
 };
 
 // Blocks until this process holds the project's build

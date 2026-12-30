@@ -101,6 +101,23 @@ void validate_external_call(FunctionContext& context, const LirCallInst& call) {
         }
     }
 
+    // Confined errno (i67): the builtin `errno()` external
+    // contract is exactly `Int32()` with no arguments. Sema
+    // already makes the name unredefinable, so this is the
+    // second fence: no other signature may ride the `errno`
+    // linkage name, and the backend lowers it to a
+    // `__errno_location` load -- the pointer never becomes a
+    // Cat value.
+    if (info.linkageName == "errno" &&
+        (normalize_direct_type(call.type) != "Int32" ||
+         !call.args.empty())) {
+        reject_admission(context.where() + ": builtin `errno()` call '" +
+            call.callee + "' must return Int32 and take no arguments; "
+            "the errno pointer itself never crosses the boundary. "
+            "Hint: capture the code with `code = errno()` inside "
+            "`raw { }` immediately after the failing foreign call.");
+    }
+
     const std::string return_type = normalize_direct_type(call.type);
     if (return_type == "CStr" || return_type == "Bytes" ||
         return_type == "MutBytes") {
