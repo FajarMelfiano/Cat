@@ -1,0 +1,26 @@
+// Integrasi62 audit: exactly one CAT0202.
+// The other-element bound store in a method hands the guarded value back out the same way.
+// Passed `check` and `mir-check` on the
+// integrasi61 basis.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag { fs: Vec[fn() -> fn() -> Bool] }
+shape Holder { bags: Vec[Bag] }
+implements Holder {
+    fn stash(self: ref mut, bag: Bag, holder: ref mut Bag) -> Bag {
+        holder = self.bags.replace(0, bag)
+        return self.bags.replace(0, Bag { fs: vec[] })
+    }
+}
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var holder = Holder { bags: vec[Bag { fs: vec[] }] }
+    var keep = Bag { fs: vec[] }
+    var old = holder.stash(Bag { fs: vec[m] }, ref mut keep)
+    old = Bag { fs: vec[] }
+    println(f())
+    println(keep.fs.len())
+}

@@ -4,6 +4,9 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-30-integrasi62-target.md`](./2026-12-30-integrasi62-target.md) — Integrasi62 target: fingerprint record, no display folders, no-op cache hit — 2026-12-30
+- [`2026-12-30-integrasi62-residual.md`](./2026-12-30-integrasi62-residual.md) — Integrasi62 residual: field-container exact counts, helper loop/scan skip, closure capture parameter, shadowing disjoint view — 2026-12-30
+- [`2026-12-30-integrasi62-audit.md`](./2026-12-30-integrasi62-audit.md) — Integrasi62 audit: other-element helper stores drop exact — 2026-12-30
 - [`2026-12-30-integrasi61-residual.md`](./2026-12-30-integrasi61-residual.md) — Integrasi61 residual: emptied-container drop, exactly-once helper loop/scan, maker literal, harmless bound result — 2026-12-30
 - [`2026-12-30-integrasi61-audit.md`](./2026-12-30-integrasi61-audit.md) — Integrasi61 audit: closure block-body and try_span helper views drop exact — 2026-12-30
 - [`2026-12-30-integrasi60-residual.md`](./2026-12-30-integrasi60-residual.md) — Integrasi60 residual: direct maker helper store, bound extraction, helper branch and bound-result stores — 2026-12-30

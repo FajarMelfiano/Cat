@@ -98,7 +98,13 @@ bool looksLikePriorBuildInfoContent(const std::string& content,
 bool looksLikePriorBuildInfoSet(const std::filesystem::path& infoDir,
                                 const std::string& name,
                                 const std::string& content);
-std::vector<BuildInfoIdentity> guardStructuredAuxiliary(
+struct StructuredAuxiliaryGuard {
+    std::vector<BuildInfoIdentity> buildInfo;
+    // Identity of the fingerprint record file (name is its
+    // file name under target/build/fingerprints/).
+    BuildInfoIdentity fingerprint;
+};
+StructuredAuxiliaryGuard guardStructuredAuxiliary(
     const claw::workspace::LoadedProject& project,
     const std::filesystem::path& outputParent, bool release);
 void guardImplicitOutputParent(

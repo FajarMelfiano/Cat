@@ -761,6 +761,62 @@ bool targetOnlyHeaderRead(const Expr* expr,
     }
     if (const auto* closure =
             dynamic_cast<const ClosureExpr*>(expr)) {
+        // A closure capturing the target is judged
+        // by its body: a header read of the target
+        // (`val g = || kept.len()`) drops nothing,
+        // any other mention of the target inside
+        // the body keeps the conflict. A capture
+        // the body never mentions reaches nothing.
+        if (closure->bodyExpr) {
+            return targetOnlyHeaderRead(
+                closure->bodyExpr.get(), targetName);
+        }
+        if (closure->bodyBlock) {
+            for (const auto& stmt :
+                 closure->bodyBlock->statements) {
+                const Expr* stmtExpr = nullptr;
+                if (const auto* exprStmt =
+                        dynamic_cast<const ExprStmt*>(
+                            stmt.get())) {
+                    stmtExpr = exprStmt->expr.get();
+                } else if (const auto* bind =
+                               dynamic_cast<
+                                   const BindingStmt*>(
+                                   stmt.get())) {
+                    if (bind->name == targetName ||
+                        bind->tuplePattern) {
+                        return false;
+                    }
+                    stmtExpr = bind->value.get();
+                } else if (const auto* ret =
+                               dynamic_cast<
+                                   const ReturnStmt*>(
+                                   stmt.get())) {
+                    stmtExpr = ret->value.get();
+                } else if (const auto* assign =
+                               dynamic_cast<
+                                   const AssignStmt*>(
+                                   stmt.get())) {
+                    if (exprMentionsName(
+                            assign->target.get(),
+                            targetName) ||
+                        !targetOnlyHeaderRead(
+                            assign->value.get(),
+                            targetName)) {
+                        return false;
+                    }
+                    continue;
+                } else {
+                    return false;
+                }
+                if (stmtExpr &&
+                    !targetOnlyHeaderRead(stmtExpr,
+                                          targetName)) {
+                    return false;
+                }
+            }
+            return true;
+        }
         for (const ClosureCapture& capture :
              closure->captures) {
             if (capture.name == targetName) {
@@ -1343,11 +1399,13 @@ bool OwnershipChecker::harmlessHelperSideExpr(
         // A local closure variable the proof walk
         // registered as side (`val g = || 7` beside
         // the store, `return g()`, integrasi61
-        // residual): its captures are body locals
-        // beside the store, never a parameter place,
-        // the value, or the bound result, and its
+        // residual): its captures are body locals or
+        // parameter places beside the store, never
+        // the value or the bound result, and its
         // body is a side expression, so calling it
-        // reaches neither the value nor the target.
+        // reaches neither the value nor the target
+        // (a captured parameter aliasing the target
+        // conflicts at the call site's own borrow).
         // A closure parameter is never registered:
         // the caller's closure could capture the
         // container itself.

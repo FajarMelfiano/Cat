@@ -625,7 +625,7 @@ bool OwnershipChecker::markAssignSiblingTransfer(
             allRetargeted =
                 retargetSiblingGuards(element, rootIdent,
                                       false, nullptr,
-                                      assign) &&
+                                      assign, "", path) &&
                 allRetargeted;
         }
         return allRetargeted;
@@ -830,7 +830,48 @@ const IdentExpr* placeRootIdent(const Expr* place) {
 void OwnershipChecker::collectStoredGuardExemptions(
     const std::string& rootName,
     std::vector<BorrowToken>& cloneGuards,
-    std::vector<size_t>& exemptIds) {
+    std::vector<size_t>& exemptIds,
+    const std::vector<std::string>& placePath) {
+    // A guard on a disjoint place inside an owned
+    // root (`shelf.other` beside an extraction from
+    // `shelf.bags`) is neither cloned nor exempted:
+    // it protects a different element
+    // (integrasi62 residual). An alias root's guard
+    // paths are composed on the ultimate owner, so
+    // filtering there stays conservative (collect
+    // every guard) rather than guessing the
+    // composition.
+    const auto rootStateIt = varStates.find(rootName);
+    const bool filterByPlace =
+        rootStateIt != varStates.end() &&
+        !rootStateIt->second.type->isView() &&
+        !isBorrowCarrierType(rootStateIt->second.type);
+    const auto guardOverlapsPlace =
+        [&](const BorrowToken& guard) {
+            if (!filterByPlace) {
+                return true;
+            }
+            const size_t shared = std::min(
+                guard.accessPath.size(),
+                placePath.size());
+            for (size_t i = 0; i < shared; ++i) {
+                const std::string& a =
+                    guard.accessPath[i];
+                const std::string& b = placePath[i];
+                const auto indexStep =
+                    [](const std::string& seg) {
+                        return seg.size() >= 2 &&
+                            seg.front() == '[' &&
+                            seg.back() == ']';
+                    };
+                if (a != b &&
+                    !(indexStep(a) && indexStep(b) &&
+                      (a == "[]" || b == "[]"))) {
+                    return false;
+                }
+            }
+            return true;
+        };
     IdentExpr rootIdent;
     rootIdent.name = rootName;
     std::vector<std::string> names{rootName};
@@ -856,7 +897,8 @@ void OwnershipChecker::collectStoredGuardExemptions(
         }
         for (const BorrowToken& active :
              it->second.activeBorrows) {
-            if (!active.storedElementGuard) {
+            if (!active.storedElementGuard ||
+                !guardOverlapsPlace(active)) {
                 continue;
             }
             bool present = false;
@@ -1107,8 +1149,14 @@ OwnershipChecker::markHelperSiblingTransfer(
     if (exemptEarlier) {
         std::vector<BorrowToken> earlierGuards;
         std::vector<size_t> exemptIds;
+        std::vector<std::string> earlierPath =
+            place->second;
+        earlierPath.insert(earlierPath.end(),
+                           proof->path.begin(),
+                           proof->path.end());
         collectStoredGuardExemptions(
-            place->first, earlierGuards, exemptIds);
+            place->first, earlierGuards, exemptIds,
+            earlierPath);
         for (const size_t guardId : exemptIds) {
             siblingStoreGuardExemptions.insert(
                 {inputs[proof->targetParam], guardId});
@@ -1136,6 +1184,11 @@ OwnershipChecker::markHelperSiblingTransfer(
     std::vector<Expr*> guardedElements;
     if (collectGuardedElements(arg, guardedElements)) {
         for (Expr* element : guardedElements) {
+            std::vector<std::string> guardPath =
+                place->second;
+            guardPath.insert(guardPath.end(),
+                             proof->path.begin(),
+                             proof->path.end());
             retargetSiblingGuards(
                 element, &rootIdent,
                 handBack && keepingResult, call,
@@ -1144,7 +1197,8 @@ OwnershipChecker::markHelperSiblingTransfer(
                         !boundResultOldHarmlessCalls
                              .count(call)
                     ? keepingPlace
-                    : std::string{});
+                    : std::string{},
+                guardPath);
         }
         // A maker whose carrier's last use already
         // passed has no live guard to retarget; the
@@ -1311,8 +1365,13 @@ void OwnershipChecker::markExtractionTransfer(
     // container still conflicts.
     std::vector<BorrowToken> guards;
     std::vector<size_t> exemptIds;
-    collectStoredGuardExemptions(rootName, guards,
-                                 exemptIds);
+    const auto targetPlace =
+        placeRootAndPath(targetInput);
+    collectStoredGuardExemptions(
+        rootName, guards, exemptIds,
+        targetPlace.has_value()
+            ? targetPlace->second
+            : std::vector<std::string>{});
     if (guards.empty() || keepingPlace.empty()) {
         // A discard or consuming extraction drops
         // the extracted element: the ordinary
@@ -1358,10 +1417,15 @@ void OwnershipChecker::markExtractionTransfer(
         }
         if (std::find(names.begin(), names.end(),
                       keepingPlace) == names.end()) {
-            std::set<std::string> carrierKeys;
+            // Erase exactly the collected guards:
+            // a sibling field's guard for the same
+            // carrier protects an element still in
+            // the root and must survive the emptying
+            // extraction from this field
+            // (integrasi62 residual).
+            std::set<size_t> guardIds;
             for (const BorrowToken& guard : guards) {
-                carrierKeys.insert(
-                    guard.carrierBindingKey);
+                guardIds.insert(guard.borrowId);
             }
             for (const std::string& name : names) {
                 const auto it = varStates.find(name);
@@ -1372,9 +1436,8 @@ void OwnershipChecker::markExtractionTransfer(
                     [&](const BorrowToken& active) {
                         return active
                                    .storedElementGuard &&
-                            carrierKeys.count(
-                                active
-                                    .carrierBindingKey);
+                            guardIds.count(
+                                active.borrowId);
                     });
             }
         }

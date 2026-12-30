@@ -845,6 +845,18 @@ std::vector<MirOperandEvent> mirInstEvents(
             // The may-store storeEffects summary alone
             // stamps none of this: only the ownership
             // must-store proof does.
+            // A proven non-dropping helper input
+            // (integrasi62 residual): that argument
+            // borrow destroys no stored element,
+            // exactly as a growth store's receiver.
+            for (const size_t noDrop :
+                 call->provenHelperNoDropInputs) {
+                if (i == noDrop &&
+                    argEventIndex < out.events.size()) {
+                    out.events[argEventIndex]
+                        .growthMutate = true;
+                }
+            }
             for (const auto& proven :
                  call->provenHelperStores) {
                 if (argEventIndex >= out.events.size()) {

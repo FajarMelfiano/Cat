@@ -1,0 +1,23 @@
+// Integrasi62 audit: exactly one CAT0202.
+// A growth store of another element after the value store makes the exact count two, not one: the pop takes the other element and reassigning the container drops the guarded one.
+// Passed `check` and `mir-check` on the
+// integrasi61 basis.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag { fs: Vec[fn() -> fn() -> Bool] }
+fn stash(bag: Bag, kept: ref mut Vec[Bag]) {
+    kept.push(bag)
+    kept.push(Bag { fs: vec[] })
+}
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[]
+    stash(Bag { fs: vec[m] }, ref mut bags)
+    val gone = bags.pop()
+    bags = vec[]
+    println(f())
+    pick gone { Some(b) { println(b.fs.len()) } None { println(0) } }
+}

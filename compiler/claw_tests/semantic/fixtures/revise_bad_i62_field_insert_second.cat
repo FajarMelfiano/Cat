@@ -1,0 +1,23 @@
+// Integrasi62 residual: exactly one CAT0202.
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape TableShelf {
+    table: Map[Int32, Bag]
+}
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var shelf = TableShelf { table: Map[Int32, Bag].default() }
+    val first = shelf.table.insert(1, Bag { fs: vec[m] })
+    var old = shelf.table.insert(1, Bag { fs: vec[] })
+    old = None
+    println(f())
+    pick first { Some(bag) { println(bag.fs.len()) } None { println(0) } }
+}

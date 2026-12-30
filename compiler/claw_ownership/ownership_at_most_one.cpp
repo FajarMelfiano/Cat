@@ -557,14 +557,38 @@ void applyProofUpdate(
         }
         state.provenAtMostOnePlaces = std::move(places);
         syncAtMostOneBool(state);
-        if (path.empty() &&
-            update != ProofUpdate::SetExact) {
-            // An uncounted length change at the root
-            // ends the exact-count proof with the
-            // at-most-one proof; a counted store or
-            // extraction re-records its count after
-            // this update (integrasi61 residual).
-            state.provenExactElementCount.reset();
+        // Exact counts (integrasi62 residual): an
+        // uncounted length change at a place ends the
+        // count proof at and under it (a counted store
+        // or extraction re-records the place's own
+        // count after this update); a clear/reset
+        // proves the place empty and ends every count
+        // under it. Counts at disjoint places (a
+        // sibling field container) survive.
+        if (!state.provenExactElementCounts.empty()) {
+            auto& counts =
+                state.provenExactElementCounts.mut();
+            for (auto it = counts.begin();
+                 it != counts.end();) {
+                const bool hit =
+                    update == ProofUpdate::SetExact
+                        ? (it->first.size() >
+                               path.size() &&
+                           pathAtOrUnder(it->first,
+                                         path))
+                        : pathAtOrUnder(it->first, path);
+                if (hit) {
+                    it = counts.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            if (update == ProofUpdate::SetExact) {
+                counts[path] = 0;
+            }
+        } else if (update == ProofUpdate::SetExact) {
+            state.provenExactElementCounts.mut()[path] =
+                0;
         }
         touched.insert(name);
     };
@@ -621,38 +645,59 @@ void applyProofUpdate(
     }
 }
 
-// The exact element count proven at a root place:
-// the ultimate owner's count when the spelled root
-// is an alias, else the spelled root's own. A
-// field/index place names no tracked count.
+// The exact element count proven at a place (a
+// root binding, a field container, a nested place):
+// the ultimate owner's count at the composed path
+// when the spelled root is an alias, else the
+// spelled root's own at the spelled path
+// (integrasi62 residual).
 std::optional<size_t> exactCountAt(
     const std::unordered_map<std::string, TrackedVar>&
         varStates,
     const PlaceRef& place) {
-    if (!place.path.empty()) {
+    const auto lookup =
+        [](const TrackedVar& state,
+           const PlacePath& path)
+        -> std::optional<size_t> {
+        const auto& counts =
+            *state.provenExactElementCounts;
+        const auto found = counts.find(path);
+        if (found != counts.end()) {
+            return found->second;
+        }
+        // An every-element proof (`[]`) proves a
+        // literal-index place, never the reverse.
+        PlacePath generalized = path;
+        for (std::string& segment : generalized) {
+            if (isIndexSegment(segment)) {
+                segment = "[]";
+            }
+        }
+        if (generalized != path) {
+            const auto every = counts.find(generalized);
+            if (every != counts.end()) {
+                return every->second;
+            }
+        }
         return std::nullopt;
-    }
+    };
     for (const PlaceRef& ultimate :
          ultimatePlaces(varStates, place)) {
-        if (!ultimate.path.empty()) {
-            continue;
-        }
         const auto found =
             varStates.find(ultimate.rootName);
-        if (found != varStates.end() &&
-            found->second.provenExactElementCount
-                .has_value()) {
-            return found->second
-                .provenExactElementCount;
+        if (found == varStates.end()) {
+            continue;
+        }
+        if (const auto count =
+                lookup(found->second, ultimate.path)) {
+            return count;
         }
     }
     const auto found = varStates.find(place.rootName);
-    if (found == varStates.end() ||
-        found->second.type->isView() ||
-        isBorrowCarrierType(found->second.type)) {
+    if (found == varStates.end()) {
         return std::nullopt;
     }
-    return found->second.provenExactElementCount;
+    return lookup(found->second, place.path);
 }
 
 void setExactCountAt(
@@ -660,32 +705,84 @@ void setExactCountAt(
         varStates,
     const PlaceRef& place,
     std::optional<size_t> count) {
-    if (!place.path.empty()) {
-        return;
-    }
-    const auto setOn = [&](const std::string& name) {
+    const auto setOn = [&](const std::string& name,
+                           const PlacePath& path) {
         const auto found = varStates.find(name);
-        if (found != varStates.end()) {
-            found->second.provenExactElementCount =
-                count;
+        if (found == varStates.end()) {
+            return;
+        }
+        auto& counts =
+            found->second.provenExactElementCounts
+                .mut();
+        if (count.has_value()) {
+            counts[path] = *count;
+        } else {
+            counts.erase(path);
         }
     };
-    setOn(place.rootName);
+    setOn(place.rootName, place.path);
     for (const PlaceRef& ultimate :
          ultimatePlaces(varStates, place)) {
-        if (ultimate.path.empty()) {
-            setOn(ultimate.rootName);
-        }
+        setOn(ultimate.rootName, ultimate.path);
     }
 }
 
 } // namespace
 
-std::optional<size_t>
-OwnershipChecker::provenExactCountOf(
+std::map<std::vector<std::string>, size_t>
+OwnershipChecker::provenExactCountsOf(
     const Expr* expr) const {
+    using Counts =
+        std::map<std::vector<std::string>, size_t>;
+    Counts counts;
     if (!expr) {
-        return std::nullopt;
+        return counts;
+    }
+    const auto prefixed =
+        [](const Counts& inner,
+           const std::vector<std::string>& prefix) {
+            Counts out;
+            for (const auto& [path, count] : inner) {
+                std::vector<std::string> landed =
+                    prefix;
+                landed.insert(landed.end(),
+                              path.begin(),
+                              path.end());
+                out[std::move(landed)] = count;
+            }
+            return out;
+        };
+    const auto intersect =
+        [](Counts left, const Counts& right) {
+            for (auto it = left.begin();
+                 it != left.end();) {
+                const auto found =
+                    right.find(it->first);
+                if (found == right.end() ||
+                    found->second != it->second) {
+                    it = left.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            return left;
+        };
+    // An `Array[T, N]` value holds exactly N
+    // elements by type, whatever its spelling.
+    {
+        const ResolvedType type =
+            stripClaimView(typeOfExpr(expr));
+        if (type.name == "Array" &&
+            type.params.size() == 2 &&
+            !type.params[1].name.empty() &&
+            std::all_of(type.params[1].name.begin(),
+                        type.params[1].name.end(),
+                        [](char c) {
+                            return c >= '0' && c <= '9';
+                        })) {
+            counts[{}] = static_cast<size_t>(
+                std::stoul(type.params[1].name));
+        }
     }
     if (const auto* array =
             dynamic_cast<const ArrayExpr*>(expr)) {
@@ -694,27 +791,120 @@ OwnershipChecker::provenExactCountOf(
             // construction: only a single entry's
             // count is exact without a distinct-key
             // proof.
-            return array->elements.size() <= 2
-                ? std::optional<size_t>(
-                      array->elements.size() / 2)
-                : std::nullopt;
+            if (array->elements.size() <= 2) {
+                counts[{}] = array->elements.size() / 2;
+            }
+            return counts;
         }
         if (array->isSet) {
-            return array->elements.size() <= 1
-                ? std::optional<size_t>(
-                      array->elements.size())
-                : std::nullopt;
+            if (array->elements.size() <= 1) {
+                counts[{}] = array->elements.size();
+            }
+            return counts;
         }
-        return array->elements.size();
+        counts[{}] = array->elements.size();
+        if (!array->elements.empty()) {
+            // Every-element counts only where every
+            // element agrees; literal-index counts
+            // name their own element.
+            Counts common = provenExactCountsOf(
+                array->elements.front().get());
+            for (size_t i = 0;
+                 i < array->elements.size(); ++i) {
+                const Counts inner =
+                    provenExactCountsOf(
+                        array->elements[i].get());
+                const Counts landed = prefixed(
+                    inner,
+                    {"[" + std::to_string(i) + "]"});
+                counts.insert(landed.begin(),
+                              landed.end());
+                if (i > 0) {
+                    common = intersect(
+                        std::move(common), inner);
+                }
+            }
+            const Counts every =
+                prefixed(common, {"[]"});
+            counts.insert(every.begin(), every.end());
+        }
+        return counts;
     }
     if (const auto* ident =
             dynamic_cast<const IdentExpr*>(expr)) {
-        return exactCountAt(
-            varStates, PlaceRef{ident->name, {}});
+        const auto found = varStates.find(ident->name);
+        if (found != varStates.end()) {
+            const Counts& bound =
+                *found->second
+                     .provenExactElementCounts;
+            counts.insert(bound.begin(), bound.end());
+        }
+        return counts;
     }
     if (const auto* borrow =
             dynamic_cast<const BorrowExpr*>(expr)) {
-        return provenExactCountOf(borrow->target.get());
+        return provenExactCountsOf(
+            borrow->target.get());
+    }
+    if (const auto* member =
+            dynamic_cast<const MemberExpr*>(expr)) {
+        const Counts object =
+            provenExactCountsOf(member->object.get());
+        for (const auto& [path, count] : object) {
+            if (!path.empty() &&
+                path.front() == member->member) {
+                counts[std::vector<std::string>(
+                    path.begin() + 1, path.end())] =
+                    count;
+            }
+        }
+        return counts;
+    }
+    if (const auto* index =
+            dynamic_cast<const IndexExpr*>(expr)) {
+        std::string segment = "[]";
+        if (const auto* literal =
+                dynamic_cast<const IntExpr*>(
+                    index->index.get())) {
+            segment = "[" + literal->value + "]";
+        }
+        const Counts object =
+            provenExactCountsOf(index->object.get());
+        for (const auto& [path, count] : object) {
+            if (!path.empty() &&
+                (path.front() == segment ||
+                 path.front() == "[]")) {
+                counts[std::vector<std::string>(
+                    path.begin() + 1, path.end())] =
+                    count;
+            }
+        }
+        return counts;
+    }
+    if (const auto* shape =
+            dynamic_cast<const ShapeInitExpr*>(expr)) {
+        for (const ShapeInitField& field :
+             shape->fields) {
+            const Counts landed = prefixed(
+                provenExactCountsOf(field.value.get()),
+                {field.name});
+            counts.insert(landed.begin(),
+                          landed.end());
+        }
+        return counts;
+    }
+    if (const auto* tuple =
+            dynamic_cast<const TupleExpr*>(expr)) {
+        for (size_t i = 0; i < tuple->elements.size();
+             ++i) {
+            const Counts landed = prefixed(
+                provenExactCountsOf(
+                    tuple->elements[i].get()),
+                {std::to_string(i)});
+            counts.insert(landed.begin(),
+                          landed.end());
+        }
+        return counts;
     }
     if (const auto* call =
             dynamic_cast<const CallExpr*>(expr)) {
@@ -731,65 +921,95 @@ OwnershipChecker::provenExactCountOf(
                 type.name == "Vec" ||
                 type.name == "Arena" ||
                 type.name == "Pool") {
-                return size_t{0};
+                counts[{}] = 0;
+            } else if (type.name == "Anchor") {
+                counts[{}] = 1;
             }
-            if (type.name == "Anchor") {
-                return size_t{1};
-            }
+            return counts;
         }
         if (member && member->member == "clone" &&
             call->args.empty()) {
-            return provenExactCountOf(
+            return provenExactCountsOf(
                 member->object.get());
         }
-        return std::nullopt;
+        if (member && member->member == "span" &&
+            call->args.empty()) {
+            // A whole-collection span holds exactly
+            // its source's elements.
+            const Counts object = provenExactCountsOf(
+                member->object.get());
+            const auto root = object.find({});
+            if (root != object.end()) {
+                counts[{}] = root->second;
+            }
+            return counts;
+        }
+        // A one-payload wrapper carries its payload's
+        // counts under the payload step.
+        const ResolvedType type = typeOfExpr(expr);
+        const bool wrapper =
+            (dynamic_cast<const IdentExpr*>(
+                 call->callee.get()) &&
+             call->args.size() == 1 &&
+             (type.name == "Maybe" ||
+              type.name == "Result")) ||
+            (member && member->member == "new" &&
+             call->args.size() == 1 &&
+             type.name == "Anchor");
+        if (wrapper) {
+            return prefixed(
+                provenExactCountsOf(
+                    call->args.front().get()),
+                {"[]"});
+        }
+        return counts;
     }
-    const auto branchTailCount =
-        [&](const BlockStmt* block)
-        -> std::optional<size_t> {
+    const auto branchTailCounts =
+        [&](const BlockStmt* block) -> Counts {
         if (!block || block->statements.empty()) {
-            return std::nullopt;
+            return Counts{};
         }
         const auto* tail =
             dynamic_cast<const ExprStmt*>(
                 block->statements.back().get());
-        return tail
-            ? provenExactCountOf(tail->expr.get())
-            : std::nullopt;
+        return tail ? provenExactCountsOf(
+                          tail->expr.get())
+                    : Counts{};
     };
     if (const auto* ifExpr =
             dynamic_cast<const IfExpr*>(expr)) {
-        const auto thenCount =
-            branchTailCount(ifExpr->thenBlock.get());
-        const auto elseCount =
-            branchTailCount(ifExpr->elseBlock.get());
-        return thenCount.has_value() &&
-                thenCount == elseCount
-            ? thenCount
-            : std::nullopt;
+        return intersect(
+            branchTailCounts(ifExpr->thenBlock.get()),
+            branchTailCounts(ifExpr->elseBlock.get()));
     }
     if (const auto* pick =
             dynamic_cast<const PickExpr*>(expr)) {
         if (pick->branches.empty()) {
-            return std::nullopt;
+            return counts;
         }
-        const auto first =
-            branchTailCount(pick->branches.front()
-                                .body.get());
-        if (!first.has_value()) {
-            return std::nullopt;
-        }
+        Counts result = branchTailCounts(
+            pick->branches.front().body.get());
         for (size_t i = 1; i < pick->branches.size();
              ++i) {
-            if (branchTailCount(
-                    pick->branches[i].body.get()) !=
-                first) {
-                return std::nullopt;
-            }
+            result = intersect(
+                std::move(result),
+                branchTailCounts(
+                    pick->branches[i].body.get()));
         }
-        return first;
+        return result;
     }
-    return std::nullopt;
+    return counts;
+}
+
+std::optional<size_t>
+OwnershipChecker::provenExactCountOf(
+    const Expr* expr) const {
+    const auto counts = provenExactCountsOf(expr);
+    const auto found = counts.find({});
+    if (found == counts.end()) {
+        return std::nullopt;
+    }
+    return found->second;
 }
 
 void OwnershipChecker::updateAtMostOneProofForAssign(
@@ -806,10 +1026,6 @@ void OwnershipChecker::updateAtMostOneProofForAssign(
     }
     applyProofUpdate(varStates, *place,
                      ProofUpdate::ClearAtOrUnder);
-    if (place->path.empty()) {
-        setExactCountAt(varStates, *place,
-                        provenExactCountOf(value));
-    }
     if (!value ||
         std::find(place->path.begin(), place->path.end(),
                   "[]") != place->path.end()) {
@@ -819,7 +1035,9 @@ void OwnershipChecker::updateAtMostOneProofForAssign(
     }
     const PlaceSet valuePlaces =
         provenAtMostOnePlacesOf(value);
-    if (valuePlaces.empty()) {
+    const auto valueCounts =
+        provenExactCountsOf(value);
+    if (valuePlaces.empty() && valueCounts.empty()) {
         return;
     }
     std::vector<PlaceRef> landings{*place};
@@ -847,6 +1065,23 @@ void OwnershipChecker::updateAtMostOneProofForAssign(
         found->second.provenAtMostOnePlaces =
             std::move(places);
         syncAtMostOneBool(found->second);
+        // The assigned value's exact counts land at
+        // the place (`shelf.bags = vec[]` proves the
+        // field container empty, integrasi62
+        // residual).
+        if (!valueCounts.empty()) {
+            auto& counts =
+                found->second
+                    .provenExactElementCounts.mut();
+            for (const auto& [path, count] :
+                 valueCounts) {
+                PlacePath landed = landing.path;
+                landed.insert(landed.end(),
+                              path.begin(),
+                              path.end());
+                counts[std::move(landed)] = count;
+            }
+        }
     }
 }
 
@@ -936,15 +1171,27 @@ void OwnershipChecker::updateAtMostOneProofForCall(
                 inputs.push_back(arg.get());
             }
             const auto countedTarget =
-                [&](size_t targetInput)
+                [&](size_t targetInput,
+                    const std::vector<std::string>&
+                        innerPath)
                 -> std::optional<PlaceRef> {
                 if (targetInput >= inputs.size()) {
                     return std::nullopt;
                 }
-                const auto place = resolvePlaceRef(
+                auto place = resolvePlaceRef(
                     inputs[targetInput]);
-                if (!place.has_value() ||
-                    !exactCountAt(varStates, *place)
+                if (!place.has_value()) {
+                    return std::nullopt;
+                }
+                // The proven container may sit inside
+                // the handed place (`stash(bag, ref
+                // mut shelf)` storing into
+                // `shelf.bags`): compose the proof's
+                // inner path with the spelled place.
+                place->path.insert(place->path.end(),
+                                   innerPath.begin(),
+                                   innerPath.end());
+                if (!exactCountAt(varStates, *place)
                          .has_value()) {
                     return std::nullopt;
                 }
@@ -954,16 +1201,28 @@ void OwnershipChecker::updateAtMostOneProofForCall(
                     proveHelperExtraction(decl);
                 extraction.has_value()) {
                 if (const auto place = countedTarget(
-                        extraction->targetParam)) {
+                        extraction->targetParam,
+                        extraction->path)) {
                     const size_t before =
                         *exactCountAt(varStates, *place);
                     const size_t after =
                         before == 0 ? 0 : before - 1;
-                    setExactCountAt(varStates, *place,
-                                    after);
-                    if (after == 0) {
-                        emptyingExtractionCalls.insert(
-                            call);
+                    if (extraction->countUnproven) {
+                        // Another element stored into
+                        // a parameter place beside the
+                        // extraction: its count effect
+                        // is not the extraction's own
+                        // (integrasi62 audit).
+                        setExactCountAt(
+                            varStates, *place,
+                            std::nullopt);
+                    } else {
+                        setExactCountAt(varStates, *place,
+                                        after);
+                        if (after == 0) {
+                            emptyingExtractionCalls
+                                .insert(call);
+                        }
                     }
                     countedInputs.insert(
                         extraction->targetParam);
@@ -976,7 +1235,8 @@ void OwnershipChecker::updateAtMostOneProofForCall(
                     continue;
                 }
                 const auto place =
-                    countedTarget(proof->targetParam);
+                    countedTarget(proof->targetParam,
+                                  proof->path);
                 if (!place.has_value() ||
                     countedInputs.count(
                         proof->targetParam)) {
@@ -984,7 +1244,17 @@ void OwnershipChecker::updateAtMostOneProofForCall(
                 }
                 const size_t before =
                     *exactCountAt(varStates, *place);
-                if (proof->handBackIncoming) {
+                if (proof->countUnproven) {
+                    // Another element stored into a
+                    // parameter place beside the value
+                    // store: the count effect is not
+                    // the value store's own, and its
+                    // bound old element is not proven
+                    // harmless by a proven-empty
+                    // target (integrasi62 audit).
+                    setExactCountAt(varStates, *place,
+                                    std::nullopt);
+                } else if (proof->handBackIncoming) {
                     // try_push may hand the element
                     // back: the count is unproven.
                     setExactCountAt(varStates, *place,
@@ -1116,7 +1386,6 @@ void OwnershipChecker::updateAtMostOneProofForCall(
                         const auto rootIt = varStates.find(
                             receiver->rootName);
                         if (literal &&
-                            receiver->path.empty() &&
                             rootIt != varStates.end() &&
                             rootIt->second
                                 .knownHarmlessPlaces
@@ -1205,12 +1474,17 @@ void OwnershipChecker::updateAtMostOneProofForCall(
                             const ResolvedType element =
                                 method->receiverType
                                     .params.front();
-                            if (wholly(
-                                    {"[" +
-                                     literal->value +
-                                     "]"},
-                                    element) ||
-                                wholly({"[]"},
+                            PlacePath literalPlace =
+                                receiver->path;
+                            literalPlace.push_back(
+                                "[" + literal->value +
+                                "]");
+                            PlacePath everyPlace =
+                                receiver->path;
+                            everyPlace.push_back("[]");
+                            if (wholly(literalPlace,
+                                       element) ||
+                                wholly(everyPlace,
                                        element)) {
                                 boundResultOldHarmlessCalls
                                     .insert(call);

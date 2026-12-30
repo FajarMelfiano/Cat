@@ -1,0 +1,23 @@
+// Integrasi62 audit: exactly one CAT0202.
+// A bound `insert` of another element at the same key after the value store hands the guarded value back out, even into a proven-empty Map; assigning over it drops it.
+// Passed `check` and `mir-check` on the
+// integrasi61 basis.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag { fs: Vec[fn() -> fn() -> Bool] }
+fn stash(bag: Bag, table: ref mut Map[Int32, Bag], holder: ref mut Maybe[Bag]) -> Maybe[Bag] {
+    holder = table.insert(1, bag)
+    return table.insert(1, Bag { fs: vec[] })
+}
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    var holder: Maybe[Bag] = None
+    var old = stash(Bag { fs: vec[m] }, ref mut table, ref mut holder)
+    old = None
+    println(f())
+    pick holder { Some(b) { println(b.fs.len()) } None { println(0) } }
+}

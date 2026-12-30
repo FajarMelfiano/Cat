@@ -130,8 +130,8 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
          source.provenWritableSpan) &&
         (!target.provenAtMostOneElement ||
          source.provenAtMostOneElement) &&
-        target.provenExactElementCount ==
-            source.provenExactElementCount &&
+        target.provenExactElementCounts ==
+            source.provenExactElementCounts &&
         (target.provenAtMostOnePlaces ==
              source.provenAtMostOnePlaces ||
          !target.provenAtMostOnePlaces.has_value() ||
@@ -167,9 +167,25 @@ void OwnershipChecker::mergeTrackedState(TrackedVar& target, const TrackedVar& s
     target.provenAtMostOneElement =
         target.provenAtMostOneElement &&
         source.provenAtMostOneElement;
-    if (target.provenExactElementCount !=
-        source.provenExactElementCount) {
-        target.provenExactElementCount.reset();
+    {
+        // Branch joins keep a place's exact count
+        // only where every path agrees on it.
+        std::map<std::vector<std::string>, size_t>
+            joined;
+        for (const auto& [path, count] :
+             *target.provenExactElementCounts) {
+            const auto found =
+                source.provenExactElementCounts
+                    ->find(path);
+            if (found !=
+                    source.provenExactElementCounts
+                        ->end() &&
+                found->second == count) {
+                joined[path] = count;
+            }
+        }
+        target.provenExactElementCounts =
+            std::move(joined);
     }
     {
         std::set<std::vector<std::string>> joined;

@@ -522,6 +522,11 @@ struct MirCallInst {
         bool extraction = false;
     };
     std::vector<ProvenHelperStore> provenHelperStores;
+    // Inputs whose callee body provably drops no
+    // element derived from that `ref mut` place
+    // (integrasi62 residual), stamped from the
+    // ownership proof like provenHelperStores.
+    std::vector<size_t> provenHelperNoDropInputs;
     // A direct bound extraction kept intact (`val
     // gone = table.remove(ref key)`): the receiver
     // mutation extracts the element into the keeping

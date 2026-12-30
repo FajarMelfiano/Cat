@@ -5,6 +5,8 @@
 #include "claw_frontend/ast/ast.h"
 
 #include <algorithm>
+#include <array>
+#include <map>
 #include <unordered_set>
 
 namespace claw::frontend {
@@ -392,68 +394,108 @@ void OwnershipChecker::checkHelperDropMutation(
                         if (!block) {
                             return false;
                         }
-                        std::vector<std::string>
-                            localAliases;
-                        std::vector<std::string>
-                            localWrappers;
-                        std::vector<std::string>
-                            localClosures;
+                        // Shadowing is scoped
+                        // (integrasi62 residual): a
+                        // binding in this block that
+                        // reuses an outer alias name
+                        // for a disjoint view replaces
+                        // the alias for the rest of
+                        // the block, and the outer
+                        // alias returns on exit. The
+                        // first touch of a name saves
+                        // its outer presence.
+                        std::map<
+                            std::string,
+                            std::array<bool, 3>>
+                            savedNames;
+                        const auto touchName =
+                            [&](const std::string&
+                                    name) {
+                                if (!savedNames.count(
+                                        name)) {
+                                    savedNames[name] = {
+                                        aliases.count(
+                                            name) != 0,
+                                        wrappers.count(
+                                            name) != 0,
+                                        closureViewFns
+                                                .count(
+                                                    name) !=
+                                            0};
+                                }
+                                aliases.erase(name);
+                                wrappers.erase(name);
+                                closureViewFns.erase(
+                                    name);
+                            };
                         const auto noteLocal =
                             [&](const std::string& name,
                                 const Expr* value) {
-                            if (!value || name.empty() ||
+                            if (name.empty() ||
                                 name == "_") {
                                 return;
                             }
-                            if (const auto* closure =
-                                    dynamic_cast<
-                                        const ClosureExpr*>(
-                                        value)) {
-                                if (closureReturnsDerived(
-                                        closure) &&
-                                    closureViewFns
-                                        .insert(name)
-                                        .second) {
-                                    localClosures
-                                        .push_back(name);
+                            // Judge the value against
+                            // the outer names first
+                            // (`val v = v` copies the
+                            // outer alias), then the
+                            // binding shadows them.
+                            enum class Kind {
+                                None,
+                                Alias,
+                                Wrapper,
+                                Closure
+                            };
+                            Kind kind = Kind::None;
+                            if (value) {
+                                if (const auto* closure =
+                                        dynamic_cast<
+                                            const ClosureExpr*>(
+                                            value)) {
+                                    if (closureReturnsDerived(
+                                            closure)) {
+                                        kind =
+                                            Kind::Closure;
+                                    }
+                                } else if (
+                                    const auto* ident =
+                                        dynamic_cast<
+                                            const IdentExpr*>(
+                                            value);
+                                    ident &&
+                                    closureViewFns.count(
+                                        ident->name)) {
+                                    kind = Kind::Closure;
+                                } else if (derivedView(
+                                               value)) {
+                                    const ResolvedType
+                                        type =
+                                            typeOfExpr(
+                                                value);
+                                    if (type.name ==
+                                            "Maybe" ||
+                                        type.name ==
+                                            "Result") {
+                                        kind =
+                                            Kind::Wrapper;
+                                    } else if (
+                                        isViewValue(
+                                            value)) {
+                                        kind =
+                                            Kind::Alias;
+                                    }
                                 }
-                                return;
                             }
-                            if (const auto* ident =
-                                    dynamic_cast<
-                                        const IdentExpr*>(
-                                        value)) {
-                                if (closureViewFns.count(
-                                        ident->name) &&
-                                    closureViewFns
-                                        .insert(name)
-                                        .second) {
-                                    localClosures
-                                        .push_back(name);
-                                    return;
-                                }
-                            }
-                            if (!derivedView(value)) {
-                                return;
-                            }
-                            const ResolvedType type =
-                                typeOfExpr(value);
-                            if (type.name == "Maybe" ||
-                                type.name ==
-                                    "Result") {
-                                if (wrappers
-                                        .insert(name)
-                                        .second) {
-                                    localWrappers
-                                        .push_back(name);
-                                }
-                            } else if (
-                                isViewValue(value)) {
-                                if (aliases.insert(name)
-                                        .second) {
-                                    localAliases
-                                        .push_back(name);
-                                }
+                            touchName(name);
+                            if (kind == Kind::Alias) {
+                                aliases.insert(name);
+                            } else if (kind ==
+                                       Kind::Wrapper) {
+                                wrappers.insert(name);
+                            } else if (kind ==
+                                       Kind::Closure) {
+                                closureViewFns.insert(
+                                    name);
                             }
                         };
                         bool returns = false;
@@ -544,17 +586,45 @@ void OwnershipChecker::checkHelperDropMutation(
                                 const bool itemAlias =
                                     derivedView(
                                         scan->iterable
-                                            .get()) &&
-                                    aliases
-                                        .insert(
-                                            scan->itemName)
-                                        .second;
+                                            .get());
+                                const std::array<bool, 3>
+                                    itemSaved = {
+                                        aliases.count(
+                                            scan
+                                                ->itemName) !=
+                                            0,
+                                        wrappers.count(
+                                            scan
+                                                ->itemName) !=
+                                            0,
+                                        closureViewFns
+                                                .count(
+                                                    scan->itemName) !=
+                                            0};
+                                touchName(
+                                    scan->itemName);
+                                if (itemAlias) {
+                                    aliases.insert(
+                                        scan->itemName);
+                                }
                                 returns =
                                     blockReturnsDerived(
                                         scan->body.get());
-                                if (itemAlias) {
-                                    aliases.erase(
+                                touchName(
+                                    scan->itemName);
+                                if (itemSaved[0]) {
+                                    aliases.insert(
                                         scan->itemName);
+                                }
+                                if (itemSaved[1]) {
+                                    wrappers.insert(
+                                        scan->itemName);
+                                }
+                                if (itemSaved[2]) {
+                                    closureViewFns
+                                        .insert(
+                                            scan
+                                                ->itemName);
                                 }
                             } else if (
                                 const auto* scope =
@@ -577,22 +647,34 @@ void OwnershipChecker::checkHelperDropMutation(
                                 for (const auto&
                                          branch :
                                      pick->branches) {
-                                    std::vector<
-                                        std::string>
-                                        inserted;
-                                    if (slotPayload) {
-                                        for (const auto&
-                                                 name :
-                                             branch
-                                                 .bindings) {
-                                            if (aliases
-                                                    .insert(
-                                                        name)
-                                                    .second) {
-                                                inserted
-                                                    .push_back(
-                                                        name);
-                                            }
+                                    std::map<
+                                        std::string,
+                                        std::array<
+                                            bool, 3>>
+                                        branchSaved;
+                                    for (const auto&
+                                             name :
+                                         branch
+                                             .bindings) {
+                                        branchSaved
+                                            [name] = {
+                                            aliases
+                                                    .count(
+                                                        name) !=
+                                                0,
+                                            wrappers
+                                                    .count(
+                                                        name) !=
+                                                0,
+                                            closureViewFns
+                                                    .count(
+                                                        name) !=
+                                                0};
+                                        touchName(name);
+                                        if (slotPayload) {
+                                            aliases
+                                                .insert(
+                                                    name);
                                         }
                                     }
                                     returns =
@@ -600,10 +682,25 @@ void OwnershipChecker::checkHelperDropMutation(
                                             branch.body
                                                 .get());
                                     for (const auto&
-                                             name :
-                                         inserted) {
-                                        aliases.erase(
-                                            name);
+                                             [name,
+                                              saved] :
+                                         branchSaved) {
+                                        touchName(name);
+                                        if (saved[0]) {
+                                            aliases
+                                                .insert(
+                                                    name);
+                                        }
+                                        if (saved[1]) {
+                                            wrappers
+                                                .insert(
+                                                    name);
+                                        }
+                                        if (saved[2]) {
+                                            closureViewFns
+                                                .insert(
+                                                    name);
+                                        }
                                     }
                                     if (returns) {
                                         break;
@@ -614,18 +711,19 @@ void OwnershipChecker::checkHelperDropMutation(
                                     dynamic_cast<
                                         const TryStmt*>(
                                         stmt)) {
-                                if (derivedView(
-                                        tryStmt->expr
-                                            .get()) &&
-                                    !tryStmt->name
-                                         .empty() &&
-                                    aliases
-                                        .insert(
-                                            tryStmt->name)
-                                        .second) {
-                                    localAliases
-                                        .push_back(
-                                            tryStmt->name);
+                                if (!tryStmt->name
+                                         .empty()) {
+                                    const bool derived =
+                                        derivedView(
+                                            tryStmt->expr
+                                                .get());
+                                    touchName(
+                                        tryStmt->name);
+                                    if (derived) {
+                                        aliases.insert(
+                                            tryStmt
+                                                ->name);
+                                    }
                                 }
                                 returns =
                                     blockReturnsDerived(
@@ -641,17 +739,22 @@ void OwnershipChecker::checkHelperDropMutation(
                                         raw->body.get());
                             }
                         }
-                        for (const auto& name :
-                             localAliases) {
+                        for (const auto& [name,
+                                          saved] :
+                             savedNames) {
                             aliases.erase(name);
-                        }
-                        for (const auto& name :
-                             localWrappers) {
                             wrappers.erase(name);
-                        }
-                        for (const auto& name :
-                             localClosures) {
                             closureViewFns.erase(name);
+                            if (saved[0]) {
+                                aliases.insert(name);
+                            }
+                            if (saved[1]) {
+                                wrappers.insert(name);
+                            }
+                            if (saved[2]) {
+                                closureViewFns.insert(
+                                    name);
+                            }
                         }
                         return returns;
                     };
@@ -661,13 +764,52 @@ void OwnershipChecker::checkHelperDropMutation(
                         if (!closure) {
                             return false;
                         }
-                        return (closure->bodyExpr &&
-                                derivedView(
-                                    closure->bodyExpr
-                                        .get())) ||
-                               blockReturnsDerived(
-                                   closure->bodyBlock
-                                       .get());
+                        // A closure parameter shadows
+                        // an outer alias of the same
+                        // name inside the body.
+                        std::map<std::string,
+                                 std::array<bool, 3>>
+                            paramSaved;
+                        for (const ClosureParam& param :
+                             closure->params) {
+                            paramSaved[param.name] = {
+                                aliases.count(
+                                    param.name) != 0,
+                                wrappers.count(
+                                    param.name) != 0,
+                                closureViewFns.count(
+                                    param.name) != 0};
+                            aliases.erase(param.name);
+                            wrappers.erase(param.name);
+                            closureViewFns.erase(
+                                param.name);
+                        }
+                        const bool returns =
+                            (closure->bodyExpr &&
+                             derivedView(
+                                 closure->bodyExpr
+                                     .get())) ||
+                            blockReturnsDerived(
+                                closure->bodyBlock
+                                    .get());
+                        for (const auto& [name,
+                                          saved] :
+                             paramSaved) {
+                            aliases.erase(name);
+                            wrappers.erase(name);
+                            closureViewFns.erase(name);
+                            if (saved[0]) {
+                                aliases.insert(name);
+                            }
+                            if (saved[1]) {
+                                wrappers.insert(name);
+                            }
+                            if (saved[2]) {
+                                closureViewFns.insert(
+                                    name);
+                            }
+                        }
+                        return returns;
                     };
                     // Record a binding (or rebind)
                     // whose value is a derived view:
@@ -682,44 +824,70 @@ void OwnershipChecker::checkHelperDropMutation(
                     const auto noteDerivedBinding =
                         [&](const std::string& name,
                             const Expr* value) {
-                        if (!value) {
-                            return;
-                        }
-                        if (const auto* closure =
-                                dynamic_cast<
-                                    const ClosureExpr*>(
-                                    value)) {
-                            if (closureReturnsDerived(
-                                    closure)) {
-                                closureViewFns.insert(
-                                    name);
-                            }
-                            return;
-                        }
-                        // An alias copy of a view
-                        // closure hands the same view
-                        // back when called.
-                        if (const auto* ident =
-                                dynamic_cast<
-                                    const IdentExpr*>(
-                                    value)) {
-                            if (closureViewFns.count(
+                        // Judge the value against the
+                        // outer names, then the
+                        // binding/rebind replaces any
+                        // alias the name held: a
+                        // disjoint rebind (`v =
+                        // other.span()`) is no longer
+                        // the derived view
+                        // (integrasi62 residual).
+                        enum class Kind {
+                            None,
+                            Alias,
+                            Wrapper,
+                            Closure
+                        };
+                        Kind kind = Kind::None;
+                        if (value) {
+                            if (const auto* closure =
+                                    dynamic_cast<
+                                        const ClosureExpr*>(
+                                        value)) {
+                                if (closureReturnsDerived(
+                                        closure)) {
+                                    kind = Kind::Closure;
+                                }
+                            } else if (
+                                const auto* ident =
+                                    dynamic_cast<
+                                        const IdentExpr*>(
+                                        value);
+                                ident &&
+                                closureViewFns.count(
                                     ident->name)) {
-                                closureViewFns.insert(
-                                    name);
-                                return;
+                                // An alias copy of a
+                                // view closure hands
+                                // the same view back
+                                // when called.
+                                kind = Kind::Closure;
+                            } else if (derivedView(
+                                           value)) {
+                                const ResolvedType type =
+                                    typeOfExpr(value);
+                                if (type.name ==
+                                        "Maybe" ||
+                                    type.name ==
+                                        "Result") {
+                                    kind =
+                                        Kind::Wrapper;
+                                } else if (isViewValue(
+                                               value)) {
+                                    kind = Kind::Alias;
+                                }
                             }
                         }
-                        if (!derivedView(value)) {
-                            return;
-                        }
-                        const ResolvedType type =
-                            typeOfExpr(value);
-                        if (type.name == "Maybe" ||
-                            type.name == "Result") {
-                            wrappers.insert(name);
-                        } else if (isViewValue(value)) {
+                        aliases.erase(name);
+                        wrappers.erase(name);
+                        closureViewFns.erase(name);
+                        if (kind == Kind::Alias) {
                             aliases.insert(name);
+                        } else if (kind ==
+                                   Kind::Wrapper) {
+                            wrappers.insert(name);
+                        } else if (kind ==
+                                   Kind::Closure) {
+                            closureViewFns.insert(name);
                         }
                     };
                     std::function<bool(const Stmt*)>
@@ -1028,20 +1196,40 @@ void OwnershipChecker::checkHelperDropMutation(
                             // captured place drops
                             // the element when
                             // called; judged with
-                            // the same walk.
-                            if (closure->bodyExpr &&
-                                walkExpr(
-                                    closure->bodyExpr
-                                        .get())) {
-                                return true;
+                            // the same walk. A
+                            // parameter shadows an
+                            // outer alias of the same
+                            // name inside the body.
+                            const auto savedAliases =
+                                aliases;
+                            const auto savedWrappers =
+                                wrappers;
+                            const auto savedClosures =
+                                closureViewFns;
+                            for (const ClosureParam&
+                                     param :
+                                 closure->params) {
+                                aliases.erase(
+                                    param.name);
+                                wrappers.erase(
+                                    param.name);
+                                closureViewFns.erase(
+                                    param.name);
                             }
-                            if (closure->bodyBlock &&
-                                walkStmt(
-                                    closure->bodyBlock
-                                        .get())) {
-                                return true;
-                            }
-                            return false;
+                            const bool drops =
+                                (closure->bodyExpr &&
+                                 walkExpr(
+                                     closure->bodyExpr
+                                         .get())) ||
+                                (closure->bodyBlock &&
+                                 walkStmt(
+                                     closure->bodyBlock
+                                         .get()));
+                            aliases = savedAliases;
+                            wrappers = savedWrappers;
+                            closureViewFns =
+                                savedClosures;
+                            return drops;
                         }
                         if (const auto* fstring =
                                 dynamic_cast<
@@ -1086,34 +1274,33 @@ void OwnershipChecker::checkHelperDropMutation(
                                         .get());
                             for (const auto& branch :
                                  pickExpr->branches) {
-                                std::vector<
-                                    std::string>
-                                    inserted;
-                                if (slotPayload) {
-                                    for (const auto&
-                                             name :
-                                         branch
-                                             .bindings) {
-                                        if (aliases
-                                                .insert(
-                                                    name)
-                                                .second) {
-                                            inserted
-                                                .push_back(
-                                                    name);
-                                        }
+                                const auto savedAliases =
+                                    aliases;
+                                const auto savedWrappers =
+                                    wrappers;
+                                const auto
+                                    savedClosures =
+                                        closureViewFns;
+                                for (const auto& name :
+                                     branch.bindings) {
+                                    aliases.erase(name);
+                                    wrappers.erase(name);
+                                    closureViewFns
+                                        .erase(name);
+                                    if (slotPayload) {
+                                        aliases.insert(
+                                            name);
                                     }
                                 }
                                 const bool drops =
                                     walkStmt(
                                         branch.body
                                             .get());
-                                for (const auto&
-                                         name :
-                                     inserted) {
-                                    aliases.erase(
-                                        name);
-                                }
+                                aliases = savedAliases;
+                                wrappers =
+                                    savedWrappers;
+                                closureViewFns =
+                                    savedClosures;
                                 if (drops) {
                                     return true;
                                 }
@@ -1131,14 +1318,35 @@ void OwnershipChecker::checkHelperDropMutation(
                                 dynamic_cast<
                                     const BlockStmt*>(
                                     stmt)) {
+                            // Bindings in a block
+                            // shadow outer aliases for
+                            // that block only: a
+                            // disjoint view bound in an
+                            // inner block is not the
+                            // derived view, and the
+                            // outer alias returns on
+                            // exit (integrasi62
+                            // residual).
+                            const auto savedAliases =
+                                aliases;
+                            const auto savedWrappers =
+                                wrappers;
+                            const auto savedClosures =
+                                closureViewFns;
+                            bool drops = false;
                             for (const auto& inner :
                                  block->statements) {
                                 if (walkStmt(
                                         inner.get())) {
-                                    return true;
+                                    drops = true;
+                                    break;
                                 }
                             }
-                            return false;
+                            aliases = savedAliases;
+                            wrappers = savedWrappers;
+                            closureViewFns =
+                                savedClosures;
+                            return drops;
                         }
                         if (const auto* assign =
                                 dynamic_cast<
@@ -1285,11 +1493,47 @@ void OwnershipChecker::checkHelperDropMutation(
                                 dynamic_cast<
                                     const ScanStmt*>(
                                     stmt)) {
-                            return walkExpr(
-                                       scan->iterable
-                                           .get()) ||
-                                walkStmt(
-                                    scan->body.get());
+                            if (walkExpr(
+                                    scan->iterable
+                                        .get())) {
+                                return true;
+                            }
+                            const auto savedAliases =
+                                aliases;
+                            const auto savedWrappers =
+                                wrappers;
+                            const auto savedClosures =
+                                closureViewFns;
+                            const bool itemAlias =
+                                derivedView(
+                                    scan->iterable
+                                        .get());
+                            aliases.erase(
+                                scan->itemName);
+                            wrappers.erase(
+                                scan->itemName);
+                            closureViewFns.erase(
+                                scan->itemName);
+                            if (!scan->indexName
+                                     .empty()) {
+                                aliases.erase(
+                                    scan->indexName);
+                                wrappers.erase(
+                                    scan->indexName);
+                                closureViewFns.erase(
+                                    scan->indexName);
+                            }
+                            if (itemAlias) {
+                                aliases.insert(
+                                    scan->itemName);
+                            }
+                            const bool drops = walkStmt(
+                                scan->body.get());
+                            aliases = savedAliases;
+                            wrappers = savedWrappers;
+                            closureViewFns =
+                                savedClosures;
+                            return drops;
                         }
                         if (const auto* scope =
                                 dynamic_cast<
@@ -1311,34 +1555,33 @@ void OwnershipChecker::checkHelperDropMutation(
                                     pick->value.get());
                             for (const auto& branch :
                                  pick->branches) {
-                                std::vector<
-                                    std::string>
-                                    inserted;
-                                if (slotPayload) {
-                                    for (const auto&
-                                             name :
-                                         branch
-                                             .bindings) {
-                                        if (aliases
-                                                .insert(
-                                                    name)
-                                                .second) {
-                                            inserted
-                                                .push_back(
-                                                    name);
-                                        }
+                                const auto savedAliases =
+                                    aliases;
+                                const auto savedWrappers =
+                                    wrappers;
+                                const auto
+                                    savedClosures =
+                                        closureViewFns;
+                                for (const auto& name :
+                                     branch.bindings) {
+                                    aliases.erase(name);
+                                    wrappers.erase(name);
+                                    closureViewFns
+                                        .erase(name);
+                                    if (slotPayload) {
+                                        aliases.insert(
+                                            name);
                                     }
                                 }
                                 const bool drops =
                                     walkStmt(
                                         branch.body
                                             .get());
-                                for (const auto&
-                                         name :
-                                     inserted) {
-                                    aliases.erase(
-                                        name);
-                                }
+                                aliases = savedAliases;
+                                wrappers =
+                                    savedWrappers;
+                                closureViewFns =
+                                    savedClosures;
                                 if (drops) {
                                     return true;
                                 }
@@ -1357,13 +1600,22 @@ void OwnershipChecker::checkHelperDropMutation(
                                         .get())) {
                                 return true;
                             }
-                            if (derivedView(
-                                    tryStmt->expr
-                                        .get()) &&
-                                !tryStmt->name
+                            if (!tryStmt->name
                                      .empty()) {
-                                aliases.insert(
+                                const bool derived =
+                                    derivedView(
+                                        tryStmt->expr
+                                            .get());
+                                aliases.erase(
                                     tryStmt->name);
+                                wrappers.erase(
+                                    tryStmt->name);
+                                closureViewFns.erase(
+                                    tryStmt->name);
+                                if (derived) {
+                                    aliases.insert(
+                                        tryStmt->name);
+                                }
                             }
                             return false;
                         }
@@ -1405,14 +1657,19 @@ void OwnershipChecker::checkHelperDropMutation(
                         continue;
                     }
                     bool guarded = false;
+                    std::set<size_t> guardIds;
                     const auto noteState =
                         [&](const TrackedVar& state) {
                             for (const BorrowToken&
                                      active :
                                  state.activeBorrows) {
-                                guarded = guarded ||
-                                    active
-                                        .storedElementGuard;
+                                if (active
+                                        .storedElementGuard) {
+                                    guarded = true;
+                                    guardIds.insert(
+                                        active
+                                            .borrowId);
+                                }
                             }
                         };
                     noteState(rootIt->second);
@@ -1527,9 +1784,59 @@ void OwnershipChecker::checkHelperDropMutation(
                         }
                     }
                     std::set<std::string> visited;
-                    if (bodyMayDrop(
+                    if (!bodyMayDrop(
                             decl, decl->params[i].name,
                             visited)) {
+                        // The body provably drops no
+                        // element derived from this
+                        // guarded place (a disjoint
+                        // shadow/rebind assign, a
+                        // header read): handing it
+                        // `ref mut` is exact, so the
+                        // argument borrow is exempt
+                        // from exactly these guards
+                        // (integrasi62 residual).
+                        for (const auto& [name,
+                                          state] :
+                             varStates) {
+                            (void)name;
+                            for (const BorrowToken&
+                                     active :
+                                 state
+                                     .activeBorrows) {
+                                if (active
+                                        .storedElementGuard &&
+                                    active.rootName ==
+                                        *placeRoot) {
+                                    guardIds.insert(
+                                        active
+                                            .borrowId);
+                                }
+                            }
+                        }
+                        auto& recorded =
+                            ownershipResult
+                                .provenHelperNoDropInputs
+                                    [call];
+                        if (std::find(
+                                recorded.begin(),
+                                recorded.end(),
+                                i) == recorded.end()) {
+                            recorded.push_back(i);
+                        }
+                        for (const size_t guardId :
+                             guardIds) {
+                            siblingStoreGuardExemptions
+                                .insert({input,
+                                         guardId});
+                            siblingStoreGuardExemptions
+                                .insert({place,
+                                         guardId});
+                            siblingStoreGuardExemptions
+                                .insert({call,
+                                         guardId});
+                        }
+                    } else {
                         reportError(
                             call,
                             "Cannot mutate `" +

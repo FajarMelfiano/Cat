@@ -1,12 +1,14 @@
 #pragma once
 
 #include "claw_driver/driver_artifact.h"
+#include "claw_driver/driver_fingerprint.h"
 #include "claw_ir/mir/mir.h"
 #include "claw_driver/workspace/workspace.h"
 
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,7 +62,72 @@ struct NativeBuildResult {
     // those files (or their judged absence) at publish.
     std::vector<claw::driver::artifact_detail::BuildInfoIdentity>
         buildInfoIdentities;
+    // Fingerprint record identity judged the same way, and
+    // the computed fingerprint to record after the build
+    // (structured projects only; nullopt for standalone).
+    claw::driver::artifact_detail::BuildInfoIdentity
+        fingerprintIdentity;
+    std::optional<claw::driver::fingerprint_detail::
+                      ComputedFingerprint>
+        fingerprint;
+    // True when the fingerprint + artifact hashes proved
+    // the existing executable current and backend+link
+    // were skipped; the binary was not rewritten.
+    bool cacheHit = false;
 };
+
+// Advisory lock serializing builds of one structured
+// project. Two concurrent `claw build` processes of the
+// same project each judge the same prior artifact
+// identities at preflight; without serialization their
+// validate-and-exchange publishes interleave and BOTH can
+// be refused ("changed during the build" / "is not
+// replaceable"), leaving staging litter behind -- measured
+// 3 of 90 concurrent pairs before this lock. The lock is
+// an flock on the package-root directory itself: no lock
+// file is created, `claw clean` scopes are unchanged, and
+// the kernel releases it when a holder dies. It is held
+// across buildNativeExecutable + writeStructuredAuxiliary
+// (fingerprint computation and every identity judgment
+// happen inside it, so the second build then sees the
+// first build's record and artifacts and is a cache hit),
+// and released before the built program runs. It is
+// advisory: a non-Claw process swapping artifacts
+// mid-build is still refused by the publish validators
+// exactly as before. Standalone single-file builds and
+// non-POSIX builds take no lock (Windows has no native
+// backend today); two different projects writing one
+// explicit output path are not serialized either and keep
+// the named publish refusal.
+class ProjectBuildLock {
+public:
+    ProjectBuildLock() = default;
+    ~ProjectBuildLock();
+    ProjectBuildLock(const ProjectBuildLock&) = delete;
+    ProjectBuildLock& operator=(const ProjectBuildLock&) = delete;
+    ProjectBuildLock(ProjectBuildLock&& other) noexcept
+        : fd_(other.fd_) {
+        other.fd_ = -1;
+    }
+    ProjectBuildLock& operator=(ProjectBuildLock&& other) noexcept;
+    // Release early (before running the built program);
+    // the destructor releases whatever is still held.
+    void release() noexcept;
+
+private:
+    friend ProjectBuildLock acquireProjectBuildLock(
+        const claw::workspace::LoadedProject& project,
+        const std::function<void()>& onWait);
+    explicit ProjectBuildLock(int fd) : fd_(fd) {}
+    int fd_ = -1;
+};
+
+// Blocks until this process holds the project's build
+// lock; onWait runs once, only when another build already
+// holds it, so the caller can say why it is waiting.
+ProjectBuildLock acquireProjectBuildLock(
+    const claw::workspace::LoadedProject& project,
+    const std::function<void()>& onWait);
 
 NativeBuildResult buildNativeExecutable(
     const claw::workspace::LoadedProject& project,
@@ -72,17 +139,19 @@ NativeBuildResult buildNativeExecutable(
     const std::function<void(NativeBuildStage)>& onStage);
 
 // Structured-build auxiliary output beside the executable
-// (deps/, examples/, build-info/, symbols/) and under
-// target/build/: implicit paths, guarded like the .cat.o --
-// a symlink, non-folder, or user file there is refused, never
-// followed or truncated. Called after a successful build;
+// (build-info/) and under target/build/fingerprints/ (the
+// fingerprint record): only directories this build fills
+// are created. Implicit paths, guarded like the .cat.o --
+// a symlink, non-folder, or user file there is refused,
+// never followed or truncated. Called after a successful
+// build (including a cache hit, whose record and build-info
+// are re-published only when their bytes would change);
 // buildNativeExecutable already guarded them before writing
 // any artifact, and this re-judges at write time.
 void writeStructuredAuxiliary(
     const claw::workspace::LoadedProject& project,
     const std::filesystem::path& builtPath, NativeBuildProfile profile,
     const std::string& projectName,
-    const std::vector<claw::driver::artifact_detail::BuildInfoIdentity>&
-        buildInfoIdentities);
+    const NativeBuildResult& buildResult);
 
 } // namespace claw::driver

@@ -1,0 +1,105 @@
+// Integrasi62 audit legal pairs, exact debug and
+// release: a helper that also stores another
+// element beside the guarded value keeps every
+// handed-back old element intact while the
+// carrier is live, and assigning over it is
+// exact only after the carrier's last call. A
+// bound store into a body-local container and a
+// `try_push` of another element hand back no
+// guarded element, so assigning over those
+// results stays exact with the carrier live.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag { fs: Vec[fn() -> fn() -> Bool] }
+fn stash_replace_other(bag: Bag, kept: ref mut Vec[Bag], holder: ref mut Bag) -> Bag {
+    holder = kept.replace(0, bag)
+    return kept.replace(0, Bag { fs: vec[] })
+}
+fn stash_push_other(bag: Bag, kept: ref mut Vec[Bag]) {
+    kept.push(bag)
+    kept.push(Bag { fs: vec[] })
+}
+fn stash_insert_other(bag: Bag, table: ref mut Map[Int32, Bag], holder: ref mut Maybe[Bag]) -> Maybe[Bag] {
+    holder = table.insert(1, bag)
+    return table.insert(1, Bag { fs: vec[] })
+}
+fn stash_local_other(bag: Bag, kept: ref mut Vec[Bag], holder: ref mut Bag) -> Bag {
+    var local: Vec[Bag] = vec[Bag { fs: vec[] }]
+    holder = kept.replace(0, bag)
+    return local.replace(0, Bag { fs: vec[] })
+}
+fn stash_try_other(bag: Bag, kept: ref mut Vec[Bag], holder: ref mut Bag) -> Maybe[Bag] {
+    holder = kept.replace(0, bag)
+    return kept.try_push(Bag { fs: vec[] })
+}
+fn replace_other_kept() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[] }]
+    var holder = Bag { fs: vec[] }
+    var old = stash_replace_other(Bag { fs: vec[m] }, ref mut bags, ref mut holder)
+    println(f())
+    println(old.fs.len())
+    println(holder.fs.len())
+    old = Bag { fs: vec[] }
+    println(0)
+}
+fn push_other_kept() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[]
+    stash_push_other(Bag { fs: vec[m] }, ref mut bags)
+    println(f())
+    println(bags.len())
+    val gone = bags.pop()
+    println(f())
+    pick gone { Some(b) { println(b.fs.len()) } None { println(0) } }
+    bags = vec[]
+    println(0)
+}
+fn insert_other_kept() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var table: Map[Int32, Bag] = Map[Int32, Bag].default()
+    var holder: Maybe[Bag] = None
+    var old = stash_insert_other(Bag { fs: vec[m] }, ref mut table, ref mut holder)
+    println(f())
+    pick old { Some(b) { println(b.fs.len()) } None { println(0) } }
+    old = None
+    pick holder { Some(b) { println(b.fs.len()) } None { println(0) } }
+}
+fn local_other_exact() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[] }]
+    var holder = Bag { fs: vec[] }
+    var old = stash_local_other(Bag { fs: vec[m] }, ref mut bags, ref mut holder)
+    old = Bag { fs: vec[] }
+    println(f())
+    println(holder.fs.len())
+    println(old.fs.len())
+}
+fn try_other_exact() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[] }]
+    var holder = Bag { fs: vec[] }
+    var old = stash_try_other(Bag { fs: vec[m] }, ref mut bags, ref mut holder)
+    old = None
+    println(f())
+    println(holder.fs.len())
+    pick old { Some(b) { println(b.fs.len()) } None { println(0) } }
+}
+fn main() {
+    replace_other_kept()
+    push_other_kept()
+    insert_other_kept()
+    local_other_exact()
+    try_other_exact()
+}

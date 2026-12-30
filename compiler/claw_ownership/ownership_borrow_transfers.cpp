@@ -1039,8 +1039,13 @@ void OwnershipChecker::markStoredSiblingTransfer(
         keepingResult && boundTargetName != "_") {
         std::vector<BorrowToken> earlierGuards;
         std::vector<size_t> exemptIds;
+        const auto receiverPlace =
+            placeRootAndPath(member->object.get());
         collectStoredGuardExemptions(
-            rootIdent->name, earlierGuards, exemptIds);
+            rootIdent->name, earlierGuards, exemptIds,
+            receiverPlace.has_value()
+                ? receiverPlace->second
+                : std::vector<std::string>{});
         for (const size_t guardId : exemptIds) {
             siblingStoreGuardExemptions.insert(
                 {member->object.get(), guardId});
@@ -1126,6 +1131,8 @@ void OwnershipChecker::markStoredSiblingTransfer(
         // ordinary extracting conflict at the
         // receiver, exactly as the discard form
         // (integrasi60 residual).
+        const auto receiverPlace =
+            placeRootAndPath(member->object.get());
         retargetSiblingGuards(
             element, rootIdent, boundResult, call,
             nullptr,
@@ -1133,7 +1140,10 @@ void OwnershipChecker::markStoredSiblingTransfer(
                     !boundResultOldHarmlessCalls.count(
                         call)
                 ? boundTargetName
-                : std::string{});
+                : std::string{},
+            receiverPlace.has_value()
+                ? receiverPlace->second
+                : std::vector<std::string>{});
     }
     // A maker whose carrier's last use already passed
     // has no live guard to retarget; the proven
@@ -1177,7 +1187,8 @@ bool OwnershipChecker::retargetSiblingGuards(
     Expr* arg, const IdentExpr* rootIdent,
     bool boundResult, const Expr* storeCall,
     const void* exemptNode,
-    const std::string& boundTargetName) {
+    const std::string& boundTargetName,
+    const std::vector<std::string>& targetPath) {
     const auto* ident = dynamic_cast<const IdentExpr*>(arg);
     if (!ident || !rootIdent ||
         rootIdent->name == ident->name) {
@@ -1332,7 +1343,35 @@ bool OwnershipChecker::retargetSiblingGuards(
     // the conflict for a parameter container. A static
     // or unknown container may drop the element where
     // the carrier cannot be guarded at all.
-    auto targets = successorUltimateRoots(rootIdent);
+    // The guard names the container place inside
+    // the ultimate root (`shelf.bags`, not just
+    // `shelf`), so mutating a disjoint field stays
+    // exact and an emptying extraction from that
+    // field erases exactly this guard, never a
+    // sibling field's (integrasi62 residual).
+    std::vector<std::tuple<std::string, std::string,
+                           std::vector<std::string>>>
+        targets;
+    for (const auto& [key, name, placePath] :
+         successorUltimatePlaces(rootIdent)) {
+        const auto parsed =
+            parseHarmlessPlacePath(placePath);
+        std::vector<std::string> guardPath =
+            parsed.has_value() ? *parsed
+                               : std::vector<
+                                     std::string>{};
+        if (parsed.has_value()) {
+            guardPath.insert(guardPath.end(),
+                             targetPath.begin(),
+                             targetPath.end());
+        }
+        const auto target =
+            std::tuple{key, name, guardPath};
+        if (std::find(targets.begin(), targets.end(),
+                      target) == targets.end()) {
+            targets.push_back(target);
+        }
+    }
     bool parameterContainer = false;
     if (targets.empty()) {
         const auto rootIt = varStates.find(rootIdent->name);
@@ -1346,7 +1385,7 @@ bool OwnershipChecker::retargetSiblingGuards(
         parameterContainer = true;
         targets.push_back(
             {rootIt->second.backendBindingKey.str(),
-             rootIdent->name});
+             rootIdent->name, targetPath});
         for (const BorrowToken& guard : guards) {
             for (const auto& [name, state] : varStates) {
                 if (state.backendBindingKey !=
@@ -1387,7 +1426,8 @@ bool OwnershipChecker::retargetSiblingGuards(
                 break;
             }
         }
-        for (const auto& [targetKey, targetName] : targets) {
+        for (const auto& [targetKey, targetName,
+                          targetGuardPath] : targets) {
             if (guard.carrierBindingKey == targetKey ||
                 parameterContainer) {
                 continue;
@@ -1413,7 +1453,8 @@ bool OwnershipChecker::retargetSiblingGuards(
     // binding(s): from here the container is the owner
     // the carrier freezes. The element binding's own
     // token list clears with its move below.
-    for (const auto& [targetKey, targetName] : targets) {
+    for (const auto& [targetKey, targetName,
+                          targetGuardPath] : targets) {
         (void)targetKey;
         const auto targetIt = varStates.find(targetName);
         if (targetIt == varStates.end()) {
@@ -1424,7 +1465,7 @@ bool OwnershipChecker::retargetSiblingGuards(
             retargeted.rootName = targetName;
             retargeted.rootBindingIdentity =
                 targetIt->second.bindingIdentity;
-            retargeted.accessPath.clear();
+            retargeted.accessPath = targetGuardPath;
             retargeted.storedElementGuard = true;
             retargeted.borrowId = nextBorrowId++;
             retargeted.reborrowAncestorIds.push_back(
@@ -1436,7 +1477,9 @@ bool OwnershipChecker::retargetSiblingGuards(
                     active.carrierBindingKey ==
                         retargeted.carrierBindingKey &&
                     active.rootBindingIdentity ==
-                        retargeted.rootBindingIdentity) {
+                        retargeted.rootBindingIdentity &&
+                    active.accessPath ==
+                        retargeted.accessPath) {
                     presentToken = &active;
                 }
             }
@@ -1468,9 +1511,10 @@ bool OwnershipChecker::retargetSiblingGuards(
     }
     aggregateTransferIdents.insert(arg);
     if (storeCall) {
-        for (const auto& [targetKey, targetName] :
-             targets) {
+        for (const auto& [targetKey, targetName,
+                          targetGuardPath] : targets) {
             (void)targetKey;
+            (void)targetGuardPath;
             const auto targetIt =
                 varStates.find(targetName);
             if (targetIt != varStates.end()) {

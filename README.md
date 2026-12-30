@@ -138,7 +138,7 @@ See [workspace and module rules](spec/SPEC.md#modules-and-workspaces) and the [C
 | `claw hir [input]` / `claw mir [input]` / `claw lir [input]` | Inspect HIR, ownership-aware MIR, backend-facing LIR |
 | `claw mir-check [input]` | Validate MIR invariants |
 
-Workspace output lives under `target/` in the project root: `target/build/` for cache and intermediates, `target/debug/` and `target/release/` for executables. A standalone file built without an output argument instead defaults to `build/<name>` beside the file (`.exe` suffix on Windows only); an explicit output path is used exactly as given. Native builds default to debug/unoptimized; `--release` is optimized and stricter. See the [CLI reference](docs/getting_started/CLI.md) for the full surface.
+Workspace output lives under `target/` in the project root: `target/debug/` and `target/release/` for executables (with `build-info/` beside each), and `target/build/fingerprints/<package>-<profile>.json` for the content fingerprint record. Only directories a build actually fills are created. When the fingerprint and the recorded executable/object hashes still match, a rebuild is a cache hit: backend and link are skipped, the binary is not rewritten, and the same `Completed` summary prints; any changed input or tampered artifact rebuilds in full. A standalone file built without an output argument instead defaults to `build/<name>` beside the file (`.exe` suffix on Windows only); an explicit output path is used exactly as given. Native builds default to debug/unoptimized; `--release` is optimized and stricter. See the [CLI reference](docs/getting_started/CLI.md) for the full surface.
 
 ## Project status
 
