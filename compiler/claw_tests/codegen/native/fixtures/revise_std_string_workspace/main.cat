@@ -1,0 +1,17 @@
+// Bundled stdlib from inside a project (integrasi65): the
+// `std` root resolves to the shipped Cat stdlib tree while
+// ordinary workspace modules keep resolving inside the
+// project. Exact debug+release.
+import std.string.{ StringBuilder, chars }
+import src.greet.{ greeting }
+
+fn main() -> Int32 {
+    var builder = StringBuilder.new()
+    builder.append_str(greeting())
+    builder.append_char(' ')
+    builder.append_str("std")
+    val text = builder.finish()
+    println(text.as_str())
+    println(chars(text.as_str()).len())
+    return 0
+}

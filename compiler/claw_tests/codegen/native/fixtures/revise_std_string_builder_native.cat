@@ -1,0 +1,97 @@
+// Bundled stdlib `std.string` (integrasi65): the first
+// standard-library module written in Cat itself, resolved
+// by the compiler from the shipped stdlib tree in
+// single-file mode. StringBuilder appends Str/Char/owned
+// String/Show renderings as UTF-8 chunks (small pieces
+// coalesce, large pieces stay whole), reserve grows the
+// chunk index, clear keeps the capacity, and finish joins
+// pairwise into one owned String. chars decodes UTF-8
+// strictly into Unicode scalar Chars. Exact debug+release.
+import std.string.{ StringBuilder, append_show, chars }
+
+shape Point {
+    x: Int32
+    y: Int32
+}
+
+implements Point with Show {
+    fn show(self: ref) -> String {
+        return f"({self.x}, {self.y})"
+    }
+}
+
+fn main() -> Int32 {
+    var builder = StringBuilder.with_capacity(1000)
+    println(builder.is_empty())
+    builder.append_str("héllo ")
+    builder.append_char('世')
+    val answer: Int32 = 42
+    append_show(ref mut builder, ref answer)
+    builder.append_string(" owned".to_string())
+    builder.append_str("")
+    val point = Point { x: 3, y: 4 }
+    append_show(ref mut builder, ref point)
+    println(builder.len())
+    println(builder.is_empty())
+    val text = builder.finish()
+    println(text.as_str())
+    println(text.len())
+
+    var empty = StringBuilder.new()
+    println(empty.finish().len())
+
+    var reused = StringBuilder.new()
+    reused.append_str("discard me")
+    reused.clear()
+    println(reused.len())
+    println(reused.is_empty())
+    reused.append_str("kept")
+    reused.reserve(4096)
+    reused.append_char('!')
+    println(reused.finish().as_str())
+
+    // Many small appends coalesce; the joined text is exact.
+    var big = StringBuilder.new()
+    var i: Int32 = 0
+    loop i < 1000 {
+        big.append_str("abcd")
+        i += 1
+    }
+    println(big.len())
+    val joined = big.finish()
+    println(joined.len())
+    println(joined.as_str().starts_with("abcdabcd"))
+    println(joined.as_str().ends_with("abcd"))
+    println(joined.as_str().contains("cdabcdab"))
+
+    // A large append stays one chunk and survives later
+    // small appends byte for byte.
+    var mixed = StringBuilder.new()
+    mixed.append_str("start-")
+    var j: Int32 = 0
+    loop j < 100 {
+        mixed.append_char('x')
+        j += 1
+    }
+    mixed.append_str("-end")
+    val mixed_text = mixed.finish()
+    println(mixed_text.len())
+    println(mixed_text.as_str().starts_with("start-xxxx"))
+    println(mixed_text.as_str().ends_with("xxxx-end"))
+
+    val scalars = chars("aé世🙂z")
+    println(scalars.len())
+    scan scalar over scalars {
+        println(f"[{scalar}]")
+    }
+    println(chars("").len())
+    println(chars("plain").len())
+    val round_trip = chars(text.as_str())
+    println(round_trip.len())
+    var rebuilt = StringBuilder.new()
+    scan scalar over round_trip {
+        rebuilt.append_char(scalar)
+    }
+    println(rebuilt.finish().as_str() == text.as_str())
+    return 0
+}

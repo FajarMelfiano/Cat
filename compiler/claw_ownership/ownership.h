@@ -724,19 +724,28 @@ private:
     // conflicts with the guard.
     std::set<std::pair<const void*, size_t>>
         siblingStoreGuardExemptions;
-    // Call lines whose helper-store proof failed
-    // because the helper body itself already
-    // reported an ownership error on the value
-    // parameter (a closure capturing the stored
-    // value beside the store, a `skip` after the
-    // store re-entering it, integrasi64
-    // residual): the guarded call-site conflict
-    // on that line is the same danger restated,
-    // so the final diagnostic list keeps the
-    // body diagnostic alone. The body error
-    // still rejects the program; nothing is
-    // admitted by the dedup.
-    std::set<size_t> diagnosedHelperCallLines;
+    // Guarded helper calls whose store proof
+    // failed (integrasi64 residual, order-free
+    // since integrasi65 residual): when the
+    // helper body itself reports an ownership
+    // error on the value parameter (a closure
+    // capturing the stored value beside the
+    // store, a `skip` after the store
+    // re-entering it), the guarded call-site
+    // conflict on the call line is the same
+    // danger restated, so the final diagnostic
+    // list keeps the body diagnostic alone.
+    // Candidates are recorded at the call and
+    // decided after every declaration is
+    // checked, so a helper defined after its
+    // caller dedups exactly as one defined
+    // before it. The body error still rejects
+    // the program; nothing is admitted by the
+    // dedup.
+    // (call line, value parameter name) pairs,
+    // deduplicated by the set itself.
+    std::set<std::pair<size_t, std::string>>
+        diagnosedHelperCalls;
     // A known-harmless assign store (`bag.g = n` after
     // `bag.f = m`) and the stored-element guard ids
     // already on its root when the store was marked:

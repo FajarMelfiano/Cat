@@ -12,7 +12,9 @@ namespace claw::workspace {
 using namespace claw::frontend;
 using namespace workspace_detail;
 
-size_t ProjectLoader::loadUnitRecursive(const std::filesystem::path& sourcePath) {
+size_t ProjectLoader::loadUnitRecursive(
+    const std::filesystem::path& sourcePath,
+    const std::string& moduleNameOverride) {
     const auto normalized = normalizePath(sourcePath);
     const std::string key = normalized.string();
     if (loadStack.find(key) != loadStack.end()) {
@@ -49,7 +51,7 @@ size_t ProjectLoader::loadUnitRecursive(const std::filesystem::path& sourcePath)
     if (unit.ast && unit.ast->name.empty() && !project.structuredPackage) {
         unit.ast->name = normalized.stem().string();
     }
-    validateModulePath(unit);
+    validateModulePath(unit, moduleNameOverride);
 
     project.units.push_back(std::move(unit));
     const size_t index = project.units.size() - 1;

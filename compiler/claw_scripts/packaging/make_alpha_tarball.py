@@ -121,6 +121,11 @@ def stage_and_archive(package_version, commit, claw_binary,
     for example in ("hello.cat", "collections.cat"):
         shutil.copy2(HERE / "examples" / example,
                      stage / "examples" / example)
+    # The bundled standard library is Cat source the compiler
+    # resolves at import time (`import std.string...`) from
+    # beside the executable; a tarball without it would ship
+    # a compiler whose stdlib imports cannot resolve.
+    shutil.copytree(REPO / "stdlib", stage / "stdlib")
     (stage / "README.md").write_text(readme)
     (stage / "BUILD-INFO.txt").write_text(build_info)
     # Re-read what was staged: the archive must carry the

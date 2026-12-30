@@ -860,8 +860,24 @@ bool targetOnlyHeaderRead(
             (member->member == "len" ||
              member->member == "is_empty" ||
              member->member == "capacity")) {
+            // The receiver may spell the place's
+            // full `span()` (`kept.span().len()`,
+            // integrasi65 residual).
+            const Expr* receiver = member->object.get();
+            if (const auto* spanCall =
+                    dynamic_cast<const CallExpr*>(
+                        receiver)) {
+                if (const auto* spanMember =
+                        dynamic_cast<const MemberExpr*>(
+                            spanCall->callee.get());
+                    spanMember &&
+                    spanCall->args.empty() &&
+                    spanMember->member == "span") {
+                    receiver = spanMember->object.get();
+                }
+            }
             const auto place =
-                placeRootAndPath(member->object.get());
+                placeRootAndPath(receiver);
             if (place.has_value() &&
                 place->first == targetName) {
                 for (const auto& arg : call->args) {
@@ -877,6 +893,28 @@ bool targetOnlyHeaderRead(
             return false;
         }
         for (const auto& arg : call->args) {
+            // A shared borrow of the target place
+            // handed to a side call
+            // (`poke(ref kept)`, `view_of(ref
+            // kept)`, integrasi65 residual) only
+            // reads through the view: it cannot
+            // store into, extract from, or drop
+            // the container, exactly as a header
+            // read cannot. A `ref mut` borrow or
+            // a move of the place keeps the
+            // conflict.
+            if (const auto* borrow =
+                    dynamic_cast<const BorrowExpr*>(
+                        arg.get());
+                borrow && !borrow->isMutable) {
+                if (const auto place =
+                        placeRootAndPath(
+                            borrow->target.get());
+                    place.has_value() &&
+                    place->first == targetName) {
+                    continue;
+                }
+            }
             if (!targetOnlyHeaderRead(arg.get(), targetName, targetPath)) {
                 return false;
             }
@@ -1089,6 +1127,73 @@ bool targetOnlyHeaderRead(
         return true;
     }
     return !exprMentionsName(expr, targetName);
+}
+
+// A scan iterable beside/around the proven
+// store (integrasi65 residual): scanning the
+// target place itself, or its full `span()`,
+// reads the elements in place -- it drops,
+// extracts, and stores nothing, and the scan
+// body statements are judged on their own by
+// the proof walk, so a pop, a clear, or a
+// second store inside that scan still keeps
+// the conflict through its own arm. Index
+// expressions inside the place are judged as
+// header reads. Every other iterable form (a
+// call that could drain the target, a
+// `clone()` copying its elements out, a
+// sub-span) keeps the ordinary side-expression
+// rule.
+bool targetOnlyScanIterable(
+    const Expr* expr, const std::string& targetName,
+    const std::vector<std::string>& targetPath) {
+    if (!expr) {
+        return true;
+    }
+    const Expr* placeExpr = expr;
+    if (const auto* borrow =
+            dynamic_cast<const BorrowExpr*>(placeExpr)) {
+        placeExpr = borrow->target.get();
+    } else if (const auto* call =
+                   dynamic_cast<const CallExpr*>(placeExpr)) {
+        const auto* member =
+            dynamic_cast<const MemberExpr*>(
+                call->callee.get());
+        if (member && call->args.empty() &&
+            member->member == "span") {
+            placeExpr = member->object.get();
+        }
+    }
+    if (const auto place = placeRootAndPath(placeExpr);
+        place.has_value() &&
+        place->first == targetName) {
+        const Expr* node = placeExpr;
+        while (node) {
+            if (const auto* member =
+                    dynamic_cast<const MemberExpr*>(
+                        node)) {
+                node = member->object.get();
+            } else if (const auto* index =
+                           dynamic_cast<const IndexExpr*>(
+                               node)) {
+                if (!targetOnlyHeaderRead(
+                        index->index.get(), targetName,
+                        targetPath)) {
+                    return false;
+                }
+                node = index->object.get();
+            } else if (const auto* borrow =
+                           dynamic_cast<const BorrowExpr*>(
+                               node)) {
+                node = borrow->target.get();
+            } else {
+                break;
+            }
+        }
+        return true;
+    }
+    return targetOnlyHeaderRead(expr, targetName,
+                                targetPath);
 }
 
 // An aggregate literal that moves the named value
@@ -1497,14 +1602,33 @@ bool OwnershipChecker::harmlessHelperSideExpr(
                 call->callee.get());
         const auto argsSide = [&] {
             for (const auto& arg : call->args) {
-                // No borrow argument: a `ref mut`
-                // place handed to a side call is a
-                // place it could store into or drop
-                // from, exactly the alias reach the
-                // proof excludes.
-                if (dynamic_cast<const BorrowExpr*>(
-                        arg.get()) ||
-                    typeOfExpr(arg.get()).viewKind ==
+                // No mutable borrow argument: a
+                // `ref mut` place handed to a side
+                // call is a place it could store
+                // into or drop from, exactly the
+                // alias reach the proof excludes.
+                // A shared `ref` borrow of a side
+                // place (`view_of(ref xs)`,
+                // integrasi65 residual) only reads
+                // through the view, exactly as
+                // passing a `ref` parameter place
+                // already does; a borrow of the
+                // proven target is decided by the
+                // target scan over the side
+                // expressions.
+                if (const auto* borrow =
+                        dynamic_cast<const BorrowExpr*>(
+                            arg.get())) {
+                    if (borrow->isMutable ||
+                        !harmlessHelperSideExpr(
+                            borrow->target.get(),
+                            valueName, boundResultName,
+                            sideClosures)) {
+                        return false;
+                    }
+                    continue;
+                }
+                if (typeOfExpr(arg.get()).viewKind ==
                         "ref mut" ||
                     !harmlessHelperSideExpr(
                         arg.get(), valueName,
@@ -1543,12 +1667,43 @@ bool OwnershipChecker::harmlessHelperSideExpr(
              member->member == "capacity")) {
             // Header read of any place, the value and
             // the target included: it drops nothing
-            // and reads only the header.
+            // and reads only the header. The
+            // receiver may spell the place's full
+            // `span()` (`kept.span().len()`,
+            // integrasi65 residual).
+            const Expr* receiver = member->object.get();
+            if (const auto* spanCall =
+                    dynamic_cast<const CallExpr*>(
+                        receiver)) {
+                if (const auto* spanMember =
+                        dynamic_cast<const MemberExpr*>(
+                            spanCall->callee.get());
+                    spanMember &&
+                    spanCall->args.empty() &&
+                    spanMember->member == "span") {
+                    receiver = spanMember->object.get();
+                }
+            }
             const auto place =
-                placeRootAndPath(member->object.get());
-            if (!place.has_value() ||
-                (!boundResultName.empty() &&
-                 place->first == boundResultName)) {
+                placeRootAndPath(receiver);
+            if (!place.has_value()) {
+                // A header read of a side call
+                // result (`view_of(ref xs).len()`,
+                // integrasi65 residual): the
+                // receiver is judged as a side
+                // expression, and reading its
+                // header drops nothing of the
+                // value or the target (a receiver
+                // borrowing the target is decided
+                // by the target scan).
+                return harmlessHelperSideExpr(
+                           member->object.get(),
+                           valueName, boundResultName,
+                           sideClosures) &&
+                       argsSide();
+            }
+            if (!boundResultName.empty() &&
+                place->first == boundResultName) {
                 return false;
             }
             return argsSide();

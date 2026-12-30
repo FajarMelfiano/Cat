@@ -1,0 +1,6 @@
+// Integrasi65 residual: exactly one CAT0112.
+fn main() {
+    val pair = (1, (2, 3))
+    pair.1.0 = 9
+    println(pair.1.0)
+}

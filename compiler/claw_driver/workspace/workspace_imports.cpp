@@ -316,6 +316,55 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
         return label;
     };
 
+    // Bundled stdlib roots (`std`/`core`) resolve to real Cat
+    // module files shipped with the compiler; every other
+    // root resolves inside the project. `work.` names the
+    // workspace explicitly, so it never reaches the stdlib.
+    auto resolveAnyModuleFile =
+        [&](const std::vector<std::string>& segments, bool workPrefixed,
+            std::string& nameOverride) -> std::optional<std::filesystem::path> {
+        nameOverride.clear();
+        if (!workPrefixed && isStdlibRoot(segments)) {
+            auto resolved = tryResolveStdlibModuleFile(segments);
+            if (resolved.has_value()) {
+                nameOverride = joinSegments(segments);
+            }
+            return resolved;
+        }
+        return tryResolveModuleFile(segments);
+    };
+    auto resolveAnyNamespaceDir =
+        [&](const std::vector<std::string>& segments, bool workPrefixed)
+        -> std::optional<std::filesystem::path> {
+        if (!workPrefixed && isStdlibRoot(segments)) {
+            return tryResolveStdlibNamespaceDir(segments);
+        }
+        return tryResolveNamespaceDir(segments);
+    };
+    auto stdlibMissingMessage =
+        [&](const std::vector<std::string>& segments) {
+        std::string searched;
+        for (const auto& root : stdlibSearchRoots()) {
+            if (!searched.empty()) {
+                searched += ", ";
+            }
+            searched += "'" + root.string() + "'";
+        }
+        if (searched.empty()) {
+            searched = "no stdlib location (set CLAW_STDLIB_DIR)";
+        }
+        return "Unable to resolve standard library module '" +
+            joinSegments(segments) +
+            "'. Hint: the bundled stdlib has no module file for "
+            "that path (searched " +
+            searched +
+            "); check the spelling and case (module segments are "
+            "lowercase), or import a module the stdlib ships, "
+            "for example `import std.string.{ StringBuilder }`. "
+            "A project folder named 'std/' does not shadow the "
+            "bundled library.";
+    };
+
     // Precise spans (integration batch 28): an import error points at
     // the path, the offending segment, or the item -- never at
     // the `import` keyword when the parser recorded better.
@@ -464,9 +513,12 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
                 pathSpanOf(imp));
         }
         if (directItems.empty()) {
-            const auto resolved = tryResolveModuleFile(baseSegments);
+            std::string nameOverride;
+            const auto resolved =
+                resolveAnyModuleFile(baseSegments, workPrefixed, nameOverride);
             if (resolved.has_value()) {
-                const size_t moduleIndex = loadUnitRecursive(resolved.value());
+                const size_t moduleIndex =
+                    loadUnitRecursive(resolved.value(), nameOverride);
                 const std::string bindingName = imp.alias.empty() ? baseSegments.back() : imp.alias;
                 auto binding = makeModuleBinding(bindingName, moduleIndex);
                 binding.span = imp.alias.empty()
@@ -475,7 +527,14 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
                 bindings.push_back(std::move(binding));
                 continue;
             }
-            if (isExternalRoot(baseSegments)) {
+            if (!workPrefixed && isStdlibRoot(baseSegments) &&
+                baseSegments.size() < 2) {
+                throwDiagnostic(importerPath, "module",
+                                stdlibMissingMessage(baseSegments),
+                                pathSpanOf(imp));
+            }
+            if (isExternalRoot(baseSegments) &&
+                (workPrefixed || !isStdlibRoot(baseSegments))) {
                 auto binding = makeExternalModuleBinding(baseSegments.front());
                 if (!imp.alias.empty()) {
                     binding.name = imp.alias;
@@ -489,8 +548,11 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
             // Direct item form: import work.module.name
             if (baseSegments.size() >= 2) {
                 std::vector<std::string> parent(baseSegments.begin(), baseSegments.end() - 1);
-                if (const auto parentFile = tryResolveModuleFile(parent)) {
-                    const size_t parentIndex = loadUnitRecursive(parentFile.value());
+                std::string parentOverride;
+                if (const auto parentFile = resolveAnyModuleFile(
+                        parent, workPrefixed, parentOverride)) {
+                    const size_t parentIndex =
+                        loadUnitRecursive(parentFile.value(), parentOverride);
                     const auto summary = buildExportSummary(project.units[parentIndex]);
                     const auto it = summary.sharedItems.find(baseSegments.back());
                     if (it != summary.sharedItems.end()) {
@@ -507,6 +569,11 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
                     throwDiagnostic(importerPath, "module", missingItemMessage(parentIndex, joinSegments(parent), baseSegments.back()), lastSegmentSpanOf(imp));
                 }
             }
+            if (!workPrefixed && isStdlibRoot(baseSegments)) {
+                throwDiagnostic(importerPath, "module",
+                                stdlibMissingMessage(baseSegments),
+                                pathSpanOf(imp));
+            }
             {
                 const std::string suggestion =
                     moduleSuggestionHint(baseSegments);
@@ -514,9 +581,12 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
             }
         }
 
-        const auto baseModule = tryResolveModuleFile(baseSegments);
+        std::string baseOverride;
+        const auto baseModule =
+            resolveAnyModuleFile(baseSegments, workPrefixed, baseOverride);
         if (baseModule.has_value()) {
-            const size_t baseIndex = loadUnitRecursive(baseModule.value());
+            const size_t baseIndex =
+                loadUnitRecursive(baseModule.value(), baseOverride);
             const auto summary = buildExportSummary(project.units[baseIndex]);
             for (const auto& item : directItems) {
                 const auto it = summary.sharedItems.find(item.name);
@@ -539,7 +609,8 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
         }
 
         std::vector<std::string> namespaceSegments = baseSegments;
-        if (const auto namespaceDir = tryResolveNamespaceDir(namespaceSegments)) {
+        if (const auto namespaceDir =
+                resolveAnyNamespaceDir(namespaceSegments, workPrefixed)) {
             for (const auto& item : directItems) {
                 if (!hasLowercaseInitial(item.name)) {
                     throwDiagnostic(
@@ -549,16 +620,26 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
                         spanOr(item.span, imp.span));
                 }
                 const auto childFile = normalizePath(namespaceDir.value() / (item.name + ".cat"));
+                std::vector<std::string> childSegments = namespaceSegments;
+                childSegments.push_back(item.name);
                 if (!std::filesystem::exists(childFile) || !std::filesystem::is_regular_file(childFile)) {
-                    std::vector<std::string> childSegments = namespaceSegments;
-                    childSegments.push_back(item.name);
+                    if (!workPrefixed && isStdlibRoot(childSegments)) {
+                        throwDiagnostic(importerPath, "module",
+                                        stdlibMissingMessage(childSegments),
+                                        spanOr(item.span, imp.span));
+                    }
                     {
                         const std::string suggestion =
                             moduleSuggestionHint(childSegments);
                         throwDiagnostic(importerPath, "module", "Missing module file for '" + imp.modulePath + "." + item.name + "'." + (suggestion.empty() ? moduleFileHint(childSegments) : suggestion), spanOr(item.span, imp.span));
                     }
                 }
-                const size_t moduleIndex = loadUnitRecursive(childFile);
+                const std::string childOverride =
+                    (!workPrefixed && isStdlibRoot(childSegments))
+                        ? joinSegments(childSegments)
+                        : std::string{};
+                const size_t moduleIndex =
+                    loadUnitRecursive(childFile, childOverride);
                 auto binding = makeModuleBinding(item.name, moduleIndex);
                 binding.name = importedItemName(item);
                 binding.span = item.alias.empty()
@@ -569,6 +650,11 @@ std::vector<ImportedBinding> ProjectLoader::resolveImports(const LoadedUnit& uni
             continue;
         }
 
+        if (!workPrefixed && isStdlibRoot(baseSegments)) {
+            throwDiagnostic(importerPath, "module",
+                            stdlibMissingMessage(baseSegments),
+                            pathSpanOf(imp));
+        }
         if (isExternalRoot(baseSegments)) {
             for (const auto& item : directItems) {
                 ImportedBinding binding;

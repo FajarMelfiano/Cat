@@ -1,0 +1,8 @@
+// The bundled stdlib has no such module: the diagnostic
+// names the searched stdlib locations instead of binding an
+// opaque external item that fails later.
+import std.no_such_module.{ Thing }
+
+fn main() -> Int32 {
+    return 0
+}

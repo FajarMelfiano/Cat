@@ -79,6 +79,18 @@ bool harmlessHelperExpr(const Expr* expr,
 bool targetOnlyHeaderRead(
     const Expr* expr, const std::string& targetName,
     const std::vector<std::string>& targetPath = {});
+// A scan iterable mentioning the proven target
+// only as the read-only place being scanned
+// (the target itself or its full `span()`,
+// integrasi65 residual): the scan reads the
+// elements in place and drops, extracts, and
+// stores nothing by itself. Any other form
+// (a call draining the target, a `clone()`
+// copying its elements out) is judged as an
+// ordinary side expression.
+bool targetOnlyScanIterable(
+    const Expr* expr, const std::string& targetName,
+    const std::vector<std::string>& targetPath = {});
 // An aggregate literal that moves the named value
 // exactly once and nothing else that could run user
 // code or drop it on the way (`Bag { fs: vec[m] }`,

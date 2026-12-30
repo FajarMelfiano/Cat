@@ -1,0 +1,323 @@
+// Integrasi65 residual legal: a side scan over
+// the proven target itself (before and after
+// the store, `span()` form included), a scan
+// over a local bound from a call whose every
+// return path proves the count (exact, branch
+// nonempty, local push, assign, direct call),
+// a forwarded parameter place through a helper
+// return, a helper-returned and a
+// closure-returned view (bound, direct, and
+// alias-copy forms), a shared borrow of the
+// target handed to a side call, and nested
+// tuple projection assignment; exact debug and
+// release.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape Holder {
+    pair: (Int32, Int32)
+}
+
+fn empty_bag() -> Bag {
+    return Bag { fs: vec[move || || true] }
+}
+
+fn make_xs() -> Vec[Int32] {
+    return vec[7, 8]
+}
+
+fn make_branch_xs(flag: Bool) -> Vec[Int32] {
+    if flag {
+        return vec[7]
+    } else {
+        return vec[7, 8]
+    }
+}
+
+fn make_push_xs() -> Vec[Int32] {
+    var ys: Vec[Int32] = vec[]
+    ys.push(9)
+    return ys
+}
+
+fn pass_xs(xs: Vec[Int32]) -> Vec[Int32] {
+    return xs
+}
+
+fn view_of(xs: ref Vec[Int32]) -> Span[Int32] {
+    return xs.span()
+}
+
+fn bags_view(kept: ref Vec[Bag]) -> Span[Bag] {
+    return kept.span()
+}
+
+fn poke(kept: ref Vec[Bag]) -> Bool {
+    return kept.len() == 1
+}
+
+fn stash_side_target(bag: Bag, kept: ref mut Vec[Bag]) {
+    scan other over kept {
+        println(other.fs.len())
+    }
+    kept.push(bag)
+}
+
+fn stash_scan_after(bag: Bag, kept: ref mut Vec[Bag]) {
+    kept.push(bag)
+    scan other over kept.span() {
+        println(other.fs.len())
+    }
+    println(poke(ref kept))
+    println(bags_view(ref kept).len())
+}
+
+fn stash_call_bind(bag: Bag, kept: ref mut Vec[Bag]) {
+    val ys = make_xs()
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_call_branch(bag: Bag, kept: ref mut Vec[Bag]) {
+    val ys = make_branch_xs(true)
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_call_push(bag: Bag, kept: ref mut Vec[Bag]) {
+    val ys = make_push_xs()
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_call_direct(bag: Bag, kept: ref mut Vec[Bag]) {
+    scan n over make_xs() {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_call_assign(bag: Bag, kept: ref mut Vec[Bag]) {
+    var ys: Vec[Int32] = vec[]
+    ys = make_xs()
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_forward(bag: Bag, kept: ref mut Vec[Bag], xs: Vec[Int32]) {
+    val ys = pass_xs(xs)
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_helper_span_bind(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    val ys = view_of(ref xs)
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_helper_span_direct(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    scan n over view_of(ref xs) {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_closure_bind(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    val get = || xs.span()
+    val ys = get()
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_closure_direct(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    val get = || xs.span()
+    scan n over get() {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_closure_alias(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    val get = || xs.span()
+    val get2 = get
+    scan n over get2() {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn main() {
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_side_target(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_scan_after(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_call_bind(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_call_branch(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_call_push(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_call_direct(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_call_assign(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_forward(Bag { fs: vec[m] }, ref mut bags, vec[7])
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_helper_span_bind(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_helper_span_direct(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_closure_bind(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_closure_direct(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_closure_alias(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var pair = (1, (2, 3))
+        pair.0 = 9
+        pair.1.0 = 8
+        pair.1.1 += 10
+        println(pair.0)
+        println(pair.1.0)
+        println(pair.1.1)
+        var holder = Holder { pair: (4, 5) }
+        holder.pair.1 = 6
+        println(holder.pair.0)
+        println(holder.pair.1)
+        var deep = (1, (2, (3, 4)))
+        deep.1.1.0 = 7
+        println(deep.1.1.0)
+        var with_fn = (1, (2, move || 7))
+        with_fn.1.1 = move || 8
+        println(with_fn.1.1())
+        println(empty_bag().fs.len())
+    }
+}

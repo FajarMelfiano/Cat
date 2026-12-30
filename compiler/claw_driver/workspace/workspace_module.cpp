@@ -3,7 +3,13 @@
 #include "claw_frontend/ast/ast.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <utility>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <limits.h>
+#include <unistd.h>
+#endif
 
 namespace claw::workspace {
 
@@ -36,6 +42,84 @@ bool ProjectLoader::isExternalRoot(const std::vector<std::string>& segments) con
     }
 
     return project.config.has_value() && project.config->dependencies.find(root) != project.config->dependencies.end();
+}
+
+bool ProjectLoader::isStdlibRoot(const std::vector<std::string>& segments) const {
+    if (segments.empty()) {
+        return false;
+    }
+    const std::string& root = segments.front();
+    return root == "std" || root == "core";
+}
+
+// Where the bundled stdlib tree lives, most specific first:
+// an explicit CLAW_STDLIB_DIR (packaging and tests), then
+// beside the compiler executable (the release tarball and a
+// `bin/` install keep `stdlib/` next to or one level above
+// `claw`), which also covers a dev build directory inside
+// the repo (`build-*/claw` -> `../stdlib`). The working
+// directory and the project tree are deliberately not
+// searched: a project folder named `stdlib/` or `std/` must
+// not shadow the library the compiler ships.
+std::vector<std::filesystem::path> ProjectLoader::stdlibSearchRoots() const {
+    std::vector<std::filesystem::path> roots;
+    if (const char* env = std::getenv("CLAW_STDLIB_DIR");
+        env != nullptr && *env != '\0') {
+        roots.push_back(normalizePath(std::filesystem::path(env)));
+        return roots;
+    }
+#if defined(__unix__) || defined(__APPLE__)
+    char exeBuffer[PATH_MAX];
+    const ssize_t exeLength =
+        ::readlink("/proc/self/exe", exeBuffer, sizeof(exeBuffer) - 1);
+    if (exeLength > 0) {
+        exeBuffer[exeLength] = '\0';
+        const auto exeDir =
+            std::filesystem::path(exeBuffer).parent_path();
+        roots.push_back(normalizePath(exeDir / "stdlib"));
+        roots.push_back(normalizePath(exeDir / ".." / "stdlib"));
+    }
+#endif
+    return roots;
+}
+
+std::optional<std::filesystem::path> ProjectLoader::tryResolveStdlibModuleFile(
+    const std::vector<std::string>& segments) {
+    if (!isStdlibRoot(segments) || segments.size() < 2) {
+        return std::nullopt;
+    }
+    for (const auto& root : stdlibSearchRoots()) {
+        auto candidate = root;
+        for (const auto& segment : segments) {
+            candidate /= segment;
+        }
+        candidate += ".cat";
+        candidate = normalizePath(candidate);
+        if (std::filesystem::exists(candidate) &&
+            std::filesystem::is_regular_file(candidate)) {
+            return candidate;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::filesystem::path> ProjectLoader::tryResolveStdlibNamespaceDir(
+    const std::vector<std::string>& segments) {
+    if (!isStdlibRoot(segments)) {
+        return std::nullopt;
+    }
+    for (const auto& root : stdlibSearchRoots()) {
+        auto candidate = root;
+        for (const auto& segment : segments) {
+            candidate /= segment;
+        }
+        candidate = normalizePath(candidate);
+        if (std::filesystem::exists(candidate) &&
+            std::filesystem::is_directory(candidate)) {
+            return candidate;
+        }
+    }
+    return std::nullopt;
 }
 
 bool ProjectLoader::isWorkspaceEntrySource(const std::filesystem::path& path) const {
@@ -117,8 +201,16 @@ std::filesystem::path ProjectLoader::resolveSiblingModule(
     return candidate;
 }
 
-void ProjectLoader::validateModulePath(LoadedUnit& unit) const {
+void ProjectLoader::validateModulePath(
+    LoadedUnit& unit, const std::string& moduleNameOverride) const {
     if (!unit.ast) {
+        return;
+    }
+    // A bundled stdlib unit lives outside the project root,
+    // so its module name is the import path that resolved it
+    // (`std.string`), not a path relative to the package.
+    if (!moduleNameOverride.empty()) {
+        unit.ast->name = moduleNameOverride;
         return;
     }
 

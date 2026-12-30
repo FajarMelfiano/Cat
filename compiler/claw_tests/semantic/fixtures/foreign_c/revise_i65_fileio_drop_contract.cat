@@ -1,0 +1,19 @@
+// i65 file I/O probe blocker: there is no builtin Drop
+// contract, so a shape holding an fd cannot close it on scope
+// exit; a forgotten explicit close leaks the fd until process
+// exit. A user-declared contract named Drop is ordinary and is
+// never called automatically.
+shape ProbeFile {
+    fd: Int32
+}
+
+implements ProbeFile with Drop {
+    fn drop(self: ref mut) {
+        println(self.fd)
+    }
+}
+
+fn main() {
+    val f = ProbeFile { fd: 3 }
+    println(f.fd)
+}

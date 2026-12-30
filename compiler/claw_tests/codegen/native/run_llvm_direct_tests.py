@@ -199,6 +199,22 @@ ADMITTED = {
     "str-string-workspace": (
         FIXTURES / "revise_str_string_workspace" / "main.cat",
         "cross-module\nreplaced\nliteral\n0\n"),
+    # Bundled stdlib std.string (integrasi65): the first
+    # Cat-written standard-library module, resolved from the
+    # shipped stdlib tree in single-file mode and inside a
+    # project. StringBuilder chunk appends (Str/Char/owned
+    # String/Show), coalescing, reserve, clear, pairwise
+    # finish, and strict UTF-8 chars decoding, exact debug
+    # and release.
+    "std-string-builder-native": (
+        FIXTURES / "revise_std_string_builder_native.cat",
+        "true\n24\nfalse\nh\u00e9llo \u4e16" "42 owned(3, 4)\n24\n0\n"
+        "0\ntrue\nkept!\n4000\n4000\ntrue\ntrue\ntrue\n110\n"
+        "true\ntrue\n5\n[a]\n[\u00e9]\n[\u4e16]\n"
+        "[\U0001f642]\n[z]\n0\n5\n21\ntrue\n"),
+    "std-string-workspace": (
+        FIXTURES / "revise_std_string_workspace" / "main.cat",
+        "workspace std\n13\n"),
     "try-contract": (FIXTURES / "revise_try_contract.cat",
                      "37\nstep-failed\n-1\n37\nstep-failed\n41\n"),
     "try-owned-result": (
@@ -406,6 +422,20 @@ ADMITTED = {
     "foreign-c-link-m": (
         FIXTURES / "revise_foreign_c_link_m" / "main.cat",
         "2.5\n3.25\n1.5\n0.5\n4\nlibm\n5\n"),
+    # i65 file I/O probe (2026-12-30): an Int32 fd in a move-only
+    # shape with consuming close writes/reads text exact through
+    # the proven scalar + borrowed raw CStr boundary, errors
+    # discriminate through Result, and the probe file is removed
+    # again (the run cwd is the artifacts directory). Probe
+    # code, not ratified stdlib surface; the binary/errno/drop
+    # blockers are recorded in the fixture header and
+    # docs/changelog/2026-12-30-i65-fileio-probe.md.
+    "i65-fileio-probe": (
+        FIXTURES / "revise_i65_fileio_probe.cat",
+        "write=10\nclose=ok\nappend=12\nclose=ok\nsize=22\n"
+        "hello cat\nsecond line\nlen=22\nclose=ok\n"
+        "nul=bad_text\nclose=ok\nopen_failed\nopen_failed\n"
+        "remove=ok\nremove-again=remove_failed\n"),
     # F-string native lowering (PRD section 22 point 11): builtin
     # Show interpolation (every integer width incl. MIN/MAX, Bool,
     # Char UTF-8, Float32 %.9g / Float64 %.17g as print renders,
@@ -2330,6 +2360,21 @@ ADMITTED = {
         + "1\ntrue\n1\n"
         + "7\ntrue\n1\n" * 5
         + "15\nz\n3\n4\n7\n1\n"),
+    # Integrasi65 residual legal: side scan over
+    # the target, call-result return counts,
+    # forwarded/helper/closure-returned views,
+    # shared-borrow side call, and nested tuple
+    # projection assignment; exact both modes,
+    # 48 stdout lines.
+    "i65-residual-native": (
+        FIXTURES /
+        "revise_i65_residual_native.cat",
+        "true\n1\n"
+        + "1\ntrue\n1\ntrue\n1\n"
+        + "7\ntrue\n1\n" * 2
+        + "9\ntrue\n1\n"
+        + "7\ntrue\n1\n" * 8
+        + "9\n8\n13\n4\n6\n7\n8\n1\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",
