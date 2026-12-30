@@ -2296,6 +2296,24 @@ ADMITTED = {
         "revise_i62_other_store_legal_native.cat",
         "true\n1\n0\n0\ntrue\n2\ntrue\n0\n0\n"
         "true\n1\n0\ntrue\n0\n0\ntrue\n0\n0\n"),
+    # Integrasi63 residual legal pairs: a helper
+    # store in a scan over a `ref Vec` parameter
+    # place proven nonempty at the call site
+    # (literal, counted push, field, forwarded,
+    # branch, nested, generic, bound replace kept)
+    # and a bound `try_span` wrapper from an
+    # if-tail assigning through; exact both
+    # modes, 33 stdout lines.
+    "i63-residual-native": (
+        FIXTURES /
+        "revise_i63_residual_native.cat",
+        "7\ntrue\n1\n" * 5
+        + "8\ntrue\n1\n"
+        + "7\ntrue\n1\n"
+        + "8\ntrue\n1\n"
+        + "7\ntrue\n1\n"
+        + "7\ntrue\ntrue\nfalse\n"
+        + "1\ntrue\n"),
     "default-dispatch-claim-legal-native": (
         FIXTURES /
         "revise_default_dispatch_claim_legal_native.cat",

@@ -824,7 +824,87 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
 
     auto token = resolveBorrowPath(expr);
     if (!token.has_value()) {
-        return std::nullopt;
+        // A bound wrapper from a local closure call
+        // (`val w = mk()` where `mk` captures the
+        // `ref mut` owner and returns its `try_span`
+        // wrapper, integrasi63 residual) names no
+        // place through the call, but the closure
+        // binding's capture guard names the owner:
+        // when every capture guard of the callee
+        // names one root and the body proof derives
+        // the wrapper from a unique mutable source,
+        // that root is the wrapper's owner place.
+        // Captures of several roots stay
+        // conservative.
+        if (auto* call = dynamic_cast<CallExpr*>(expr)) {
+            if (const auto* callee =
+                    dynamic_cast<const IdentExpr*>(
+                        call->callee.get())) {
+                const auto found =
+                    varStates.find(callee->name);
+                if (found != varStates.end() &&
+                    exprProvenWritableSpan(expr)) {
+                    std::optional<BorrowToken> capture;
+                    // The capture guard lives on the
+                    // owner state tagged with the
+                    // closure binding's key, not on
+                    // the closure binding itself.
+                    std::vector<BorrowToken> guards(
+                        found->second.activeBorrows
+                            .begin(),
+                        found->second.activeBorrows
+                            .end());
+                    if (!found->second
+                             .backendBindingKey
+                             .empty()) {
+                        for (const auto& [ownerName,
+                                          ownerState] :
+                             varStates) {
+                            (void)ownerName;
+                            for (const BorrowToken&
+                                     active :
+                                 ownerState
+                                     .activeBorrows) {
+                                if (active
+                                        .carrierBindingKey ==
+                                    found->second
+                                        .backendBindingKey) {
+                                    guards.push_back(
+                                        active);
+                                }
+                            }
+                        }
+                    }
+                    for (const BorrowToken& active :
+                         guards) {
+                        if (!capture.has_value()) {
+                            capture = active;
+                        } else if (capture
+                                       ->rootBindingIdentity !=
+                                   active
+                                       .rootBindingIdentity) {
+                            capture = std::nullopt;
+                            break;
+                        } else if (active.borrowId != 0 &&
+                                   active.borrowId !=
+                                       capture->borrowId) {
+                            // Every guard clone of
+                            // the same owner is an
+                            // ancestor the wrapper
+                            // nests under.
+                            capture
+                                ->reborrowAncestorIds
+                                .push_back(
+                                    active.borrowId);
+                        }
+                    }
+                    token = capture;
+                }
+            }
+        }
+        if (!token.has_value()) {
+            return std::nullopt;
+        }
     }
 
     // The source carrier's own kind/identity, before the new token
@@ -864,7 +944,32 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
     if (isBorrowedSpanMaybeType(viewType)) {
         // try_span reborrows like span: the Maybe carrier inherits
         // the receiver carrier's kind, so a writable Span can only
-        // come out of an exclusive receiver borrow.
+        // come out of an exclusive receiver borrow. The same
+        // proof through a bound wrapper from an if/pick tail, a
+        // local closure returning the wrapper, or a forwarding
+        // call is the same unique mutable view (integrasi63
+        // residual: those forms bound a shared token, so
+        // assigning through the picked view conflicted with
+        // its own wrapper in the helper body beside the
+        // helper-drop report at the guarded call, while the
+        // plain Span forms were already exact). A wrapper
+        // with any shared-source path stays shared.
+        if (exprProvenWritableSpan(expr)) {
+            token->viewKind = "ref mut";
+            // Nested under the source token it
+            // derives from (a local closure's
+            // capture guard), exactly as the
+            // direct receiver form nests under
+            // its receiver borrow.
+            if (sourceBorrowId != 0) {
+                token->reborrowAncestorIds.push_back(
+                    sourceBorrowId);
+                token->reborrowAncestorIds.insert(
+                    token->reborrowAncestorIds.end(),
+                    sourceAncestorIds.begin(),
+                    sourceAncestorIds.end());
+            }
+        }
         if (auto* call = dynamic_cast<CallExpr*>(expr)) {
             const auto methodSignature = resolveMethodSignature(call->callee.get());
             if (methodSignature.has_value() && methodSignature->isBuiltin &&
@@ -873,12 +978,6 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
                     token->viewKind = source->viewKind == "ref mut" ? "ref mut" : "ref";
                     token->reborrowAncestorIds = source->ancestorIds;
                 }
-            } else if (callReturnsProvenWritableSpan(call)) {
-                // A forwarding call whose every return
-                // path derives the Span from a unique
-                // mutable source carries that proof
-                // across the call boundary.
-                token->viewKind = "ref mut";
             }
         }
     } else if ((viewType.name == "Span" && !viewType.isView()) ||
@@ -911,6 +1010,15 @@ std::optional<BorrowToken> OwnershipChecker::resolveBorrowToken(
             if (token->viewKind != "ref mut" &&
                 callReturnsProvenWritableSpan(call)) {
                 token->viewKind = "ref mut";
+                if (sourceBorrowId != 0) {
+                    token->reborrowAncestorIds
+                        .push_back(sourceBorrowId);
+                    token->reborrowAncestorIds.insert(
+                        token->reborrowAncestorIds
+                            .end(),
+                        sourceAncestorIds.begin(),
+                        sourceAncestorIds.end());
+                }
             }
         } else if (preserveSpanBorrowKind && viewType.name == "Span" &&
                    sourceViewKind == "ref mut") {

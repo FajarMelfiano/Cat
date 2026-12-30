@@ -134,16 +134,69 @@ void OwnershipChecker::checkHelperDropMutation(
                 // on places holding no fn.
                 const std::function<bool(
                     const FnDecl*, const std::string&,
-                    std::set<std::string>&)>
+                    std::set<std::string>&, bool)>
                     bodyMayDrop =
                         [&](const FnDecl* fn,
                             const std::string& param,
                             std::set<std::string>&
-                                visited) -> bool {
+                                visited,
+                            bool ignoreDiagnosed)
+                        -> bool {
                     if (!fn || !fn->body) {
                         return true;
                     }
                     std::set<std::string> aliases{param};
+                    // Aliases whose Span provenance is
+                    // not proven unique because the
+                    // parameter itself is a plain
+                    // `Span[T]` / `Maybe[Span[T]]`
+                    // wrapper forwarded into this
+                    // helper (integrasi63 residual):
+                    // assigning through one is already
+                    // rejected in this body ("not
+                    // proven to be the unique mutable
+                    // view"), so in ignoreDiagnosed
+                    // mode that assign is not a second
+                    // dropping operation for the
+                    // guarded call to report again.
+                    // A view derived from a `ref mut`
+                    // place is proven and never lands
+                    // here.
+                    std::set<std::string>
+                        unprovenAliases;
+                    for (const FnParam& fnParam :
+                         fn->params) {
+                        if (fnParam.name != param ||
+                            !fnParam.type) {
+                            continue;
+                        }
+                        const TypeNode& type =
+                            *fnParam.type;
+                        const bool plainSpan =
+                            type.name == "Span" &&
+                            type.viewKind != "ref mut";
+                        const bool plainWrapper =
+                            (type.name == "Maybe" ||
+                             type.name == "Result") &&
+                            !type.params.empty() &&
+                            type.params.front()->name ==
+                                "Span" &&
+                            type.params.front()
+                                    ->viewKind !=
+                                "ref mut";
+                        if (plainSpan || plainWrapper) {
+                            unprovenAliases.insert(
+                                param);
+                        }
+                    }
+                    const auto rootUnproven =
+                        [&](const Expr* expr) {
+                            const auto root =
+                                rootNameOf(expr);
+                            return root.has_value() &&
+                                unprovenAliases.count(
+                                    *root) != 0;
+                        };
                     // Bindings holding a `Maybe` /
                     // `Result` of a derived view (a
                     // bound `get_mut` / `try_get_mut`
@@ -880,11 +933,20 @@ void OwnershipChecker::checkHelperDropMutation(
                         aliases.erase(name);
                         wrappers.erase(name);
                         closureViewFns.erase(name);
+                        unprovenAliases.erase(name);
                         if (kind == Kind::Alias) {
                             aliases.insert(name);
+                            if (rootUnproven(value)) {
+                                unprovenAliases.insert(
+                                    name);
+                            }
                         } else if (kind ==
                                    Kind::Wrapper) {
                             wrappers.insert(name);
+                            if (rootUnproven(value)) {
+                                unprovenAliases.insert(
+                                    name);
+                            }
                         } else if (kind ==
                                    Kind::Closure) {
                             closureViewFns.insert(name);
@@ -1076,7 +1138,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                             innerDecl
                                                 ->params[i]
                                                 .name,
-                                            visited)) {
+                                            visited,
+                                            ignoreDiagnosed)) {
                                         return true;
                                     }
                                 } else if (!innerMethod2
@@ -1202,6 +1265,8 @@ void OwnershipChecker::checkHelperDropMutation(
                             // name inside the body.
                             const auto savedAliases =
                                 aliases;
+                                const auto savedUnproven =
+                                    unprovenAliases;
                             const auto savedWrappers =
                                 wrappers;
                             const auto savedClosures =
@@ -1215,6 +1280,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                     param.name);
                                 closureViewFns.erase(
                                     param.name);
+                                unprovenAliases.erase(
+                                    param.name);
                             }
                             const bool drops =
                                 (closure->bodyExpr &&
@@ -1226,6 +1293,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                      closure->bodyBlock
                                          .get()));
                             aliases = savedAliases;
+                                unprovenAliases =
+                                    savedUnproven;
                             wrappers = savedWrappers;
                             closureViewFns =
                                 savedClosures;
@@ -1276,6 +1345,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                  pickExpr->branches) {
                                 const auto savedAliases =
                                     aliases;
+                                    const auto savedUnproven =
+                                        unprovenAliases;
                                 const auto savedWrappers =
                                     wrappers;
                                 const auto
@@ -1287,9 +1358,18 @@ void OwnershipChecker::checkHelperDropMutation(
                                     wrappers.erase(name);
                                     closureViewFns
                                         .erase(name);
+                                    unprovenAliases
+                                        .erase(name);
                                     if (slotPayload) {
                                         aliases.insert(
                                             name);
+                                        if (rootUnproven(
+                                                pickExpr->value
+                                                    .get())) {
+                                            unprovenAliases
+                                                .insert(
+                                                    name);
+                                        }
                                     }
                                 }
                                 const bool drops =
@@ -1297,6 +1377,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                         branch.body
                                             .get());
                                 aliases = savedAliases;
+                                unprovenAliases =
+                                    savedUnproven;
                                 wrappers =
                                     savedWrappers;
                                 closureViewFns =
@@ -1329,6 +1411,8 @@ void OwnershipChecker::checkHelperDropMutation(
                             // residual).
                             const auto savedAliases =
                                 aliases;
+                                const auto savedUnproven =
+                                    unprovenAliases;
                             const auto savedWrappers =
                                 wrappers;
                             const auto savedClosures =
@@ -1343,6 +1427,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                 }
                             }
                             aliases = savedAliases;
+                                unprovenAliases =
+                                    savedUnproven;
                             wrappers = savedWrappers;
                             closureViewFns =
                                 savedClosures;
@@ -1389,7 +1475,10 @@ void OwnershipChecker::checkHelperDropMutation(
                                 mayHoldFn(
                                     typeOfExpr(
                                         assign->target
-                                            .get()))) {
+                                            .get())) &&
+                                !(ignoreDiagnosed &&
+                                  unprovenAliases.count(
+                                      *targetRoot))) {
                                 return true;
                             }
                             if (walkExpr(
@@ -1500,6 +1589,8 @@ void OwnershipChecker::checkHelperDropMutation(
                             }
                             const auto savedAliases =
                                 aliases;
+                                const auto savedUnproven =
+                                    unprovenAliases;
                             const auto savedWrappers =
                                 wrappers;
                             const auto savedClosures =
@@ -1514,6 +1605,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                 scan->itemName);
                             closureViewFns.erase(
                                 scan->itemName);
+                            unprovenAliases.erase(
+                                scan->itemName);
                             if (!scan->indexName
                                      .empty()) {
                                 aliases.erase(
@@ -1526,10 +1619,20 @@ void OwnershipChecker::checkHelperDropMutation(
                             if (itemAlias) {
                                 aliases.insert(
                                     scan->itemName);
+                                if (rootUnproven(
+                                        scan->iterable
+                                            .get())) {
+                                    unprovenAliases
+                                        .insert(
+                                            scan
+                                                ->itemName);
+                                }
                             }
                             const bool drops = walkStmt(
                                 scan->body.get());
                             aliases = savedAliases;
+                                unprovenAliases =
+                                    savedUnproven;
                             wrappers = savedWrappers;
                             closureViewFns =
                                 savedClosures;
@@ -1557,6 +1660,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                  pick->branches) {
                                 const auto savedAliases =
                                     aliases;
+                                    const auto savedUnproven =
+                                        unprovenAliases;
                                 const auto savedWrappers =
                                     wrappers;
                                 const auto
@@ -1568,9 +1673,18 @@ void OwnershipChecker::checkHelperDropMutation(
                                     wrappers.erase(name);
                                     closureViewFns
                                         .erase(name);
+                                    unprovenAliases
+                                        .erase(name);
                                     if (slotPayload) {
                                         aliases.insert(
                                             name);
+                                        if (rootUnproven(
+                                                pick->value
+                                                    .get())) {
+                                            unprovenAliases
+                                                .insert(
+                                                    name);
+                                        }
                                     }
                                 }
                                 const bool drops =
@@ -1578,6 +1692,8 @@ void OwnershipChecker::checkHelperDropMutation(
                                         branch.body
                                             .get());
                                 aliases = savedAliases;
+                                unprovenAliases =
+                                    savedUnproven;
                                 wrappers =
                                     savedWrappers;
                                 closureViewFns =
@@ -1612,9 +1728,19 @@ void OwnershipChecker::checkHelperDropMutation(
                                     tryStmt->name);
                                 closureViewFns.erase(
                                     tryStmt->name);
+                                unprovenAliases.erase(
+                                    tryStmt->name);
                                 if (derived) {
                                     aliases.insert(
                                         tryStmt->name);
+                                    if (rootUnproven(
+                                            tryStmt->expr
+                                                .get())) {
+                                        unprovenAliases
+                                            .insert(
+                                                tryStmt
+                                                    ->name);
+                                    }
                                 }
                             }
                             return false;
@@ -1750,6 +1876,9 @@ void OwnershipChecker::checkHelperDropMutation(
                                     mutableDecl);
                             if (extraction
                                     .has_value() &&
+                                helperProofPreconditionsHold(
+                                    *extraction,
+                                    inputs, call) &&
                                 extraction
                                         ->targetParam ==
                                     i &&
@@ -1769,6 +1898,9 @@ void OwnershipChecker::checkHelperDropMutation(
                                 provenBound =
                                     provenBound ||
                                     (proof.has_value() &&
+                                     helperProofPreconditionsHold(
+                                         *proof,
+                                         inputs, call) &&
                                      proof->targetParam ==
                                          i &&
                                      ((keeping &&
@@ -1786,7 +1918,7 @@ void OwnershipChecker::checkHelperDropMutation(
                     std::set<std::string> visited;
                     if (!bodyMayDrop(
                             decl, decl->params[i].name,
-                            visited)) {
+                            visited, false)) {
                         // The body provably drops no
                         // element derived from this
                         // guarded place (a disjoint
@@ -1837,6 +1969,31 @@ void OwnershipChecker::checkHelperDropMutation(
                                          guardId});
                         }
                     } else {
+                        // A forwarded plain
+                        // `Maybe[Span[T]]` wrapper
+                        // assigned through in the
+                        // helper is already rejected
+                        // in that body as not proven
+                        // unique (integrasi63
+                        // residual): when every
+                        // dropping operation is that
+                        // diagnosed assign, this call
+                        // does not restate it. Any
+                        // other dropping operation
+                        // still reports here.
+                        std::set<std::string>
+                            visitedDiagnosed;
+                        if (!bodyMayDrop(
+                                decl,
+                                decl->params[i].name,
+                                visitedDiagnosed,
+                                true)) {
+                            provParamReportedConflicts
+                                .insert(
+                                    {call,
+                                     *placeRoot});
+                            break;
+                        }
                         reportError(
                             call,
                             "Cannot mutate `" +

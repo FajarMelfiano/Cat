@@ -4,6 +4,8 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-30-integrasi63-target.md`](./2026-12-30-integrasi63-target.md) — Integrasi63 target stage 3: whole-program object cache, link-only reuse, real `clean --cache` — 2026-12-30
+- [`2026-12-30-integrasi63-residual.md`](./2026-12-30-integrasi63-residual.md) — Integrasi63 residual: scan over parameter place proven nonempty, forwarded try_span exactly one, helper-store proof split — 2026-12-30
 - [`2026-12-30-integrasi62-target.md`](./2026-12-30-integrasi62-target.md) — Integrasi62 target: fingerprint record, no display folders, no-op cache hit — 2026-12-30
 - [`2026-12-30-integrasi62-residual.md`](./2026-12-30-integrasi62-residual.md) — Integrasi62 residual: field-container exact counts, helper loop/scan skip, closure capture parameter, shadowing disjoint view — 2026-12-30
 - [`2026-12-30-integrasi62-audit.md`](./2026-12-30-integrasi62-audit.md) — Integrasi62 audit: other-element helper stores drop exact — 2026-12-30

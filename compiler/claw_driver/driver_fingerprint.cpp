@@ -847,6 +847,69 @@ std::optional<std::string> readRecordContent(
 #endif
 }
 
+// Read one regular non-symlink file's exact bytes, bounded.
+// Any deviation (symlink, non-regular, oversize, I/O error)
+// is std::nullopt: an unproven cache entry, never an error.
+std::optional<std::string> readRegularFileBounded(
+    const std::filesystem::path& path, std::uint64_t bound) {
+#if defined(__unix__) || defined(__APPLE__)
+    const int fd = ::open(path.c_str(),
+                          O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return std::nullopt;
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_size < 0 ||
+        static_cast<std::uint64_t>(st.st_size) > bound) {
+        ::close(fd);
+        return std::nullopt;
+    }
+    std::string content;
+    content.reserve(static_cast<size_t>(st.st_size));
+    std::array<char, 64 * 1024> buffer{};
+    for (;;) {
+        const ssize_t got = ::read(fd, buffer.data(), buffer.size());
+        if (got < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            ::close(fd);
+            return std::nullopt;
+        }
+        if (got == 0) {
+            break;
+        }
+        content.append(buffer.data(), static_cast<size_t>(got));
+        if (content.size() > bound) {
+            ::close(fd);
+            return std::nullopt;
+        }
+    }
+    ::close(fd);
+    return content;
+#else
+    std::error_code error;
+    const auto status =
+        std::filesystem::symlink_status(path, error);
+    if (error ||
+        status.type() != std::filesystem::file_type::regular ||
+        std::filesystem::file_size(path, error) > bound || error) {
+        return std::nullopt;
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    std::string content((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    if (in.bad() || content.size() > bound) {
+        return std::nullopt;
+    }
+    return content;
+#endif
+}
+
 } // namespace
 
 std::string sha256Hex(std::string_view data) {
@@ -870,7 +933,8 @@ std::filesystem::path fingerprintRecordPath(
 
 std::optional<ComputedFingerprint> computeFingerprint(
     const claw::workspace::LoadedProject& project, bool release,
-    const std::filesystem::path& absoluteOutput) {
+    const std::filesystem::path& absoluteOutput,
+    std::string_view entryModule) {
     if (!project.structuredPackage || !project.configPath.has_value()) {
         return std::nullopt;
     }
@@ -927,6 +991,54 @@ std::optional<ComputedFingerprint> computeFingerprint(
     }
     for (const auto& [path, digest] : inputsByPath) {
         computed.inputs.push_back(FingerprintInput{path, digest});
+    }
+
+    // Stage 3 object fingerprint: exactly the codegen
+    // inputs, in load order. Link libraries, the output
+    // path/name, the package name, and the remaining
+    // claw.toml fields cannot change the emitted object
+    // (entry/dependency resolution already decided which
+    // sources loaded, and the entry module is fed here),
+    // so excluding them is what lets a link-only change
+    // reuse the cached whole-program object. Any source
+    // change, added/removed module, profile, compiler, or
+    // target change is a different object fingerprint.
+    {
+        Sha256 objectHash;
+        feedField(objectHash, "format",
+                  "claw-object-fingerprint-v1");
+        feedField(objectHash, "profile", computed.profile);
+        feedField(objectHash, "profile-flags",
+                  release ? "optimized,whole-program-o2,"
+                            "gc-sections,merge-functions,"
+                            "full-relro,strip"
+                          : "unoptimized,faithful-layout");
+        feedField(objectHash, "compiler-version",
+                  computed.compilerVersion);
+        feedField(objectHash, "compiler-build-id",
+                  computed.compilerBuildId);
+        feedField(objectHash, "target-triple",
+                  computed.targetTriple);
+        feedField(objectHash, "target-spec",
+                  project.target.name + "/" +
+                      std::to_string(
+                          project.target.pointerWidthBits) +
+                      "/" +
+                      std::to_string(
+                          project.target.ptrdiffWidthBits));
+        feedField(objectHash, "entry-module", entryModule);
+        for (const auto& unit : project.units) {
+            feedField(objectHash, "unit-path",
+                      relativeName(unit.path));
+            feedField(objectHash, "unit-sha256",
+                      sha256Hex(unit.source));
+        }
+        computed.objectFingerprint =
+            hexDigest(objectHash.finish());
+        computed.objectCachePath =
+            project.packageRoot / "target" / "build" /
+            "objects" /
+            (computed.objectFingerprint + ".cat.o");
     }
 
     Sha256 hash;
@@ -1039,6 +1151,59 @@ bool isCacheHit(const ComputedFingerprint& computed,
            *actualObject == *objectHash;
 }
 
+std::optional<std::string> hashRegularFile(
+    const std::filesystem::path& path) {
+    return hashFileContents(path, false);
+}
+
+std::optional<std::string> provenCachedObject(
+    const ComputedFingerprint& computed) {
+    // The cache chain must be real folders, never symlinks:
+    // a planted link at objects/ (or above it) bypasses the
+    // cache instead of being followed, and the build redoes
+    // codegen with the link left exactly as it is.
+    const auto objectsDir = computed.objectCachePath.parent_path();
+    if (!isDirectoryNoFollow(objectsDir) ||
+        !isDirectoryNoFollow(objectsDir.parent_path()) ||
+        !isDirectoryNoFollow(
+            objectsDir.parent_path().parent_path())) {
+        return std::nullopt;
+    }
+    const auto content = readRecordContent(computed);
+    if (!content.has_value() ||
+        !looksLikePriorFingerprintRecord(*content)) {
+        return std::nullopt;
+    }
+    const auto record = JsonParser(*content).parse();
+    if (!record.has_value()) {
+        return std::nullopt;
+    }
+    const auto recordedObjectFingerprint =
+        record->stringField("object_fingerprint");
+    const auto recordedObjectHash =
+        record->stringField("object_sha256");
+    if (!recordedObjectFingerprint.has_value() ||
+        *recordedObjectFingerprint != computed.objectFingerprint ||
+        !recordedObjectHash.has_value() ||
+        recordedObjectHash->size() != 64) {
+        return std::nullopt;
+    }
+    // Hash the exact bytes that will be reused: a cache
+    // entry swapped, truncated, or tampered after the
+    // recorded build hashes differently and is unproven.
+    // The bound only guards memory; an object past it
+    // simply redoes codegen (documented residual).
+    constexpr std::uint64_t kObjectReadBound =
+        std::uint64_t{512} << 20;
+    auto bytes = readRegularFileBounded(computed.objectCachePath,
+                                        kObjectReadBound);
+    if (!bytes.has_value() ||
+        sha256Hex(*bytes) != *recordedObjectHash) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
 std::string renderFingerprintRecord(
     const ComputedFingerprint& computed) {
     // The executable may be an explicitly named symlink;
@@ -1067,6 +1232,8 @@ std::string renderFingerprintRecord(
     addField("package", computed.packageName);
     addField("profile", computed.profile);
     addField("fingerprint", computed.fingerprint);
+    addField("object_fingerprint",
+             computed.objectFingerprint);
     addField("compiler_version", computed.compilerVersion);
     addField("compiler_build_id", computed.compilerBuildId);
     addField("target_triple", computed.targetTriple);

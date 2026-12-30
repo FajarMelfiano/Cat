@@ -1,0 +1,34 @@
+// Integrasi63 residual: exactly one CAT0202.
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+shape Shelf {
+    bags: Vec[Bag]
+    xs: Vec[Int32]
+    other: Int32
+}
+fn empty_bag() -> Bag {
+    return Bag { fs: vec[move || || true] }
+}
+fn drop_span(ms: Maybe[Span[Bag]], value: Bag) {
+    pick ms { Some(view) { var v = view v[0] = value } None { println(0) } }
+}
+fn overwrite(kept: ref mut Vec[Bag], value: Bag) {
+    val w = kept.try_span(0, 1)
+    drop_span(w, value)
+}
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[Bag { fs: vec[m] }]
+    var bags2: Vec[Bag] = vec[empty_bag()]
+    val old = bags2.replace(0, bags.replace(0, empty_bag()))
+    overwrite(ref mut bags2, empty_bag())
+    println(f())
+    println(old.fs[0]()())
+}

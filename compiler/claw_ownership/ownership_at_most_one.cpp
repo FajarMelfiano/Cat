@@ -1096,6 +1096,14 @@ void OwnershipChecker::updateAtMostOneProofForCall(
     // pass's proof).
     emptyingExtractionCalls.erase(call);
     boundResultOldHarmlessCalls.erase(call);
+    for (auto it = preconditionDischargeCache.begin();
+         it != preconditionDischargeCache.end();) {
+        if (std::get<0>(it->first) == call) {
+            it = preconditionDischargeCache.erase(it);
+        } else {
+            ++it;
+        }
+    }
     const auto method =
         resolveMethodSignature(call->callee.get());
     const auto* member =
@@ -1199,7 +1207,9 @@ void OwnershipChecker::updateAtMostOneProofForCall(
             };
             if (const auto extraction =
                     proveHelperExtraction(decl);
-                extraction.has_value()) {
+                extraction.has_value() &&
+                helperProofPreconditionsHold(
+                    *extraction, inputs, call)) {
                 if (const auto place = countedTarget(
                         extraction->targetParam,
                         extraction->path)) {
@@ -1231,7 +1241,9 @@ void OwnershipChecker::updateAtMostOneProofForCall(
             for (size_t i = 0; i < inputs.size(); ++i) {
                 const auto proof =
                     proveHelperStore(decl, i);
-                if (!proof.has_value()) {
+                if (!proof.has_value() ||
+                    !helperProofPreconditionsHold(
+                        *proof, inputs, call)) {
                     continue;
                 }
                 const auto place =

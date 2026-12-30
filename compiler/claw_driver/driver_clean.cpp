@@ -519,8 +519,18 @@ int runCleanCommand(int argc, char** argv) {
     std::vector<CleanScope> scopes;
     std::string scopeText;
     if (mode == "--cache") {
+        // The real cache (integrasi63 stage 3): the
+        // whole-program object cache and the fingerprint
+        // records that prove it, plus the legacy
+        // target/build/cache/ folder older builds created.
+        // Executables under target/debug|release/ are kept;
+        // the next build redoes codegen and repopulates.
         scopes.push_back(CleanScope{{"target", "build", "cache"}});
-        scopeText = "target/build/cache";
+        scopes.push_back(CleanScope{{"target", "build", "objects"}});
+        scopes.push_back(
+            CleanScope{{"target", "build", "fingerprints"}});
+        scopeText = "target/build/cache, target/build/objects, "
+                    "or target/build/fingerprints";
     } else if (mode == "--all") {
         scopes.push_back(CleanScope{{"target"}});
         scopes.push_back(CleanScope{{"build"}});

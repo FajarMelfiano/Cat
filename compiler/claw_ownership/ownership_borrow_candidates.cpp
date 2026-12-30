@@ -1669,14 +1669,37 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             candidate.viewKind =
                 sourceKind.empty() ? "ref" : sourceKind;
         }
-        if (spanProofToken.has_value() &&
+        const bool spanProofMatched =
+            spanProofToken.has_value() &&
             spanProofToken->viewKind == "ref mut" &&
             candidate.rootBindingIdentity ==
                 spanProofToken->rootBindingIdentity &&
-            candidate.accessPath == spanProofToken->accessPath) {
+            candidate.accessPath == spanProofToken->accessPath;
+        if (spanProofMatched) {
             candidate.viewKind = "ref mut";
+            // The proof token's ancestors (the
+            // closure capture guard family it
+            // derives from) suspend for this
+            // clone exactly as for the proof
+            // token itself.
+            for (const size_t ancestor :
+                 spanProofToken
+                     ->reborrowAncestorIds) {
+                if (std::find(
+                        candidate.reborrowAncestorIds
+                            .begin(),
+                        candidate.reborrowAncestorIds
+                            .end(),
+                        ancestor) ==
+                    candidate.reborrowAncestorIds
+                        .end()) {
+                    candidate.reborrowAncestorIds
+                        .push_back(ancestor);
+                }
+            }
         }
-        if (sourceBorrowId != 0 && sourceKind == "ref" &&
+        if (!spanProofMatched &&
+            sourceBorrowId != 0 && sourceKind == "ref" &&
             candidate.viewKind == "ref mut" &&
             candidate.rootBindingIdentity.rfind("static:", 0) !=
                 0) {
@@ -1692,7 +1715,18 @@ OwnershipChecker::acquireCarrierCandidateTokens(
             // below); a shared source cannot be upgraded by
             // a safe body, and the shared guard still blocks
             // mutating/moving the owner while the result
-            // lives.
+            // lives. A proven writable Span derivation
+            // is the exception (integrasi63 residual):
+            // a local closure capturing the `ref mut`
+            // owner and returning its `try_span`
+            // wrapper carries a shared-kind capture
+            // clone as its candidate source, but the
+            // body proof derives the view from the
+            // exclusive capture, so the bound wrapper
+            // is the unique mutable view exactly as
+            // the direct bound form is; a shared
+            // capture proves nothing and never
+            // matches the span proof.
             candidate.viewKind = "ref";
         }
         if (candidate.rootBindingIdentity.rfind("static:", 0) ==
@@ -1720,16 +1754,61 @@ OwnershipChecker::acquireCarrierCandidateTokens(
         // and its ancestors are suspended, every other active
         // borrow still conflicts. Upgrading a shared source to
         // `ref mut` earns no exemption and conflicts with the
-        // source token itself.
+        // source token itself. A proven writable
+        // Span derivation through a local closure
+        // (integrasi63 residual) is the exception:
+        // its candidate source is the closure's
+        // shared-kind capture guard, and the bound
+        // wrapper is nested under that guard
+        // exactly as the direct bound form nests
+        // under its receiver borrow, so assigning
+        // through the picked view does not
+        // conflict with the capture it derives
+        // from.
         if (sourceBorrowId != 0 &&
-            !(candidate.viewKind == "ref mut" &&
-              sourceKind != "ref mut") &&
+            (spanProofMatched ||
+             !(candidate.viewKind == "ref mut" &&
+               sourceKind != "ref mut")) &&
             std::find(candidate.reborrowAncestorIds.begin(),
                       candidate.reborrowAncestorIds.end(),
                       sourceBorrowId) ==
                 candidate.reborrowAncestorIds.end()) {
             candidate.reborrowAncestorIds.push_back(
                 sourceBorrowId);
+            // The source token's own ancestors are
+            // suspended with it (a pick payload
+            // nested under its wrapper, itself
+            // nested under a closure capture
+            // guard, integrasi63 residual).
+            for (const auto& [ownerName, ownerState] :
+                 varStates) {
+                (void)ownerName;
+                for (const BorrowToken& active :
+                     ownerState.activeBorrows) {
+                    if (active.borrowId ==
+                        sourceBorrowId) {
+                        for (const size_t ancestor :
+                             active
+                                 .reborrowAncestorIds) {
+                            if (std::find(
+                                    candidate
+                                        .reborrowAncestorIds
+                                        .begin(),
+                                    candidate
+                                        .reborrowAncestorIds
+                                        .end(),
+                                    ancestor) ==
+                                candidate
+                                    .reborrowAncestorIds
+                                    .end()) {
+                                candidate
+                                    .reborrowAncestorIds
+                                    .push_back(ancestor);
+                            }
+                        }
+                    }
+                }
+            }
         }
         // A live token nested under the candidate's
         // source token is the very borrow this guard
@@ -1888,6 +1967,45 @@ OwnershipChecker::acquireCarrierCandidateTokens(
                     candidate.reborrowAncestorIds.end()) {
                     candidate.reborrowAncestorIds.push_back(
                         guardId);
+                }
+            }
+        }
+        if (spanProofMatched && !carrierKey.empty()) {
+            // A guard clone already tagged with
+            // this carrier (adoptClosureValue
+            // cloned the closure capture guard
+            // onto the bound wrapper before
+            // candidate acquisition) is the same
+            // borrow family: the proven writable
+            // clone nests under it instead of
+            // conflicting with its own guard.
+            for (const auto& [ownerName, ownerState] :
+                 varStates) {
+                (void)ownerName;
+                for (const BorrowToken& active :
+                     ownerState.activeBorrows) {
+                    if (active.carrierBindingKey ==
+                            carrierKey &&
+                        active.rootBindingIdentity ==
+                            candidate
+                                .rootBindingIdentity &&
+                        active.accessPath ==
+                            candidate.accessPath &&
+                        active.borrowId != 0 &&
+                        std::find(
+                            candidate
+                                .reborrowAncestorIds
+                                .begin(),
+                            candidate
+                                .reborrowAncestorIds
+                                .end(),
+                            active.borrowId) ==
+                            candidate
+                                .reborrowAncestorIds
+                                .end()) {
+                        candidate.reborrowAncestorIds
+                            .push_back(active.borrowId);
+                    }
                 }
             }
         }

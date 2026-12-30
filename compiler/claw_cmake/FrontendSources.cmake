@@ -98,6 +98,8 @@ set(CLAW_FRONTEND_SOURCES
     compiler/claw_ownership/ownership_borrow_helper_proof.cpp
     compiler/claw_ownership/ownership_borrow_helper_counts.cpp
     compiler/claw_ownership/ownership_borrow_helper_store_proof.cpp
+    compiler/claw_ownership/ownership_borrow_helper_store_expr.cpp
+    compiler/claw_ownership/ownership_borrow_helper_store_block.cpp
     compiler/claw_ownership/ownership_borrow_tuple.cpp
     compiler/claw_ownership/ownership_borrow_span.cpp
     compiler/claw_ownership/ownership_closure_captures.cpp

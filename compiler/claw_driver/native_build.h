@@ -74,6 +74,14 @@ struct NativeBuildResult {
     // the existing executable current and backend+link
     // were skipped; the binary was not rewritten.
     bool cacheHit = false;
+    // True when the whole-program object cache proved the
+    // cached `.cat.o` current for this build's codegen
+    // inputs and only the link ran (integrasi63 stage 3):
+    // lowering, admission, and backend emission were
+    // skipped, the executable and its `.cat.o` were
+    // rewritten by the link. Whole-program reuse only;
+    // never a per-module incremental claim.
+    bool objectCacheHit = false;
 };
 
 // Advisory lock serializing builds of one structured
@@ -141,7 +149,10 @@ NativeBuildResult buildNativeExecutable(
 // Structured-build auxiliary output beside the executable
 // (build-info/) and under target/build/fingerprints/ (the
 // fingerprint record): only directories this build fills
-// are created. Implicit paths, guarded like the .cat.o --
+// are created. The stage-3 object cache under
+// target/build/objects/ is populated inside
+// buildNativeExecutable, likewise only when this build
+// writes the cached object into it. Implicit paths, guarded like the .cat.o --
 // a symlink, non-folder, or user file there is refused,
 // never followed or truncated. Called after a successful
 // build (including a cache hit, whose record and build-info

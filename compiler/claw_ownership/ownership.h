@@ -405,7 +405,51 @@ private:
         // helper hands back is not proven harmless
         // by a proven-empty target.
         bool countUnproven = false;
+        // Parameter places that must hold at least
+        // one element at the call for the store to
+        // run on every path: the store sits in a
+        // scan over that `ref Vec` parameter place,
+        // which may run zero times on an empty
+        // container (integrasi63 residual). The
+        // proof is conditional until the caller
+        // discharges each precondition from its
+        // exact-count proof
+        // (helperProofPreconditionsHold); an
+        // undischarged precondition keeps the
+        // ordinary conflict exactly as the
+        // unconditional proof's absence did.
+        std::vector<std::pair<size_t,
+                              std::vector<std::string>>>
+            nonemptyPreconditions;
     };
+    // Whether every nonempty precondition of a
+    // helper-store/extraction proof is discharged
+    // at this call: the argument place's exact
+    // count is proven at least one, and no other
+    // input mentions that place's root (another
+    // argument evaluated around it could empty
+    // the container before the helper runs).
+    bool helperProofPreconditionsHold(
+        const HelperStoreProof& proof,
+        const std::vector<Expr*>& inputs,
+        const Expr* callKey = nullptr) const;
+    // Nonempty-precondition discharge decided at
+    // call entry, keyed by call/input/path: the
+    // exact-count update at the start of the call
+    // check clears a `ref mut` precondition
+    // place's count (the helper may mutate it),
+    // so later decisions for the same call (the
+    // sibling-transfer mark) read the entry
+    // verdict instead of the cleared count. The
+    // count update re-decides it on every check
+    // of the call node (a loop second pass reads
+    // the merged state).
+    mutable std::map<
+        std::tuple<const Expr*, size_t,
+                   std::vector<std::string>>,
+        bool>
+        preconditionDischargeCache;
+    struct HelperStoreProofWalker;
     std::optional<HelperStoreProof> proveHelperStore(
         FnDecl* fn, size_t valueIndex) const;
     std::optional<HelperStoreProof>

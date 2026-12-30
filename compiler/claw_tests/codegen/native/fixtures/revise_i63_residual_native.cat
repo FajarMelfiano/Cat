@@ -1,0 +1,223 @@
+// Integrasi63 residual legal: a helper store inside
+// a scan over a `ref Vec` parameter place is exact
+// when the call site proves that place nonempty
+// (a literal, a counted push, a field place, a
+// forwarded parameter, a discharged local, a
+// branch store, nested scans, a generic helper, a
+// bound replace kept intact), and a bound
+// `try_span` wrapper from an if-tail assigns
+// through exactly as the direct bound form
+// does; exact debug and release. The local
+// closure wrapper forms are check-exact in
+// revise_i63_try_span_closure_legal.cat (the
+// native backend does not lower a closure
+// capturing a `ref mut` carrier yet).
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape Shelf {
+    bags: Vec[Bag]
+    xs: Vec[Int32]
+    other: Int32
+}
+
+fn empty_bag() -> Bag {
+    return Bag { fs: vec[move || || true] }
+}
+
+fn stash_scan_param(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    scan n over xs {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_refmut(bag: Bag, kept: ref mut Vec[Bag], xs: ref mut Vec[Int32]) {
+    scan n over xs {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_forward(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    stash_scan_param(bag, ref mut kept, ref xs)
+}
+
+fn stash_scan_forward_local(bag: Bag, kept: ref mut Vec[Bag]) {
+    val xs: Vec[Int32] = vec[7]
+    stash_scan_param(bag, ref mut kept, ref xs)
+}
+
+fn stash_scan_shelf(bag: Bag, shelf: ref mut Shelf) {
+    shelf.other = 1
+    scan n over shelf.xs {
+        shelf.bags.push(bag)
+        println(n + shelf.other)
+        stop
+    }
+}
+
+fn stash_scan_branch(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    if kept.len() == 0 {
+        scan n over xs {
+            kept.push(bag)
+            println(n)
+            stop
+        }
+    } else {
+        kept.push(bag)
+    }
+}
+
+fn stash_scan_nested(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32], ys: ref Vec[Int32]) {
+    scan n over xs {
+        scan k over ys {
+            kept.push(bag)
+            println(n + k)
+            stop
+        }
+        stop
+    }
+}
+
+fn stash_scan_generic[T](bag: T, kept: ref mut Vec[T], xs: ref Vec[Int32]) {
+    scan n over xs {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_replace(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) -> Bag {
+    scan n over xs {
+        println(n)
+        return kept.replace(0, bag)
+    }
+    return Bag { fs: vec[move || || true] }
+}
+
+fn overwrite_iftail(kept: ref mut Vec[Bag], value: Bag) {
+    val w = if kept.len() > 0 { kept.try_span(0, 1) } else { kept.try_span(0, 1) }
+    pick w { Some(view) { var v = view v[0] = value } None { println(0) } }
+}
+
+
+
+fn main() {
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7, 8]
+        stash_scan_param(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        var xs: Vec[Int32] = vec[]
+        xs.push(7)
+        stash_scan_param(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        var xs: Vec[Int32] = vec[7]
+        stash_scan_refmut(Bag { fs: vec[m] }, ref mut bags, ref mut xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_scan_forward(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_scan_forward_local(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var shelf = Shelf { bags: vec[], xs: vec[7], other: 0 }
+        stash_scan_shelf(Bag { fs: vec[m] }, ref mut shelf)
+        println(f())
+        println(shelf.bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_scan_branch(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        val ys: Vec[Int32] = vec[1]
+        stash_scan_nested(Bag { fs: vec[m] }, ref mut bags, ref xs, ref ys)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_scan_generic(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[Bag { fs: vec[move || || false] }]
+        var bags2: Vec[Bag] = vec[Bag { fs: vec[move || || true] }]
+        val old = bags2.replace(0, bags.replace(0, Bag { fs: vec[m] }))
+        val xs: Vec[Int32] = vec[7]
+        val gone = stash_scan_replace(Bag { fs: vec[move || || true] }, ref mut bags2, ref xs)
+        println(f())
+        println(old.fs[0]()())
+        println(gone.fs[0]()())
+    }
+    if true {
+        var bags: Vec[Bag] = vec[empty_bag()]
+        overwrite_iftail(ref mut bags, empty_bag())
+        println(bags.len())
+        println(bags[0].fs[0]()())
+    }
+}
