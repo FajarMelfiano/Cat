@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <unordered_set>
 #include <utility>
 
 namespace claw::frontend::ownership_detail {
@@ -394,8 +395,26 @@ void helperEraseSideEffects(
             const auto methodSig =
                 resolveMethod(
                     call->callee.get());
+            // A mutating builtin receiver in a
+            // side position (`pick xs.pop()`
+            // as a scrutinee, integrasi64
+            // residual) ends the place's count
+            // and entry value exactly as a user
+            // method receiver does: the counted
+            // arms classify their own stores,
+            // but a side pop/clear/reset is
+            // only seen here.
+            static const std::unordered_set<
+                std::string>
+                mutatingBuiltins = {
+                    "pop", "remove", "clear",
+                    "reset", "insert", "replace",
+                    "push", "try_push", "alloc",
+                    "try_alloc"};
             if (methodSig.has_value() &&
-                !methodSig->isBuiltin) {
+                (!methodSig->isBuiltin ||
+                 mutatingBuiltins.count(
+                     member->member))) {
                 if (const auto place =
                         placeRootAndPath(
                             member->object

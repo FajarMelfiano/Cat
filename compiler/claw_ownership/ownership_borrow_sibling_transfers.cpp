@@ -1093,6 +1093,36 @@ OwnershipChecker::markHelperSiblingTransfer(
     if (!proof.has_value() ||
         proof->targetParam >= inputs.size() ||
         !helperProofPreconditionsHold(*proof, inputs, call)) {
+        // A helper body that already reported an
+        // ownership error on the value parameter
+        // (integrasi64 residual) decides this
+        // call: the guarded argument conflict
+        // the caller is about to report on this
+        // line is the same danger, and the final
+        // list keeps the body diagnostic alone.
+        if (!proof.has_value() &&
+            *valueParam <
+                declIt->second->params.size()) {
+            const std::string& valueName =
+                declIt->second
+                    ->params[*valueParam]
+                    .name;
+            for (const Diagnostic& diagnostic :
+                 diagnostics) {
+                if (diagnostic.span.line !=
+                        call->span.line &&
+                    (diagnostic.message.find(
+                         "`" + valueName + "`") !=
+                         std::string::npos ||
+                     diagnostic.message.find(
+                         "-> " + valueName) !=
+                         std::string::npos)) {
+                    diagnosedHelperCallLines.insert(
+                        call->span.line);
+                    break;
+                }
+            }
+        }
         return std::nullopt;
     }
     const auto place =

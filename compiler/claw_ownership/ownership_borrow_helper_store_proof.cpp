@@ -151,7 +151,7 @@ bool OwnershipChecker::HelperStoreProofWalker::
             return false;
         }
         const Expr* arg = inputs[param];
-        const auto place = placeRootAndPath(arg);
+        const auto place = unwrappedPlace(arg);
         if (place.has_value()) {
             for (size_t j = 0; j < inputs.size(); ++j) {
                 if (j == param || !inputs[j]) {
@@ -163,30 +163,56 @@ bool OwnershipChecker::HelperStoreProofWalker::
                     return false;
                 }
             }
-            if (const auto outer =
-                    paramIndexOf(place->first)) {
-                std::vector<std::string> full =
-                    place->second;
-                full.insert(full.end(), path.begin(),
-                            path.end());
-                const auto entry =
-                    std::pair{*outer, full};
-                if (std::find(
-                        ctx.nonemptyPreconditions
-                            .begin(),
-                        ctx.nonemptyPreconditions.end(),
-                        entry) ==
-                    ctx.nonemptyPreconditions.end()) {
-                    ctx.nonemptyPreconditions.push_back(
-                        entry);
-                }
-                continue;
-            }
         }
         const auto counts = localCountsOf(arg, state);
         const auto found = counts.find(path);
         if (found != counts.end() && found->second >= 1) {
             continue;
+        }
+        if (place.has_value()) {
+            std::vector<std::string> key{
+                place->first};
+            key.insert(key.end(),
+                       place->second.begin(),
+                       place->second.end());
+            key.insert(key.end(), path.begin(),
+                       path.end());
+            if (state.nonemptyPlaces.count(key)) {
+                continue;
+            }
+            // A parameter place (or a local
+            // alias of one, integrasi64
+            // residual) propagates as this
+            // body's own precondition -- except
+            // in the zero-scan pass, where a
+            // precondition this body cannot
+            // discharge locally fails the pass
+            // so the conditional walk decides.
+            if (!ctx.zeroScanPass) {
+                if (const auto outer =
+                        preconditionForPlace(*place,
+                                             state)) {
+                    std::vector<std::string> full =
+                        outer->second;
+                    full.insert(full.end(),
+                                path.begin(),
+                                path.end());
+                    const auto entry =
+                        std::pair{outer->first, full};
+                    if (std::find(
+                            ctx.nonemptyPreconditions
+                                .begin(),
+                            ctx.nonemptyPreconditions
+                                .end(),
+                            entry) ==
+                        ctx.nonemptyPreconditions
+                            .end()) {
+                        ctx.nonemptyPreconditions
+                            .push_back(entry);
+                    }
+                    continue;
+                }
+            }
         }
         return false;
     }
@@ -371,6 +397,183 @@ void OwnershipChecker::HelperStoreProofWalker::
         const std::vector<std::string>& key) {
     ownership_detail::helperEraseCountsAtUnder(
         state.localCounts, key);
+    for (auto it = state.nonemptyPlaces.begin();
+         it != state.nonemptyPlaces.end();) {
+        bool under = it->size() >= key.size();
+        for (size_t i = 0; under && i < key.size();
+             ++i) {
+            under = (*it)[i] == key[i] ||
+                (key[i] == "[]" &&
+                 (*it)[i].size() >= 2 &&
+                 (*it)[i].front() == '[');
+        }
+        it = under ? state.nonemptyPlaces.erase(it)
+                   : std::next(it);
+    }
+    if (!key.empty()) {
+        state.placeAliases.erase(key.front());
+    }
+}
+
+std::optional<std::pair<std::string,
+                        std::vector<std::string>>>
+OwnershipChecker::HelperStoreProofWalker::
+    unwrappedPlace(const Expr* expr) {
+    if (const auto place = placeRootAndPath(expr)) {
+        return place;
+    }
+    if (const auto* call =
+            dynamic_cast<const CallExpr*>(expr)) {
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(
+                    call->callee.get());
+            member && call->args.empty() &&
+            (member->member == "span" ||
+             member->member == "clone")) {
+            return placeRootAndPath(
+                member->object.get());
+        }
+    }
+    return std::nullopt;
+}
+
+bool OwnershipChecker::HelperStoreProofWalker::
+    mutatedOverlaps(
+        const ProofState& state,
+        const std::vector<std::string>& key) {
+    for (const auto& mutated : state.mutatedPlaces) {
+        const size_t shared =
+            std::min(mutated.size(), key.size());
+        bool overlap = true;
+        for (size_t i = 0; overlap && i < shared;
+             ++i) {
+            overlap = mutated[i] == key[i] ||
+                mutated[i] == "[]" ||
+                key[i] == "[]";
+        }
+        if (overlap) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void OwnershipChecker::HelperStoreProofWalker::
+    notePlaceAlias(const std::string& name,
+                   const Expr* value,
+                   const ProofState& before,
+                   ProofState& done) const {
+    done.placeAliases.erase(name);
+    if (paramIndexOf(name).has_value() ||
+        name == ctx.valueName) {
+        return;
+    }
+    // A view spelling (`span()` or an explicit
+    // borrow) aliases the origin storage; a
+    // plain place or `clone()` copies it.
+    bool viewAlias = false;
+    const Expr* inner = value;
+    if (const auto* borrow =
+            dynamic_cast<const BorrowExpr*>(inner)) {
+        viewAlias = true;
+        inner = borrow->target.get();
+    } else if (const auto* call =
+                   dynamic_cast<const CallExpr*>(
+                       inner)) {
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(
+                    call->callee.get());
+            member && call->args.empty() &&
+            member->member == "span") {
+            viewAlias = true;
+        }
+    }
+    const auto place = unwrappedPlace(inner);
+    if (!place.has_value() ||
+        place->first == ctx.valueName) {
+        return;
+    }
+    std::vector<std::string> key{place->first};
+    key.insert(key.end(), place->second.begin(),
+               place->second.end());
+    if (const auto param =
+            paramIndexOf(place->first)) {
+        // The origin must still hold its entry
+        // value, or the caller's entry proof
+        // says nothing about the local.
+        if (mutatedOverlaps(before, key)) {
+            return;
+        }
+        done.placeAliases[name] = {
+            {*param, place->second}, viewAlias};
+        return;
+    }
+    const auto alias =
+        before.placeAliases.find(place->first);
+    if (alias == before.placeAliases.end() ||
+        mutatedOverlaps(before, key)) {
+        return;
+    }
+    std::vector<std::string> full =
+        alias->second.first.second;
+    full.insert(full.end(), place->second.begin(),
+                place->second.end());
+    done.placeAliases[name] = {
+        {alias->second.first.first, full},
+        viewAlias || alias->second.second};
+}
+
+std::optional<std::pair<size_t,
+                        std::vector<std::string>>>
+OwnershipChecker::HelperStoreProofWalker::
+    preconditionForPlace(
+        const std::pair<std::string,
+                        std::vector<std::string>>& place,
+        const ProofState& state) const {
+    if (place.first == ctx.valueName) {
+        return std::nullopt;
+    }
+    std::vector<std::string> key{place.first};
+    key.insert(key.end(), place.second.begin(),
+               place.second.end());
+    if (const auto param =
+            paramIndexOf(place.first)) {
+        if (mutatedOverlaps(state, key)) {
+            return std::nullopt;
+        }
+        return std::pair{*param, place.second};
+    }
+    const auto alias =
+        state.placeAliases.find(place.first);
+    if (alias == state.placeAliases.end() ||
+        mutatedOverlaps(state, key)) {
+        return std::nullopt;
+    }
+    if (alias->second.second) {
+        // A view alias: an origin mutation
+        // since the binding may have emptied
+        // the viewed place.
+        const size_t origin =
+            alias->second.first.first;
+        if (origin >= ctx.fn->params.size()) {
+            return std::nullopt;
+        }
+        std::vector<std::string> originKey{
+            ctx.fn->params[origin].name};
+        originKey.insert(
+            originKey.end(),
+            alias->second.first.second.begin(),
+            alias->second.first.second.end());
+        if (mutatedOverlaps(state, originKey)) {
+            return std::nullopt;
+        }
+    }
+    std::vector<std::string> full =
+        alias->second.first.second;
+    full.insert(full.end(), place.second.begin(),
+                place.second.end());
+    return std::pair{alias->second.first.first,
+                     full};
 }
 
 ownership_detail::HelperCountMap
@@ -388,8 +591,46 @@ void OwnershipChecker::HelperStoreProofWalker::
         ProofState& state,
         const std::vector<std::string>& key,
         const std::string& effect) {
+    const auto before = state.localCounts.find(key);
+    const std::optional<size_t> beforeCount =
+        before == state.localCounts.end()
+            ? std::nullopt
+            : std::optional<size_t>(before->second);
+    const bool wasNonempty =
+        state.nonemptyPlaces.count(key) != 0 ||
+        (beforeCount.has_value() &&
+         *beforeCount >= 1);
+    // End the lower-bound/alias proofs at and
+    // under the key; the exact-count update
+    // below still reads the prior count.
+    for (auto it = state.nonemptyPlaces.begin();
+         it != state.nonemptyPlaces.end();) {
+        bool under = it->size() >= key.size();
+        for (size_t i = 0; under && i < key.size();
+             ++i) {
+            under = (*it)[i] == key[i];
+        }
+        it = under ? state.nonemptyPlaces.erase(it)
+                   : std::next(it);
+    }
+    if (!key.empty()) {
+        state.placeAliases.erase(key.front());
+    }
     ownership_detail::helperApplyCountEffect(
         state.localCounts, key, effect);
+    // Lower-bound proof (integrasi64 residual):
+    // a grow/insert leaves at least one element
+    // whatever the unknown count was, a keep
+    // retains it, and a shrink retains it only
+    // from a proven count of two or more. A
+    // clear or an uncounted mutation ends it.
+    if (effect == "grow" || effect == "insert" ||
+        (effect == "keep" && wasNonempty) ||
+        (effect == "shrink" &&
+         beforeCount.has_value() &&
+         *beforeCount >= 2)) {
+        state.nonemptyPlaces.insert(key);
+    }
     notePlaceMutated(state, key);
 }
 
@@ -403,6 +644,7 @@ void OwnershipChecker::HelperStoreProofWalker::
 void OwnershipChecker::HelperStoreProofWalker::
     eraseSideEffects(const Expr* expr,
                      ProofState& state) const {
+    const auto mutatedBefore = state.mutatedPlaces;
     ownership_detail::helperEraseSideEffects(
         expr, state.localCounts, &state.mutatedPlaces,
         ctx.sideClosureCaptures,
@@ -412,6 +654,33 @@ void OwnershipChecker::HelperStoreProofWalker::
         [this](const Expr* callee) {
             return checker.resolveMethodSignature(callee);
         });
+    // A place a side expression may have
+    // mutated keeps no lower-bound proof, and
+    // a local alias rooted there is no longer
+    // the entry value (integrasi64 residual).
+    for (const auto& mutated : state.mutatedPlaces) {
+        if (mutatedBefore.count(mutated)) {
+            continue;
+        }
+        for (auto it = state.nonemptyPlaces.begin();
+             it != state.nonemptyPlaces.end();) {
+            const size_t shared =
+                std::min(it->size(), mutated.size());
+            bool overlap = true;
+            for (size_t i = 0;
+                 overlap && i < shared; ++i) {
+                overlap = (*it)[i] == mutated[i] ||
+                    (*it)[i] == "[]" ||
+                    mutated[i] == "[]";
+            }
+            it = overlap
+                ? state.nonemptyPlaces.erase(it)
+                : std::next(it);
+        }
+        if (!mutated.empty()) {
+            state.placeAliases.erase(mutated.front());
+        }
+    }
 }
 
 std::optional<long long>
@@ -449,6 +718,15 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
     if (!fnSig) {
         return std::nullopt;
     }
+    // Two walks (integrasi64 residual): first
+    // the zero-scan pass, where an unknown-count
+    // scan may run zero times and no nonempty
+    // precondition is recorded, so a side scan
+    // beside an unconditional store proves
+    // unconditional; only when that fails does
+    // the conditional walk record the
+    // preconditions a caller must discharge.
+    for (const bool zeroScanPass : {true, false}) {
     HelperStoreProofWalker walker{*this};
     walker.fnSig = fnSig;
     walker.hasSelf = !fn->params.empty() &&
@@ -459,6 +737,7 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
     walker.ctx.depth = depth;
     walker.ctx.visitingStore = &visitingStore;
     walker.ctx.visitingExtraction = &visitingExtraction;
+    walker.ctx.zeroScanPass = zeroScanPass;
 
     const bool returnsValue =
         fnSig->returnType.name != "Unit";
@@ -471,7 +750,7 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
         "");
     if (!fallthrough.has_value() ||
         !walker.ctx.target.has_value()) {
-        return std::nullopt;
+        continue;
     }
     for (const ProofState& state : *fallthrough) {
         // Falling off the end is the Unit return: the
@@ -481,11 +760,15 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
         // carry a bound result out.
         if (!state.stored ||
             !state.boundResult.empty()) {
-            return std::nullopt;
+            fallthrough = std::nullopt;
+            break;
         }
     }
+    if (!fallthrough.has_value()) {
+        continue;
+    }
     if (walker.returns.empty() && fallthrough->empty()) {
-        return std::nullopt;
+        continue;
     }
     // The proven target is mentioned only as a
     // header read's receiver in every side
@@ -497,7 +780,8 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
         if (!targetOnlyHeaderRead(
                 side, walker.ctx.targetName,
                 walker.ctx.target->second)) {
-            return std::nullopt;
+            fallthrough = std::nullopt;
+            break;
         }
     }
     for (const Expr* target : walker.ctx.assignTargets) {
@@ -509,7 +793,8 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
         if (!targetOnlyHeaderRead(
                 target, walker.ctx.targetName,
                 walker.ctx.target->second)) {
-            return std::nullopt;
+            fallthrough = std::nullopt;
+            break;
         }
     }
     HelperStoreProof proof;
@@ -519,9 +804,14 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
     proof.handBackOld = walker.ctx.handBackOld;
     proof.paramPlaceParam = walker.ctx.paramPlaceParam;
     proof.countUnproven = walker.ctx.countUnproven;
+    if (!fallthrough.has_value()) {
+        continue;
+    }
     proof.nonemptyPreconditions =
         walker.ctx.nonemptyPreconditions;
     return proof;
+    }
+    return std::nullopt;
 }
 
 std::optional<OwnershipChecker::HelperStoreProof>

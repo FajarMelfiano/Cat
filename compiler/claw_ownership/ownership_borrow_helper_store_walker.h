@@ -69,6 +69,39 @@ struct ProofState {
     // a disjoint field assign (`shelf.other = 1`
     // before scanning `shelf.xs`) stays exact.
     std::set<std::vector<std::string>> mutatedPlaces;
+    // Places proven to hold at least one element
+    // on this path without an exact count
+    // (integrasi64 residual): a counted grow or
+    // insert into a place of unknown count
+    // (`xs.push(1)` before scanning `xs`), or a
+    // binding/assign from a place already proven
+    // nonempty. A scan over such a place runs
+    // its body with no caller precondition,
+    // exactly as a scan over an exact-count
+    // nonempty place does. Any mutation that
+    // may empty the place ends the proof.
+    std::set<std::vector<std::string>>
+        nonemptyPlaces;
+    // Local roots bound directly from a
+    // parameter place (a move, a `clone()`, or
+    // a `span()` view of it, integrasi64
+    // residual): scanning the local is
+    // conditional on that parameter place
+    // holding an element at the call, recorded
+    // as the same nonempty precondition a scan
+    // over the parameter place itself records.
+    // The bool marks a view alias (`span()` /
+    // borrow), whose origin mutation after the
+    // binding ends the alias; a copy alias
+    // (move/clone) keeps the entry count
+    // whatever the origin does later. The
+    // alias is recorded only while the origin
+    // still holds its entry value.
+    std::map<std::string,
+             std::pair<std::pair<size_t,
+                                 std::vector<std::string>>,
+                       bool>>
+        placeAliases;
 };
 
 enum class ExprContext {
@@ -130,6 +163,20 @@ struct ProofContext {
     // the proof for the rest of the walk.
     std::map<std::string, long long> literalBindings;
     bool countUnproven = false;
+    // Zero-scan pass (integrasi64 residual):
+    // the first of two walks. A scan of unknown
+    // count may run zero times, so its exits
+    // include the entry states beside the body
+    // exits and no nonempty precondition is
+    // recorded; a forwarded precondition that
+    // this body cannot discharge locally fails
+    // the pass instead of propagating. A store
+    // after a side scan (or in the branch that
+    // does not scan) then proves unconditional,
+    // and only a proof that truly needs the
+    // scan to run falls through to the second,
+    // conditional walk.
+    bool zeroScanPass = false;
     // Nonempty parameter places this proof is
     // conditional on (a scan over a `ref Vec`
     // parameter place holding the store,
@@ -176,6 +223,41 @@ struct OwnershipChecker::HelperStoreProofWalker {
     static void eraseCountsAtUnder(
         ProofState& state,
         const std::vector<std::string>& key);
+    // The place an iterable/argument spells,
+    // looking through a full `span()` or
+    // `clone()` call to its receiver place
+    // (integrasi64 residual): scanning
+    // `xs.span()` is scanning `xs`.
+    static std::optional<std::pair<
+        std::string, std::vector<std::string>>>
+    unwrappedPlace(const Expr* expr);
+    // Whether a mutated place overlaps a key
+    // (either is a prefix of the other, with
+    // `[]` matching any element segment).
+    static bool mutatedOverlaps(
+        const ProofState& state,
+        const std::vector<std::string>& key);
+    // Record (or clear) the parameter-place
+    // alias of a local root bound/assigned
+    // from `value` in `done`, judged against
+    // the pre-binding state `before`.
+    void notePlaceAlias(
+        const std::string& name, const Expr* value,
+        const ProofState& before,
+        ProofState& done) const;
+    // The nonempty precondition a scan over
+    // (or a forwarded argument spelling) this
+    // place is conditional on: a parameter
+    // place itself, or a local alias of one.
+    // Nullopt when the place is neither, or a
+    // mutation since entry/binding may have
+    // emptied it.
+    std::optional<std::pair<size_t,
+                            std::vector<std::string>>>
+    preconditionForPlace(
+        const std::pair<std::string,
+                        std::vector<std::string>>& place,
+        const ProofState& state) const;
     ownership_detail::HelperCountMap localCountsOf(
         const Expr* expr, const ProofState& state) const;
     void applyCountEffect(

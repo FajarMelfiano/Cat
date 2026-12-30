@@ -189,8 +189,57 @@ void OwnershipChecker::checkHelperDropMutation(
                                 param);
                         }
                     }
+                    // Closure bindings whose body
+                    // returns a derived view: calling
+                    // one hands back the same view.
+                    // A closure returning an
+                    // unproven view also sits in
+                    // unprovenAliases under its own
+                    // name, so its call result is
+                    // unproven exactly as the
+                    // parameter it captured
+                    // (integrasi64 residual).
+                    std::set<std::string> closureViewFns;
                     const auto rootUnproven =
                         [&](const Expr* expr) {
+                            if (const auto* call =
+                                    dynamic_cast<
+                                        const CallExpr*>(
+                                        expr)) {
+                                if (const auto* callee =
+                                        dynamic_cast<
+                                            const IdentExpr*>(
+                                            call->callee
+                                                .get())) {
+                                    return closureViewFns
+                                               .count(
+                                                   callee
+                                                       ->name) &&
+                                        unprovenAliases
+                                                .count(
+                                                    callee
+                                                        ->name) !=
+                                            0;
+                                }
+                                if (const auto* closure =
+                                        dynamic_cast<
+                                            const ClosureExpr*>(
+                                            call->callee
+                                                .get())) {
+                                    for (const auto&
+                                             capture :
+                                         closure
+                                             ->captures) {
+                                        if (unprovenAliases
+                                                .count(
+                                                    capture
+                                                        .name)) {
+                                            return true;
+                                        }
+                                    }
+                                    return false;
+                                }
+                            }
                             const auto root =
                                 rootNameOf(expr);
                             return root.has_value() &&
@@ -205,10 +254,6 @@ void OwnershipChecker::checkHelperDropMutation(
                     // element, while rebinding the
                     // wrapper itself drops no element.
                     std::set<std::string> wrappers;
-                    // Closure bindings whose body
-                    // returns a derived view: calling
-                    // one hands back the same view.
-                    std::set<std::string> closureViewFns;
                     // A view derived from the parameter
                     // place (`kept.get_mut(...)` /
                     // `try_get_mut(...)` slot,
@@ -950,6 +995,44 @@ void OwnershipChecker::checkHelperDropMutation(
                         } else if (kind ==
                                    Kind::Closure) {
                             closureViewFns.insert(name);
+                            // A closure handing back
+                            // the unproven parameter
+                            // view (captured, or an
+                            // alias copy of such a
+                            // closure) makes its call
+                            // result unproven too.
+                            bool unproven = false;
+                            if (const auto* closure =
+                                    dynamic_cast<
+                                        const ClosureExpr*>(
+                                        value)) {
+                                for (const auto&
+                                         capture :
+                                     closure->captures) {
+                                    unproven =
+                                        unproven ||
+                                        unprovenAliases
+                                                .count(
+                                                    capture
+                                                        .name) !=
+                                            0;
+                                }
+                            } else if (
+                                const auto* ident =
+                                    dynamic_cast<
+                                        const IdentExpr*>(
+                                        value)) {
+                                unproven =
+                                    unprovenAliases
+                                            .count(
+                                                ident
+                                                    ->name) !=
+                                        0;
+                            }
+                            if (unproven) {
+                                unprovenAliases.insert(
+                                    name);
+                            }
                         }
                     };
                     std::function<bool(const Stmt*)>

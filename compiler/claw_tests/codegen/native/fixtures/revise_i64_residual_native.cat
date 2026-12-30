@@ -1,0 +1,280 @@
+// Integrasi64 residual legal: a side scan
+// beside an unconditional helper store proves
+// unconditional (empty, branch-side, local
+// unknown, and `span()` forms), a push before
+// the scan and disagreeing branch counts prove
+// the scanned place nonempty in the body, a
+// scan over `xs.span()` and over a local alias
+// of a parameter place (move, chain, span, and
+// forwarded forms) is exact at a nonempty call
+// site, and nested shape field assignment
+// stores through the place address; exact
+// debug and release.
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+
+shape Inner {
+    x: Int32
+    s: String
+}
+
+shape Deep {
+    inner: Inner
+}
+
+shape Outer {
+    inner: Inner
+    hs: Vec[Inner]
+    y: Int32
+}
+
+fn empty_bag() -> Bag {
+    return Bag { fs: vec[move || || true] }
+}
+
+fn make_xs() -> Vec[Int32] {
+    return vec[7, 8]
+}
+
+fn stash_side(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    scan n over xs {
+        println(n)
+    }
+    kept.push(bag)
+}
+
+fn stash_branch_side(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    if kept.len() == 0 {
+        scan n over xs {
+            println(n)
+        }
+    }
+    kept.push(bag)
+}
+
+fn stash_side_local(bag: Bag, kept: ref mut Vec[Bag]) {
+    val ys = make_xs()
+    scan n over ys {
+        println(n)
+    }
+    kept.push(bag)
+}
+
+fn stash_side_span(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    scan n over xs.span() {
+        println(n)
+    }
+    kept.push(bag)
+}
+
+fn stash_push_before(bag: Bag, kept: ref mut Vec[Bag], xs: ref mut Vec[Int32]) {
+    xs.push(1)
+    scan n over xs {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_branch_counts(bag: Bag, kept: ref mut Vec[Bag]) {
+    var ys: Vec[Int32] = vec[]
+    if kept.len() == 0 {
+        ys = vec[1]
+    } else {
+        ys = vec[1, 2]
+    }
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_span(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    scan n over xs.span() {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_alias_move(bag: Bag, kept: ref mut Vec[Bag], xs: Vec[Int32]) {
+    val ys = xs
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_alias_chain(bag: Bag, kept: ref mut Vec[Bag], xs: Vec[Int32]) {
+    val ys = xs
+    val zs = ys
+    scan n over zs {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_alias_span(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    val ys = xs.span()
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_scan_param(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    scan n over xs {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn stash_forward_alias(bag: Bag, kept: ref mut Vec[Bag], xs: Vec[Int32]) {
+    val ys = xs
+    stash_scan_param(bag, ref mut kept, ref ys)
+}
+
+fn bump_nested(o: ref mut Outer) {
+    o.inner.x += 10
+    o.hs[0].x = 3
+}
+
+fn main() {
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[]
+        stash_side(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[]
+        stash_branch_side(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_side_local(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[]
+        stash_side_span(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        var xs: Vec[Int32] = vec[]
+        stash_push_before(Bag { fs: vec[m] }, ref mut bags, ref mut xs)
+        println(f())
+        println(bags.len())
+        println(xs.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        stash_branch_counts(Bag { fs: vec[m] }, ref mut bags)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_scan_span(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_alias_move(Bag { fs: vec[m] }, ref mut bags, xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_alias_chain(Bag { fs: vec[m] }, ref mut bags, xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_alias_span(Bag { fs: vec[m] }, ref mut bags, ref xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var text = "abcd".to_string()
+        val m = move || make_show(ref text)
+        val f = m()
+        var bags: Vec[Bag] = vec[]
+        val xs: Vec[Int32] = vec[7]
+        stash_forward_alias(Bag { fs: vec[m] }, ref mut bags, xs)
+        println(f())
+        println(bags.len())
+    }
+    if true {
+        var o = Outer {
+            inner: Inner { x: 1 s: "a".to_string() }
+            hs: vec[Inner { x: 2 s: "b".to_string() }]
+            y: 4
+        }
+        o.inner.x = 5
+        o.inner.s = "z".to_string()
+        bump_nested(ref mut o)
+        println(o.inner.x)
+        println(o.inner.s)
+        println(o.hs[0].x)
+        println(o.y)
+        var deep = Deep { inner: Inner { x: 1 s: "d".to_string() } }
+        deep.inner.x += 6
+        println(deep.inner.x)
+        println(empty_bag().fs.len())
+    }
+}

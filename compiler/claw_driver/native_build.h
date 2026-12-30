@@ -76,9 +76,10 @@ struct NativeBuildResult {
     bool cacheHit = false;
     // True when the whole-program object cache proved the
     // cached `.cat.o` current for this build's codegen
-    // inputs and only the link ran (integrasi63 stage 3):
-    // lowering, admission, and backend emission were
-    // skipped, the executable and its `.cat.o` were
+    // inputs and only the link ran (integrasi63 stage 3,
+    // integrasi64 stage 4 index proof for an earlier
+    // version): lowering, admission, and backend emission
+    // were skipped, the executable and its `.cat.o` were
     // rewritten by the link. Whole-program reuse only;
     // never a per-module incremental claim.
     bool objectCacheHit = false;
@@ -150,7 +151,8 @@ NativeBuildResult buildNativeExecutable(
 // (build-info/) and under target/build/fingerprints/ (the
 // fingerprint record): only directories this build fills
 // are created. The stage-3 object cache under
-// target/build/objects/ is populated inside
+// target/build/objects/ (with its stage-4 bounded index
+// and eviction) is populated inside
 // buildNativeExecutable, likewise only when this build
 // writes the cached object into it. Implicit paths, guarded like the .cat.o --
 // a symlink, non-folder, or user file there is refused,

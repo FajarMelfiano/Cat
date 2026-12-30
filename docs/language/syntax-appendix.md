@@ -1,8 +1,14 @@
-# Canonical Cat syntax appendix (2026-12-29)
+# Canonical Cat syntax appendix (2026-12-30)
 
-Basis: commit `24dacd51` (docs-English i52 language-only translation on
-i51; entries and statuses unchanged from the `2935c68e` reconciliation
-of 2026-12-28: i50 Queue head-offset perf lane on integrasi49 — Queue
+Basis: commit `bf3aa400` (integrasi64 union base — integrasi63 plus
+the i62 CI flock diagnosis; the integrasi64 target lane, stage 4
+bounded multi-version object index with eviction, changes no
+entry/status, and the integrasi64 residual lane raises nested field
+assignment R→N with side scans unconditional, span()/alias scan
+places, and rare double-diagnostic dedup, no new entry; before that
+the docs-English i52 language-only translation on i51, entries and
+statuses then unchanged from the `2935c68e` reconciliation of
+2026-12-28: i50 Queue head-offset perf lane on integrasi49 — Queue
 representation a 32-byte header {ptr, len, cap, head} + threshold
 compaction, push/pop amortized O(1), no new entry/status; i48 dense
 holed Map/Set lane — Set/Map representation a 40-byte hashed header +
@@ -254,7 +260,7 @@ the only pattern matching.
 | assignment `place = expr` ident/field/index | a statement, not a value; evaluation and old-value drop exactly once; an owned field through a `ref mut` owner, a field through an index `hs[0].s = ...`/`view[0].s = ...` on a `var`/`ref mut`/provably-mutable Span owner (the RHS may read the old field, a compound place is recomputed after an RHS that grows the Vec; a `val`/shared/read-only Span root stays `CAT0112`/`CAT0202`), and the whole pointee of a `ref mut` binding (`a = value`, plain `a = b` swap form) replace the declared slot, `a = ref mut y` rebind rejected, an owned pointee does not copy out | N | SFI; FFI F-STMT-07; CL25 fieldcopy (`revise_field_setter_ref_mut.cat`, `revise_fieldcopy_native.cat` exact); integrasi 29 batch `revise_index_field_assignment_native.cat` exact |
 | compound `+= -= *= /= %=` ident/field/Span index | evaluate-once, overflow defect | N | SFI; FFI F-STMT-08 |
 | compound index `a[i] += x` plain numeric Array/Vec | index evaluated once, bounds-check before the RHS | N | STATUS Fixed arrays |
-| nested field assignment `outer.inner.x = ...` | borrow the inner value first | R | SFI; FFI F-STMT-07 |
+| nested field assignment `outer.inner.x = ...` | stores through the place address on a `var`/`ref mut` owner, compound included, the old owned field dropped exactly once; a `val`/shared root stays `CAT0112`/`CAT0202` and a nested tuple projection stays rejected by name | N | SFI; FFI F-STMT-07; integrasi64 residual (`revise_i64_residual_native.cat` exact debug+release) |
 | bare block `{ ... }` as a statement | the parser does not produce it | R | FFI F-STMT-14 (generic rejection) |
 | dead code `CAT0301`: unreachable, unused binding/parameter/scan/pattern/try, unreachable private fn, unused import | warning in check/debug, error under `--release` | N | SPEC Dead code; SFI dead code row; STATUS Dead code |
 | dead code private shape/choice/contract/static, unread field, unconstructed variant | unified `CAT0301` reachability; share/view/derive-Show/Default provably excepted | N | CL22 dead-code-decls; SPEC Dead code |
@@ -383,9 +389,11 @@ design decision 2026-12-23), forms outside the slice rejected by name.
 
 Count basis: this appendix's own table entries (one entry = one form
 boundary whose source names its status), counted mechanically from the
-Status column above on basis `24dacd51` 2026-12-29 (language-only
-translation; entries unchanged from the 2026-12-28 reconciliation) —
-198 entries 127N/6C/63R/2?; the i48 dense holed Map/Set lane widened
+Status column above on basis `bf3aa400` 2026-12-30 (integrasi64
+union; the count below includes the residual lane's R→N raise) —
+198 entries 128N/6C/62R/2?; the integrasi64 residual lane raised
+the nested field assignment entry R→N (group 5) with no new entry;
+the i48 dense holed Map/Set lane widened
 the already-N Set/Map entries' coverage with no new entry/status; the
 integrasi 45 union widened the already-N Default entry's coverage with
 no new entry/status; the integrasi 43 union widened the already-N
@@ -412,7 +420,7 @@ earlier bases is in the Status delta section. This is not the 110-row
 FFI count nor the 112-form SFI seed, and not the G2 ledger (509 IDs:
 101 `[diterima compiler]` / 284 `[diputuskan]` / 124 `[diusulkan]`,
 recomputed mechanically from the ledger table rows' Label column on
-basis `24dacd51` 2026-12-29, matching the ledger summary and unchanged
+basis `bf3aa400` 2026-12-30, matching the ledger summary and unchanged
 since Set/Map/Queue) — entry granularity here is chosen per status
 boundary, so its percentages must not be read as language-completeness
 percentages.
@@ -423,13 +431,13 @@ percentages.
 | 2 Declarations | 16 | 2 | 9 | 0 | 27 |
 | 3 Types and generics | 16 | 1 | 6 | 0 | 23 |
 | 4 Expressions/operators/auto-deref | 24 | 0 | 11 | 1 | 36 |
-| 5 Control flow and patterns | 15 | 0 | 6 | 0 | 21 |
+| 5 Control flow and patterns | 16 | 0 | 5 | 0 | 21 |
 | 6 Ownership/borrow/move | 8 | 1 | 6 | 0 | 15 |
 | 7 Collections | 16 | 0 | 5 | 0 | 21 |
 | 8 Closures/f-strings | 14 | 0 | 3 | 0 | 17 |
 | 9 Foreign/raw | 4 | 0 | 5 | 0 | 9 |
 | 10 Annotations/derive | 7 | 2 | 3 | 0 | 12 |
-| **Total** | **127** | **6** | **63** | **2** | **198** |
+| **Total** | **128** | **6** | **62** | **2** | **198** |
 
 Honest count note: R is large because the appendix deliberately
 carries named rejections as first-class entries (frontend-first: a

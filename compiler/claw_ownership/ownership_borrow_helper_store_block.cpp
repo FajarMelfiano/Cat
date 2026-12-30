@@ -39,6 +39,10 @@ OwnershipChecker::HelperStoreProofWalker::dedupStates(
                  state.localCounts &&
              kept.mutatedPlaces ==
                  state.mutatedPlaces &&
+             kept.nonemptyPlaces ==
+                 state.nonemptyPlaces &&
+             kept.placeAliases ==
+                 state.placeAliases &&
              kept.boundOtherOld ==
                  state.boundOtherOld);
         }
@@ -146,6 +150,40 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                         done.localCounts[key] =
                             count;
                     }
+                    // Lower-bound and alias
+                    // transfer (integrasi64
+                    // residual): a binding from
+                    // a proven-nonempty place is
+                    // nonempty, and a binding
+                    // directly from a parameter
+                    // place aliases it for the
+                    // conditional scan proof.
+                    const auto rootCount =
+                        valueCounts.find({});
+                    if (rootCount !=
+                            valueCounts.end() &&
+                        rootCount->second >= 1) {
+                        done.nonemptyPlaces.insert(
+                            {bind->name});
+                    } else if (const auto place =
+                                   unwrappedPlace(
+                                       bind->value
+                                           .get())) {
+                        std::vector<std::string>
+                            key{place->first};
+                        key.insert(
+                            key.end(),
+                            place->second.begin(),
+                            place->second.end());
+                        if (state.nonemptyPlaces
+                                .count(key)) {
+                            done.nonemptyPlaces
+                                .insert({bind->name});
+                        }
+                    }
+                    notePlaceAlias(bind->name,
+                                   bind->value.get(),
+                                   state, done);
                 }
                 if (!collect(std::move(
                         classified))) {
@@ -236,6 +274,35 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                             done.localCounts
                                 [landed] = count;
                         }
+                    }
+                    const auto rootCount =
+                        valueCounts.find({});
+                    if (rootCount !=
+                            valueCounts.end() &&
+                        rootCount->second >= 1) {
+                        done.nonemptyPlaces.insert(
+                            key);
+                    } else if (const auto place =
+                                   unwrappedPlace(
+                                       assign->value
+                                           .get())) {
+                        std::vector<std::string>
+                            from{place->first};
+                        from.insert(
+                            from.end(),
+                            place->second.begin(),
+                            place->second.end());
+                        if (state.nonemptyPlaces
+                                .count(from)) {
+                            done.nonemptyPlaces
+                                .insert(key);
+                        }
+                    }
+                    if (place->second.empty()) {
+                        notePlaceAlias(
+                            place->first,
+                            assign->value.get(),
+                            state, done);
                     }
                 }
                 if (!collect(std::move(
@@ -474,7 +541,11 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
             std::vector<ProofState> exits;
             std::vector<ProofState> entry = states;
             std::vector<ProofState> seen;
+            size_t rounds = 0;
             while (!entry.empty()) {
+                if (++rounds > 16) {
+                    return std::nullopt;
+                }
                 seen.insert(seen.end(),
                             entry.begin(),
                             entry.end());
@@ -534,7 +605,13 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                                      .localCounts &&
                              prior.mutatedPlaces ==
                                  state
-                                     .mutatedPlaces);
+                                     .mutatedPlaces &&
+                             prior.nonemptyPlaces ==
+                                 state
+                                     .nonemptyPlaces &&
+                             prior.placeAliases ==
+                                 state
+                                     .placeAliases);
                     }
                     if (!known) {
                         entry.push_back(state);
@@ -700,81 +777,158 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                     nonempty = *agreed >= 1;
                 }
             }
-            if (!nonempty) {
-                // Conditional nonempty: a parameter
-                // place holding a collection whose
-                // exact count the caller may prove.
-                const auto place = placeRootAndPath(
+            bool zeroExit = false;
+            if (!nonempty &&
+                !(knownCount.has_value() &&
+                  *knownCount == 0)) {
+                // Proven nonempty on every entry
+                // path without an agreed exact
+                // count (integrasi64 residual):
+                // branch counts that disagree but
+                // are each at least one, or a
+                // lower-bound place (`xs.push(1)`
+                // before the scan). No caller
+                // precondition is recorded.
+                const auto place = unwrappedPlace(
                     scan->iterable.get());
-                const ResolvedType iterableType =
-                    checker.typeOfExpr(
-                        scan->iterable.get());
-                const bool collection =
-                    iterableType.name == "Vec" ||
-                    iterableType.name == "Span" ||
-                    iterableType.name == "Set" ||
-                    iterableType.name == "Map" ||
-                    iterableType.name == "Queue";
-                const auto param =
-                    place.has_value()
-                        ? paramIndexOf(place->first)
-                        : std::nullopt;
-                if (!collection || !param.has_value() ||
-                    place->first == ctx.valueName) {
-                    return std::nullopt;
-                }
-                // Every entry state must still hold
-                // the entry value at this place (or
-                // a locally proven nonempty count):
-                // a path that emptied or may have
-                // emptied it before the scan is not
-                // rescued by the caller's proof.
-                for (const ProofState& state : states) {
+                bool allNonempty = !states.empty();
+                for (const ProofState& state :
+                     states) {
                     const CountMap counts =
                         localCountsOf(
                             scan->iterable.get(),
                             state);
-                    const auto root = counts.find({});
+                    const auto root =
+                        counts.find({});
                     if (root != counts.end() &&
                         root->second >= 1) {
                         continue;
                     }
-                    std::vector<std::string> key{
-                        place->first};
-                    key.insert(key.end(),
-                               place->second.begin(),
-                               place->second.end());
-                    for (const auto& mutated :
-                         state.mutatedPlaces) {
-                        const size_t shared =
-                            std::min(mutated.size(),
-                                     key.size());
-                        bool overlap = true;
-                        for (size_t i = 0;
-                             overlap && i < shared;
-                             ++i) {
-                            overlap =
-                                mutated[i] == key[i] ||
-                                mutated[i] == "[]" ||
-                                key[i] == "[]";
-                        }
-                        if (overlap) {
-                            return std::nullopt;
-                        }
+                    bool lowerBound = false;
+                    if (place.has_value()) {
+                        std::vector<std::string>
+                            key{place->first};
+                        key.insert(
+                            key.end(),
+                            place->second.begin(),
+                            place->second.end());
+                        lowerBound =
+                            state.nonemptyPlaces
+                                .count(key) != 0;
+                    }
+                    if (!lowerBound) {
+                        allNonempty = false;
+                        break;
                     }
                 }
-                const auto entry =
-                    std::pair{*param, place->second};
-                if (std::find(
+                if (allNonempty) {
+                    nonempty = true;
+                } else if (ctx.zeroScanPass) {
+                    // Zero-scan pass (integrasi64
+                    // residual): the scan may run
+                    // zero times, so the entry
+                    // states are exits beside the
+                    // body exits and no
+                    // precondition is recorded. A
+                    // side scan beside an
+                    // unconditional store proves
+                    // here; a store that needs
+                    // the scan to run fails this
+                    // pass and the conditional
+                    // walk decides it.
+                    zeroExit = true;
+                    nonempty = true;
+                } else {
+                    // Conditional nonempty: a
+                    // parameter place (or a local
+                    // alias of one, or a `span()`
+                    // of one) holding a
+                    // collection whose exact
+                    // count the caller may prove.
+                    const ResolvedType
+                        iterableType =
+                            checker.typeOfExpr(
+                                scan->iterable
+                                    .get());
+                    const bool collection =
+                        iterableType.name ==
+                            "Vec" ||
+                        iterableType.name ==
+                            "Span" ||
+                        iterableType.name ==
+                            "Set" ||
+                        iterableType.name ==
+                            "Map" ||
+                        iterableType.name ==
+                            "Queue";
+                    if (!collection ||
+                        !place.has_value()) {
+                        return std::nullopt;
+                    }
+                    // Every entry state must
+                    // still hold the entry value
+                    // at this place (or a
+                    // locally proven nonempty
+                    // count): a path that
+                    // emptied or may have
+                    // emptied it before the scan
+                    // is not rescued by the
+                    // caller's proof.
+                    std::optional<std::pair<
+                        size_t,
+                        std::vector<std::string>>>
+                        entry;
+                    for (const ProofState& state :
+                         states) {
+                        const CountMap counts =
+                            localCountsOf(
+                                scan->iterable
+                                    .get(),
+                                state);
+                        const auto root =
+                            counts.find({});
+                        if (root != counts.end() &&
+                            root->second >= 1) {
+                            continue;
+                        }
+                        std::vector<std::string>
+                            key{place->first};
+                        key.insert(
+                            key.end(),
+                            place->second.begin(),
+                            place->second.end());
+                        if (state.nonemptyPlaces
+                                .count(key)) {
+                            continue;
+                        }
+                        const auto precondition =
+                            preconditionForPlace(
+                                *place, state);
+                        if (!precondition
+                                 .has_value()) {
+                            return std::nullopt;
+                        }
+                        if (entry.has_value() &&
+                            *entry !=
+                                *precondition) {
+                            return std::nullopt;
+                        }
+                        entry = precondition;
+                    }
+                    if (entry.has_value() &&
+                        std::find(
+                            ctx.nonemptyPreconditions
+                                .begin(),
+                            ctx.nonemptyPreconditions
+                                .end(),
+                            *entry) ==
+                            ctx.nonemptyPreconditions
+                                .end()) {
                         ctx.nonemptyPreconditions
-                            .begin(),
-                        ctx.nonemptyPreconditions.end(),
-                        entry) ==
-                    ctx.nonemptyPreconditions.end()) {
-                    ctx.nonemptyPreconditions.push_back(
-                        entry);
+                            .push_back(*entry);
+                    }
+                    nonempty = true;
                 }
-                nonempty = true;
             }
             ctx.sideExprs.push_back(
                 scan->iterable.get());
@@ -905,6 +1059,14 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                             blockDepth + 1;
                 };
             if (knownCount.has_value() &&
+                *knownCount == 0) {
+                // A provably empty scan never
+                // runs its body (integrasi64
+                // residual): the entry states
+                // are the exits, whatever the
+                // body spells.
+                exits = entry;
+            } else if (knownCount.has_value() &&
                 *knownCount <= 16) {
                 // Unroll per element: a continue
                 // state enters the next element,
@@ -940,8 +1102,22 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                 // any element, so a continue
                 // state is both a re-entry and
                 // an exit.
+                if (zeroExit) {
+                    exits.insert(exits.end(),
+                                 entry.begin(),
+                                 entry.end());
+                }
                 std::vector<ProofState> seen;
+                size_t rounds = 0;
                 while (!entry.empty()) {
+                    // A body that grows a counted
+                    // place on every pass never
+                    // reaches a fixpoint state;
+                    // the proof fails instead of
+                    // walking forever.
+                    if (++rounds > 16) {
+                        return std::nullopt;
+                    }
                     seen.insert(seen.end(),
                                 entry.begin(),
                                 entry.end());
@@ -988,7 +1164,13 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                                          .localCounts &&
                                  prior.mutatedPlaces ==
                                      state
-                                         .mutatedPlaces);
+                                         .mutatedPlaces &&
+                                 prior.nonemptyPlaces ==
+                                     state
+                                         .nonemptyPlaces &&
+                                 prior.placeAliases ==
+                                     state
+                                         .placeAliases);
                         }
                         if (!known) {
                             entry.push_back(state);

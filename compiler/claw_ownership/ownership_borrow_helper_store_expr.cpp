@@ -341,7 +341,8 @@ OwnershipChecker::HelperStoreProofWalker::classifyExpr(
                             .end());
                     applyCountEffect(
                         counted, key,
-                        growth ? "grow"
+                        extraction ? "shrink"
+                        : growth ? "grow"
                         : method->name ==
                                 "try_push"
                             ? "unknown"

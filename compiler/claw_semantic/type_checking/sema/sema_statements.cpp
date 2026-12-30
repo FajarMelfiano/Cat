@@ -1022,11 +1022,21 @@ void SemanticAnalyzer::analyzeStmt(Stmt* stmt) {
                 canMutate = canMutate || placeMutable(member->object.get());
             }
 
-            if (canMutate && dynamic_cast<MemberExpr*>(member->object.get())) {
-                // Nested field stores have no address path in either
-                // backend yet: the default admission rejects them and
-                // the legacy path would store into a loaded copy and
-                // silently lose the write. Reject honestly in sema.
+            const auto* nestedObjectType =
+                dynamic_cast<MemberExpr*>(member->object.get())
+                    ? lookupExprType(member->object.get())
+                    : nullptr;
+            if (canMutate && nestedObjectType &&
+                nestedObjectType->name == "Tuple") {
+                // Nested shape field stores
+                // (`outer.inner.x = ...`, integrasi64
+                // residual) lower through the same
+                // place-address path an element field
+                // store (`hs[0].x = ...`) takes, so
+                // they are admitted end to end. A
+                // nested tuple projection has no such
+                // address path and stays rejected
+                // honestly in sema.
                 reportError(
                     assign,
                     "Nested field assignment is not supported yet. "
