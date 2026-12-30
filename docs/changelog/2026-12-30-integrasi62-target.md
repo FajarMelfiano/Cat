@@ -98,8 +98,10 @@ is unchanged.
 
 New `fingerprint-cache` ctest (also in `run_all_tests.sh`):
 the full invalidation matrix above, no-empty-dirs,
-record hashes pinned against hashlib, hit mtime/hash
-stability, touch-without-change hit, explicit output,
+record hashes pinned against hashlib, hit inode/mtime/hash
+stability, invalidation proven by fingerprint record and
+new executable inode (never mtime alone),
+touch-without-change hit, explicit output,
 clean then build, concurrent builds, warning repetition
 on a hit, collections exact debug/release, standalone
 unchanged. Build-UX suite, frontend 2036 counted cases,
