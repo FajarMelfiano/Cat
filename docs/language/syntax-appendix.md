@@ -1,7 +1,16 @@
 # Canonical Cat syntax appendix (2026-12-30)
 
-Basis: commit `bf3aa400` (integrasi64 union base — integrasi63 plus
-the i62 CI flock diagnosis; the integrasi64 target lane, stage 4
+Basis: commit `6527721c` (integrasi64 head; the integrasi65 union
+on it — the stdlib lane adds one group 1 N entry for bundled
+`std`/`core` import resolution to the Cat-written stdlib,
+198 → 199 entries 129N/6C/62R/2?, the residual lane widens the
+nested field assignment entry to nested tuple projections and
+closes the call-result/returned-view scan, target side-scan, and
+helper-after-caller dedup residuals with no new entry/status, and
+the file I/O probe lane records foreign-boundary blockers with no
+new entry/status; before that the integrasi64 union base —
+integrasi63 plus the i62 CI flock diagnosis; the integrasi64
+target lane, stage 4
 bounded multi-version object index with eviction, changes no
 entry/status, and the integrasi64 residual lane raises nested field
 assignment R→N with side scans unconditional, span()/alias scan
@@ -87,7 +96,7 @@ SPEC = [SPEC.md](../../spec/SPEC.md);
 BM = [builtin-methods.md](../compiler/builtin-methods.md);
 CL22 = changelog `docs/changelog/2026-12-22-*.md`,
 CL23 = `2026-12-23-*.md`, CL24 = `2026-12-24-*.md`,
-CL25 = `2026-12-25-*.md`, cited by name
+CL25 = `2026-12-25-*.md`, CL30 = `2026-12-30-*.md`, cited by name
 (index: [changelog](../changelog/README.md)).
 Staleness warning: FFI/SFI/SPEC rows that lagged STATUS/changelog on
 native Array/Vec/Pool/f-string/closure and Phase 4 (FFI
@@ -112,6 +121,7 @@ modules, imported per name (no qualified types).
 | `import work.module.name`, `work.module.{ a, Shape }` | `work` = workspace root; shape/choice/contract must be capitalized | N | SFI; FFI F-DECL-15/16 |
 | `import src.math as alias` | module/item alias, must be unique | N | SFI; FFI F-DECL-14 |
 | `import super.{ sibling }` | import one level up, group braces required | N | SFI; FFI F-DECL-17 |
+| `import std.string.{ StringBuilder, append_show, chars }` | bundled Cat-written stdlib: `std`/`core` roots resolve to module files shipped beside the compiler (single-file and project alike, project `std/` never shadows, missing module/item diagnosed by name); `sys`/dependency roots stay opaque staged bindings; public stdlib names provisional pending author ratification | N | CL30 stdlib-string-builder (`revise_std_string_builder_native.cat` + `revise_std_string_workspace/` exact debug+release, `revise_bad_std_*` frontend) |
 | cross-module shape/view literal | construction only in the defining module; outside via a `share fn` factory/`Type.new` | R | CL22 share-contract-view-literal; FFI F-DECL-06, F-EXPR-07 |
 | non-`share` field accessed cross-module (read/write/borrow) | field private to the defining module | R | STATUS Modules; FFI F-DECL-05 |
 | non-`share` `view shape` field read cross-module | view visibility exception: today reading a non-`share` field of a view from a cross-module factory passes `claw check` (workspace probe 2026-12-24, repeated 2026-12-25; by contrast a non-`share` field of an ordinary shape cross-module is rejected `CAT0110`), but its ratification has not been decided in a ratified design decision — status stays `?`, actual behavior recorded as-is | ? | STATUS Modules; CL22 share-contract residual |
@@ -260,7 +270,7 @@ the only pattern matching.
 | assignment `place = expr` ident/field/index | a statement, not a value; evaluation and old-value drop exactly once; an owned field through a `ref mut` owner, a field through an index `hs[0].s = ...`/`view[0].s = ...` on a `var`/`ref mut`/provably-mutable Span owner (the RHS may read the old field, a compound place is recomputed after an RHS that grows the Vec; a `val`/shared/read-only Span root stays `CAT0112`/`CAT0202`), and the whole pointee of a `ref mut` binding (`a = value`, plain `a = b` swap form) replace the declared slot, `a = ref mut y` rebind rejected, an owned pointee does not copy out | N | SFI; FFI F-STMT-07; CL25 fieldcopy (`revise_field_setter_ref_mut.cat`, `revise_fieldcopy_native.cat` exact); integrasi 29 batch `revise_index_field_assignment_native.cat` exact |
 | compound `+= -= *= /= %=` ident/field/Span index | evaluate-once, overflow defect | N | SFI; FFI F-STMT-08 |
 | compound index `a[i] += x` plain numeric Array/Vec | index evaluated once, bounds-check before the RHS | N | STATUS Fixed arrays |
-| nested field assignment `outer.inner.x = ...` | stores through the place address on a `var`/`ref mut` owner, compound included, the old owned field dropped exactly once; a `val`/shared root stays `CAT0112`/`CAT0202` and a nested tuple projection stays rejected by name | N | SFI; FFI F-STMT-07; integrasi64 residual (`revise_i64_residual_native.cat` exact debug+release) |
+| nested field assignment `outer.inner.x = ...`, nested tuple projection `pair.1.0 = ...` | stores through the place address on a `var`/`ref mut` owner, compound included, the old owned field/element dropped exactly once; a `val`/shared root stays `CAT0112`/`CAT0202` | N | SFI; FFI F-STMT-07; integrasi64 residual (`revise_i64_residual_native.cat` exact debug+release), nested tuple integrasi65 residual (`revise_i65_residual_native.cat` exact debug+release) |
 | bare block `{ ... }` as a statement | the parser does not produce it | R | FFI F-STMT-14 (generic rejection) |
 | dead code `CAT0301`: unreachable, unused binding/parameter/scan/pattern/try, unreachable private fn, unused import | warning in check/debug, error under `--release` | N | SPEC Dead code; SFI dead code row; STATUS Dead code |
 | dead code private shape/choice/contract/static, unread field, unconstructed variant | unified `CAT0301` reachability; share/view/derive-Show/Default provably excepted | N | CL22 dead-code-decls; SPEC Dead code |
@@ -389,9 +399,14 @@ design decision 2026-12-23), forms outside the slice rejected by name.
 
 Count basis: this appendix's own table entries (one entry = one form
 boundary whose source names its status), counted mechanically from the
-Status column above on basis `bf3aa400` 2026-12-30 (integrasi64
-union; the count below includes the residual lane's R→N raise) —
-198 entries 128N/6C/62R/2?; the integrasi64 residual lane raised
+Status column above on basis `6527721c` 2026-12-30 (integrasi64
+head plus the integrasi65 stdlib entry; the count below includes
+the integrasi64 residual lane's R→N raise) —
+199 entries 129N/6C/62R/2?; the integrasi65 stdlib lane added one
+group 1 N entry (bundled `std`/`core` import resolution); the
+integrasi65 residual lane widened the nested field assignment entry
+to nested tuple projections with no new entry/status; the
+integrasi64 residual lane raised
 the nested field assignment entry R→N (group 5) with no new entry;
 the i48 dense holed Map/Set lane widened
 the already-N Set/Map entries' coverage with no new entry/status; the
@@ -417,17 +432,17 @@ and widened the already-N carrier/generic entries' coverage (owned-
 pointee `ref T` capture, view-shape guard, exact generic carrier
 return) with no other new entry; the chain of count changes from
 earlier bases is in the Status delta section. This is not the 110-row
-FFI count nor the 112-form SFI seed, and not the G2 ledger (509 IDs:
-101 `[diterima compiler]` / 284 `[diputuskan]` / 124 `[diusulkan]`,
+FFI count nor the 112-form SFI seed, and not the G2 ledger (510 IDs:
+102 `[diterima compiler]` / 284 `[diputuskan]` / 124 `[diusulkan]`,
 recomputed mechanically from the ledger table rows' Label column on
-basis `bf3aa400` 2026-12-30, matching the ledger summary and unchanged
-since Set/Map/Queue) — entry granularity here is chosen per status
+basis `6527721c` 2026-12-30, matching the ledger summary; integrasi65
+added `G2-STDLIB-STRING`) — entry granularity here is chosen per status
 boundary, so its percentages must not be read as language-completeness
 percentages.
 
 | Group | N | C | R | ? | Total |
 |---|---|---|---|---|---|
-| 1 Modules/share/import | 7 | 0 | 9 | 1 | 17 |
+| 1 Modules/share/import | 8 | 0 | 9 | 1 | 18 |
 | 2 Declarations | 16 | 2 | 9 | 0 | 27 |
 | 3 Types and generics | 16 | 1 | 6 | 0 | 23 |
 | 4 Expressions/operators/auto-deref | 24 | 0 | 11 | 1 | 36 |
@@ -437,7 +452,7 @@ percentages.
 | 8 Closures/f-strings | 14 | 0 | 3 | 0 | 17 |
 | 9 Foreign/raw | 4 | 0 | 5 | 0 | 9 |
 | 10 Annotations/derive | 7 | 2 | 3 | 0 | 12 |
-| **Total** | **128** | **6** | **62** | **2** | **198** |
+| **Total** | **129** | **6** | **62** | **2** | **199** |
 
 Honest count note: R is large because the appendix deliberately
 carries named rejections as first-class entries (frontend-first: a

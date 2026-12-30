@@ -91,6 +91,7 @@ run_mir_golden "tuple-destructuring" "$FIXTURE_DIR/codegen/native/fixtures/revis
 run_mir_golden "tuple-nested-destructuring" "$FIXTURE_DIR/codegen/native/fixtures/revise_tuple_nested_destructuring.cat"
 run_mir_golden "tuple-owned-destructuring" "$FIXTURE_DIR/codegen/native/fixtures/revise_tuple_owned_destructuring.cat"
 run_mir_golden "tuple-pick" "$FIXTURE_DIR/codegen/native/fixtures/revise_tuple_pick.cat"
+run_mir_golden "nested-tuple-assignment" "$FIXTURE_DIR/semantic/fixtures/revise_nested_tuple_assignment.cat"
 run_mir_golden "implicit-return" "$FIXTURE_DIR/semantic/fixtures/revise_implicit_return.cat"
 run_mir_golden "discarded-anchor-temporary" "$FIXTURE_DIR/codegen/native/fixtures/revise_discarded_anchor_temporary.cat"
 run_mir_golden "discarded-binary-anchor-temporary" "$FIXTURE_DIR/codegen/native/fixtures/revise_discarded_binary_anchor_temporary.cat"
@@ -126,7 +127,6 @@ run_mir_fail "range operators are non-associative" "$FIXTURE_DIR/semantic/fixtur
 run_mir_fail "range comparisons are unsupported" "$FIXTURE_DIR/semantic/fixtures/revise_bad_range_comparison.cat" 'Range values support `in` membership only'
 run_mir_fail "trailing decimal dot remains a single-dot projection" "$FIXTURE_DIR/semantic/fixtures/revise_bad_trailing_decimal_dot.cat" "error[CAT0103]: Type 'IntLiteral' does not expose fields."
 run_mir_fail "tuple projection index out of range" "$FIXTURE_DIR/semantic/fixtures/revise_bad_tuple_projection.cat" "Tuple projection index 2 is out of range"
-run_mir_fail "nested tuple projection assignment remains unsupported" "$FIXTURE_DIR/semantic/fixtures/revise_bad_nested_tuple_assignment.cat" "Nested field assignment is not supported yet."
 run_mir_fail "tuple field without a safe destructor remains rejected" "$FIXTURE_DIR/semantic/fixtures/revise_bad_tuple_owned_field.cat" "Tuple fields must be concrete plain values, Anchor[T] with concrete plain T"
 run_mir_fail "tuple literal expected arity mismatch" "$FIXTURE_DIR/semantic/fixtures/revise_bad_tuple_arity.cat" "Tuple literal has 1 element, but the expected tuple type has 2."
 run_mir_fail "nested tuple patterns require tuple-typed fields" "$FIXTURE_DIR/semantic/fixtures/revise_bad_tuple_destructuring.cat" "Nested tuple destructuring pattern at element 0 requires a tuple value, got Int32."

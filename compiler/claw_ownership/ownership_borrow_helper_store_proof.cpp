@@ -291,6 +291,26 @@ void OwnershipChecker::HelperStoreProofWalker::
         const std::vector<ProofState>& states) {
 ctx.sideClosures.erase(name);
 ctx.sideClosureCaptures.erase(name);
+ctx.sideClosureViewPlaces.erase(name);
+// An alias copy of a registered side closure
+// (`val get2 = get`, integrasi65 residual)
+// calls exactly as the original does.
+if (const auto* ident =
+        dynamic_cast<const IdentExpr*>(value);
+    ident && ctx.sideClosures.count(ident->name) &&
+    name != ctx.valueName &&
+    !paramIndexOf(name).has_value()) {
+    ctx.sideClosures.insert(name);
+    ctx.sideClosureCaptures[name] =
+        ctx.sideClosureCaptures[ident->name];
+    const auto viewPlace =
+        ctx.sideClosureViewPlaces.find(ident->name);
+    if (viewPlace != ctx.sideClosureViewPlaces.end()) {
+        ctx.sideClosureViewPlaces[name] =
+            viewPlace->second;
+    }
+    return;
+}
 const auto* closure =
     dynamic_cast<const ClosureExpr*>(value);
 if (!closure || name == ctx.valueName ||
@@ -385,6 +405,47 @@ if (side) {
     ctx.sideClosureCaptures[name] =
         std::move(captures);
     ctx.sideExprs.push_back(value);
+    // A body handing back one place (its full
+    // `span()`, a borrow of it, or the place
+    // itself, integrasi65 residual): calling
+    // the closure returns that place's
+    // elements, so a scan over the call result
+    // is a scan over the place.
+    const Expr* handed = closure->bodyExpr.get();
+    if (!handed && closure->bodyBlock &&
+        closure->bodyBlock->statements.size() == 1) {
+        const Stmt* only =
+            closure->bodyBlock->statements.front().get();
+        if (const auto* ret =
+                dynamic_cast<const ReturnStmt*>(only)) {
+            handed = ret->value.get();
+        } else if (const auto* exprStmt =
+                       dynamic_cast<const ExprStmt*>(
+                           only)) {
+            handed = exprStmt->expr.get();
+        }
+    }
+    bool view = true;
+    if (const auto* borrow =
+            dynamic_cast<const BorrowExpr*>(handed)) {
+        handed = borrow->target.get();
+    } else if (const auto* call =
+                   dynamic_cast<const CallExpr*>(handed)) {
+        if (const auto* member =
+                dynamic_cast<const MemberExpr*>(
+                    call->callee.get());
+            member && call->args.empty() &&
+            (member->member == "span" ||
+             member->member == "clone")) {
+            view = member->member == "span";
+            handed = member->object.get();
+        }
+    }
+    if (const auto place = placeRootAndPath(handed);
+        place.has_value() &&
+        place->first != ctx.valueName) {
+        ctx.sideClosureViewPlaces[name] = {*place, view};
+    }
 }
 }
 
@@ -644,6 +705,27 @@ void OwnershipChecker::HelperStoreProofWalker::
 void OwnershipChecker::HelperStoreProofWalker::
     eraseSideEffects(const Expr* expr,
                      ProofState& state) const {
+    // Calling a side closure that only hands
+    // back one place (`val ys = get()` where
+    // `get` returns `xs.span()`, integrasi65
+    // residual) mutates neither the place nor
+    // its captures: the body is exactly that
+    // return. Only the arguments' own effects
+    // erase.
+    if (const auto* call =
+            dynamic_cast<const CallExpr*>(expr)) {
+        if (const auto* callee =
+                dynamic_cast<const IdentExpr*>(
+                    call->callee.get());
+            callee &&
+            ctx.sideClosureViewPlaces.count(
+                callee->name)) {
+            for (const auto& arg : call->args) {
+                eraseSideEffects(arg.get(), state);
+            }
+            return;
+        }
+    }
     const auto mutatedBefore = state.mutatedPlaces;
     ownership_detail::helperEraseSideEffects(
         expr, state.localCounts, &state.mutatedPlaces,
@@ -782,6 +864,18 @@ OwnershipChecker::proveHelperBody(FnDecl* fn,
                 walker.ctx.target->second)) {
             fallthrough = std::nullopt;
             break;
+        }
+    }
+    if (fallthrough.has_value()) {
+        for (const Expr* iterable :
+             walker.ctx.sideScanIterables) {
+            if (!targetOnlyScanIterable(
+                    iterable,
+                    walker.ctx.targetName,
+                    walker.ctx.target->second)) {
+                fallthrough = std::nullopt;
+                break;
+            }
         }
     }
     for (const Expr* target : walker.ctx.assignTargets) {

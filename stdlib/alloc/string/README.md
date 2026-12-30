@@ -1,3 +1,3 @@
 # stdlib/alloc/string
 
-Staged: the standard library will be written in Cat itself as the 0.4 prerequisite for self-hosting (ratified design decision, 2026-12-23; replacing the 2026-12-18 staging). There is no implementation yet; do not invent an API here.
+The string builder lives in `stdlib/std/string.cat` (`import std.string.{ StringBuilder, append_show, chars }`), the first Cat-written stdlib module. Whether the eventual layering keeps it under `std` or moves it under `alloc` is an open author decision; this folder stays a staged marker until then, and no second implementation grows here.

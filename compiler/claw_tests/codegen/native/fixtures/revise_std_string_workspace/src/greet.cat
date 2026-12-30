@@ -1,0 +1,3 @@
+share fn greeting() -> Str {
+    return "workspace"
+}

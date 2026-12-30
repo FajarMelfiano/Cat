@@ -1,0 +1,35 @@
+// Integrasi65 residual: exactly one CAT0202.
+
+fn make_show(text: ref String) -> fn() -> Bool {
+    return move || text.as_str() == "abcd"
+}
+shape Bag {
+    fs: Vec[fn() -> fn() -> Bool]
+}
+fn empty_bag() -> Bag {
+    return Bag { fs: vec[move || || true] }
+}
+
+fn view_of(xs: ref Vec[Int32]) -> Span[Int32] {
+    return xs.span()
+}
+fn stash(bag: Bag, kept: ref mut Vec[Bag], xs: ref Vec[Int32]) {
+    val ys = view_of(ref xs)
+    scan n over ys {
+        kept.push(bag)
+        println(n)
+        stop
+    }
+}
+
+fn main() {
+    var text = "abcd".to_string()
+    val m = move || make_show(ref text)
+    val f = m()
+    var bags: Vec[Bag] = vec[]
+    val xs: Vec[Int32] = vec[]
+    stash(Bag { fs: vec[m] }, ref mut bags, ref xs)
+    println(f())
+    println(bags.len())
+    println(empty_bag().fs.len())
+}

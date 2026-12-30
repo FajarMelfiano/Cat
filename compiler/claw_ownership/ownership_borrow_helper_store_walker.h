@@ -104,6 +104,30 @@ struct ProofState {
         placeAliases;
 };
 
+// What a call result's element count is proven
+// to be (integrasi65 residual): an exact count,
+// a nonempty lower bound, or a forward of one
+// parameter place (the result holds exactly
+// that place's elements, as a view when `view`
+// is set). In a callee summary `forward` names
+// the callee parameter; resolved at a call site
+// it names this body's parameter place, so a
+// scan over the result records the same
+// nonempty precondition a scan over that place
+// records. Anything unproven is all-empty.
+struct ReturnCountInfo {
+    std::optional<size_t> exact;
+    bool nonempty = false;
+    std::optional<std::pair<size_t,
+                            std::vector<std::string>>>
+        forward;
+    bool view = false;
+    bool proven() const {
+        return exact.has_value() || nonempty ||
+               forward.has_value();
+    }
+};
+
 enum class ExprContext {
     Discard,
     Return,
@@ -134,6 +158,17 @@ struct ProofContext {
     // and never as an assign target.
     std::vector<const Expr*> sideExprs;
     std::vector<const Expr*> assignTargets;
+    // Scan iterables beside/around the store,
+    // scanned like side expressions except
+    // that a read-only place iterable (the
+    // target itself, or its full `span()`,
+    // integrasi65 residual) is a header read
+    // of the container: scanning it drops,
+    // extracts, and stores nothing, and the
+    // body statements are judged on their own
+    // by the walk, so a pop or store inside
+    // that scan still keeps the conflict.
+    std::vector<const Expr*> sideScanIterables;
     // Local closure bindings proven side beside the
     // store (integrasi61 residual): defined in this
     // body from a closure literal capturing only
@@ -147,6 +182,26 @@ struct ProofContext {
     // every place it may mutate.
     std::map<std::string, std::set<std::string>>
         sideClosureCaptures;
+    // Side closures whose body hands back one
+    // place (its full `span()`, a borrow of it,
+    // or the place itself, integrasi65
+    // residual): calling one returns that
+    // place's elements, so a scan over the call
+    // result -- or over a local bound from it
+    // -- is a scan over the place. Root name
+    // plus path, and whether the result views
+    // the place storage. Scoped and cleared
+    // exactly like sideClosures.
+    std::map<std::string,
+             std::pair<std::pair<
+                           std::string,
+                           std::vector<std::string>>,
+                       bool>>
+        sideClosureViewPlaces;
+    // Return-count summaries by callee
+    // declaration, proven once per walk.
+    std::map<const FnDecl*, ReturnCountInfo>
+        returnCountCache;
     // Exit-state collectors of enclosing exactly-once
     // loop/scan bodies: a `stop` appends its states
     // to the innermost collector, a `skip` (and a
@@ -260,6 +315,28 @@ struct OwnershipChecker::HelperStoreProofWalker {
         const ProofState& state) const;
     ownership_detail::HelperCountMap localCountsOf(
         const Expr* expr, const ProofState& state) const;
+    // The proven element count of a call result
+    // in this body (integrasi65 residual): a
+    // local helper whose every return path
+    // proves an exact/nonempty count or forwards
+    // one parameter place, a side closure
+    // handing back a place, through a `span()` /
+    // borrow spelling. A forward resolved here
+    // names this body's parameter place.
+    // Anything else is unproven.
+    helper_store_detail::ReturnCountInfo
+    callReturnCountInfo(const Expr* expr,
+                        const ProofState& state);
+    // Record a call result's proven count at a
+    // binding/assign key: exact count and
+    // nonempty lower bound land on the key, a
+    // forwarded parameter place aliases a root
+    // key exactly as a direct binding from that
+    // place does.
+    void noteCallResultCount(
+        const std::vector<std::string>& key,
+        const Expr* value, const ProofState& before,
+        ProofState& done);
     void applyCountEffect(
         ProofState& state,
         const std::vector<std::string>& key,

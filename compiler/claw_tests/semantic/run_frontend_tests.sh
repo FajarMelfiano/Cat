@@ -423,7 +423,7 @@ run_check_fail "inline if branches reject incompatible types" "$FIXTURE_DIR/revi
 run_check_fail "inline if values require an else branch" "$FIXTURE_DIR/revise_bad_inline_missing_else.cat" "'if' as a value requires an 'else' branch."
 run_check_fail "concrete Unit parameters retain branch expected-type checking" "$FIXTURE_DIR/revise_bad_inline_unit_arg.cat" "Branch type mismatch in if expression: expected Unit, got integer literal."
 python3 "$SCRIPT_DIR/run_inline_value_errors.py" "$CLAW_EXE"
-run_check_fail "nested tuple projection assignment remains unsupported" "$FIXTURE_DIR/revise_bad_nested_tuple_assignment.cat" "Nested field assignment is not supported yet."
+run_check_pass "nested tuple projection assignment stores through the place" "$FIXTURE_DIR/revise_nested_tuple_assignment.cat"
 run_check_fail "tuple projection index out of range" "$FIXTURE_DIR/revise_bad_tuple_projection.cat" "Tuple projection index 2 is out of range"
 run_check_fail "tuple fields without a safe destructor remain rejected" "$FIXTURE_DIR/revise_bad_tuple_owned_field.cat" "Tuple fields must be concrete plain values, Anchor[T] with concrete plain T"
 run_check_fail "tuple literal does not match expected arity" "$FIXTURE_DIR/revise_bad_tuple_arity.cat" "Tuple literal has 1 element, but the expected tuple type has 2."
@@ -1269,6 +1269,15 @@ run_check_fail "foreign_c/link_search_paths" "$foreign_c_dir/revise_foreign_c_li
 run_check_fail "foreign_c/toml_signature_unknown_key" "$foreign_c_dir/revise_foreign_c_toml_signature" "Unknown dependency config key: 'abs'"
 run_check_fail "foreign_c/toml_signature_tutor" "$foreign_c_dir/revise_foreign_c_toml_signature" "foreign signatures belong in code, in a \`foreign c { fn name(...) -> Type }\` block"
 run_check_pass "foreign_c/workspace_wrappers" "$SCRIPT_DIR/../codegen/native/fixtures/revise_foreign_c_wrappers/main.cat"
+# i65 file I/O probe blockers (2026-12-30): byte buffers cannot
+# cross the foreign boundary, there is no builtin Drop contract
+# for close-on-drop, and main takes no program arguments. The
+# reachable text wrapper is the native i65-fileio-probe case;
+# see docs/changelog/2026-12-30-i65-fileio-probe.md.
+run_check_fail "foreign_c/i65_fileio_vec_buffer" "$foreign_c_dir/revise_i65_fileio_vec_buffer.cat" "parameter type 'Vec[UInt8]' is not a supported"
+run_check_fail "foreign_c/i65_fileio_span_buffer" "$foreign_c_dir/revise_i65_fileio_span_buffer.cat" "parameter type 'Span[UInt8]' is not a supported"
+run_check_fail "foreign_c/i65_fileio_drop_contract" "$foreign_c_dir/revise_i65_fileio_drop_contract.cat" "Unknown contract 'Drop'"
+run_check_fail "foreign_c/i65_fileio_main_args" "$foreign_c_dir/revise_i65_fileio_main_args.cat" "must take no parameters and return Unit or Int32"
 run_check_pass "pool/basic" "$arena_final_dir/revise_pool_basic.cat"
 run_check_pass "pool/field_param" "$arena_final_dir/revise_pool_field_param.cat"
 run_check_fail "pool/zero_capacity" "$arena_final_dir/revise_bad_pool_zero_capacity.cat" "Pool capacity must be a positive integer literal"
@@ -3283,6 +3292,17 @@ run_check_fail "String.from(String) points at clone()" \
 run_check_fail "String.from() arity names the staged status" \
   "$FIXTURE_DIR/revise_bad_string_from_arity.cat" \
   '`String.from` is staged for a future non-`Str` source'
+run_check_pass "bundled std.string builder and chars check" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_std_string_builder_native.cat"
+run_check_fail "missing stdlib module names the searched stdlib" \
+  "$FIXTURE_DIR/revise_bad_std_missing_module.cat" \
+  "Unable to resolve standard library module 'std.no_such_module'"
+run_check_fail "missing stdlib item uses the shared-surface diagnostic" \
+  "$FIXTURE_DIR/revise_bad_std_missing_item.cat" \
+  "does not share item 'NoSuchBuilder'"
+run_check_fail "std root alone is a namespace, not a module" \
+  "$FIXTURE_DIR/revise_bad_std_root_alone.cat" \
+  "Unable to resolve standard library module 'std'"
 run_check_pass "x.to[T]() safe integer conversion checks" \
   "$FIXTURE_DIR/revise_to_conversion.cat"
 run_check_fail "to[Char]() points at Char.from" \
@@ -6210,6 +6230,38 @@ run_check_fail_once_cat0202 "i64 side scan store only" \
   "$FIXTURE_DIR/revise_bad_i64_side_scan_store_only.cat"
 run_check_fail_once_cat0201 "i64 skip after store" \
   "$FIXTURE_DIR/revise_bad_i64_skip_after_store.cat"
+# Integrasi65 residual: a side scan over the
+# proven target itself, a scan over a call
+# result whose return count is proven, a
+# forwarded parameter place, helper- and
+# closure-returned views, a shared borrow of
+# the target in a side call, and nested tuple
+# projection assignment are exact; the
+# maybe-empty, empty-view, popped-return, and
+# store-in-scan-target neighbours stay exactly
+# one CAT0202, the helper-after-caller capture
+# and skip report the body diagnostic alone,
+# and a nested tuple store on a `val` root
+# stays CAT0112.
+run_check_pass "i65 residual legal" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i65_residual_native.cat"
+run_check_fail_once_cat0202 "i65 call maybe empty" \
+  "$FIXTURE_DIR/revise_bad_i65_call_maybe_empty.cat"
+run_check_fail_once_cat0202 "i65 helper span empty" \
+  "$FIXTURE_DIR/revise_bad_i65_helper_span_empty.cat"
+run_check_fail_once_cat0202 "i65 closure view empty" \
+  "$FIXTURE_DIR/revise_bad_i65_closure_view_empty.cat"
+run_check_fail_once_cat0202 "i65 capture helper after" \
+  "$FIXTURE_DIR/revise_bad_i65_capture_helper_after.cat"
+run_check_fail_once_cat0201 "i65 skip helper after" \
+  "$FIXTURE_DIR/revise_bad_i65_skip_helper_after.cat"
+run_check_fail_once_cat0202 "i65 store in scan target" \
+  "$FIXTURE_DIR/revise_bad_i65_store_in_scan_target.cat"
+run_check_fail_once_cat0202 "i65 ret popped" \
+  "$FIXTURE_DIR/revise_bad_i65_ret_popped.cat"
+run_check_fail "i65 nested tuple val" \
+  "$FIXTURE_DIR/revise_bad_i65_nested_tuple_val.cat" \
+  "error[CAT0112]"
 run_check_fail "set brace literal tutor names set paren form" \
   "$FIXTURE_DIR/revise_bad_set_brace_literal_tutor.cat" \
   "write \`set(1, 2)\` for a Set"

@@ -4,6 +4,9 @@ This folder holds the compiler and documentation change log by topic/date. The c
 
 This index is generated from file names (newest first; titles are taken from each file's first heading). Update it by regenerating, do not edit the list manually.
 ## 2026-12
+- [`2026-12-30-integrasi65-stdlib-string.md`](./2026-12-30-integrasi65-stdlib-string.md) — Integrasi65 stdlib: bundled Cat stdlib resolution, `std.string` StringBuilder + chars — 2026-12-30
+- [`2026-12-30-integrasi65-residual.md`](./2026-12-30-integrasi65-residual.md) — Integrasi65 residual: call-result return counts, returned views, target side scans, order-free dedup, nested tuple assignment — 2026-12-30
+- [`2026-12-30-i65-fileio-probe.md`](./2026-12-30-i65-fileio-probe.md) — i65 file I/O probe: what the proven `foreign c` boundary can build — 2026-12-30
 - [`2026-12-30-integrasi64-target.md`](./2026-12-30-integrasi64-target.md) — Integrasi64 target stage 4: bounded multi-version object index, eviction — 2026-12-30
 - [`2026-12-30-integrasi64-residual.md`](./2026-12-30-integrasi64-residual.md) — Integrasi64 residual: side scans unconditional, span()/alias scan places, nested field assignment, rare double diagnostics — 2026-12-30
 - [`2026-12-30-integrasi63-target.md`](./2026-12-30-integrasi63-target.md) — Integrasi63 target stage 3: whole-program object cache, link-only reuse, real `clean --cache` — 2026-12-30

@@ -1022,26 +1022,19 @@ void SemanticAnalyzer::analyzeStmt(Stmt* stmt) {
                 canMutate = canMutate || placeMutable(member->object.get());
             }
 
-            const auto* nestedObjectType =
-                dynamic_cast<MemberExpr*>(member->object.get())
-                    ? lookupExprType(member->object.get())
-                    : nullptr;
-            if (canMutate && nestedObjectType &&
-                nestedObjectType->name == "Tuple") {
-                // Nested shape field stores
-                // (`outer.inner.x = ...`, integrasi64
-                // residual) lower through the same
-                // place-address path an element field
-                // store (`hs[0].x = ...`) takes, so
-                // they are admitted end to end. A
-                // nested tuple projection has no such
-                // address path and stays rejected
-                // honestly in sema.
-                reportError(
-                    assign,
-                    "Nested field assignment is not supported yet. "
-                    "Hint: borrow the inner value first, for example `val inner = ref mut outer.inner` then `inner.field = ...`, or replace the whole inner field.", "CAT0112");
-            } else if (!canMutate) {
+            // Nested field stores
+            // (`outer.inner.x = ...`, integrasi64
+            // residual) and nested tuple
+            // projection stores (`pair.1.0 = ...`,
+            // `holder.pair.1 = ...`, integrasi65
+            // residual) lower through the same
+            // place-address path an element field
+            // store (`hs[0].x = ...`) takes, so
+            // both are admitted end to end on a
+            // mutable root; mutability above is
+            // judged from that root exactly as
+            // for a direct field store.
+            if (!canMutate) {
                 if (const auto access = mapAccessCall(member->object.get())) {
                     // `table.get_mut(ref key).field = ...` /
                     // `table.get(ref key).field = ...`: the

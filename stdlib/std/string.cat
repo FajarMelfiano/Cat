@@ -1,0 +1,308 @@
+// std.string -- the first bundled standard-library module,
+// written in Cat itself (0.4 prerequisite for self-hosting,
+// ratified design decision 2026-12-23). Import it with
+// `import std.string.{ StringBuilder, append_show, chars }`;
+// the compiler resolves the `std` root to this file in the
+// bundled stdlib tree, in single-file mode and in a project
+// alike. The public names in this module are provisional
+// until the author ratifies the 0.4 stdlib surface; the
+// semantics below are the contract this slice is tested
+// against.
+//
+// StringBuilder accumulates text as a list of owned chunks
+// (`Vec[String]`) because Cat has no mutable byte buffer
+// surface yet: `String` grows only by building a new owned
+// value, and there is no ratified `String.from` byte source
+// to finish a `Vec[UInt8]` buffer into a `String`. Appends
+// therefore copy the appended text exactly once into a
+// chunk. Small pieces coalesce into the last chunk while it
+// is below the coalesce threshold, so many small appends do
+// not create one chunk each; a large append always becomes
+// its own chunk and is never recopied by later appends.
+// `finish` joins the chunks pairwise, so each byte is copied
+// once per join level (ceil(log2(chunk_count)) levels)
+// instead of once per append as a naive `f"{acc}{chunk}"`
+// fold would. All text stays UTF-8 by construction: chunks
+// are `Str`/`String`/`Char`/`Show` renderings, which are
+// UTF-8 values, and joining UTF-8 chunks at chunk
+// boundaries cannot split a scalar.
+
+// Pieces at most this many bytes may coalesce into a last
+// chunk that is still below this size. The bound keeps the
+// recopy cost of one coalescing append below twice the
+// threshold while bounding the chunk count of a builder fed
+// with small appends to about total_bytes / threshold.
+static coalesce_threshold: USize = 64
+
+share shape StringBuilder {
+    chunks: Vec[String]
+    len_bytes: USize
+}
+
+implements StringBuilder {
+    share fn new() -> StringBuilder {
+        return StringBuilder {
+            chunks: Vec[String].default(),
+            len_bytes: 0
+        }
+    }
+
+    // A builder with room reserved for about `extra_bytes`
+    // more appended bytes; see `reserve`.
+    share fn with_capacity(extra_bytes: USize) -> StringBuilder {
+        var builder = StringBuilder.new()
+        builder.reserve(extra_bytes)
+        return builder
+    }
+
+    // Total appended bytes (UTF-8 bytes, like `Str.len()`),
+    // not a Char count.
+    share fn len(self: ref) -> USize {
+        return self.len_bytes
+    }
+
+    share fn is_empty(self: ref) -> Bool {
+        return self.len_bytes == 0
+    }
+
+    // Reserve chunk-index room for about `extra_bytes` more
+    // appended bytes so those appends do not reallocate the
+    // chunk list. Appends coalesce small pieces up to the
+    // coalesce threshold, so the estimate is one chunk slot
+    // per threshold bytes plus one; a stream of large
+    // appends uses one slot per append regardless of size
+    // and may still grow the list. Reserving never changes
+    // the accumulated text or its length. There is no
+    // `capacity()` query: the exact chunk capacity is an
+    // implementation detail, not a program contract (the
+    // same rule as `Vec.capacity()`).
+    share fn reserve(self: ref mut, extra_bytes: USize) {
+        val wanted = self.chunks.len() + extra_bytes / coalesce_threshold + 1
+        if self.chunks.capacity() >= wanted {
+            return
+        }
+        // Grow the chunk list to at least `wanted` slots by
+        // pushing placeholder chunks and popping them back:
+        // the allocation is real and the capacity is retained
+        // after the pops, which is the whole effect reserve
+        // promises. Cat has no `Vec.reserve` surface yet
+        // (staged by name in the compiler), so the stdlib
+        // spells the growth with the push/pop it has.
+        val before = self.chunks.len()
+        loop self.chunks.len() < wanted {
+            self.chunks.push("".to_string())
+        }
+        loop self.chunks.len() > before {
+            val placeholder = self.chunks.pop()
+            pick placeholder {
+                Some(_) { }
+                None { }
+            }
+        }
+    }
+
+    share fn append_str(self: ref mut, text: Str) {
+        if text.is_empty() {
+            return
+        }
+        self.push_chunk(text.to_string())
+    }
+
+    // Append an owned `String` by moving it in: a large
+    // string becomes a chunk with no copy; a small one may
+    // coalesce into the last chunk (one bounded copy).
+    share fn append_string(self: ref mut, text: String) {
+        if text.is_empty() {
+            return
+        }
+        self.push_chunk(text)
+    }
+
+    share fn append_char(self: ref mut, c: Char) {
+        self.push_chunk(f"{c}")
+    }
+
+    // Drop the accumulated text, keeping the reserved chunk
+    // capacity for reuse.
+    share fn clear(self: ref mut) {
+        loop self.chunks.len() > 0 {
+            val chunk = self.chunks.pop()
+            pick chunk {
+                Some(_) { }
+                None { }
+            }
+        }
+        self.len_bytes = 0
+    }
+
+    // Consume the builder and join the chunks into one owned
+    // `String`. Pairwise joining copies each byte once per
+    // level; an empty builder finishes to an empty string.
+    share fn finish(self) -> String {
+        if self.chunks.is_empty() {
+            return "".to_string()
+        }
+        var level: Vec[String] = Vec[String].default()
+        scan chunk over self.chunks {
+            level.push(chunk.clone())
+        }
+        loop level.len() > 1 {
+            var next: Vec[String] = Vec[String].default()
+            var i: USize = 0
+            loop i < level.len() {
+                if i + 1 < level.len() {
+                    next.push(f"{level[i]}{level[i + 1]}")
+                    i += 2
+                } else {
+                    next.push(level[i].clone())
+                    i += 1
+                }
+            }
+            level = next
+        }
+        return f"{level[0]}"
+    }
+
+    fn push_chunk(self: ref mut, chunk: String) {
+        self.len_bytes += chunk.len()
+        if not self.chunks.is_empty() and chunk.len() <= coalesce_threshold {
+            val last = self.chunks.len() - 1
+            if self.chunks[last].len() < coalesce_threshold {
+                val merged = f"{self.chunks[last]}{chunk}"
+                val _ = self.chunks.replace(last, merged)
+                return
+            }
+        }
+        self.chunks.push(chunk)
+    }
+}
+
+// Append the `Show` rendering of a value. This is a free
+// function, not a method, because a method cannot declare
+// its own type parameters in Cat today; the bound is the
+// same `T: Show` an f-string interpolation requires, and
+// the rendering is exactly `value.show()`.
+share fn append_show[T](builder: ref mut StringBuilder, value: ref T) with T: Show {
+    builder.append_string(value.show())
+}
+
+// The Unicode scalar values of `text`, in order. Cat has no
+// Char scan surface yet (`scan byte over text` walks UTF-8
+// bytes), so this is the stdlib spelling of Char iteration:
+// it decodes the UTF-8 bytes strictly (overlong forms,
+// surrogates, and values above U+10FFFF are not scalars).
+// A `Str` is UTF-8 by construction, so an invalid byte
+// sequence cannot arise from safe Cat code today; if one
+// ever did, each invalid byte decodes to one U+FFFD
+// replacement Char and decoding resynchronizes at the next
+// byte, rather than silently dropping text. The result is
+// an owned `Vec[Char]` the caller scans or indexes; there
+// is no lazy iterator surface in Cat yet.
+share fn chars(text: Str) -> Vec[Char] {
+    var out: Vec[Char] = Vec[Char].default()
+    var code: UInt32 = 0
+    var need: Int32 = 0
+    var pending: Int32 = 0
+    var low: UInt32 = 128
+    var high: UInt32 = 191
+    scan byte over text {
+        val b: UInt32 = byte as UInt32
+        if need > 0 and b >= low and b <= high {
+            code = (code << 6) | (b & 63)
+            need -= 1
+            pending += 1
+            low = 128
+            high = 191
+            if need == 0 {
+                push_scalar(ref mut out, code)
+            }
+        } else {
+            // Not a valid continuation: any pending partial
+            // scalar is invalid, one replacement Char per
+            // byte already consumed for it, then this byte
+            // is decoded as a fresh lead below. `need` counts
+            // the continuations still missing, so the bytes
+            // consumed are the lead plus the continuations
+            // that did arrive, tracked in `pending`.
+            if need > 0 {
+                var replacements = pending
+                loop replacements > 0 {
+                    out.push('�')
+                    replacements -= 1
+                }
+                need = 0
+                pending = 0
+            }
+            if b < 128 {
+                push_scalar(ref mut out, b)
+            } else if b >= 194 and b <= 223 {
+                code = b & 31
+                need = 1
+                pending = 1
+                low = 128
+                high = 191
+            } else if b == 224 {
+                code = b & 15
+                need = 2
+                pending = 1
+                low = 160
+                high = 191
+            } else if b >= 225 and b <= 236 {
+                code = b & 15
+                need = 2
+                pending = 1
+                low = 128
+                high = 191
+            } else if b == 237 {
+                code = b & 15
+                need = 2
+                pending = 1
+                low = 128
+                high = 159
+            } else if b >= 238 and b <= 239 {
+                code = b & 15
+                need = 2
+                pending = 1
+                low = 128
+                high = 191
+            } else if b == 240 {
+                code = b & 7
+                need = 3
+                pending = 1
+                low = 144
+                high = 191
+            } else if b >= 241 and b <= 243 {
+                code = b & 7
+                need = 3
+                pending = 1
+                low = 128
+                high = 191
+            } else if b == 244 {
+                code = b & 7
+                need = 3
+                pending = 1
+                low = 128
+                high = 143
+            } else {
+                out.push('�')
+            }
+        }
+    }
+    if need > 0 {
+        var replacements = pending
+        loop replacements > 0 {
+            out.push('�')
+            replacements -= 1
+        }
+    }
+    return out
+}
+
+fn push_scalar(out: ref mut Vec[Char], code: UInt32) {
+    val scalar = Char.from(code)
+    pick scalar {
+        Some(c) { out.push(c) }
+        None { out.push('�') }
+    }
+}
+

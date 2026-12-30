@@ -86,9 +86,11 @@ private:
     std::string readFileText(const std::filesystem::path& path) const;
     ProjectConfig loadProjectConfig(const std::filesystem::path& path) const;
     std::unique_ptr<ModuleDecl> parseSourceFile(const std::filesystem::path& path, const std::string& source) const;
-    void validateModulePath(LoadedUnit& unit) const;
+    void validateModulePath(LoadedUnit& unit,
+                            const std::string& moduleNameOverride = {}) const;
     ExportSummary buildExportSummary(const LoadedUnit& unit);
-    size_t loadUnitRecursive(const std::filesystem::path& sourcePath);
+    size_t loadUnitRecursive(const std::filesystem::path& sourcePath,
+                             const std::string& moduleNameOverride = {});
     std::vector<ImportedBinding> resolveImports(const LoadedUnit& unit);
 
     std::filesystem::path resolveWorkspaceEntryPath(const std::filesystem::path& workspaceRoot) const;
@@ -97,6 +99,18 @@ private:
     std::filesystem::path resolveSiblingModule(const std::filesystem::path& importerPath, const std::string& name, SourceSpan span = {});
     std::vector<std::string> splitModulePath(const std::string& modulePath) const;
     bool isExternalRoot(const std::vector<std::string>& segments) const;
+    // The bundled standard library (written in Cat under the
+    // repo `stdlib/` tree) owns the `std` and `core` import
+    // roots: `import std.string.{ StringBuilder }` resolves
+    // to `<stdlib>/std/string.cat` beside the compiler, in
+    // single-file mode and in a project alike. A project
+    // folder named `std/` does not shadow the bundled tree.
+    bool isStdlibRoot(const std::vector<std::string>& segments) const;
+    std::vector<std::filesystem::path> stdlibSearchRoots() const;
+    std::optional<std::filesystem::path> tryResolveStdlibModuleFile(
+        const std::vector<std::string>& segments);
+    std::optional<std::filesystem::path> tryResolveStdlibNamespaceDir(
+        const std::vector<std::string>& segments);
     bool isWorkspaceEntrySource(const std::filesystem::path& path) const;
     bool refersToWorkspaceEntryModule(const std::vector<std::string>& segments) const;
     [[noreturn]] void throwDiagnostic(

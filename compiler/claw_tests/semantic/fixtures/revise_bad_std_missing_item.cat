@@ -1,0 +1,7 @@
+// std.string is real, so a missing item gets the ordinary
+// shared-surface diagnostic against the actual module.
+import std.string.{ NoSuchBuilder }
+
+fn main() -> Int32 {
+    return 0
+}

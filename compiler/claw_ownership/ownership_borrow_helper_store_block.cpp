@@ -184,6 +184,10 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                     notePlaceAlias(bind->name,
                                    bind->value.get(),
                                    state, done);
+                    noteCallResultCount(
+                        {bind->name},
+                        bind->value.get(), state,
+                        done);
                 }
                 if (!collect(std::move(
                         classified))) {
@@ -197,6 +201,8 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
             } else {
                 ctx.sideClosures.erase(bind->name);
                 ctx.sideClosureCaptures.erase(
+                    bind->name);
+                ctx.sideClosureViewPlaces.erase(
                     bind->name);
             }
         } else if (const auto* assign =
@@ -304,6 +310,9 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                             assign->value.get(),
                             state, done);
                     }
+                    noteCallResultCount(
+                        key, assign->value.get(),
+                        state, done);
                 }
                 if (!collect(std::move(
                         classified))) {
@@ -317,6 +326,8 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
             } else {
                 ctx.sideClosures.erase(place->first);
                 ctx.sideClosureCaptures.erase(
+                    place->first);
+                ctx.sideClosureViewPlaces.erase(
                     place->first);
             }
         } else if (const auto* ret =
@@ -455,6 +466,8 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                      branch.bindings) {
                     ctx.sideClosures.erase(binding);
                     ctx.sideClosureCaptures.erase(
+                        binding);
+                    ctx.sideClosureViewPlaces.erase(
                         binding);
                     ctx.literalBindings.erase(
                         binding);
@@ -777,6 +790,54 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                     nonempty = *agreed >= 1;
                 }
             }
+            // A scan over a call result whose
+            // count the callee summary proves
+            // (integrasi65 residual): exact and
+            // nonempty decide here, a forwarded
+            // parameter place records the same
+            // precondition a scan over that
+            // place records below. The summary
+            // must agree on every entry path.
+            std::optional<std::pair<
+                size_t, std::vector<std::string>>>
+                scanForward;
+            if (!knownCount.has_value() && !nonempty) {
+                std::vector<
+                    helper_store_detail::ReturnCountInfo>
+                    infos;
+                for (const ProofState& state : states) {
+                    infos.push_back(callReturnCountInfo(
+                        scan->iterable.get(), state));
+                }
+                bool allExact = !infos.empty();
+                bool allNonempty = !infos.empty();
+                bool allForward = !infos.empty();
+                for (const auto& info : infos) {
+                    allExact =
+                        allExact &&
+                        info.exact.has_value() &&
+                        *info.exact ==
+                            *infos.front().exact;
+                    allNonempty =
+                        allNonempty &&
+                        (info.nonempty ||
+                         (info.exact.has_value() &&
+                          *info.exact >= 1));
+                    allForward =
+                        allForward &&
+                        info.forward.has_value() &&
+                        info.forward ==
+                            infos.front().forward;
+                }
+                if (allExact) {
+                    knownCount = infos.front().exact;
+                    nonempty = *knownCount >= 1;
+                } else if (allNonempty) {
+                    nonempty = true;
+                } else if (allForward) {
+                    scanForward = infos.front().forward;
+                }
+            }
             bool zeroExit = false;
             if (!nonempty &&
                 !(knownCount.has_value() &&
@@ -822,6 +883,27 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                     }
                 }
                 if (allNonempty) {
+                    nonempty = true;
+                } else if (scanForward.has_value() &&
+                           !ctx.zeroScanPass) {
+                    // The call result forwards a
+                    // parameter place (a helper
+                    // returning `xs.span()`, a side
+                    // closure handing it back): the
+                    // scan is conditional on that
+                    // place exactly as a scan over
+                    // the place itself is.
+                    if (std::find(
+                            ctx.nonemptyPreconditions
+                                .begin(),
+                            ctx.nonemptyPreconditions
+                                .end(),
+                            *scanForward) ==
+                        ctx.nonemptyPreconditions
+                            .end()) {
+                        ctx.nonemptyPreconditions
+                            .push_back(*scanForward);
+                    }
                     nonempty = true;
                 } else if (ctx.zeroScanPass) {
                     // Zero-scan pass (integrasi64
@@ -930,15 +1012,19 @@ OwnershipChecker::HelperStoreProofWalker::proveBlockInner(
                     nonempty = true;
                 }
             }
-            ctx.sideExprs.push_back(
+            ctx.sideScanIterables.push_back(
                 scan->iterable.get());
             ctx.sideClosures.erase(scan->itemName);
             ctx.sideClosureCaptures.erase(
+                scan->itemName);
+            ctx.sideClosureViewPlaces.erase(
                 scan->itemName);
             if (!scan->indexName.empty()) {
                 ctx.sideClosures.erase(
                     scan->indexName);
                 ctx.sideClosureCaptures.erase(
+                    scan->indexName);
+                ctx.sideClosureViewPlaces.erase(
                     scan->indexName);
             }
             std::vector<ProofState> entry = states;
@@ -1230,11 +1316,14 @@ OwnershipChecker::HelperStoreProofWalker::proveBlock(
         ctx.sideClosures;
     const auto savedCaptures =
         ctx.sideClosureCaptures;
+    const auto savedViewPlaces =
+        ctx.sideClosureViewPlaces;
     auto result = proveBlockInner(
         block, std::move(states), blockDepth,
         tailContext, tailBindName);
     ctx.sideClosures = saved;
     ctx.sideClosureCaptures = savedCaptures;
+    ctx.sideClosureViewPlaces = savedViewPlaces;
     return result;
 }
 

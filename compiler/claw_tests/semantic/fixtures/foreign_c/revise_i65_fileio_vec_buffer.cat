@@ -1,0 +1,11 @@
+// i65 file I/O probe blocker: a Vec[UInt8] byte buffer cannot
+// cross the proven foreign boundary yet, so binary write (and
+// any read into owned bytes) has no honest spelling. Rejected
+// by name CAT0115 at the declaration.
+foreign c {
+    fn write(fd: Int32, buf: Vec[UInt8], count: USize) -> Int64
+}
+
+fn main() {
+    println(1)
+}

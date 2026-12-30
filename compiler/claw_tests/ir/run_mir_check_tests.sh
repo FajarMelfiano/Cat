@@ -486,6 +486,12 @@ check_ok "i63-residual" \
 # findings.
 check_ok "i64-residual" \
   "$SCRIPT_DIR/../codegen/native/fixtures/revise_i64_residual_native.cat"
+# Integrasi65 residual: target side scans,
+# call-result scans, returned views, and
+# nested tuple assignment lower through the
+# MIR gate with no definite findings.
+check_ok "i65-residual" \
+  "$SCRIPT_DIR/../codegen/native/fixtures/revise_i65_residual_native.cat"
 mutate_fixture="$SCRIPT_DIR/fixtures/mir-scan-projection-mutate.cat"
 if gate_output="$("$CLAW_EXE" check "$mutate_fixture" 2>&1)"; then
   echo "check scan-projection mutate unexpectedly passed" >&2

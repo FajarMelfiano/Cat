@@ -3358,6 +3358,13 @@
       "source_excerpt": "`Pool[T, N]` is inline storage of `N` slots without heap"
     },
     {
+      "id": "G2-STDLIB-STRING",
+      "source": "PRD:22",
+      "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",
+      "requirement_description": "Bundled Cat-written stdlib resolution for the std/core roots with std.string StringBuilder and chars as the first module; public names provisional pending author ratification.",
+      "source_excerpt": "`Char` is one Unicode scalar value, not a byte"
+    },
+    {
       "id": "G2-STATIC-TAKE",
       "source": "PRD:22",
       "source_anchor": "docs/design/prd/PRD.md#22-final-decisions-of-19-december-2026-13-decisions-and-the-arena-revision",

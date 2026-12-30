@@ -1093,34 +1093,36 @@ OwnershipChecker::markHelperSiblingTransfer(
     if (!proof.has_value() ||
         proof->targetParam >= inputs.size() ||
         !helperProofPreconditionsHold(*proof, inputs, call)) {
-        // A helper body that already reported an
-        // ownership error on the value parameter
-        // (integrasi64 residual) decides this
-        // call: the guarded argument conflict
-        // the caller is about to report on this
-        // line is the same danger, and the final
-        // list keeps the body diagnostic alone.
-        if (!proof.has_value() &&
-            *valueParam <
-                declIt->second->params.size()) {
-            const std::string& valueName =
-                declIt->second
-                    ->params[*valueParam]
-                    .name;
-            for (const Diagnostic& diagnostic :
-                 diagnostics) {
-                if (diagnostic.span.line !=
-                        call->span.line &&
-                    (diagnostic.message.find(
-                         "`" + valueName + "`") !=
-                         std::string::npos ||
-                     diagnostic.message.find(
-                         "-> " + valueName) !=
-                         std::string::npos)) {
-                    diagnosedHelperCallLines.insert(
-                        call->span.line);
-                    break;
-                }
+        // Record the dedup candidate
+        // (integrasi64 residual, order-free
+        // since integrasi65 residual): if the
+        // helper body itself reports an
+        // ownership error on the value
+        // parameter -- whether it was checked
+        // before this caller or is checked
+        // after it -- that body diagnostic
+        // decides this call, and the final
+        // list keeps it alone instead of
+        // restating the danger at the guarded
+        // argument on this line.
+        // The value parameter, and every
+        // `ref mut` parameter the store could
+        // target: a body error on either (a
+        // store inside a scan over the target
+        // itself conflicts on the target name,
+        // integrasi65 residual) decides this
+        // call the same way, whether the proof
+        // failed outright or only its nonempty
+        // precondition did at this call.
+        for (size_t i = 0;
+             i < declIt->second->params.size(); ++i) {
+            const FnParam& param =
+                declIt->second->params[i];
+            if (i == *valueParam ||
+                (param.type &&
+                 param.type->viewKind == "ref mut")) {
+                diagnosedHelperCalls.emplace(
+                    call->span.line, param.name);
             }
         }
         return std::nullopt;

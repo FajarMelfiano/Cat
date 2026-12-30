@@ -1,0 +1,6 @@
+// i65 file I/O probe blocker: main takes no parameters, so
+// program arguments have no surface yet (environment values
+// likewise: getenv returns a raw CStr, rejected by name).
+fn main(args: Vec[String]) {
+    println(args.len())
+}

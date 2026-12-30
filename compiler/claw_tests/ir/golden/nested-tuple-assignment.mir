@@ -1,0 +1,37 @@
+mir.module revise_nested_tuple_assignment
+mir.choice CStrError [abi=claw link=internal symbol=revise_nested_tuple_assignment::CStrError ffi=false]
+  layout repr=claw-internal kind=tagged size=4 align=4 pass=direct ffi=false tag=4 payload_offset=4 payload_size=0
+  case InteriorNul @payload_offset=4 size=0 align=1
+  case NotTerminated @payload_offset=4 size=0 align=1
+  facts send=true sync=true
+mir.choice ArenaError [abi=claw link=internal symbol=revise_nested_tuple_assignment::ArenaError ffi=false]
+  layout repr=claw-internal kind=tagged size=4 align=4 pass=direct ffi=false tag=4 payload_offset=4 payload_size=0
+  case StaleId @payload_offset=4 size=0 align=1
+  case ForeignId @payload_offset=4 size=0 align=1
+  case OutOfBounds @payload_offset=4 size=0 align=1
+  facts send=true sync=true
+mir.choice Result of T, E [abi=claw link=internal symbol=revise_nested_tuple_assignment::Result ffi=false]
+  layout repr=claw-internal kind=template size=0 align=4 pass=indirect ffi=false unresolved=true
+  case Ok(T)
+  case Fail(E)
+  facts send=if T: Send, E: Send sync=if T: Sync, E: Sync
+mir.choice Maybe of T [abi=claw link=internal symbol=revise_nested_tuple_assignment::Maybe ffi=false]
+  layout repr=claw-internal kind=template size=0 align=4 pass=indirect ffi=false unresolved=true
+  case None
+  case Some(T)
+  facts send=if T: Send sync=if T: Sync
+mir.fn main() -> Unit [void] [abi=claw link=internal symbol=revise_nested_tuple_assignment::main ffi=false]
+  block entry:
+    val %t0: Tuple[Tuple[Int32, Int32], Int32]
+    val %t1: Tuple[Int32, Int32]
+    store_field %t1.0 <- 1 : Int32
+    store_field %t1.1 <- 2 : Int32
+    store_field %t0.0 <- %t1 : Tuple[Int32, Int32]
+    store_field %t0.1 <- 3 : Int32
+    var pair: Tuple[Tuple[Int32, Int32], Int32] = %t0
+    %t2 = field_addr pair.0 : ref mut Tuple[Int32, Int32]
+    store_field %t2.1 <- 9 : Int32
+    %t3 = field pair.0 : Tuple[Int32, Int32]
+    %t4 = field %t3.1 : Int32
+    call println(%t4) : Unit
+    return unit : Unit

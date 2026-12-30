@@ -1,0 +1,12 @@
+// i65 file I/O probe blocker: a Span[UInt8] byte view cannot
+// cross the proven foreign boundary yet, so read has no
+// mutable destination the compiler can confine the way it
+// confines the borrowed raw CStr parameter. Rejected by name
+// CAT0115 at the declaration.
+foreign c {
+    fn read(fd: Int32, buf: Span[UInt8], count: USize) -> Int64
+}
+
+fn main() {
+    println(1)
+}
