@@ -34,6 +34,44 @@
 // with small appends to about total_bytes / threshold.
 static coalesce_threshold: USize = 64
 
+// The largest chunk-index reservation `reserve` will make:
+// 2^24 chunk slots, the estimate for about 1 GiB of appended
+// bytes at one slot per coalesce threshold. A larger request
+// is not clamped and does not start the placeholder growth
+// below (which would run for an unbounded time and memory
+// for a request such as USize.MAX): it panics deterministically
+// in every mode, the same fail-stop an allocation failure in
+// `Vec.push` already is. The cap bounds the reservation
+// estimate, not the text: appends past it still grow the
+// chunk list ordinarily.
+static max_reserved_chunks: USize = 16777216
+
+// The named fail-stop for an unreasonable reservation. Cat
+// has no panic surface yet, so the stdlib spells it with the
+// confined foreign boundary the other std modules use: the
+// message bytes cross as a pointer+length pair, no pointer
+// reaches the surface, and `abort` ends the process the way
+// the runtime fatal diagnostics do (SIGABRT).
+foreign c {
+    fn write(fd: int32, buf: raw bytes) -> int64
+    fn abort() -> int32
+}
+
+fn panic_reserve_too_large() {
+    val message = "panic: StringBuilder.reserve capacity is too large; reserve at most about 1 GiB of appended bytes at a time.\n"
+    var written: int64 = 0
+    raw {
+        written = write(2, message.as_bytes())
+        written = abort() as int64
+    }
+    // `abort` never returns; this only satisfies the checker
+    // on the path where the foreign declaration lied.
+    val never: int64 = 0 - 1
+    if written == never {
+        panic_reserve_too_large()
+    }
+}
+
 share shape StringBuilder {
     chunks: Vec[String]
     len_bytes: USize
@@ -75,9 +113,26 @@ implements StringBuilder {
     // the accumulated text or its length. There is no
     // `capacity()` query: the exact chunk capacity is an
     // implementation detail, not a program contract (the
-    // same rule as `Vec.capacity()`).
+    // same rule as `Vec.capacity()`). Reserving for more
+    // than about 1 GiB of appended bytes at once panics
+    // deterministically in every mode (see
+    // `max_reserved_chunks`); it is never clamped silently
+    // and never starts an unbounded placeholder growth.
     share fn reserve(self: ref mut, extra_bytes: USize) {
-        val wanted = self.chunks.len() + extra_bytes / coalesce_threshold + 1
+        // Checked arithmetic first: the slot estimate and
+        // the wanted total must both fit, and the estimate
+        // must stay within the reservation cap, before any
+        // growth starts.
+        val estimate = extra_bytes / coalesce_threshold + 1
+        if estimate > max_reserved_chunks {
+            panic_reserve_too_large()
+        }
+        val wanted_maybe = self.chunks.len().checked_add(estimate)
+        var wanted: USize = 0
+        pick wanted_maybe {
+            Some(total) { wanted = total }
+            None { panic_reserve_too_large() }
+        }
         if self.chunks.capacity() >= wanted {
             return
         }

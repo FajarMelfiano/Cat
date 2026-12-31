@@ -1,0 +1,14 @@
+// StringBuilder.reserve with an unreasonable capacity
+// (USize.MAX) panics deterministically in every mode
+// instead of starting an unbounded placeholder growth
+// that hangs and exhausts memory. Exact stderr needle
+// and SIGABRT are pinned by the native runner.
+import std.string.{ StringBuilder }
+
+fn main() -> Int32 {
+    var builder = StringBuilder.new()
+    builder.append_str("kept")
+    builder.reserve(18446744073709551615)
+    println(builder.len())
+    return 0
+}

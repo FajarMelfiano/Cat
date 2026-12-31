@@ -1,0 +1,10 @@
+// StringBuilder.with_capacity with an unreasonable
+// capacity (USize.MAX) panics deterministically in
+// every mode, through the same checked reserve path.
+import std.string.{ StringBuilder }
+
+fn main() -> Int32 {
+    var builder = StringBuilder.with_capacity(18446744073709551615)
+    println(builder.len())
+    return 0
+}

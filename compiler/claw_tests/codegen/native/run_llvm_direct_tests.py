@@ -2733,6 +2733,27 @@ DEFECTS = {
 # the bounds check. Each run must abort (SIGABRT) with the pinned
 # stdout prefix and stderr diagnostic.
 PANICS = {
+    # Unreasonable StringBuilder reservation panics
+    # deterministically in every mode instead of hanging
+    # in unbounded placeholder growth.
+    "std-string-builder-reserve-huge": (
+        FIXTURES / "revise_std_string_builder_reserve_huge_panic.cat",
+        False, "",
+        "panic: StringBuilder.reserve capacity is too large"),
+    "std-string-builder-reserve-huge-release": (
+        FIXTURES / "revise_std_string_builder_reserve_huge_panic.cat",
+        True, "",
+        "panic: StringBuilder.reserve capacity is too large"),
+    "std-string-builder-with-capacity-huge": (
+        FIXTURES
+        / "revise_std_string_builder_with_capacity_huge_panic.cat",
+        False, "",
+        "panic: StringBuilder.reserve capacity is too large"),
+    "std-string-builder-with-capacity-huge-release": (
+        FIXTURES
+        / "revise_std_string_builder_with_capacity_huge_panic.cat",
+        True, "",
+        "panic: StringBuilder.reserve capacity is too large"),
     "pool-full-abort": (
         FIXTURES / "revise_pool_full_abort.cat", False, "1\n",
         "fatal: Pool is full"),
